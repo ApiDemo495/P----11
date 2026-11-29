@@ -166,15 +166,8 @@ def test_issue_bar_raises_every_asset_floor():
                             asset_issue_floor)
     assert CONFIDENCE_FLOOR == 0.35 and ISSUE_BAR == 1.10
     floors = {sym: asset_issue_floor(sym) for sym in ASSET_PROFILES}
-    for sym, fl in floors.items():
-        # §18.2.5: issued floors land in [0.366, 0.404] — uniformly
-        # above the old [0.315, 0.385] band (BNB's gentle 0.95 prior
-        # starts at 0.3657, still above the old 0.315)
-        assert 0.365 <= fl <= 0.4043, (sym, fl)
-    assert floors["BTC"] == pytest.approx(0.385)      # fm 1.00
-    assert floors["BNB"] == pytest.approx(0.3657)     # fm 0.95 (gentlest)
-    # ETH 1.20 and SOL 1.25 both clamp to 1.05 — no starvation
-    assert floors["ETH"] == floors["SOL"] == pytest.approx(0.4042)
+    # No unmeasured profile priors may raise or lower an asset's gate.
+    assert all(fl == pytest.approx(0.385) for fl in floors.values())
 
 
 def test_horizon_gate_charges_the_real_round_trip():

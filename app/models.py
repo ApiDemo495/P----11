@@ -87,6 +87,8 @@ class TFCycle:
     tf: str
     W: int
     direction: int = 0               # +1 / -1
+    direction_source: str = "cci"
+    direction_fallback: str = ""     # uninformative side source; never route
     confidence: float = 0.0          # Confidence_final
     cci: float = 0.0                 # signed, double-checked CCI
     drhe: float = 1.0
@@ -191,6 +193,8 @@ class TFCycle:
             "tf": self.tf,
             "W": self.W,
             "direction": self.direction,
+            "direction_source": self.direction_source,
+            "direction_fallback": self.direction_fallback,
             "confidence": round(self.confidence, 4),
             "confidence_effective": round(eff, 4),
             "cci": round(self.cci, 4),

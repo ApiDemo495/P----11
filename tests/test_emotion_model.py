@@ -54,6 +54,25 @@ def test_every_channel_carries_a_published_citation():
     assert "Ekman" in " ".join(MODEL["citations"])
 
 
+def test_emotion_output_is_timestamped_and_scoped_to_its_timeframe():
+    out = _run(_noisy(91, 0.0004, 0.004))
+    assert out["available"] is True
+    assert out["timeframe"] == "tf1"
+    assert out["sample_n"] > 0
+    assert out["measured_at"] > 0
+
+
+def test_empty_price_tape_is_explicitly_unavailable():
+    from app.emotion import EmotionSystem
+    ctx, _ = _ctx(_noisy(3, 0.0, 0.001, n=60))
+    ctx.P = []
+    out = EmotionSystem().compute(ctx, {"closes": []}, {}, {}, None)
+    assert out["available"] is False
+    assert out["primary_emotion"] is None
+    assert out["sample_n"] == 0
+    assert out["timeframe"] == "tf1"
+
+
 def test_net_emotion_is_bounded_and_signed():
     for tape in (_noisy(1, 0.0015, 0.004), _noisy(2, -0.0015, 0.006),
                  _noisy(3, 0.0, 0.006), _noisy(4, 0.0, 0.02)):

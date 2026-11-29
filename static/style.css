@@ -578,9 +578,12 @@ canvas { max-width: 100%; }
   border-left: 2px solid var(--line2);
 }
 #book-positions .kv .bar { min-width: 40px; margin-top: 2px; }
+#book-assets { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); }
+#book-assets .kv { min-width: 0; padding: 4px 6px; }
+#book-assets .kv b { font-size: 11px; overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .book-stats { grid-template-columns: repeat(3, 1fr); }
-  #book-positions .kv, #book-assets .kv, #book-sleeves .kv { padding: 7px 9px; }
+  #book-positions .kv, #book-assets .kv, #book-sleeves .kv { padding: 5px 6px; }
 }
 
 /* ── probability branches: plain-English takeaway + legend ───── */
@@ -604,15 +607,15 @@ canvas { max-width: 100%; }
 /* ═══════ HOLD POLICY cells — 16 independent (asset, tf) cards ═══════ */
 .cells-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px;
 }
 .hcell {
   border: 1px solid #1d1d2e;
   border-radius: 8px;
-  padding: 7px 9px;
+  padding: 5px 7px;
   background: #0d0d16;
-  font: 11.5px ui-monospace, monospace;
+  font: 10.5px ui-monospace, monospace;
   position: relative;
 }
 .hcell.active { border-color: var(--gold, #c9a227); }
