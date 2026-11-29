@@ -1632,6 +1632,9 @@ function renderHero() {
   const heroSl = cyc?.sl ?? res.sl ?? null;
   const weak = String(res?.ladder?.source || "").includes("inside noise floor")
     || Number(res?.confidence ?? 0) < 0.05;
+  const marketRegime = S.snap?.assets?.[S.symbol]?.tfs?.[tf]?.regime
+    || cyc?.market_regime || res?.regime || null;
+  const flatMarket = marketRegime?.state === "MEAN_REVERTING_RANGE";
   const ttl = $("#hero-title");
   if (ttl) {
     ttl.innerHTML = `${tf.toUpperCase()} · <b style="color:var(--cyan)">${m.mins}m</b> window
@@ -1656,6 +1659,7 @@ function renderHero() {
   if (stats) {
     stats.innerHTML = `
       <div class="kv"><span>call</span><b class="${dir > 0 ? (weak ? "flat" : "up") : dir < 0 ? (weak ? "flat" : "down") : "flat"}">${dir > 0 ? "▲ BULL" : dir < 0 ? "▼ BEAR" : "● FLAT"}${weak && dir ? "*" : ""}${conflict ? ' <span class="acc-warn" style="font-size:11px">· ungraded-free: no order routed</span>' : ""}</b></div>
+      ${flatMarket ? `<div class="flat-market-notice" role="status"><b>FLAT / RANGE MARKET</b><span>Market may keep ranging. Avoid trading this ${dir > 0 ? "BUY" : dir < 0 ? "SELL" : "signal"}; direction is shown for tracking only.</span></div>` : ""}
       ${conflict ? `<div class="kv"><span>regime disagreement</span><b class="acc-warn">the 5-state chip reads ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) against this ${dir > 0 ? "BUY" : "SELL"} — the side stands and is graded, only routing is held</b></div>` : ""}
       <div class="kv"><span>confidence</span><b>${fx(res.confidence ?? 0, 3)} · ${verdict}${res.issue_note ? ` <span class="dim" style="font-size:11px">${esc(res.issue_note)}</span>` : ""}${res.cell_certainty != null ? ` <span class="dim" style="font-size:11px">· certainty ${fx(res.cell_certainty, 3)} (n=${res.cell_certainty_n ?? "?"})</span>` : ""}</b></div>
       ${res.cell_win_rate_net != null ? `<div class="kv"><span>real win rate</span><b>${fx(res.cell_win_rate_net * 100, 1)}% after ${fx(res.cell_round_trip_bps ?? 0, 1)} bps RT <span class="dim" style="font-size:11px">(gross ${fx((res.cell_win_rate ?? 0) * 100, 1)}%)</span></b></div>` : ""}
