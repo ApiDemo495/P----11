@@ -6,12 +6,16 @@ of each cell's decision points, win rates from the last 40 %.
 `oracle` = best variant ever on test (in-sample ceiling, labelled).
 
 **WIRED (2026-11-29):** the app's side chain (app/sidechain.py) now runs
-the pooled-OOS winner — `score -> impulse -> forward -> brain ->
-trend_fade -> score_weak -> lock -> last` (53.3% WR pooled at 2:1 vs
-49.3% for the old order; +121 bps EV). The edge model's raw side is
-reported but no longer vetoes the chain (its calibrated weight stays
-inside the fused score). Per-cell variants were deliberately not wired
-(n=41 test points/cell overfits) — the table below keeps them visible.
+the CHOSEN column per cell — one resolver, one contract, per-cell
+precedence as data (CHAIN_ORDERS / CELL_CHAIN, like the nature factors).
+Cells default to the pooled-OOS winner `score -> impulse -> forward ->
+brain -> trend_fade` (53.3% WR pooled at 2:1 vs 49.3% for the old order;
++121 bps EV). The edge model's raw side is reported but no longer vetoes
+the chain (its calibrated weight stays inside the fused score). Each
+cell's choice was made on its TRAIN timeline (first 60 %); the test
+numbers above are the honest out-of-sample result of those choices
+(53.9% pooled vs 53.3% for one global chain). The oracle column is the
+in-sample ceiling — it shows where selection noise still hides.
 
 | cell | R | n(test) | current WR | chosen variant | chosen WR | chosen EV bps | oracle WR |
 |---|---|---|---|---|---|---|---|

@@ -191,6 +191,14 @@ def _strong_temper(symbol, score, confidence, closes, **kw):
                        "measured": False}}
 
 
+def _pin_rescue_chain(monkeypatch):
+    """These tests exercise the rescue_first chain's semantics. BTC|tf1's
+    measured per-cell chain is "current" (no impulse tier) — pin the
+    chain under test instead of the cell's policy (2026-11-29 matrix)."""
+    from app import sidechain
+    monkeypatch.setitem(sidechain.CELL_CHAIN, ("BTC", "tf1"), "rescue_first")
+
+
 def test_impulse_rescue_adopts_the_stronger_measured_side(plain_engine,
                                                           monkeypatch):
     """A weak fused call that contradicts a measured impulse state adopts
@@ -198,6 +206,7 @@ def test_impulse_rescue_adopts_the_stronger_measured_side(plain_engine,
     opposite of the call's own side first, so the contradiction (and
     therefore the rescue) is deterministic."""
     import app.asset_behavior as ab
+    _pin_rescue_chain(monkeypatch)
     monkeypatch.setattr(ab, "temper", _weak_temper)
     monkeypatch.setattr(
         plain_engine.engine, "current_market_regime",
@@ -221,6 +230,7 @@ def test_impulse_rescue_fires_on_a_forced_contradiction(plain_engine,
     disclosure noise, the call keeps its own side. The rescue disclosure
     exists only for genuine contradictions (the test above)."""
     import app.asset_behavior as ab
+    _pin_rescue_chain(monkeypatch)
     monkeypatch.setattr(ab, "temper", _weak_temper)
     monkeypatch.setattr(
         plain_engine.engine, "current_market_regime",
@@ -238,6 +248,7 @@ def test_impulse_rescue_fires_on_a_forced_contradiction(plain_engine,
 def test_impulse_rescue_keeps_a_strong_call_untouched(plain_engine,
                                                       monkeypatch):
     import app.asset_behavior as ab
+    _pin_rescue_chain(monkeypatch)
     monkeypatch.setattr(ab, "temper", _strong_temper)
     monkeypatch.setattr(
         plain_engine.engine, "current_market_regime",
@@ -255,6 +266,7 @@ def test_impulse_rescue_never_gives_up_the_side(plain_engine, monkeypatch):
     abstention (the standing user rule: abstention is the one thing the
     app must not do)."""
     import app.asset_behavior as ab
+    _pin_rescue_chain(monkeypatch)
     monkeypatch.setattr(ab, "temper", _weak_temper)
     monkeypatch.setattr(
         plain_engine.engine, "current_market_regime",

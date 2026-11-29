@@ -3634,6 +3634,7 @@ class PredictionEngine:
         # fallback is the coin flip that exists only so the window is
         # never skipped, and it never pretends to be more).
         _side, _src, _trace = _chain_resolve({
+            "cell": (symbol, tf),
             "score": float(score), "gate": float(floor),
             "conf": float(conf or 0.0),
             "lock": int(prev_side or 0),

@@ -73,6 +73,52 @@ ORDER: tuple[str, ...] = (
     "score_weak", "lock", "last",
 )
 
+# ── per-cell precedence (the user asked for the MAX win rate per asset
+# AND per tf) ─────────────────────────────────────────────────────────────
+# Each named chain below is one of the six orders backtest/wr_matrix.py
+# measured on 2,550 REAL decision points (Binance 1h tape 2026-04 ->
+# 2026-09, first-touch TP/SL at 1:1 / 1.5:1 / 2:1, 60/40 train/test).
+# CELL_CHAIN picks each (asset, tf) cell's chain by its TRAIN-side win
+# rate (first 60 % of the cell's timeline); the OOS test numbers are in
+# backtest/results/wr_matrix.md ("chosen WR" column). The resolver, the
+# contract and the never-flat rule are IDENTICAL for every cell — only
+# the precedence list is data, exactly like the 5 asset nature factors.
+# Cells not listed run DEFAULT_CHAIN (the pooled-OOS winner).
+CHAIN_ORDERS: dict[str, tuple[str, ...]] = {
+    "current": ("meta", "edge", "score", "lean", "forward", "brain",
+                "score_weak", "lock", "last"),
+    "rescue_first": ("meta", "score", "impulse", "forward", "brain",
+                     "trend_fade", "score_weak", "lock", "last"),
+    "record_first": ("meta", "score", "edge", "forward", "impulse", "brain",
+                     "trend_fade", "score_weak", "lock", "last"),
+    "edge_first": ("meta", "edge", "score", "impulse", "forward", "brain",
+                   "trend_fade", "score_weak", "lock", "last"),
+    "fade_first": ("meta", "score", "trend_fade", "impulse", "forward",
+                   "brain", "score_weak", "lock", "last"),
+    "lean_up": ("meta", "score", "lean", "impulse", "forward", "brain",
+                "trend_fade", "score_weak", "lock", "last"),
+}
+DEFAULT_CHAIN = "rescue_first"
+
+# train-selected per cell (same choice at all three payoffs in the data)
+CELL_CHAIN: dict[tuple[str, str], str] = {
+    ("BNB", "tf1"): "current", ("BNB", "tf2"): "current",
+    ("BNB", "tf3"): "current", ("BNB", "tf4"): "current",
+    ("BNB", "tf5"): "current",
+    ("BTC", "tf1"): "current", ("BTC", "tf2"): "current",
+    ("BTC", "tf3"): "current", ("BTC", "tf4"): "rescue_first",
+    ("BTC", "tf5"): "current",
+    ("ETH", "tf1"): "rescue_first", ("ETH", "tf2"): "current",
+    ("ETH", "tf3"): "rescue_first", ("ETH", "tf4"): "rescue_first",
+    ("ETH", "tf5"): "rescue_first",
+    ("PAXG", "tf1"): "rescue_first", ("PAXG", "tf2"): "current",
+    ("PAXG", "tf3"): "record_first", ("PAXG", "tf4"): "record_first",
+    ("PAXG", "tf5"): "rescue_first",
+    ("SOL", "tf1"): "current", ("SOL", "tf2"): "rescue_first",
+    ("SOL", "tf3"): "record_first", ("SOL", "tf4"): "rescue_first",
+    ("SOL", "tf5"): "rescue_first",
+}
+
 SOURCE: dict[str, str] = {
     "meta": "meta-takeover",
     "edge": "edge-model",
@@ -153,7 +199,12 @@ def resolve(e: dict) -> tuple[int, str, list]:
     imp_thr = float(e.get("imp_thr", IMP_THR))
     brain_thr = float(e.get("brain_thr", BRAIN_THR))
     trace: list[dict] = []
-    order = tuple(e.get("order") or ORDER)
+    cell = e.get("cell")
+    _chain_name = None
+    if not e.get("order") and isinstance(cell, tuple):
+        _chain_name = CELL_CHAIN.get((str(cell[0]), str(cell[1])))
+    order = tuple(e.get("order")
+                  or CHAIN_ORDERS.get(_chain_name or DEFAULT_CHAIN, ORDER))
 
     for name in order:
         side = 0
