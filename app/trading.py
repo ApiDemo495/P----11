@@ -160,6 +160,11 @@ def gate(cfg: dict, sig: dict, open_symbols: set,
         return False, "signal not ISSUED (below confidence floor — no trade)"
     if not sig.get("direction"):
         return False, "no direction"
+    regime = sig.get("market_regime") or {}
+    regime_state = (regime.get("state") if isinstance(regime, dict)
+                    else str(regime))
+    if regime_state == "MEAN_REVERTING_RANGE":
+        return False, "flat/range market — avoid this trade"
     if not sig.get("execution_eligible"):
         return False, "cycle is not execution-eligible (watch-only or barrier already hit)"
     valid_contract, why = _valid_contract_signal(sig)

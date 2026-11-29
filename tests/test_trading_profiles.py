@@ -40,6 +40,13 @@ def test_gate_refuses_everything_unsafe():
     assert not ok and "live Binance feed required" in why
 
 
+def test_flat_range_regime_blocks_order_routing():
+    flat = {**SIG, "market_regime": {"state": "MEAN_REVERTING_RANGE"}}
+    allowed, reason = trading.gate(_cfg(), flat, set(), 0)
+    assert not allowed
+    assert reason == "flat/range market — avoid this trade"
+
+
 def test_the_execution_gate_still_refuses_a_sub_one_to_one_contract():
     """The gate stays as a last-resort net, but it must be UNREACHABLE now.
 

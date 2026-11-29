@@ -109,6 +109,7 @@ class TFCycle:
     # to be set only inside the analyse path, so a GRC-refreshed card drew
     # "▲ BULLISH" beside "📉 impulse bear" with no banner anywhere.
     regime_conflict: dict | None = None
+    market_regime: dict | None = None
     #: THE LANE CONTRACT (app/lane_contract.py): this window's measured σ and
     #: the barriers / friction floor / horizon verdict derived from it.
     #: Carried on the card so the hero, the chart and the 2:1 panel quote one
@@ -208,6 +209,9 @@ class TFCycle:
             "issue_note": self.issue_note,
             "trend_gate": self.trend_gate,
             "regime_conflict": self.regime_conflict,
+            "market_regime": self.market_regime,
+            "flat_market_warning": bool(
+                (self.market_regime or {}).get("state") == "MEAN_REVERTING_RANGE"),
             # the lane's own σ + the barriers derived from it, ON the card
             "lane_contract": self.lane_contract,
             "window_sigma_bps": (self.lane_contract

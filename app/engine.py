@@ -6065,6 +6065,7 @@ class PredictionEngine:
             cyc.execution_eligible = bool(
                 cyc.issued and cyc.tier != "watch-only"
                 and not cyc.direction_fallback
+                and (cyc.market_regime or {}).get("state") != "MEAN_REVERTING_RANGE"
                 and not saved.get("below_floor") and not cyc.contract_tp_hit
                 and not cyc.sl_observed and not cyc.pending_reset
                 and not _dir_mismatch
@@ -6158,6 +6159,7 @@ class PredictionEngine:
         cyc.execution_eligible = bool(
             contract and cyc.issued and cyc.tier != "watch-only"
             and not cyc.direction_fallback
+            and (cyc.market_regime or {}).get("state") != "MEAN_REVERTING_RANGE"
             and not contract.get("below_floor") and not cyc.contract_tp_hit
             and not cyc.sl_observed and not cyc.pending_reset
             and getattr(self.feed, "mode", None) == "binance")
@@ -8374,6 +8376,7 @@ class PredictionEngine:
             trend_gate=_trend_evidence(symbol, tf,
                                        int(res.get("direction") or 0)),
             trend_flip=(_trend_flip or {}),
+            market_regime=self.current_market_regime(symbol),
             tier=str(res.get("tier") or "full"),
             p_side=float(res.get("p_side") or 0.5),
             calib_n=int(res.get("calib_n") or 0),
@@ -8506,6 +8509,7 @@ class PredictionEngine:
                     self.feed.state(symbol).last_tick or 0), 1)
                 if self.feed.state(symbol).last_tick else 999.0,
                 "direction": int(cyc.direction or 0),
+                "market_regime": dict(cyc.market_regime or {}),
                 "entry": (cyc.level_contract or {}).get("entry"),
                 "tp": (cyc.level_contract or {}).get("tp"),
                 "sl": (cyc.level_contract or {}).get("sl"),
@@ -8937,6 +8941,10 @@ class PredictionEngine:
         # inside ANALYSE. This is the path a GRC takes, and it is the one
         # that produced the screenshot: a ▲ BULLISH* headline beside a
         # 📉 impulse bear chip, with no disagreement banner in sight.
+        cyc.market_regime = self.current_market_regime(symbol)
+        if ((cyc.market_regime or {}).get("state")
+                == "MEAN_REVERTING_RANGE"):
+            cyc.execution_eligible = False
         cyc.regime_conflict = self.regime_conflict(
             symbol, int(cyc.direction or 0))
         if cyc.regime_conflict:
@@ -9511,6 +9519,20 @@ class PredictionEngine:
         self._sleeve_cache = (now if now is not None else time.time(), block)
         return block
 
+    def current_market_regime(self, symbol: str) -> dict | None:
+        """Classify one asset's latest tape; flat/range is never an entry cue."""
+        try:
+            from .regime import classify_tape
+            st = self.feed.state(symbol)
+            return classify_tape(
+                list(st.closes or []),
+                highs=list(st.highs or []) or None,
+                lows=list(st.lows or []) or None,
+                volumes=list(getattr(st, "volumes", None) or []) or None)
+        except Exception:
+            log.exception("market regime classification failed for %s", symbol)
+            return None
+
     def regime_conflict(self, symbol: str, direction: int) -> dict | None:
         """The 5-state regime read on THIS asset's tape vs a certified side.
 
@@ -9989,18 +10011,18 @@ class PredictionEngine:
                 # never BTC's), the isolated Θ(a,τ) cell parameters, and
                 # the metacognition CONFIRM/SHADOW status for this cell
                 if d is not None:
-                    try:
-                        from .regime import classify_tape
-                        _rtf = classify_tape(
-                            list(st.closes or []),
-                            highs=list(st.highs or []) or None,
-                            lows=list(st.lows or []) or None,
-                            volumes=list(st.volumes or []) or None)
-                        d["regime"] = _rtf
-                    except Exception:
-                        log.exception("regime classify failed for %s|%s",
-                                      symbol, tf)
-                        d["regime"] = None
+                    _rtf = self.current_market_regime(symbol)
+                    d["regime"] = _rtf
+                    _flat_market = bool(
+                        (_rtf or {}).get("state") == "MEAN_REVERTING_RANGE")
+                    d["flat_market_warning"] = _flat_market
+                    if _flat_market:
+                        d["execution_eligible"] = False
+                        d["execution_reason"] = (
+                            "flat/range market — avoid this trade")
+                        if cyc is not None:
+                            cyc.market_regime = _rtf
+                            cyc.execution_eligible = False
                     try:
                         from .cell_registry import cell_params
                         _cp = cell_params(symbol, tf)

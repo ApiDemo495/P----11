@@ -95,10 +95,11 @@ def test_dashboard_rewrite_contracts():
     assert 'grid.style.display = "";' in js
     assert "setFocusTf(tf)" in js
     css = (ROOT / "static" / "style.css").read_text()
-    assert ".dash-hero" in css and ".main-chart { height: 560px" in css
-    assert ".main-chart { height: 420px" in css
-    assert "#chart-own { height: 420px; }" in css
-    assert "#chart-own { height: 320px; }" in css
+    assert ".dash-hero" in css and ".main-chart { height: 440px" in css
+    assert ".main-chart { height: 340px" in css
+    assert "#chart-own { height: 360px; }" in css
+    assert "#view-dashboard .main-chart { height: 270px; }" in css
+    assert ".flat-market-notice" in css
     # emotion UI consumes the server dominant and refuses to crown neutral
     # fallback channels when price data is unavailable; stale readings are
     # explicitly named rather than looking live.
@@ -108,5 +109,8 @@ def test_dashboard_rewrite_contracts():
     assert "STALE · last measured" in js
     assert "No stale emotion is presented as current" in js
     assert '"measured_at": em.get("measured_at")' in (ROOT / "app" / "engine.py").read_text()
+    assert 'marketRegime?.state === "MEAN_REVERTING_RANGE"' in js
+    assert "FLAT / RANGE MARKET" in js and "Avoid trading this" in js
+    assert "flat-market-notice" in css
     # target ladder visibly names its sub-timeframes
     assert "sub-frame" in js and "TP1–TP3 are its sub-timeframes" in html

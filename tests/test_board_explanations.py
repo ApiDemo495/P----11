@@ -141,6 +141,16 @@ def test_the_hero_sleeve_panel_names_the_gate_not_just_unproven():
     assert "SHADOW ·" in block
 
 
+def test_mean_reverting_range_is_published_as_a_no_trade_warning():
+    assert 'marketRegime?.state === "MEAN_REVERTING_RANGE"' in APP_JS
+    assert "FLAT / RANGE MARKET" in APP_JS
+    assert "Avoid trading this" in APP_JS
+    assert '"flat_market_warning": bool(' in (ROOT / "app" / "models.py").read_text()
+    # Both card snapshots and order eligibility consume the actual range state.
+    assert '== "MEAN_REVERTING_RANGE"' in ENGINE_PY
+    assert '"flat/range market — avoid this trade"' in (ROOT / "app" / "trading.py").read_text()
+
+
 # ── 3. paper execution: verified, or paused WITH its cause ─────────────
 def test_execution_module_exists_and_implements_the_research_contract():
     from app import exec_live
