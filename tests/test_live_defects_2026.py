@@ -429,14 +429,21 @@ def test_live_and_training_feature_transforms_are_identical():
     assert np.allclose(a, b, equal_nan=True, atol=1e-12)
 
 
-def test_the_engine_skips_the_edge_rung_without_an_artifact():
+def test_the_edge_model_is_reported_but_does_not_decide():
+    """Contract updated 2026-11-29 by MEASUREMENT (backtest/wr_matrix.py,
+    2,550 real decision points): the edge model's RAW side as a chain veto
+    HURT win rate wherever it sat near the top (edge-first pooled OOS
+    49.3% WR vs 53.3% without it at 2:1). So: it stays OPTIONAL
+    (artifact-gated) and PUBLISHED with its probability, its calibrated
+    weight stays inside the fused z (edge_beta in _score_z) — but the
+    side chain decides the side, not the raw veto."""
     import inspect
     from app import engine as _eng
     src = inspect.getsource(_eng.PredictionEngine._direction_ladder)
     assert "edge_model as _em" in src
-    assert "_em.available()" in src          # guard first
-    assert "return (_em_side," in src         # a real side, never a withhold
-    # and the vote is published with its probability
+    assert "_em.available()" in src          # guard first — optional
+    assert "return (_em_side," not in src     # it reports; the CHAIN decides
+    # and the state is published with its probability
     pub = inspect.getsource(_eng.PredictionEngine)
     assert '"edge_model": self._edge_model' in pub
 

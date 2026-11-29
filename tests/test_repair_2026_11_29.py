@@ -215,9 +215,11 @@ def test_impulse_rescue_adopts_the_stronger_measured_side(plain_engine,
 
 def test_impulse_rescue_fires_on_a_forced_contradiction(plain_engine,
                                                         monkeypatch):
-    """Force the exact reported shape: weak call on one side, measured
-    IMPULSE on the other. The rescue must fire and publish the impulse
-    side with its disclosure."""
+    """The AGREEMENT case (kept from the force-the-contradiction era when
+    this fixture's regime landed on the score's own side): a weak call and
+    a measured IMPULSE pointing the SAME way — nothing to rescue, no
+    disclosure noise, the call keeps its own side. The rescue disclosure
+    exists only for genuine contradictions (the test above)."""
     import app.asset_behavior as ab
     monkeypatch.setattr(ab, "temper", _weak_temper)
     monkeypatch.setattr(

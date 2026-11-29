@@ -1919,167 +1919,105 @@ class PredictionEngine:
                 }
                 fin["behavior"] = _beh
             _gate = 0.02 * float(_prof.get("noise_mult") or 1.0)
-            _dir_final = (1 if _beh["score"] > 0 else -1) \
-                if abs(_beh["score"]) >= _gate else 0
-            # ── NO MORE FLAT CARDS (2026-11-26) ──────────────────────────
-            # A fused score inside the noise gate used to yield direction 0,
-            # i.e. NO TRADE — an abstention, and the one the user encounters
-            # most often because scores are routinely ~0.01-0.03 against a
-            # 0.02 x asset-noise gate. "Continuous, without missing any
-            # minute" means every window must ship a side; the question is
-            # only WHICH side is the better bet when the fused score is not
-            # informative. That is answerable from the record instead of
-            # guessed:
-            #   * the 2-decision trend (app/trend_gate.py) carries a measured
-            #     edge of its own — fading it after a chase is worth 56.8 %
-            #     while FOLLOWING it as a raw side is only 43.2 %
-            #     (`backtest.trend_gate_audit`), so the informative side is
-            #     the fade of a chase;
-            #   * when even the trend has no reading (fresh boot, no
-            #     history), there is nothing measured to lean on and the
-            #     engine still must trade, so it takes the tape's own
-            #     last-closed-bar direction — the classic, documented
-            #     baseline — and SAYS it is uninformative.
-            # Both branches are labelled in the payload: a side that came
-            # from this fallback must never look like a measured edge.
-            if _dir_final == 0:
-                _fb = ""
-                # WIN-RATE ORDER (2026-11-29): measured evidence first —
-                # the forward-bucket P(up) from settled outcomes, then the
-                # trend fade (56.2 %), then the coin-flip last bar only
-                # when nothing measured is left.
-                _fw = _forward_pick(self, symbol, tf, raws[tf])
-                if _fw["used"] and _fw["side"] in (-1, 1) \
-                        and abs(_fw["edge"]) >= 0.05:
-                    _dir_final = int(_fw["side"])
-                    _fb = (f"forward-bucket side ({_fw['note']}) — the "
-                           "settled record supports this side")
-                    fin["forward_pick"] = _fw
-                    fin["direction_source"] = "forward-bucket fallback"
-                else:
-                    try:
-                        from .trend_gate import trend as _tg_trend
-                        _tr = int(_tg_trend(symbol, tf) or 0)
-                    except Exception:
-                        _tr = 0
-                    if _tr in (-1, 1):
-                        # fade the impulse: the measured side of the record
-                        _dir_final = -_tr
-                        _fb = ("trend-fade (score inside the noise gate; the "
-                               "2-decision impulse is the only measured "
-                               "reading left, and the record says fade it)")
-                        fin["direction_source"] = "noise-gate fallback"
-                    else:
-                        try:
-                            _cl = list(self.feed.state(symbol).closes or [])
-                            _last = (1 if _cl[-1] >= _cl[-2] else -1) \
-                                if len(_cl) >= 2 else 1
-                        except Exception:
-                            _last = 1
-                        _dir_final = _last
-                        _fb = ("last-bar direction (score inside the noise "
-                               "gate and no trend reading yet — "
-                               "UNINFORMATIVE: this is a coin flip shipped "
-                               "so the window is not skipped)")
-                        fin["direction_source"] = "noise-gate fallback"
-                fin["direction_fallback"] = _fb
-            # LOCK HYSTERESIS (the "analysis and chart are not in sync"
-            # report): the fused score is routinely 0.03 against a 0.02
-            # floor, so its SIGN flips on noise. The window's locked side
-            # is drawn on the chart, priced by the contract and graded in
-            # the ledger — the analysis must not silently call the opposite
-            # of it a minute later. Hold the locked side unless the fresh
-            # score is decisively opposite (1.5x the noise gate).
-            _cyc_live = self.cycles.get((symbol, tf))
-            _locked_dir = int(getattr(_cyc_live, "direction", 0) or 0) \
-                if _cyc_live is not None else 0
-            fin["locked_direction"] = _locked_dir
-            fin["fresh_direction"] = _dir_final
-            if _locked_dir and _dir_final and _dir_final != _locked_dir \
-                    and abs(float(_beh["score"])) < 1.5 * _gate:
-                _dir_final = _locked_dir
-                fin["direction_hold"] = (
-                    "fresh score opposes the lock but only by "
-                    f"{abs(float(_beh['score'])):.4f} < {1.5 * _gate:.4f} "
-                    "— locked side held for this window")
-            # ── IMPULSE RESCUE — NO IMPULSE-vs-CALL CONTRADICTIONS ───────
-            # (user report 2026-11-29: "why their is also impulse problem
-            # can't you make formulas more strong so they know the direction
-            # rather than contradictions"). The board printed
-            # "IMPULSE_BULL (conf 0.20) OPPOSES THIS SELL" over a call whose
-            # own confidence was 0.019 — a ten-times-stronger measured
-            # regime state contradicted by noise. When the fused call is
-            # WEAK (its score sits under 1.5× the noise gate or its
-            # confidence is below IMPULSE_RESCUE_CONF) and the 5-state
-            # classifier holds a measured impulse state, the impulse side is
-            # the better-evidenced direction and it BECOMES the call — still
-            # a side, never an abstention, and graded as usual. It runs
-            # after lock hysteresis because a measured state outranks window
-            # continuity when the window itself carries no evidence.
+            # ── ONE SIDE DECISION — THE SIDE CHAIN (app/sidechain.py) ──
+            # (deep-contradiction cleanup, user order 2026-11-29: "there
+            # is too much contradictions in the code"). This block used to
+            # decide the side (score -> forward -> trend fade -> last bar),
+            # then lock hysteresis, the impulse rescue and the forward
+            # rescue each re-decided it, and later _direction_ladder
+            # silently overwrote everything — five writers that could all
+            # disagree. The side is now decided EXACTLY ONCE, here, by the
+            # shared chain: a strict total order over evidence tiers where
+            # the first tier holding evidence decides and nothing below it
+            # may re-flip. The only later writer is the per-cell mandate
+            # policy mask (the documented last writer). Every disclosure
+            # below reads the chain's trace; nothing re-decides.
+            _imp_reg = None
             try:
                 _imp_reg = self.current_market_regime(symbol)
             except Exception:
                 _imp_reg = None
-            _imp_state = str((_imp_reg or {}).get("state") or "")
-            _imp_side = {"IMPULSE_BULL": 1, "IMPULSE_BEAR": -1}.get(_imp_state, 0)
-            _imp_conf = float((_imp_reg or {}).get("confidence") or 0.0)
-            if (_imp_side in (-1, 1) and _imp_conf >= IMPULSE_RESCUE_MIN_CONF
-                    and _dir_final in (-1, 1) and _imp_side != _dir_final):
-                _weak_call = (abs(float(_beh["score"])) < 1.5 * _gate
-                              or float(_beh.get("confidence") or 0.0)
-                              < IMPULSE_RESCUE_CONF)
-                if _weak_call:
-                    fin["impulse_rescue"] = {
-                        "applied": True,
-                        "from": int(_dir_final), "to": _imp_side,
-                        "state": _imp_state,
-                        "regime_conf": round(_imp_conf, 4),
-                        "call_conf": round(float(_beh.get("confidence") or 0.0),
-                                           4),
-                        "why": ("fused call was weak (score under 1.5× the "
-                                "noise gate or confidence below "
-                                f"{IMPULSE_RESCUE_CONF:.2f}) while the 5-state "
-                                f"classifier measured {_imp_state} at "
-                                f"{_imp_conf:.2f} — the stronger measured "
-                                "evidence takes the side instead of "
-                                "publishing two panels that contradict "
-                                "each other"),
-                    }
-                    _dir_final = _imp_side
-                    fin["direction_source"] = "impulse-rescue"
-                    fin["direction_fallback"] = ""
-            # ── FORWARD RESCUE — the settled record over noise ─────────
-            # WIN-RATE LEVER (user order 2026-11-29: "increase win rate
-            # without abstention"): when the fused call is still WEAK (its
-            # score sits under 1.5x the noise gate) and the forward-bucket
-            # tables — settled outcomes, not opinions — strongly support
-            # the OTHER side (|P(up) - 0.5| >= 0.10, every used bucket at
-            # MIN_N_USE+ readings), the settled side is the better bet and
-            # becomes the call, disclosed. It ranks BELOW the impulse
-            # rescue (a measured regime state outranks the table average),
-            # never fights lock hysteresis, and only fires when no rescue
-            # already applied. Never an abstention: always a side.
-            if (not (fin.get("impulse_rescue") or {}).get("applied")
-                    and not fin.get("direction_hold")):
-                _fw2 = fin.get("forward_pick") or _forward_pick(
-                    self, symbol, tf, raws[tf])
-                if (_fw2.get("used") and _fw2.get("side") in (-1, 1)
-                        and abs(float(_fw2.get("edge") or 0)) >= 0.10
-                        and _dir_final in (-1, 1)
-                        and int(_fw2["side"]) != _dir_final
-                        and abs(float(_beh["score"])) < 1.5 * _gate):
-                    fin["forward_rescue"] = {
-                        "applied": True, "from": int(_dir_final),
-                        "to": int(_fw2["side"]),
-                        "edge": _fw2["edge"], "n": _fw2["n"],
-                        "why": ("fused call was weak (score under 1.5x the "
-                                "noise gate) while the settled forward "
-                                "record supports the other side ("
-                                + str(_fw2["note"]) + ")"),
-                    }
-                    _dir_final = int(_fw2["side"])
-                    fin["direction_source"] = "forward-rescue"
-                    fin["direction_fallback"] = ""
+            fin["impulse_state"] = _imp_reg
+            _fw_e = _forward_pick(self, symbol, tf, raws[tf])
+            if _fw_e.get("used"):
+                fin["forward_pick"] = _fw_e
+            try:
+                _ew_e = damp_all(pack.get("weights") or {})
+            except Exception:
+                _ew_e = pack.get("weights") or {}
+            _comps_e = [
+                {"id": str(fid), "value": round(float(v), 5),
+                 "contribution": round(
+                     float(_ew_e.get(fid, 0.0)) * float(v), 5)}
+                for fid, v in (raws[tf] or {}).items()]
+            _cyc_live = self.cycles.get((symbol, tf))
+            _locked_dir = int(getattr(_cyc_live, "direction", 0) or 0) \
+                if _cyc_live is not None else 0
+            fin["locked_direction"] = _locked_dir
+            _lad_e, _lad_src_e, _lad_floor_e = self._direction_ladder(
+                symbol, tf, float(_beh["score"]), _comps_e, br, _locked_dir,
+                impulse=_imp_reg,
+                conf=float(_beh.get("confidence") or 0.0))
+            _dir_final = int(_lad_e)
+            _chain_t = (getattr(self, "_side_chain_last", {}) or {}).get(
+                "trace") or []
+            fin["ladder"] = {
+                "source": _lad_src_e,
+                "noise_floor": round(_lad_floor_e, 5),
+                "score": round(float(_beh["score"]), 5),
+                "trace": _chain_t,
+            }
+            fin["direction_source"] = (
+                (getattr(self, "_side_chain_last", {}) or {}).get("source")
+                or _lad_src_e)
+            # a side that came from weak evidence must never look like a
+            # measured edge — the fallback label does exactly that
+            _weak_tiers = {"noise-gate fallback", "lock-hysteresis",
+                           "weak-fused-score"}
+            fin["direction_fallback"] = (
+                f"side chain tier '{fin['direction_source']}' decided this "
+                "side (no validated tier held evidence)"
+                if fin["direction_source"] in _weak_tiers else "")
+            fin["fresh_direction"] = (
+                (1 if _beh["score"] > 0 else -1) if _beh["score"] else 0)
+            if fin["direction_source"] == "lock-hysteresis":
+                fin["direction_hold"] = (
+                    "fresh evidence was weak and the sealed window's side "
+                    "is held for this window")
+            # ── rescue disclosures (stable API — the card prints these) ──
+            _score_side_e = ((1 if _beh["score"] > 0 else -1)
+                             if _beh["score"] else 0)
+            if (fin["direction_source"] == "impulse-rescue"
+                    and _score_side_e != _dir_final):
+                # a RESCUE means the measured state MOVED the side; when
+                # the impulse merely confirms the score's own lean there
+                # is nothing to rescue and no rescue is printed
+                fin["impulse_rescue"] = {
+                    "applied": True,
+                    "from": int(_score_side_e or 0), "to": int(_dir_final),
+                    "state": str((_imp_reg or {}).get("state") or ""),
+                    "regime_conf": round(float(
+                        (_imp_reg or {}).get("confidence") or 0.0), 4),
+                    "call_conf": round(float(
+                        _beh.get("confidence") or 0.0), 4),
+                    "why": ("the fused call was weak (score under its "
+                            "decisive bar or confidence below "
+                            f"{IMPULSE_RESCUE_CONF:.2f}) while the 5-state classifier "
+                            "measured "
+                            f"{str((_imp_reg or {}).get('state') or '')} — "
+                            "the stronger measured evidence takes the side "
+                            "instead of publishing two panels that "
+                            "contradict each other"),
+                }
+            elif fin["direction_source"] == "forward-rescue":
+                fin["forward_rescue"] = {
+                    "applied": True,
+                    "from": int(_score_side_e or 0), "to": int(_dir_final),
+                    "edge": (_fw_e or {}).get("edge"),
+                    "n": (_fw_e or {}).get("n"),
+                    "why": ("the settled forward record decides this side ("
+                            + str((_fw_e or {}).get("note") or "") + ")"),
+                }
             fin["direction_conflict"] = bool(
                 _locked_dir and _dir_final and _dir_final != _locked_dir)
             self._last_dirs[(symbol, tf)] = (time.time(),
@@ -2827,6 +2765,43 @@ class PredictionEngine:
                 "double_check": None,
                 "lock": dict(self.locks.get((symbol, tf)) or {}),
             }
+                # THE SIDE IS ALREADY DECIDED — by the side chain, once
+            # (app/sidechain.py, earlier in this pass). This block
+            # only PUBLISHES that decision and applies the per-cell
+            # mandate policy mask — the documented LAST writer (a
+            # configured policy, not a second opinion). It used to
+            # RE-DECIDE the side here with a second ladder that
+            # silently overwrote the inline chain — the deep
+            # contradiction the cleanup removed. inv4g needs this
+            # pass's TF4 side and is applied after the TF loop.
+            _lad_raw = int(pack["direction"])
+            _lad = _lad_raw
+            from . import mandate_cfg as _mcfg
+            if _mcfg.direction_rule(symbol, tf) != "inv4g":
+                _lad = _mcfg.apply_direction(symbol, tf, _lad, 0,
+                                             self.feed)
+            pack["direction"] = _lad
+            results[tf]["direction"] = _lad
+            results[tf]["direction_raw"] = _lad_raw
+            _lad_pub = fin.get("ladder") or {}
+            results[tf]["ladder"] = {
+                "source": str(_lad_pub.get("source") or ""),
+                "noise_floor": float(_lad_pub.get("noise_floor") or 0.0),
+                "score": float(_lad_pub.get("score") or 0.0),
+                "trace": _lad_pub.get("trace") or [],
+            }
+            # when the policy mask moved the side, the payload names
+            # the writer — a side flipped twice must not print the
+            # chain's evidence as if the chain had said this
+            if _lad != _lad_raw:
+                _mrule = _mcfg.direction_rule(symbol, tf)
+                results[tf]["direction_source"] = f"mandate:{_mrule}"
+                results[tf]["mandate_flip"] = {
+                    "from": _lad_raw, "to": _lad, "rule": _mrule}
+            # measured continuity follows the CHAIN side (raw), never
+            # the policy mask — the mask is a per-cell trade policy,
+            # not evidence (deep-contradiction cleanup 2026-11-29)
+            self.prev_cci_dir[(symbol, tf)] = _lad_raw
             if record or display:
                 # learning state is written ONLY by a recording pass.
                 # The display payload below must NOT be gated behind it:
@@ -2970,35 +2945,7 @@ class PredictionEngine:
                        f"Confidence {fin['confidence']:.3f} below the 0.35 floor — "
                        "correct action is watch-only until signals align.")
                 )
-                # advice §8.2 direction ladder + §8.1 weighted mass —
-                # printed with the pick so the WHY panel shows WHICH rung
-                # decided the side (never a bare arrow).
-                _prev_lock = self.locks.get((symbol, tf)) or {}
-                _now_l = time.time()
-                _prev_side = (int(_prev_lock.get("side") or 0)
-                              if float(_prev_lock.get("window_end") or 0) < _now_l
-                              else self.prev_cci_dir.get((symbol, tf), 0))
-                _lad, _lad_src, _floor = self._direction_ladder(
-                    symbol, tf, float(pack["cci_adjusted"]), _comps,
-                    brain_consensus, _prev_side)
-                # per-asset mandate direction rule (measured on 2y):
-                # raw ladder side is kept in direction_raw / prev_cci_dir
-                # so the ladder's own continuity stays honest; the
-                # TRADE side is the rule's output. inv4g needs this
-                # pass's TF4 side and is applied after the TF loop.
-                _lad_raw = _lad
-                from . import mandate_cfg as _mcfg
-                if _mcfg.direction_rule(symbol, tf) != "inv4g":
-                    _lad = _mcfg.apply_direction(symbol, tf, _lad, 0,
-                                                 self.feed)
-                pack["direction"] = _lad
-                results[tf]["direction"] = _lad
-                results[tf]["direction_raw"] = _lad_raw
-                results[tf]["ladder"] = {
-                    "source": _lad_src, "noise_floor": round(_floor, 5),
-                    "score": round(float(pack["cci_adjusted"]), 5),
-                    "rung": (_lad_src.split("→")[0][:40] or "fused score"),
-                }
+
                 results[tf]["mass"] = self._mass_for_against(_comps, _lad)
                 # per-tf inputs the post-loop inv4g pass may need to
                 # re-derive display fields with the final side
@@ -3042,7 +2989,7 @@ class PredictionEngine:
                 except Exception:
                     results[tf]["genesis"] = {"score": 0.0, "weight": 0.0,
                                               "n_active": 0}
-                self.prev_cci_dir[(symbol, tf)] = _lad
+
                 # ── WHY THIS DICT IS NO LONGER A HAND-WRITTEN WHITELIST ──
                 # A whitelist that is maintained by hand next to a producer
                 # that keeps gaining fields can only ever fall behind, and
@@ -3561,15 +3508,18 @@ class PredictionEngine:
 
 
     def _direction_ladder(self, symbol: str, tf: str, score: float,
-                          comps: list, brain: dict, prev_side: int) -> tuple[int, str, float]:
-        """§8.2 direction ladder — always returns a side, and PRINTS which
-        rung decided it.  1) fused score beyond the measured noise floor
-        max(0.02, 0.5·median|score| of the last 60 windows)
-        2) the horizon-matched window formulas' lean (magnitude-weighted,
-           tie-risk/non-directional excluded)
-        3) the brain's vote if confidence ≥ 25%
-        4) the previous window's side
-        5) BUY.   HOLD does not exist — the contest forces a side."""
+                          comps: list, brain: dict, prev_side: int,
+                          impulse: dict | None = None,
+                          conf: float = 0.0) -> tuple[int, str, float]:
+        """THE side decision — always returns a side, and PRINTS which
+        evidence decided it. The meta-combiner and the walk-forward-
+        validated edge model run first (their own measured takeover
+        rules); everything below them is ONE strict total order over
+        evidence tiers — app/sidechain.py — where the first tier that
+        holds evidence decides and nothing below it may re-flip (score
+        when decisive -> forward record -> impulse state -> brain ->
+        formula lean -> weak score -> lock continuity -> last bar).
+        HOLD does not exist — the chain forces a side."""
         hist = self.score_hist.setdefault((symbol, tf), __import__("collections").deque(maxlen=60))
         hist.append(abs(score))
         try:
@@ -3603,19 +3553,15 @@ class PredictionEngine:
             if mp in (1, -1):
                 return (mp, f"{take_msg} → side {'UP' if mp > 0 else 'DOWN'}", floor)
 
-        # rung 0.5: the WALK-FORWARD-VALIDATED EDGE MODEL.
-        # It sits above the fused score because it is the only directional
-        # component in this system with a measured out-of-sample edge at the
-        # published reward:risk: 39.9 % at 2:1 (CI 38.8-41.1, n=7168) on
-        # BTC, 39.5 % on BNB, against a 33.33 % break-even. The ablation in
-        # backtest/edge_model.py also showed the 44 formula outputs add
-        # nothing (physics 36.2 % vs SHUFFLED physics 37.1 %), so leaning on
-        # the fused score first would be leaning on the weaker signal.
-        #
-        # It is OPTIONAL and additive: no artifact -> this block is skipped
-        # and behaviour is byte-identical. It never abstains (side needs only
-        # p >= 0.5) and its probability is published, so the reason a side
-        # moved is visible rather than inferred.
+        # The WALK-FORWARD-VALIDATED EDGE MODEL: computed and REPORTED
+        # here, but its raw side does NOT decide. backtest/wr_matrix.py
+        # settled 2,550 real decision points and the raw edge veto measurably
+        # HURT win rate wherever it sat near the top of the chain (edge-first
+        # pooled OOS 49.3% WR vs 53.3% without it at 2:1 — its 2:1 win rate
+        # is 39.9%, below coin-flip, even though its EV is positive because
+        # its wins are big). Its calibrated weight stays INSIDE the fused z
+        # where it was fitted (edge_beta in _score_z), and its state is
+        # published below — measured discipline, not omission.
         try:
             from . import edge_model as _em
             if _em.available():
@@ -3625,101 +3571,90 @@ class PredictionEngine:
                                   list(_st_e.lows or _st_e.closes),
                                   list(_st_e.volumes or []),
                                   list(_st_e.times or []))
-                if _pe and _pe.get("side") in (-1, 1):
-                    self._edge_model = _pe
-                    _em_side = int(_pe["side"])
-                    return (_em_side,
-                            f"edge model P(up) {_pe['prob_up']:.3f} "
-                            f"(horizon {_pe['horizon_bars']}h, stop "
-                            f"{_pe['stop_atr']}xATR) — measured 39.9% at 2:1 "
-                            f"out-of-sample vs 33.3% break-even; side "
-                            f"{'UP' if _em_side > 0 else 'DOWN'} "
-                            f"(fused score {score:+.4f} would have said "
-                            f"{'up' if score > 0 else 'down'})",
-                            floor)
+                if _pe:
+                    self._edge_model = _pe   # reported in the reason block
         except Exception:
-            log.exception("edge model vote failed %s/%s", symbol, tf)
+            log.exception("edge model state failed %s/%s", symbol, tf)
 
-        # rung 1: the fused score itself
-        if abs(score) > floor:
-            d = 1 if score > 0 else -1
-            return (d,
-                    f"fused score {score:+.4f} leans {'up' if d > 0 else 'down'} — "
-                    f"|score| {abs(score):.4f} > noise floor {floor:.4f}",
-                    floor)
-
-        # rung 2: window-formula lean (directional formula components only)
-        lean = 0.0
-        lean_top = []
+        # ── THE SIDE CHAIN (app/sidechain.py) ─────────────────────────
+        # One strict total order over evidence tiers — the FIRST tier
+        # that holds evidence decides and nothing below it may re-flip.
+        # This used to be five rungs here AND a second chain in
+        # compute_asset (zero-fallback + hysteresis + impulse rescue +
+        # forward rescue) whose answer this method then silently
+        # overwrote — the deep contradiction the user found. Now there
+        # is exactly one resolution and its trace is published with it.
+        from . import sidechain
+        _chain_resolve = sidechain.resolve
+        try:
+            from .trend_gate import trend as _tg_fn
+            _trend_vote = int(_tg_fn(symbol, tf) or 0)
+        except Exception:
+            _trend_vote = 0
+        _imp_reg = impulse or {}
+        _imp_state = str(_imp_reg.get("state") or "")
+        try:
+            _fwd_c = _forward_pick(
+                self, symbol, tf,
+                {int(c.get("id")): float(c.get("value") or 0.0)
+                 for c in (comps or []) if c.get("id") is not None})
+        except Exception:
+            _fwd_c = {"side": 0, "edge": 0.0}
+        # window-formula lean (non-directional components excluded) +
+        # the genesis fusion vote, which earns its weight from its own
+        # active-set record
+        _lean_c = 0.0
         for c in comps or []:
             try:
-                fid = int(c.get("id"))
+                if int(c.get("id")) in NON_VOTING_IDS:
+                    continue
+                _lean_c += float(c.get("contribution") or 0.0)
             except (TypeError, ValueError):
                 continue
-            # §2.10: non-directional indicators NEVER vote — DRHE (20) and
-            # the subsystem components (brain/emotion/physics/news/hedge)
-            # modulate confidence and route regimes only.
-            if fid in NON_VOTING_IDS:
-                continue
-            lean += float(c.get("contribution") or 0.0)
-            if abs(float(c.get("contribution") or 0.0)) > 1e-9:
-                lean_top.append(f"{c.get('name', fid)} {float(c['contribution']):+.4f}")
-        # §7: genesis is ONE fusion vote whose weight is earned by the
-        # active set's record — it joins the lean, printed with it
         try:
             self.genesis.vote()
-            g_vals = self._genesis_values.get((symbol, tf)) or {}
-            gscore = self.genesis.live_score(g_vals)
-            g_term = float(gscore.get("score") or 0.0) * float(gscore.get("weight") or 0.0)
-            if g_term:
-                lean += g_term
-                lean_top.append(f"genesis {g_term:+.4f} (w={gscore['weight']}, "
-                                f"n_active={gscore['n_active']})")
+            _g_vals = self._genesis_values.get((symbol, tf)) or {}
+            _gscore = self.genesis.live_score(_g_vals)
+            _g_term = float(_gscore.get("score") or 0.0) * float(
+                _gscore.get("weight") or 0.0)
+            if _g_term:
+                _lean_c += _g_term
         except Exception:
             pass
-        if abs(lean) > 1e-6:
-            d = 1 if lean > 0 else -1
-            return (d,
-                    f"score {score:+.4f} inside noise floor {floor:.4f} → "
-                    f"formula lean {lean:+.4f} ({'; '.join(lean_top[:3])})",
-                    floor)
-
-        # rung 2.5: the settled forward-bucket record (win-rate lever
-        # 2026-11-29 — MIN_N_USE readings per bucket, so this is measured)
         try:
-            _raws_l = {int(c.get("id")): float(c.get("value") or 0.0)
-                       for c in (comps or []) if c.get("id") is not None}
-            _fwp = _forward_pick(self, symbol, tf, _raws_l)
+            _cl_l = list(self.feed.state(symbol).closes or [])
+            _last_l = (1 if _cl_l[-1] >= _cl_l[-2] else -1) \
+                if len(_cl_l) >= 2 else 1
         except Exception:
-            _fwp = {"used": False}
-        if (_fwp.get("used") and _fwp.get("side") in (-1, 1)
-                and abs(float(_fwp.get("edge") or 0)) >= 0.05):
-            return (int(_fwp["side"]),
-                    f"score and lean both flat (floor {floor:.4f}) → "
-                    f"forward-bucket record ({_fwp['note']})",
-                    floor)
-
-        # rung 3: brain vote at ≥ 25 % confidence
-        b_dir = int((brain or {}).get("polarity") or 0)
-        b_str = float((brain or {}).get("strength") or 0.0)
-        if b_dir != 0 and b_str >= 0.25:
-            return (b_dir,
-                    f"score and lean both flat (floor {floor:.4f}) → brain "
-                    f"vote {'UP' if b_dir > 0 else 'DOWN'} "
-                    f"(strength {b_str:.2f} ≥ 0.25)",
-                    floor)
-
-        # rung 4: previous window's side
-        if prev_side in (1, -1):
-            return (prev_side,
-                    f"no decisive input (floor {floor:.4f}) → previous "
-                    f"window's side {'UP' if prev_side > 0 else 'DOWN'}",
-                    floor)
-
-        # rung 5: BUY
-        return (1,
-                f"all rungs flat (noise floor {floor:.4f}) → BUY "
-                f"(contest forces a side — HOLD does not exist)",
+            _last_l = 1
+        # NO MORE FLAT CARDS — the chain always returns a side. When it
+        # bottoms out at the last bar it is labelled UNINFORMATIVE below
+        # (the record says fade it when the streak is a chase — that
+        # measured fade sits ABOVE this as the trend-fade tier; this
+        # fallback is the coin flip that exists only so the window is
+        # never skipped, and it never pretends to be more).
+        _side, _src, _trace = _chain_resolve({
+            "score": float(score), "gate": float(floor),
+            "conf": float(conf or 0.0),
+            "lock": int(prev_side or 0),
+            "fwd_side": int(_fwd_c.get("side") or 0),
+            "fwd_edge": float(_fwd_c.get("edge") or 0.0),
+            "imp_side": sidechain.regime_side(_imp_reg),
+            "imp_conf": float(_imp_reg.get("confidence") or 0.0),
+            "brain_side": int((brain or {}).get("polarity") or 0),
+            "brain_str": float((brain or {}).get("strength") or 0.0),
+            "lean": _lean_c,
+            # the measured fade of the chase (56.2% fade vs 46.0% chase,
+            # n=861; app.trend_gate is its hysteresis-latched state)
+            "trend_sign": _trend_vote,
+            "last_side": _last_l,
+        })
+        self._side_chain_last = {"trace": _trace, "source": _src}
+        return (_side,
+                f"{_src} — chain decided {'UP' if _side > 0 else 'DOWN'} "
+                f"(noise floor {floor:.4f}; tiers: "
+                + ">".join(t["tier"] for t in _trace if t["side"] or
+                           t["tier"] == _src) + ")",
                 floor)
 
     @staticmethod
@@ -4326,49 +4261,35 @@ class PredictionEngine:
             # here, and publish that side with the levels priced from it.
             direction = int(res.get("direction") or 0)
             if direction == 0:
-                # NEVER FLAT (user order 2026-11-29: "it either gives buy or
-                # sell signal — it can't give hold or flat signals"). The
-                # side resolves from measured evidence, best first: the
-                # forward-bucket record, THIS run's 4-brain recheck
-                # consensus, the trend fade (56.2 %), then the tape's last
-                # bar — each labelled in direction_fallback.
-                _fb2 = ""
+                # NEVER FLAT (user order 2026-11-29: "it either gives buy
+                # or sell signal — it can't give hold or flat signals").
+                # compute_asset's side chain always resolves a side; if a
+                # caller hands this stage a raw pack with direction 0, the
+                # SAME chain resolves it here — never the third fallback
+                # ladder this used to be (another contradiction removed).
+                from .sidechain import resolve as _chain_r2
                 _fwf = _forward_pick(self, symbol, tf,
                                      (store.get("raws") or {}).get(tf) or {})
-                if (_fwf["used"] and _fwf["side"] in (-1, 1)
-                        and abs(_fwf["edge"]) >= 0.05):
-                    direction = int(_fwf["side"])
-                    _fb2 = f"forward-bucket side ({_fwf['note']})"
-                    res["forward_pick"] = _fwf
-                else:
-                    _bd2 = int((store.get("brain_recheck") or {})
-                               .get("consensus_direction") or 0)
-                    if _bd2 in (-1, 1):
-                        direction = _bd2
-                        _fb2 = ("4-brain recheck consensus of THIS analysis "
-                                "(strength "
-                                + str((store.get("brain_recheck") or {})
-                                      .get("consensus_strength")) + ")")
-                    else:
-                        try:
-                            from .trend_gate import trend as _tg_t2
-                            _tr2 = int(_tg_t2(symbol, tf) or 0)
-                        except Exception:
-                            _tr2 = 0
-                        if _tr2 in (-1, 1):
-                            direction = -_tr2
-                            _fb2 = ("trend-fade (measured 56.2 % — fade the "
-                                    "chase)")
-                        else:
-                            _cl2 = list(self.feed.state(symbol).closes or [])
-                            direction = (1 if _cl2[-1] >= _cl2[-2] else -1) \
-                                if len(_cl2) >= 2 else 1
-                            _fb2 = ("last-bar direction — UNINFORMATIVE (a "
-                                    "coin flip shipped so the window is not "
-                                    "skipped)")
+                _bd2 = store.get("brain_recheck") or {}
+                _side2, _src2, _tr2x = _chain_r2({
+                    "score": float(res.get("cci_adjusted") or 0.0),
+                    "gate": float((res.get("ladder") or {}).get("noise_floor")
+                                  or 0.02),
+                    "conf": float(res.get("confidence") or 0.0),
+                    "lock": int((locked_call or {}).get("direction") or 0),
+                    "fwd_side": int(_fwf.get("side") or 0),
+                    "fwd_edge": float(_fwf.get("edge") or 0.0),
+                    "brain_side": int(_bd2.get("consensus_direction") or 0),
+                    "brain_str": float(_bd2.get("consensus_strength") or 0.0),
+                })
+                direction = int(_side2)
                 res["direction"] = direction
-                res["direction_source"] = "analyse-side-resolve"
-                res["direction_fallback"] = _fb2
+                res["direction_source"] = str(_src2)
+                res["direction_fallback"] = (
+                    "side chain tier '" + str(_src2) + "' resolved the "
+                    "missing side (analyse belt-and-braces; compute_asset "
+                    "should have resolved it)")
+                res["side_chain_trace"] = _tr2x
             conf = float(res.get("confidence") or 0.0)
             _side_resolved = direction
             try:
@@ -5741,14 +5662,20 @@ class PredictionEngine:
                 except Exception:
                     log.exception("fusion confidence recompute failed %s/%s",
                                   symbol, tf)
-                _lad2, _src2, _fl2 = self._direction_ladder(
-                    symbol, tf, float(res["cci_adjusted"]),
-                    (res.get("breakdown") or {}).get("components") or [],
-                    res.get("brain") or {},
-                    self.prev_cci_dir.get((symbol, tf), 0))
+                # ONE WRITER: the side was decided once, at compute
+                # time, by the side chain. A refresh re-deriving a side
+                # here was yet another writer that could undo the
+                # window's call — removed in the deep-contradiction
+                # cleanup. The disclosure stays in sync with the side.
+                _lad2 = int(res.get("direction") or 0)
+                _lad_pub2 = res.get("ladder") or {}
+                _src2 = str(_lad_pub2.get("source") or "")
+                _fl2 = float(_lad_pub2.get("noise_floor") or 0.0)
                 res["direction"] = _lad2
-                res["ladder"] = {"source": _src2, "noise_floor": round(_fl2, 5),
-                                 "score": round(float(res["cci_adjusted"]), 5)}
+                res["ladder"] = {"source": _src2,
+                                 "noise_floor": round(_fl2, 5),
+                                 "score": round(float(res["cci_adjusted"]), 5),
+                                 "trace": _lad_pub2.get("trace") or []}
                 res["fusion_factors"] = _factors
             res["agent"] = {
                 "direction": g_dir, "confidence": round(gd, 4),
@@ -8871,9 +8798,14 @@ class PredictionEngine:
         _dir_raw = res["direction"] or 1
         _dir = int(_dir_raw)
         _trend_flip: dict | None = None
-        # impulse-rescue side = the trend's own side; the fade skips it
-        _rsc = (int(res.get("direction") or 0) if (res.get("impulse_rescue")
-                or {}).get("applied") else 0)
+        # impulse-tier side = the trend's own side; the fade skips it.
+        # The guard keys on the CHAIN SOURCE (the real provenance), not
+        # just the rescue disclosure — an impulse-confirmed side must
+        # never be faded away from the measured state.
+        _rsc = (int(res.get("direction") or 0)
+                if (str(res.get("direction_source") or "") == "impulse-rescue"
+                    or (res.get("impulse_rescue") or {}).get("applied"))
+                else 0)
         if _rsc in (-1, 1):
             _trend_flip = {"applied": False, "skipped": "impulse-rescue"}
         else:

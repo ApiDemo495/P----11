@@ -1,0 +1,125 @@
+# tests/test_sidechain.py
+"""The deep-contradiction cleanup (user, 2026-11-29: "there is too much
+contradictions in the code").
+
+A window's side used to be decided up to five times by writers that could
+all disagree (inline chain, hysteresis, impulse rescue, forward rescue,
+then _direction_ladder overwriting everything). The cleanup made
+app/sidechain.resolve the ONE resolution: a strict total order over
+evidence tiers where the first tier holding evidence decides and nothing
+below it may re-flip. These tests pin that invariant.
+"""
+import pytest
+
+from app.sidechain import ORDER, SOURCE, resolve
+
+
+@pytest.fixture()
+def plain_engine():
+    from test_engine import DummyFeed
+    from app.engine import PredictionEngine
+
+    async def emit(msg):
+        pass
+
+    feed = DummyFeed()
+    engine = PredictionEngine(feed, emit)
+
+    class H:
+        pass
+
+    h = H()
+    h.engine, h.feed = engine, feed
+    from conftest import run_sync
+    run_sync(feed.start())
+    return h
+
+
+def _ev(**kw):
+    e = {"score": 0.0, "gate": 0.02, "conf": 0.5, "lock": 0,
+         "last_side": 1}
+    e.update(kw)
+    return e
+
+
+def test_chain_is_a_strict_total_order():
+    """The deciding tier's side IS the outcome; later tiers never move it."""
+    e = _ev(score=0.5, fwd_side=-1, fwd_edge=-0.4, imp_side=-1, imp_conf=0.9,
+            brain_side=-1, brain_str=0.9, lean=-1.0, last_side=-1)
+    side, src, trace = resolve(e)
+    assert side == 1 and src == SOURCE["score"]
+    # the trace is the full precedence walk, in order
+    tiers = [t["tier"] for t in trace]
+    assert tiers[: len(tiers)] == [t for t in ORDER if t in tiers]
+
+
+def test_weak_score_passes_to_measured_tiers():
+    # below the noise floor -> the score does not decide
+    side, src, _ = resolve(_ev(score=0.005, imp_side=-1, imp_conf=0.4))
+    assert side == -1 and src == SOURCE["impulse"]
+    # a whispered score (low confidence) is not a decision either
+    side, src, _ = resolve(_ev(score=0.5, conf=0.01, fwd_side=-1,
+                               fwd_edge=-0.3))
+    assert side == -1 and src == SOURCE["forward"]
+    # hysteresis folded in: a merely-weak flip of the lock is not a
+    # decision — the lock holds
+    side, src, _ = resolve(_ev(score=0.025, conf=0.5, lock=-1))
+    assert side == -1 and src == SOURCE["lock"]
+
+
+def test_rescue_labels_are_stable_api():
+    """impulse-rescue / forward-rescue strings survive the cleanup."""
+    side, src, _ = resolve(_ev(score=-0.5, imp_side=1, imp_conf=0.4))
+    # score is confident but the impulse tier only fires when the score
+    # passes... so this case is the SCORE's (it was decisive)
+    assert src == SOURCE["score"]
+    side, src, _ = resolve(_ev(score=0.001, imp_side=1, imp_conf=0.4))
+    assert src == "impulse-rescue"
+    side, src, _ = resolve(_ev(score=0.001, fwd_side=1, fwd_edge=0.3))
+    assert src == "forward-rescue"
+
+
+def test_coin_flip_is_the_last_resort_and_never_flat():
+    side, src, trace = resolve(_ev(score=0.0, last_side=-1))
+    assert side == -1 and src == SOURCE["last"]
+    assert trace[-1]["tier"] == "last"
+    side, src, _ = resolve(_ev(score=0.0))
+    assert side in (1, -1)       # never 0
+
+
+def test_engine_decides_exactly_once_per_compute(plain_engine):
+    """The second ladder call is gone: one compute = one chain run."""
+    eng = plain_engine.engine
+    eng.score_hist.clear()
+    eng.compute_asset("BTC", False)
+    grows = [len(v) for v in eng.score_hist.values()]
+    assert grows and all(g == 1 for g in grows), grows
+    res = eng.compute_asset("BTC", False)["tf1"]
+    assert res["direction"] in (-1, 1)
+    lad = res.get("ladder") or {}
+    assert lad.get("trace"), lad
+    assert lad.get("source"), lad
+    # the published side's provenance is the chain's deciding tier
+    tiers = {t["tier"] for t in lad["trace"] if t.get("side")}
+    assert tiers, lad["trace"]
+
+
+def test_mandate_mask_is_named_when_it_moves_the_side(plain_engine):
+    """A side flipped by the per-cell policy says so — it must never
+    print the chain's evidence as if the chain had said this."""
+    import app.mandate_cfg as mcfg
+    eng = plain_engine.engine
+    real_rule = mcfg.direction_rule
+    real_apply = mcfg.apply_direction
+    try:
+        mcfg.direction_rule = lambda s, t: "fade"
+        mcfg.apply_direction = lambda s, tf, raw, x, feed: -raw
+        res = eng.compute_asset("BTC", False)["tf1"]
+        if res["direction"] != res["direction_raw"]:
+            assert str(res.get("direction_source", "")).startswith("mandate:")
+            mf = res.get("mandate_flip") or {}
+            assert mf.get("from") == res["direction_raw"]
+            assert mf.get("to") == res["direction"]
+    finally:
+        mcfg.direction_rule = real_rule
+        mcfg.apply_direction = real_apply

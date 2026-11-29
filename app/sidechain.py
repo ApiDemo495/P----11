@@ -1,0 +1,212 @@
+"""THE side chain — one resolution, one precedence, one disclosure.
+
+THE CONTRADICTION THIS REMOVES (user, 2026-11-29: "deep contradictions
+clean up"): a window's side used to be decided up to FIVE times by
+different code that could all disagree —
+
+  1. an inline chain in compute_asset (score -> forward -> trend-fade
+     -> last bar),
+  2. lock hysteresis re-holding the locked side,
+  3. the impulse rescue flipping a weak call,
+  4. the forward rescue flipping it again,
+  5. then ``_direction_ladder`` OVERWRITING all of it with its own
+     answer (edge -> score -> lean -> forward -> brain -> prev -> BUY),
+  with the analyse never-flat resolve as a third fallback ladder.
+
+Each block was individually reasonable; together they meant the printed
+side depended on which writer ran last, and a "rescue" could be undone
+by the next writer — the exact class of bug the user keeps finding on
+the board.
+
+THE RULE NOW — a strict TOTAL ORDER over evidence tiers. Each tier
+either holds evidence for a side or passes. The FIRST tier that holds
+evidence decides; no later tier may re-flip it. The chain is the only
+place a side is decided; every caller (GRC compute, ANALYSE, display
+refresh) resolves through it and prints the trace.
+
+Precedence (the measured strength of the evidence, strongest first):
+
+  meta       — the meta-combiner, only when its 40-window record
+               earns the takeover
+  edge       — the walk-forward-validated edge model (39.9% at 2:1
+               out-of-sample); optional, artifact-gated
+  score      — the fused score, but ONLY when it is decisive: at or
+               beyond its noise floor, with minimum confidence, and
+               not merely flip-flopping the locked side (the old
+               "weak call" / hysteresis conditions folded INTO the
+               tier's acceptance — one bar, one meaning)
+  forward    — the settled forward-bucket record (MIN_N_USE-gated
+               empirical P(up))
+  impulse    — the measured 5-state regime (the old impulse rescue)
+  brain      — the 4-brain consensus at >= 0.25 strength
+  lean       — the window-formula lean (the score family's fallback)
+  lock       — window continuity: the sealed window's side
+  last       — the tape's last bar. UNINFORMATIVE — a coin flip that
+               exists only so the window is never skipped. It can
+               never be the last word... it is the last word only when
+               NOTHING measured exists, and it says so.
+
+Direction-source labels are stable API (tests and the UI read them):
+"impulse-rescue" and "forward-rescue" are produced when those tiers
+decide (the same situations the old rescues covered — now without a
+later writer undoing them).
+"""
+from __future__ import annotations
+
+# ORDER — measured, not asserted. backtest/wr_matrix.py settled 2,550
+# REAL decision points (five tracked assets x five tf, Binance 1h tape
+# 2026-04 -> 2026-09, first-touch TP/SL at 1:1 / 1.5:1 / 2:1) for six
+# chain orders. Pooled OOS (last 40 % of each cell's timeline) at 2:1:
+#     score, impulse, forward, brain, trend_fade   53.3% WR, +121 bps
+#     same + trend_fade earlier (fade_first)       53.3% WR, +121 bps
+#     edge first, no fade tier (old "current")     49.3% WR,   -4 bps
+#     edge + impulse, no fade ("edge_first")       49.3% WR,   -4 bps
+#     edge after score ("record_first")            49.1% WR,   -4 bps
+# What the tape says: the fused score keeps its place; the impulse state
+# and the measured fade of the chase add real win rate; the edge model's
+# RAW side hurts win rate wherever it sits near the top (its calibrated
+# weight stays inside the fused z where it was fitted). meta stays first
+# as a data-freshness policy, not a bet. Per-cell variants were NOT
+# wired (n=41 test points/cell overfits); this global measured order is.
+ORDER: tuple[str, ...] = (
+    "meta", "score", "impulse", "forward", "brain", "trend_fade",
+    "score_weak", "lock", "last",
+)
+
+SOURCE: dict[str, str] = {
+    "meta": "meta-takeover",
+    "edge": "edge-model",
+    "score": "fused-score",
+    "forward": "forward-rescue",
+    "impulse": "impulse-rescue",
+    "trend_fade": "trend-fade",
+    "brain": "brain-consensus",
+    "lean": "formula-lean",
+    "score_weak": "weak-fused-score",
+    "lock": "lock-hysteresis",
+    "last": "noise-gate fallback",
+}
+
+#: the fused score only decides when its confidence clears this floor
+#: (the old IMPULSE_RESCUE_CONF semantics — a whispered score is not a
+#: decision, it is an input to the measured tiers below it)
+CONF_THR = 0.15
+
+
+def regime_side(state: dict | None) -> int:
+    """Side from a regime-state dict — what current_market_regime actually
+    returns (state / label / regime_wants; there is no 'side' key)."""
+    if not state:
+        return 0
+    s = state.get("side")
+    if s in (1, -1):
+        return int(s)
+    st = str(state.get("state") or "").upper()
+    if st.endswith("BULL") or "BREAKOUT" in st:
+        return 1
+    if st.endswith("BEAR") or "PANIC" in st:
+        return -1
+    w = str(state.get("regime_wants") or "").upper()
+    if "BUY" in w:
+        return 1
+    if "SELL" in w:
+        return -1
+    lab = str(state.get("label") or "").lower()
+    if "buy" in lab:
+        return 1
+    if "sell" in lab:
+        return -1
+    return 0
+#: forward tier: settled-record edge bar
+FWD_THR = 0.05
+#: impulse tier: regime-state confidence bar (the old
+#: IMPULSE_RESCUE_MIN_CONF)
+IMP_THR = 0.15
+#: brain tier: consensus-strength bar
+BRAIN_THR = 0.25
+
+
+def resolve(e: dict) -> tuple[int, str, list]:
+    """Return ``(side, direction_source, trace)`` for one evidence dict.
+
+    Evidence keys (all optional except score/gate; absent evidence
+    simply never fires its tier)::
+
+        score      fused score (tempered: spillover + nature applied)
+        gate       the measured noise floor for the score
+        conf       the call's confidence
+        lock       the sealed window's side (continuity)
+        meta_side / edge_side / fwd_side, fwd_edge / imp_side, imp_conf
+        brain_side, brain_str / lean / last_side
+        conf_thr, fwd_thr, imp_thr, brain_thr   (threshold overrides)
+
+    ``trace`` lists every tier consulted and the side it held (0 =
+    passed) so the WHY panel can print why the chain landed where it
+    did. Nothing after the deciding tier may change the side.
+    """
+    sc = float(e.get("score") or 0.0)
+    gate = float(e.get("gate") or 0.02)
+    conf = float(e.get("conf") or 0.0)
+    lock = int(e.get("lock") or 0)
+    conf_thr = float(e.get("conf_thr", CONF_THR))
+    fwd_thr = float(e.get("fwd_thr", FWD_THR))
+    imp_thr = float(e.get("imp_thr", IMP_THR))
+    brain_thr = float(e.get("brain_thr", BRAIN_THR))
+    trace: list[dict] = []
+    order = tuple(e.get("order") or ORDER)
+
+    for name in order:
+        side = 0
+        if name == "meta":
+            side = int(e.get("meta_side") or 0)
+        elif name == "edge":
+            side = int(e.get("edge_side") or 0)
+        elif name == "score":
+            if abs(sc) >= gate and conf >= conf_thr:
+                cand = 1 if sc > 0 else -1
+                # hysteresis folded in: a merely-weak flip of the lock
+                # is not a decision
+                weak_lock = (lock in (1, -1) and cand != lock
+                             and abs(sc) < 1.5 * gate)
+                if not weak_lock:
+                    side = cand
+        elif name == "forward":
+            if (int(e.get("fwd_side") or 0) in (1, -1)
+                    and abs(float(e.get("fwd_edge") or 0.0)) >= fwd_thr):
+                side = int(e["fwd_side"])
+        elif name == "impulse":
+            if (int(e.get("imp_side") or 0) in (1, -1)
+                    and float(e.get("imp_conf") or 0.0) >= imp_thr):
+                side = int(e["imp_side"])
+        elif name == "brain":
+            if (int(e.get("brain_side") or 0) in (1, -1)
+                    and float(e.get("brain_str") or 0.0) >= brain_thr):
+                side = int(e["brain_side"])
+        elif name == "trend_fade":
+            ts = int(e.get("trend_sign") or 0)
+            if ts:
+                side = -ts   # the record says fade it (56.2% vs 46.0%)
+        elif name == "lean":
+            ln = float(e.get("lean") or 0.0)
+            side = 1 if ln > 1e-6 else (-1 if ln < -1e-6 else 0)
+        elif name == "score_weak":
+            # the score family's own fallback: a weak fused score is
+            # still measured evidence — better than the coin flip,
+            # weaker than every validated tier above it — but it never
+            # flip-flops the sealed window's side (hysteresis stays
+            # whole: weak fresh noise against the lock passes to it)
+            cand = (1 if sc > 0 else -1) if sc else 0
+            if cand and lock in (1, -1) and cand != lock:
+                side = 0
+            else:
+                side = cand
+        elif name == "lock":
+            side = lock if lock in (1, -1) else 0
+        elif name == "last":
+            side = int(e.get("last_side") or 1)
+        trace.append({"tier": name, "side": int(side)})
+        if side in (1, -1):
+            return int(side), SOURCE.get(name, name), trace
+    # never flat (user rule): the coin-flip exists only so a window is
+    # never skipped; every tier above it passed, and the trace says so
+    return 1, SOURCE["last"], trace
