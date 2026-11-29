@@ -1753,7 +1753,8 @@ function renderHero() {
         // This panel is read-only. It derives the displayed ratio from the
         // server-published pair, identifies a mismatch, and never repairs or
         // rewrites a sealed level in the browser.
-        // The server owns the canonical 2:1 contract; a mismatch is surfaced.
+        // The server owns the frozen geometry and applies only a 1:1 minimum;
+        // compliant ratios are preserved. The browser remains read-only.
         const tgt = tgt0;
         // recomputed from the target and the stop PRINTED ON THIS CARD, so
         // the number can never describe a different pair than the panel does
@@ -1761,8 +1762,8 @@ function renderHero() {
         const _warn = _wrong.length
           ? ` <span class="acc-warn" style="font-size:11px">· ignored ${_wrong.map(([n, v]) => `${n} ${px(v)} (wrong side)`).join(", ")}</span>`
           : "";
-        const _contractNote = Math.abs(rr - 2.0) > 0.01
-          ? ` <span class="acc-warn" style="font-size:11px">· contract mismatch: canonical 2:1 expected; recheck sealed levels</span>`
+        const _contractNote = rr < 1.0 - 1e-6 || rr > 4.0 + 1e-6
+          ? ` <span class="acc-warn" style="font-size:11px">· contract mismatch: supported TP:SL range is 1:1–4:1; recheck sealed levels</span>`
           : "";
         // The displayed ratio is derived from the same target and stop shown
         // on this card; browser code never repairs the prediction.

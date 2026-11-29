@@ -34,6 +34,23 @@ def test_seal_requires_a_signed_finite_ladder(tmp_path):
     assert j.rows == []                       # a refusal writes nothing
 
 
+def test_seal_floors_only_sub_one_to_one_and_preserves_above(tmp_path):
+    j = _j(tmp_path)
+    below = j.seal("BTC", "tf1", direction=1, entry=100,
+                    tp=100.5, sl=99, confidence=0.4,
+                    created_at=1_000)
+    assert below["locked"]
+    assert below["tp"] == 101.0 and below["sl"] == 99.0
+    assert below["geometry_normalization"]["ratio"] == 1.0
+
+    above = j.seal("ETH", "tf1", direction=1, entry=100,
+                   tp=101.5, sl=99, confidence=0.4,
+                   created_at=10_000)
+    assert above["locked"]
+    assert above["tp"] == 101.5 and above["sl"] == 99.0
+    assert above["geometry_normalization"] is None
+
+
 def test_one_immutable_lock_per_window(tmp_path):
     j = _j(tmp_path)
     a = j.seal("BTC", "tf2", direction=1, entry=100, tp=104, sl=99, confidence=0.4,

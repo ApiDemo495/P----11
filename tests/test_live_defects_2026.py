@@ -493,28 +493,30 @@ def test_levels_floor_rr_is_the_last_line_of_defence():
     re-applies the invariant. Compliant pairs must pass through untouched."""
     from app.levels import floor_rr
 
-    for side, tp, sl, want in (
-            (1, 100.5, 99.0, 2.0),          # legacy 0.5:1 long
-            (-1, 99.2, 101.0, 2.0),         # legacy 0.4:1 short
-            (1, 100.2, 99.0, 2.0),          # legacy 0.2:1 long
+    for side, tp, sl in (
+            (1, 100.5, 99.0),          # legacy 0.5:1 long
+            (-1, 99.2, 101.0),         # legacy 0.4:1 short
+            (1, 100.2, 99.0),          # legacy 0.2:1 long
     ):
         out = floor_rr({"entry": 100.0, "tp": tp, "sl": sl,
                         "direction": side}, side)
-        assert out["tp"] == 100.0 + side * 2.0 * abs(100.0 - sl)
+        assert out["tp"] == 100.0 + side * abs(100.0 - sl)
         assert out["sl"] == sl, "the stop must never move"
-        assert out["ratio"] == want
+        assert out["ratio"] == 1.0
         assert out["below_floor"] is False
 
-    ok = {"entry": 100.0, "tp": 102.0, "sl": 99.0, "direction": 1}
-    assert floor_rr(dict(ok)) == ok, "a 2:1 pair must pass through untouched"
+    for ratio in (1.0, 1.2, 2.0, 3.5):
+        compliant = {"entry": 100.0, "tp": 100.0 + ratio,
+                     "sl": 99.0, "direction": 1}
+        assert floor_rr(compliant) is compliant
+        assert compliant["tp"] == 100.0 + ratio
 
 
-def test_cycle_contract_normalizes_every_measured_pair_to_two_to_one():
-    """The frozen stop stays measured; the target is rebuilt at RR_TARGET."""
+def test_cycle_contract_floors_only_sub_one_to_one_geometry():
+    """The stop stays measured; targets >= 1:1 are not normalized."""
     import inspect
     from app import engine as _eng
-    from app.moves_risk import RR_TARGET
     src = inspect.getsource(_eng.PredictionEngine._install_cycle_contract)
-    assert 'tp_dist = _RR_TARGET * sl_dist' in src
-    assert 'cyc.ratio = _RR_TARGET' in src
-    assert RR_TARGET == 2.0
+    assert 'if old_ratio < 1.0:' in src
+    assert 'tp_dist = sl_dist' in src
+    assert 'cyc.ratio = tp_dist / sl_dist' in src

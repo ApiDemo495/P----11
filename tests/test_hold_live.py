@@ -186,7 +186,8 @@ def test_live_row_settlement_single_touch_and_flat_expiry(tmp_path, monkeypatch)
     j.settle("BTC", "tf1", 105.0, now=created + 120,
              series=[(created + 60, 111.0, 99.0)])
     got = next(r for r in j.rows if r["id"] == row["id"])
-    assert got["outcome"] == "won" and got["bps"] == 1000.0
+    # 1:1 input geometry is preserved; no legacy 2:1 rewrite to 110.
+    assert got["outcome"] == "won" and got["bps"] == 500.0
 
     # Deadline expiry is a recorded loss, even when the final price is flat.
     j2 = predlock.PredictionJournal(str(tmp_path / "pl2.json"))

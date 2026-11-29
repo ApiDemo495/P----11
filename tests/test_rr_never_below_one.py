@@ -1,4 +1,4 @@
-"""Canonical 2:1 live geometry; historical measurements stay separate."""
+"""A 1:1 minimum floor, with compliant live geometry preserved."""
 from app import hold_policy as hp
 from app import levels
 from app.config import SYMBOL_ORDER, TF_ORDER
@@ -28,31 +28,46 @@ def test_friction_shortfall_does_not_rewrite_the_measured_stop():
     assert "friction floor" in block["reason"]
 
 
-def test_level_reader_normalizes_legacy_geometry_without_moving_stop():
+def test_level_floor_repairs_only_below_one_to_one_for_both_sides():
     for side in (1, -1):
         entry, stop_dist = 100.0, 2.0
-        raw = {"entry": entry,
-               "tp": entry + side * 0.75,
-               "sl": entry - side * stop_dist,
-               "direction": side}
+        raw = {"entry": entry, "tp": entry + side * 0.75,
+               "sl": entry - side * stop_dist, "direction": side}
         fixed = levels.floor_rr(raw, side)
         assert fixed["sl"] == raw["sl"]
-        assert abs(abs(fixed["tp"] - entry) / stop_dist - RR_TARGET) < 1e-9
-        assert fixed["ratio"] == RR_TARGET
+        assert fixed["tp"] == entry + side * stop_dist
+        assert fixed["ratio"] == 1.0
+        assert fixed["rr_normalized_from"] == 0.375
+
+        equal = {"entry": entry, "tp": entry + side * 2.0,
+                 "sl": entry - side * stop_dist, "direction": side}
+        assert levels.floor_rr(equal, side) is equal
+        above = {"entry": entry, "tp": entry + side * 3.0,
+                 "sl": entry - side * stop_dist, "direction": side}
+        assert levels.floor_rr(above, side) is above
+        assert above["tp"] == entry + side * 3.0
 
 
-def test_contract_builder_and_validator_require_exact_canonical_rr():
+def test_contract_builder_floors_below_and_preserves_equal_and_above():
     lock_id = "lock-test"
-    raw = levels.freeze(100.0, 1, {"tp_bps": 50.0, "sl_bps": 100.0})
+    for tp_bps, expected_ratio, expected_tp in (
+            (50.0, 1.0, 101.0), (100.0, 1.0, 101.0),
+            (150.0, 1.5, 101.5)):
+        raw = levels.freeze(100.0, 1,
+                            {"tp_bps": tp_bps, "sl_bps": 100.0})
+        contract = levels.make_contract(
+            raw, symbol="BTC", timeframe="tf1", cycle="c1", side=1,
+            revision=1, lock_id=lock_id)
+        assert contract is not None
+        assert contract["sl"] == 99.0
+        assert contract["tp"] == expected_tp
+        assert contract["ratio"] == expected_ratio
+        assert levels.contract_valid(contract)
     contract = levels.make_contract(
-        raw, symbol="BTC", timeframe="tf1", cycle="c1", side=1,
+        levels.freeze(100.0, 1, {"tp_bps": 150.0, "sl_bps": 100.0}),
+        symbol="BTC", timeframe="tf1", cycle="c1", side=1,
         revision=1, lock_id=lock_id)
-    assert contract is not None
-    assert contract["sl"] == 99.0
-    assert contract["tp"] == 102.0
-    assert contract["ratio"] == RR_TARGET
-    assert levels.contract_valid(contract)
-    forged = {**contract, "tp": 101.0, "tp_dist": 1.0, "ratio": 1.0}
+    forged = {**contract, "tp": 100.5, "tp_dist": 0.5, "ratio": 0.5}
     forged.pop("id")
     forged["id"] = "contract-" + levels._digest(
         {k: v for k, v in forged.items() if k != "id"})

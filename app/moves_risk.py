@@ -28,12 +28,10 @@ from __future__ import annotations
 import math
 from typing import Any
 
-RR_TARGET = 2.0   # USER RULE (updated): ratio may live anywhere in
-                  # [1:1, 4:1]; 2:1 is the preferred/default. The TP is
-                  # the MEASURED favourable excursion clipped into that
-                  # band; a measured ratio below 1:1 is kept honest in
-                  # the block (below_floor) and the caller cuts the
-                  # cycle to watch-only — below 1:1 is not worth trading.
+RR_TARGET = 2.0   # Default/fallback target. The sealed-contract layer
+                  # treats this as a preference, not a canonical rewrite:
+                  # it raises only sub-1:1 geometry to 1:1 and preserves
+                  # any already-compliant TP:SL pair.
 MIN_WINDOWS = 5
 
 
