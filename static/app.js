@@ -151,7 +151,14 @@ async function api(path, opts) {
   const ctl = new AbortController();
   const to = setTimeout(() => ctl.abort(), 10000);
   try {
-    const r = await fetch(path, { ...(opts || {}), signal: ctl.signal });
+    const o = { ...(opts || {}), signal: ctl.signal };
+    // JSON body without the header is what 422-ed every hand-rolled
+    // POST (agents/local/endpoints, 2026-11-29) — set it once, here
+    if (o.body && !(o.headers || {})["Content-Type"] &&
+        !(o.headers || {})["content-type"]) {
+      o.headers = { ...(o.headers || {}), "Content-Type": "application/json" };
+    }
+    const r = await fetch(path, o);
     if (!r.ok) {
       // keep the server's JSON body (cell_locked countdowns, refusal
       // reasons) reachable for callers — the status line alone loses it
@@ -1568,7 +1575,7 @@ function chopInfo(tf) {
     return { er, base, level, n, rel: base > 0 ? er / base : 1 };
   } catch { return null; }
 }
-function chopChip(tf) {
+function chopChip(tf, dir) {
   // §1.3/§6: the 5-state regime engine is server truth — computed from
   // THIS asset's tape (never BTC's) and stamped on every TF card.
   // Yellow caution for the sideways states, red for the shock state.
@@ -1593,8 +1600,17 @@ function chopChip(tf) {
       // beside a "▲ BULLISH" call on a BTC tape whose own ER was 0.55 and
       // drift z -0.26. A tape with no regime now says so, and the chip stops
       // claiming a direction the classifier never measured.
-      if (r.state === "NO_CLEAR_REGIME")
-        return `<span class="chip-neutral" title="${title}">◌ no clear regime — neither impulse nor range (ER ${num(r.metrics?.er30)}, z ${num(r.metrics?.drift_z)})${r.drift_sign ? ` · drift leans ${r.drift_sign > 0 ? "up" : "down"} only` : ""}</span>`;
+      if (r.state === "NO_CLEAR_REGIME") {
+        // COHERENCE (user 2026-11-29: "saying bullish in chart but gave me
+        // sell"): a lean with no regime is CONTEXT, never a competing call.
+        // When the call flows against the drift, the chip says so in the
+        // same breath — one sentence, one story.
+        const _ds = r.drift_sign || 0;
+        const _contra = (_ds && dir && (_ds > 0) !== (dir > 0))
+          ? ` — your ${dir > 0 ? "BUY" : "SELL"} call flows against this drift on purpose (the measured fade wins 56.2% vs 46.0% for the chase)`
+          : "";
+        return `<span class="chip-neutral" title="${title}">◌ no clear regime — neither impulse nor range (ER ${num(r.metrics?.er30)}, z ${num(r.metrics?.drift_z)})${_ds ? ` · drift leans ${_ds > 0 ? "up" : "down"} only` : ""}${_contra}</span>`;
+      }
     }
   } catch { /* regime optional */ }
   // fallback: local Kaufman ER chip when the server regime is absent
@@ -1610,6 +1626,12 @@ function chopChip(tf) {
 // ships (BUY or SELL — no abstention ever); this box says whether to ACT
 // on it, and every reason behind the answer. Rendered under the signal in
 // both the hero and the ▶ ANALYSE result box.
+function _checkName(n) {
+  const s = String(n || "");
+  if (s.toLowerCase() === "subsystem consensus")
+    return "how many subsystems agree with this call";
+  return s.replace(/_/g, " ");
+}
 function worthBoxHtml(w) {
   if (!w || !w.label) return "";
   const reasons = (w.reasons || []).map(x =>
@@ -1651,7 +1673,22 @@ function renderHero() {
   const _cfRaw = res.regime_conflict || cyc?.regime_conflict || null;
   const conflict = (_cfRaw && String(_cfRaw.state || "").startsWith("IMPULSE"))
     ? _cfRaw : null;
-  const dir = cyc?.direction ?? res.direction ?? 0;
+  let dir = cyc?.direction ?? res.direction ?? 0;
+  // THE CARD MAY NEVER SHOW A STALE SIDE BESIDE A FRESH ANALYSIS
+  // (user 2026-11-29: "saying bullish in chart but gave me sell"). The
+  // ▶ ANALYSE pass recomputes everything; when its side is newer and
+  // different, the hero follows IT and names the move instead of leaving
+  // two truths on one screen.
+  S.heroReconciled = null;
+  const _la = (S.lastAnalyse && S.lastAnalyse.cell === `${S.symbol}|${tf}` &&
+               Date.now() - (S.lastAnalyse.at || 0) < 30 * 60 * 1000 &&
+               (S.lastAnalyse.direction === 1 || S.lastAnalyse.direction === -1))
+    ? S.lastAnalyse : null;
+  if (_la && _la.direction !== dir) {
+    S.heroReconciled = { from: dir, to: _la.direction,
+                         why: _la.why || "fresh analysis" };
+    dir = _la.direction;
+  }
   // Backend now always publishes a card (provisional when no cycle is
   // locked yet); these fallbacks keep the hero honest even mid-boot.
   const issued = cyc?.issued ?? res.issued ?? false;
@@ -1694,11 +1731,12 @@ function renderHero() {
         ? `<span class="chip-err" title="the 5-state regime reads ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) and this ${dir > 0 ? "BUY" : "SELL"} deliberately FADES that chase — measured fade wins 56.2% vs 46.0% for the chase on 861 windows. The call stands and is graded; only ORDER ROUTING is held">⚠ ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) is the chase this ${dir > 0 ? "BUY" : "SELL"} deliberately fades (measured 56.2% fade) · call stands and is graded</span>`
         : `<span class="chip-err" title="the 5-state regime reads ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) while the certified side is ${dir > 0 ? "BUY" : "SELL"}. A weak fused call under a measured impulse state is resolved by the impulse rescue. The call stands and is graded; only ORDER ROUTING is held back. A withheld call is not a safer call — it is an ungraded one">⚠ ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) OPPOSES THIS ${dir > 0 ? "BUY" : "SELL"} — weak calls are rescued to the impulse side automatically · call stands and is graded, routing held</span>`)
       : "";
-    badge.innerHTML = `${_sideTxt}${weak && dir ? "*" : ""}<small>${S.symbol} · ${tf.toUpperCase()} ${m.mins}m · conf ${fx(res.confidence ?? 0, 3)} · ${verdict}${cyc?.tier ? ` · ${cyc.tier}` : ""}${_pTag(cyc, res)}${lockedId ? ` · lock ${lockedId.slice(-6)}` : ""}</small>${conflict ? "" : chopChip(tf)}${_clash}`;
+    badge.innerHTML = `${_sideTxt}${weak && dir ? "*" : ""}<small>${S.symbol} · ${tf.toUpperCase()} ${m.mins}m · conf ${fx(res.confidence ?? 0, 3)} · ${verdict}${cyc?.tier ? ` · ${cyc.tier}` : ""}${_pTag(cyc, res)}${lockedId ? ` · lock ${lockedId.slice(-6)}` : ""}</small>${conflict ? "" : chopChip(tf, dir)}${_clash}`;
   }
   const stats = $("#hero-stats");
   if (stats) {
     stats.innerHTML = `
+      ${S.heroReconciled ? `<div class="kv"><span>fresh analysis</span><b class="acc-warn">the just-finished ▶ ANALYSIS moved this call from ${S.heroReconciled.from > 0 ? "▲ BULL" : S.heroReconciled.from < 0 ? "▼ BEAR" : "—"} to ${dir > 0 ? "▲ BULL" : "▼ BEAR"} (${esc(S.heroReconciled.why)}) — the card follows the fresh side; the old call is superseded, not hidden</b></div>` : ""}
       ${worthBoxHtml(res.worth)}
       <div class="kv"><span>call</span><b class="${dir > 0 ? (weak ? "flat" : "up") : dir < 0 ? (weak ? "flat" : "down") : "flat"}">${dir > 0 ? "▲ BULL" : dir < 0 ? "▼ BEAR" : "● FLAT"}${weak && dir ? "*" : ""}${conflict ? ' <span class="acc-warn" style="font-size:11px">· ungraded-free: no order routed</span>' : ""}</b></div>
       ${flatMarket ? `<div class="flat-market-notice" role="status"><b>FLAT / RANGE MARKET</b><span>Market may keep ranging. Avoid trading this ${dir > 0 ? "BUY" : dir < 0 ? "SELL" : "signal"}; direction is shown for tracking only.</span></div>` : ""}
@@ -2381,6 +2419,38 @@ function bindChartSrc() {
 }
 
 /* ═══════ staged ANALYSE: button, timeline, result box ═══════ */
+// A PROPER TIMER (user 2026-11-29: "there should be a proper timer that
+// something is analyzing — it looks like stuck"). One live ticker: elapsed
+// seconds, stage k/N with its name, a progress bar, and a spinner on the
+// running row. Never a silent background wait.
+function startAnalyseTicker() {
+  stopAnalyseTicker();
+  S.analyseT0 = Date.now();
+  const upd = () => {
+    const rows = $$("#an-stages .an-row");
+    const done = rows.filter(x => ($(".an-sum", x) || {}).textContent !== "queued").length;
+    const cur = rows.find(x => ($(".an-sum", x) || {}).textContent === "queued");
+    rows.forEach(x => x.classList.toggle("running", x === cur));
+    const el = Math.round((Date.now() - (S.analyseT0 || Date.now())) / 1000);
+    const em = Math.floor(el / 60), es = String(el % 60).padStart(2, "0");
+    const sub = $("#an-sub");
+    if (sub && S.analyseT0) {
+      sub.textContent = rows.length
+        ? `calculating — stage ${Math.min(done + 1, rows.length)}/${rows.length}${cur ? " · " + (($(".an-name", cur) || {}).textContent || "") : ""} · elapsed ${em}:${es} · ${done}/${rows.length} stages done — the app is computing, not stuck`
+        : `calculating · elapsed ${em}:${es} — the app is computing, not stuck`;
+    }
+    const bar = $("#an-prog");
+    if (bar && rows.length) bar.style.width = Math.round(100 * done / rows.length) + "%";
+  };
+  S.analyseTicker = setInterval(upd, 500);
+  upd();
+}
+function stopAnalyseTicker() {
+  if (S.analyseTicker) clearInterval(S.analyseTicker);
+  S.analyseTicker = null;
+  const bar = $("#an-prog");
+  if (bar) bar.style.width = "100%";
+}
 function bindAnalyse() {
   const b = $("#btn-analyse");
   if (!b) return;
@@ -2413,6 +2483,7 @@ function bindAnalyse() {
           ? `queued (position ${r.queue_position || 1}) — waiting for the running job…`
           : "already running — following the live stages below…";
         resyncAnalyse();
+        startAnalyseTicker();
         b.disabled = false;
         return;
       }
@@ -2424,6 +2495,7 @@ function bindAnalyse() {
            <span class="dim">${i + 1}</span><span class="an-name">${name.replace("_", " ")}</span>
            <span class="an-ms">…</span><span class="an-at">—</span>
            <span class="an-sum dim">queued</span></div>`).join("");
+      startAnalyseTicker();
       const box = $("#an-result");
       if (box) { box.innerHTML = ""; box.classList.add("hidden"); }
       // REST fallback: if analyse_done never arrives (WS blip), the poll
@@ -2807,6 +2879,7 @@ function onAnalyseDone(msg) {
   const b = $("#btn-analyse"); if (b) b.disabled = false;
   const r = msg.result;
   const sub = $("#an-sub");
+  stopAnalyseTicker();
   if (!r) {
     if (sub) sub.textContent = "FAILED — " + (msg.error || "unknown error");
     toast("analysis failed: " + (msg.error || ""), "err");
@@ -2865,8 +2938,9 @@ function onAnalyseDone(msg) {
       ${r.cell_win_rate_net != null ? `<div class="conf">real win rate ${fx(r.cell_win_rate_net * 100, 1)}% after ${fx(r.cell_round_trip_bps ?? 0, 1)} bps round trip · gross ${fx((r.cell_win_rate ?? 0) * 100, 1)}%</div>`
         : (r.cell_win_rate != null ? `<div class="conf acc-warn">gross hit rate ${fx(r.cell_win_rate * 100, 1)}% — no post-cost win rate is recorded for this cell${r.cell_min_tp_bps != null ? `; a win only pays if the target clears ${fx(r.cell_min_tp_bps, 1)} bps (${fx(r.cell_round_trip_bps ?? 0, 1)} bps round trip × 1.5)` : ""}</div>` : "")}
       ${r.prediction_lock?.locked ? `<div class="conf acc-up">🔒 LOCKED ${esc(r.prediction_lock.side)} · ${esc(String(r.prediction_lock.id || "").slice(-10))} · TP ${px(r.prediction_lock.tp)} / SL ${px(r.prediction_lock.sl)} · saved to history</div><div class="hint">Prediction tracking only — not connected to external demo fills. Outcome is graded from completed market bars; same-bar TP/SL is marked ambiguous, never guessed.</div>` : `<div class="conf acc-warn">lock refused: ${esc((r.prediction_lock?.why || ["no finite ladder"]).join("; "))}</div>`}
+      <details class="an-disc"><summary>evidence &amp; tracking details — price action, hold policy, formulas, committee, votes, meta-cognition (tap to open)</summary>
       ${r.price_action ? `<div class="conf">📈 price action · ${r.price_action.direction > 0 ? "bullish" : r.price_action.direction < 0 ? "bearish" : "neutral"} · score ${fmt(r.price_action.score, 2)} · ${esc(r.price_action.reason || "no contextual setup")} · no confidence boost</div>` : ""}
-      <div class="conf">entry ${px(r.entry ?? r.price)} · ATR ${fmt(r.atr, 4)} · TP:SL ${r.ratio ? Number(r.ratio).toFixed(2) + ":1" : "—"} · ${esc(r.levels_source || "preview only")}</div>
+      <div class="conf">ATR ${fmt(r.atr, 4)} · levels: ${esc(r.levels_source || "preview only")}</div>
       ${(() => { const pol = r.prediction_lock?.evidence?.hold_policy; if (!pol) return "";
         const wr = pol.win_rate != null ? `${(pol.win_rate * 100).toFixed(1)}%` : "—";
         const lo = pol.confidence != null ? ` · wilson lo ${(pol.confidence * 100).toFixed(1)}%` : "";
@@ -2888,29 +2962,51 @@ function onAnalyseDone(msg) {
         const w = Object.entries(mc.weights || {}).find(([k]) => k.startsWith(sym + "|"));
         const stTxt = mine.map(([k, v]) => `${k.split("|")[1].toUpperCase()} <b>${esc(String(v))}</b>`).join(" · ");
         return `<div class="conf">🧠 online meta-cognition: ${nst} cells live${stTxt ? " · " + stTxt : ""}${w ? ` · exp3 w ${esc(JSON.stringify(w[1]).slice(0, 60))}` : ""}</div>`; })() : ""}
-      ${(r.signal === "BUY" || r.signal === "SELL") ? chopChip(msg.tf || S.focusTf) : ""}
+      </details>
+      ${(r.signal === "BUY" || r.signal === "SELL") ? chopChip(msg.tf || S.focusTf, r.signal === "BUY" ? 1 : -1) : ""}
       <div class="conf">${r.contract_state === "locked" ? `LOCKED CONTRACT ${esc((r.contract_id || "").slice(0, 16))}` : "PREVIEW ONLY — NO LOCKED CONTRACT"} · ${r.execution_eligible ? "EXECUTION ELIGIBLE" : (r.recheck?.passed ? "PAPER ONLY — signal produced, orders not routed (tape: " + esc((r.tape_mode || (S.snap?.feed?.source) || "sim")) + ")" : "NOT EXECUTION-ELIGIBLE")}</div>
     </div>
     <div class="an-grid">
-      ${r.contract_tp ? `<div class="an-cell"><div class="k">LOCKED CONTRACT TP</div><div class="v" style="color:#26a69a">${px(r.contract_tp)}</div></div>` : ""}
-      ${r.tps.map(t => `<div class="an-cell"><div class="k">MEASURED RUNG ${t.k} · ${t.minutes}m</div><div class="v">${px(t.level)}</div></div>`).join("")}
-      <div class="an-cell"><div class="k">LOCKED CONTRACT SL</div><div class="v" style="color:#f0385a">${r.contract_sl ? px(r.contract_sl) : r.sl ? px(r.sl) : "—"}</div></div>
-      <div class="an-cell"><div class="k">LADDER</div><div class="v" style="font-size:11.5px;font-weight:400">${esc(r.ladder?.source || "—")}</div></div>
+      <div class="an-cell"><div class="k">ENTRY (LOCKED)</div><div class="v">${px(r.prediction_lock?.entry ?? r.entry ?? r.price)}</div></div>
+      ${r.contract_tp ? `<div class="an-cell"><div class="k">TP (LOCKED)</div><div class="v" style="color:#26a69a">${px(r.contract_tp)}</div></div>` : ""}
+      <div class="an-cell"><div class="k">SL (LOCKED)</div><div class="v" style="color:#f0385a">${r.contract_sl ? px(r.contract_sl) : r.sl ? px(r.sl) : "—"}</div></div>
+      <div class="an-cell"><div class="k">TP : SL</div><div class="v">${r.ratio ? Number(r.ratio).toFixed(2) + ":1" : (r.prediction_lock && r.prediction_lock.ratio ? Number(r.prediction_lock.ratio).toFixed(2) + ":1" : "—")}</div></div>
+      ${(r.tps || []).length ? `<div class="an-w" style="margin:2px 0"><b>measured rungs</b> — ${r.tps.map(t => `${t.minutes}m <b>${px(t.level)}</b>`).join(" · ")}</div>` : ""}
+      ${(() => { const flip = (r.trend_flip && r.trend_flip.applied) ? r.trend_flip : (r.mandate_flip || null);
+        const src = r.ladder?.source || r.direction_source || "—";
+        if (!flip) return `<div class="an-cell" style="grid-column:1/-1"><div class="k">SIDE CHAIN — one decision</div><div class="v" style="font-size:11.5px;font-weight:400">${esc(src)}</div></div>`;
+        const via = flip.rule ? `mandate rule ${esc(String(flip.rule))}` : "the measured fade of the chase (the fade wins 56.2% vs 46.0% for the chase)";
+        return `<div class="an-cell" style="grid-column:1/-1"><div class="k">SIDE CHAIN → FINAL CALL — one decision, explained</div><div class="v" style="font-size:11.5px;font-weight:400">the chain read <b>${flip.from > 0 ? "UP" : "DOWN"}</b> (${esc(src)}) — ${via} moved the published call to <b>${flip.to > 0 ? "BUY" : "SELL"}</b>. The chain's raw read stays visible as <i>direction_raw</i>; the card, chart and lock all show the final side — one call, one story.</div></div>`; })()}
+      ${(() => { const v = (r.recheck && r.recheck.voters) || {}; const ks = Object.keys(v); if (!ks.length) return "";
+        const dirS = r.signal === "BUY" ? 1 : r.signal === "SELL" ? -1 : 0;
+        const agree = ks.filter(k => v[k] && dirS && (v[k] > 0) === (dirS > 0));
+        const names = { fused: "fused score", spillover: "cross-asset spillover", structure: "price structure", physics: "physics", emotion: "emotion", flow: "money flow", news: "news" };
+        return `<div class="an-plain">📖 <b>what the systems say, in plain words:</b> ${agree.length} of ${ks.length} independent subsystem checks lean <b>${esc(r.signal || "?")}</b> (${agree.map(k => names[k] || esc(k)).join(", ") || "none"})${agree.length < ks.length ? ` — the rest lean the other way or stay neutral` : ""}. ${agree.length >= 3 ? "Most systems agree: a normal-strength call." : "Few systems agree: a weak call carried by one or two sources — the worth-it box above prices that in."}</div>`; })()}
       <div class="an-w">weightage for ${msg.symbol} (per-asset mix): ${(r.weightage || []).map(w => `F${w.id} <b>${w.w}</b>`).join(" · ")}<br/><span class="dim">${esc(r.weightage_note || "")}</span></div>
       <div class="an-ai">AI review — ${esc(aiLine)}</div>
       ${r.recheck ? `<div class="an-recheck" style="margin-top:6px;font-size:11.5px">
         <b class="${r.recheck.passed ? "acc-up" : "acc-dn"}">${esc(r.recheck.verdict)}</b>
-        ${r.recheck.score != null ? `<div class="dim">weighted opinion score
-          <b>${fmt(r.recheck.score, 2)}</b> / needed ${fmt(r.recheck.threshold, 2)}
+        ${r.recheck.score != null ? `<div class="dim">evidence score — the weighted opinion across the checks below
+          <b>${fmt(r.recheck.score, 2)}</b> (the bar to issue is ${fmt(r.recheck.threshold, 2)})
           ${r.recheck.hard_failed && r.recheck.hard_failed.length ? ` · data blockers: ${esc(r.recheck.hard_failed.join(", "))}` : " · data checks passed"}
           ${(r.recheck.failed || []).length ? ` · soft flags: ${esc((r.recheck.failed || []).join(", "))}` : ""}</div>` : ""}
-        ${(r.recheck.checks || []).map(c => `<div class="kv"><span>${c.ok ? "✓" : "✗"} ${esc(c.name)} ${c.hard ? "<i>(hard)</i>" : c.weight ? `<i>w ${fmt(c.weight, 2)}</i>` : ""}</span><b class="${c.ok ? "" : "acc-dn"}">${esc(c.detail)}</b></div>`).join("")}
+        ${(r.recheck.checks || []).map(c => `<div class="kv"><span>${c.ok ? "✓" : "✗"} ${esc(_checkName(c.name))} ${c.hard ? "<i>(hard)</i>" : c.weight ? `<i>w ${fmt(c.weight, 2)}</i>` : ""}</span><b class="${c.ok ? "" : "acc-dn"}">${esc(c.detail)}</b></div>`).join("")}
         ${r.recheck.voters ? `<div class="kv"><span>voter signs</span><b>${Object.entries(r.recheck.voters).map(([k, v]) =>
           `<span class="${v > 0 ? "acc-up" : v < 0 ? "acc-dn" : "dim"}">${esc(k)} ${v > 0 ? "+1" : v < 0 ? "−1" : "0"}</span>`).join(" · ")}</b></div>` : ""}
         ${r.prediction ? `<div class="hint">${r.prediction.kind === "locked-contract" ? "locked contract" : "preview only"}: ${r.prediction.direction > 0 ? "BUY" : r.prediction.direction < 0 ? "SELL" : "FLAT"} · entry ${px(r.prediction.entry)} · TP ${px(r.prediction.tp)} · SL ${px(r.prediction.sl)} · TP:SL ${r.prediction.ratio != null ? Number(r.prediction.ratio).toFixed(2) + ":1" : "—"} · ${r.prediction.execution_eligible ? "execution eligible" : "paper only — signal stands, no order is routed on this tape"}</div>` : `<div class="hint">raw analysis read was ${esc(r.raw_signal || "—")} — not produced as a prediction (see failed checks above).</div>`}
       </div>` : ""}
       <div class="an-period">calculation period: ${esc(period)} · total ${r.elapsed_ms} ms</div>
     </div></div>`;
+  // the freshest side for this cell — the hero follows it at once
+  S.lastAnalyse = {
+    cell: `${msg.symbol || S.symbol}|${msg.tf || S.focusTf}`,
+    at: Date.now(),
+    direction: r.signal === "BUY" ? 1 : r.signal === "SELL" ? -1 : 0,
+    why: (r.trend_flip && r.trend_flip.applied)
+      ? "the measured fade of the chase" : (r.mandate_flip
+        ? `mandate rule ${r.mandate_flip.rule || ""}` : "fresh analysis"),
+  };
+  stopAnalyseTicker();
   // SYNC: the analysis recomputes every subsystem — refetch whatever view
   // is open so formulas/emotion/physics/brain/news all show the same run
   refreshActiveView(true);
@@ -4661,12 +4757,12 @@ async function loadAgents() {
     const audLocal = !!a.local?.available;
     $("#ag-auditor").innerHTML = `
       <div class="kv-row">
-        <div class="kv"><span>daemon</span><b class="${aud.available ? "acc-up" : (audLocal ? "dim" : "acc-dn")}">${aud.available ? "● online" : audLocal ? "○ offline (optional)" : "○ offline"}</b></div>
+        <div class="kv"><span>formula-auditor daemon<br/><i class="dim" style="font-size:9px">an optional extra — NOT your agent</i></span><b class="${aud.available ? "acc-up" : (audLocal ? "dim" : "acc-dn")}">${aud.available ? "● online" : audLocal ? "○ idle (optional) — fine to ignore. Your active agent is the LOCAL MODEL card below." : "○ offline"}</b></div>
         <div class="kv"><span>model</span><b>${aud.model || "qwen2.5-coder:3b"}</b></div>
         <div class="kv"><span>triggers (exc / low-acc)</span><b>${aud.triggers?.exceptions ?? 0} / ${aud.triggers?.accuracy ?? 0}</b></div>
         <div class="kv"><span>audits run</span><b>${aud.triggers?.audits ?? 0}</b></div>
       </div>
-      ${aud.available ? "" : `<div class="hint">${audLocal ? "optional formula-auditor only — the llama.cpp agent is the active local backend" : (aud.hint || "run: bash scripts/setup_local_llm.sh")}</div>`}
+      ${aud.available ? "" : `<div class="hint">${audLocal ? "this daemon is only a formula auditor. Your ACTIVE agent is the LOCAL MODEL card below — it runs on-device and auto-downloads by itself after boot." : (aud.hint || "run: bash scripts/setup_local_llm.sh")}</div>`}
       ${(aud.reports || []).slice(0, 3).map(r => `
         <div class="logic"><b>${r.formula}</b> · ${r.trigger} · ${r.ok ? "✓" : "✗"} ${r.latency_ms}ms
           <br/>${String(r.reply || "").slice(0, 240)}</div>`).join("")}`;
@@ -5631,12 +5727,17 @@ function renderBoot(snap) {
   const ready = an.readiness || {};
   if (chip && snap.phase === "analysis" && S.bootDismissed)
     chip.textContent = `⏳ analysis ${Math.floor((an.remaining_s ?? 0) / 60)}:${String(Math.floor((an.remaining_s ?? 0) % 60)).padStart(2, "0")} — details`;
+  let _bok = 0;
   $$("#boot-checks li").forEach(li => {
     const k = li.dataset.k;
     const ok = ready[k] === true || k === "price" ||
       (k === "bgn" && ready.formulas) || (k === "aggregation" && ready.weights);
     li.classList.toggle("ok", !!ok);
+    if (ok) _bok += 1;
   });
+  const _btot = $$("#boot-checks li").length || 1;
+  const _bbar = $("#boot-prog");
+  if (_bbar) _bbar.style.width = Math.round(100 * _bok / _btot) + "%";
   $("#boot-warning").classList.toggle("hidden", !an.warning);
 }
 /* ═══════ THE one setInterval (advice H-2): MASTER ASYNC SCHEDULER

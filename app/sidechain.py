@@ -84,18 +84,27 @@ ORDER: tuple[str, ...] = (
 # contract and the never-flat rule are IDENTICAL for every cell — only
 # the precedence list is data, exactly like the 5 asset nature factors.
 # Cells not listed run DEFAULT_CHAIN (the pooled-OOS winner).
+# v2 (2026-11-29, after the continuous-trading backtest measured the
+# DECIDING TIER of every real trade at 2:1): brain-consensus won 64.6%,
+# impulse-rescue 53.3%, fused-score 55.6%, forward-rescue only 40.9%,
+# and the weak-fused-score tail 38.5%. Two changes follow from that:
+#   * the measured fade of the chase (56.2% vs 46.0%, n=861) now runs
+#     ABOVE the weak tail, so a streaked tape gets the fade instead of
+#     the sub-threshold score sign;
+#   * forward is demoted below brain (its settled record earns less than
+#     the consensus it used to pre-empt).
 CHAIN_ORDERS: dict[str, tuple[str, ...]] = {
-    "current": ("meta", "edge", "score", "lean", "forward", "brain",
-                "score_weak", "lock", "last"),
-    "rescue_first": ("meta", "score", "impulse", "forward", "brain",
+    "current": ("meta", "edge", "score", "lean", "brain", "forward",
+                "trend_fade", "score_weak", "lock", "last"),
+    "rescue_first": ("meta", "score", "impulse", "brain", "forward",
                      "trend_fade", "score_weak", "lock", "last"),
-    "record_first": ("meta", "score", "edge", "forward", "impulse", "brain",
+    "record_first": ("meta", "score", "edge", "impulse", "brain", "forward",
                      "trend_fade", "score_weak", "lock", "last"),
-    "edge_first": ("meta", "edge", "score", "impulse", "forward", "brain",
+    "edge_first": ("meta", "edge", "score", "impulse", "brain", "forward",
                    "trend_fade", "score_weak", "lock", "last"),
-    "fade_first": ("meta", "score", "trend_fade", "impulse", "forward",
-                   "brain", "score_weak", "lock", "last"),
-    "lean_up": ("meta", "score", "lean", "impulse", "forward", "brain",
+    "fade_first": ("meta", "score", "trend_fade", "impulse", "brain",
+                   "forward", "score_weak", "lock", "last"),
+    "lean_up": ("meta", "score", "lean", "impulse", "brain", "forward",
                 "trend_fade", "score_weak", "lock", "last"),
 }
 DEFAULT_CHAIN = "rescue_first"

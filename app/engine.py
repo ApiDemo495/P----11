@@ -188,10 +188,16 @@ def _recheck_prediction(*, direction: int, conf: float, floor: float,
 
     agreeing = [k for k, v in voters.items()
                 if v and direction and (v > 0) == (direction > 0)]
+    disagreeing = [k for k, v in voters.items()
+                   if v and direction and (v > 0) != (direction > 0)]
     n_agree = len(agreeing)
     add("subsystem consensus", direction != 0 and n_agree >= 3,
-        f"{n_agree}/{len(voters)} voters agree"
-        + (f" ({', '.join(agreeing)})" if agreeing else "")
+        (f"{n_agree} of {len(voters)} independent formula subsystems side "
+         f"with this {'BUY' if direction > 0 else 'SELL'}"
+         + (f" — for: {', '.join(agreeing)}" if agreeing else "")
+         + (f"; against: {', '.join(disagreeing)}" if disagreeing else "")
+         + " (a head-count of subsystem votes, 3 of 5 = agreement; it is "
+           "not a price target)")
         if direction else "no direction to agree with",
         0.45, credit=(min(1.0, n_agree / 4.0) if direction else 0.0))
     add("strong opposing price action", not pa_conflict,

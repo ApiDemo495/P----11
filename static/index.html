@@ -67,6 +67,8 @@
   <div id="boot-overlay">
     <div class="boot-card">
       <div class="boot-clock" id="boot-clock">4:00</div>
+      <div class="boot-clock-lbl">FIRST ANALYSIS RUNNING — approx. time left · the app is computing in the background, it is <b>not</b> stuck</div>
+      <div class="an-prog-wrap" style="max-width:280px;margin:8px auto"><div id="boot-prog" class="an-prog"></div></div>
       <div class="boot-title">INITIAL ANALYSIS</div>
       <ul id="boot-checks">
         <li data-k="price"><i></i>Price feed</li>
@@ -94,6 +96,7 @@
         <b id="an-title">ANALYSIS</b>
         <span class="dim" id="an-sub">press ▶ ANALYSE</span>
       </div>
+      <div class="an-prog-wrap"><div id="an-prog" class="an-prog"></div></div>
       <div id="an-stages" class="an-stages"></div>
       <div id="an-result" class="an-result"></div>
     </div>
@@ -117,7 +120,6 @@
         <div class="dash-hero-top">
           <div>
             <div class="tab-title" id="hero-title">—</div>
-            <div class="kv-row" id="hero-stats" style="margin-top:8px"></div>
           </div>
           <div class="dash-hero-side">
             <div id="hero-badge" class="hero-badge flat">—</div>
@@ -127,6 +129,9 @@
         <div id="chart-binance" class="main-chart"></div>
         <div id="chart-tv" class="main-chart hidden"></div>
         <div id="chart-own" class="main-chart hidden"></div>
+        <div class="panel-h" style="margin-top:8px">CALL &amp; WINDOW — the numbers for this tf
+          <span class="dim">charts above · this call follows the freshest analysis</span></div>
+        <div class="kv-row" id="hero-stats" style="margin-top:6px"></div>
         <div class="panel-h" style="margin-top:10px">TARGET LADDER — this window
           <span class="dim">TF horizon calculated &amp; shown first · TP1–TP3 are its sub-timeframes</span></div>
         <div id="subtf-strip" class="kv-row" style="margin-top:6px"></div>

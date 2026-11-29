@@ -837,3 +837,31 @@ canvas { max-width: 100%; }
 .trig-bar { display: block; height: 3px; background: #22344c; border-radius: 2px; overflow: hidden; margin-top: 3px; }
 .trig-bar > i { display: block; height: 100%; background: #2e6fb7; }
 .trig-armed .trig-bar > i { background: #d8a13a; }
+
+
+/* ── compact buy/sell window + analysis timer (user 2026-11-29) ──────
+   "our buy sell window has too much blank space and taking whole page
+   short it" + "a proper timer that something is analyzing" */
+.an-grid { gap: 6px !important; }
+.an-cell { padding: 6px 8px !important; min-height: 0 !important; }
+.an-cell .v { font-size: 14px !important; }
+.an-cell .k { font-size: 9px !important; }
+.an-signal .conf { line-height: 1.45; margin: 2px 0; }
+.an-signal .big { margin: 2px 0 6px !important; }
+.an-disc { margin: 6px 0; border: 1px dashed #2a3550; border-radius: 8px;
+  padding: 5px 9px; }
+.an-disc summary { cursor: pointer; font-size: 11px; color: #8fa3c8; }
+.an-disc[open] summary { margin-bottom: 6px; }
+.an-plain { grid-column: 1/-1; font-size: 12px; background: #16233f;
+  border-left: 3px solid #3d6bf0; padding: 8px 10px; border-radius: 8px;
+  line-height: 1.5; }
+.an-prog-wrap { height: 6px; background: #1a2440; border-radius: 4px;
+  overflow: hidden; margin: 6px 0; }
+.an-prog { height: 100%; width: 0;
+  background: linear-gradient(90deg, #26a69a, #3d6bf0);
+  transition: width .4s; }
+.an-row.running .an-name::after { content: " \25CF"; color: #3d6bf0;
+  animation: anblink 1s infinite; }
+@keyframes anblink { 50% { opacity: .25; } }
+.boot-clock-lbl { font-size: 11px; color: #8fa3c8; margin: 2px 0 8px;
+  max-width: 320px; margin-left: auto; margin-right: auto; }

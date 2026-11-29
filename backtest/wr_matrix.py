@@ -265,9 +265,16 @@ def capture(data_root: str) -> list[dict]:
                     fwd_n = int(fw.get("n") or 0)
                 except Exception:
                     pass
-                imp = res.get("impulse_state") or {}
+                # SILENT-TIER FIX (2026-11-29): the v2 capture recorded
+                # imp_side=0 in ALL 2,550 rows and trend_sign=0 in all —
+                # the payload keys this read were absent/raising and the
+                # excepts swallowed it. Ask the engine directly.
+                imp = res.get("impulse_state") or res.get("regime") or {}
                 if not imp.get("state"):
-                    imp = res.get("regime") or {}
+                    try:
+                        imp = eng.current_market_regime(sym) or {}
+                    except Exception:
+                        imp = {}
                 imp_state = str(imp.get("state") or "")
                 imp_side = (1 if imp_state.endswith("BULL")
                             else -1 if imp_state.endswith("BEAR") else 0)
@@ -296,7 +303,9 @@ def capture(data_root: str) -> list[dict]:
                 trend_sign = 0
                 try:
                     from app.trend_gate import trend as _tg
-                    trend_sign = int(_tg(sym, tf) or 0)
+                    _tv = _tg(sym, tf)
+                    trend_sign = int(_tv if isinstance(_tv, (int, float))
+                                     else 0)
                 except Exception:
                     pass
                 prev_side = int(res.get("locked_direction") or 0)
