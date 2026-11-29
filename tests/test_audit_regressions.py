@@ -16,7 +16,7 @@ class AuditRegressions(unittest.TestCase):
         result = _recheck_prediction(
             direction=1, conf=.285, floor=.35, feed_age_s=1,
             voters={"a": 1, "b": 1, "c": 1}, levels_ok=True,
-            ratio=2, lock_dir=1, tfs_computed=4)
+            ratio=2, lock_dir=1, tfs_computed=5)
         self.assertIn("confidence above floor", result["failed"])
         detail = next(c["detail"] for c in result["checks"]
                       if c["name"] == "confidence above floor")

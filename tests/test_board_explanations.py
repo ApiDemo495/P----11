@@ -207,10 +207,10 @@ def test_paused_book_publishes_a_reason_per_asset_on_the_page():
 
 
 # ── 4. every hold-policy tier explains itself ──────────────────────────
-def test_every_tier_has_a_reason_and_all_16_cells_get_one():
+def test_every_tier_has_a_reason_and_all_25_cells_get_one():
     from app import hold_policy as hp
     cells = hp.known_cells()
-    assert len(cells) == 16
+    assert len(cells) == 25
     reasons = {}
     for sym, tf in cells:
         t = hp.tier(sym, tf)
@@ -224,7 +224,7 @@ def test_every_tier_has_a_reason_and_all_16_cells_get_one():
             "IN-SAMPLE SHADOW", "IN-SAMPLE SHADOW · HOLDOUT MISS",
             "UNGRADEABLE / WARMUP", "UNECONOMIC · BELOW ROUND TRIP",
             "ROWS VERIFIED · SHIP GATE FAIL",
-            "1:1-REPAIRED · LOCK ORIGIN UNMEASURED",
+            "LEGACY GEOMETRY <1:1 · LIVE 2:1 UNMEASURED",
             "NO MEASURED EDGE · PATTERN NOT TRADEABLE",
         }, t
 
@@ -238,24 +238,15 @@ def test_ship_gate_fail_names_the_gate_and_the_reference():
         assert "73.2 %" in r or "73.2%" in r
 
 
-def test_warmup_names_the_actual_blocker():
-    """A demoted cell must name the actual blocker, whatever it is.
-
-    Two blockers are live in this build and the reason must name whichever
-    applies: NO MEASURED EDGE (a gross-negative cell, e.g. the archived PAXG
-    rows) or NOT CERTIFIED AT THIS DURATION (the 24-hour tf1 lane, which the
-    duration-keyed artifact has never walked). The requirement is unchanged:
-    the reason must carry the blocker, not a shrug.
-    """
+def test_warmup_names_the_actual_unmeasured_duration():
+    """Retimed lanes explain the evidence gap without borrowing a rate."""
     from app import hold_policy as hp
-    r = hp.tier_reason("PAXG", "tf1")
-    assert hp.tier("PAXG", "tf1") == hp.TIER_NO_EDGE
-    assert "GROSS move" in r and "bps" in r, r
-
-    r2 = hp.tier_reason("SOL", "tf1")
     from app.config import TIMEFRAMES
-    assert f"{TIMEFRAMES['tf1']['minutes']}-minute" in r2, r2
-    assert "no certified" in r2.lower(), r2
+    for symbol in ("BTC", "PAXG", "SOL"):
+        reason = hp.tier_reason(symbol, "tf1")
+        assert f"{TIMEFRAMES['tf1']['minutes']}-minute" in reason
+        assert "no certified" in reason.lower()
+        assert hp.summary(symbol, "tf1")["win_rate"] is None
 
 
 def test_holdout_miss_names_the_failing_metric():

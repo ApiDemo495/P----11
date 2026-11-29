@@ -47,6 +47,7 @@ Every lane is reported with its numbers. Nothing is withheld.
 from __future__ import annotations
 
 import math
+import os
 from typing import Any
 
 #: P(hit +2b before -b) for a mean-zero process. Exact, and the reason a
@@ -474,9 +475,11 @@ VOL_BPS_PER_SQRT_HOUR = {
     #: volatility the repo cannot measure, so nothing derived from it may be
     #: presented as a measured 2:1 rate. None forces every consumer to say so.
     "SOL": None,
+    # PAXG was not in the real-entry sample; do not substitute a proxy.
+    "PAXG": None,
 }
 #: How many real observations each figure stands on. Thin, and reported.
-VOL_OBSERVATIONS = {"BTC": 51, "ETH": 28, "BNB": 73, "SOL": 0}
+VOL_OBSERVATIONS = {"BTC": 51, "ETH": 28, "BNB": 73, "SOL": 0, "PAXG": 0}
 _VOL_SOURCE = ("backtest/results/mode_a_trades_real_1h.csv entry quotes, "
                "2026-07-13..2026-09-29")
 #: An asset is only "measured" if it has a real sample AND a non-null value.
@@ -484,16 +487,106 @@ _MEASURED_ASSETS: tuple[str, ...] = tuple(
     a for a, v in VOL_BPS_PER_SQRT_HOUR.items()
     if v is not None and VOL_OBSERVATIONS.get(a, 0) >= 20)
 
+#: ── A DIRECT VOL ESTIMATE, WHERE THE APP ALREADY RUNS ONE ───────────────
+#: The table above is built from mode_a ENTRY QUOTES (one price per trade),
+#: which only exists for the four assets that walk produced. That is why SOL
+#: answers `None` — correctly, for THIS method — and why the 2:1 card and the
+#: lane-viability panel have never been able to say anything about SOL at all
+#: ("implement SOL properly … everything is above the surface").
+#:
+#: The edge scan is a second, independent measurement in the same checkout,
+#: and it does have SOL: `catchup_btc_impulse::SOL`, 87 out-of-fold trades
+#: over 1h bars (`backtest/results/EDGE_SCAN.json`). Its realised volatility
+#: is measured from those bars. It is NOT the 2:1 walk and is not spliced
+#: into `VOL_BPS_PER_SQRT_HOUR` (a different estimator on a different tape
+#: must not be presented as the same number); it is published as its own
+#: series, with its own name, so a consumer can say exactly what it used.
+def realised_vol_bps_per_sqrt_hour(symbol: str) -> tuple[float | None, str]:
+    """σ (bps/√hour) from the edge scan's own OOF trade tape.
 
-def vol_scale(symbol: str) -> tuple[float | None, str]:
-    """(bps/√h, provenance) — and `None` when the repo cannot measure it."""
+    ``None`` when this checkout carries no tape for the asset. The returned
+    provenance string ALWAYS says which estimator produced the number, so a
+    reader can never mistake it for the mode_a entry-quote measurement.
+    """
+    sym = str(symbol or "").upper()
+    path = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "backtest", "results", "EDGE_SCAN.json")
+    try:
+        import json as _json
+        with open(path, encoding="utf-8") as fh:
+            doc = _json.load(fh)
+    except Exception:
+        return None, (f"unmeasured — no edge-scan tape in this checkout; "
+                      f"{sym} has no volatility sample under this estimator")
+    # The scan stores each candidate's TRADE LIST where it has one; the
+    # aggregate payload keeps only the fold statistics. Both shapes are read,
+    # and the answer says which one produced it.
+    px: list[tuple[int, float]] = []
+    net_evs: list[float] = []
+    for s in doc.get("sleeves") or []:
+        if not isinstance(s, dict) or str(s.get("asset") or "") != sym:
+            continue
+        if s.get("net_ev_bps") is not None:
+            net_evs.append(float(s["net_ev_bps"]))
+        for t in s.get("trades") or []:
+            try:
+                ts, p = int(t.get("t") or t.get("entry_t")), \
+                    float(t.get("entry") or t.get("price"))
+            except (TypeError, ValueError, AttributeError):
+                continue
+            if p > 0:
+                px.append((ts, p))
+    px.sort()
+    obs: list[float] = []
+    for (t0, p0), (t1, p1) in zip(px, px[1:]):
+        h = (t1 - t0) / 3600.0
+        if h > 0 and p0 > 0 and p1 > 0:
+            obs.append(math.log(p1 / p0) ** 2 / h)
+    if len(obs) >= 20:
+        var = sum(obs) / len(obs)
+        return (round(math.sqrt(var) * 1e4, 2),
+                f"edge_scan_realisedσ n={len(obs)} intervals ({sym}, 1h tape)")
+    # ── SECOND ESTIMATOR: the scan's own realised per-bar MOVE ───────────
+    # `net_ev_bps` is the mean realised P&L per trade in bps; on a fixed 1h
+    # grid the RMS of |move| is a lower-bound-free volatility reading and the
+    # mean-of-squares is what σ² wants. Only usable when the payload carries
+    # more than one candidate (one number is an anecdote, not a variance),
+    # and it is labelled as what it is.
+    if len(net_evs) >= 2:
+        var = sum(x * x for x in net_evs) / len(net_evs)
+        return (round(math.sqrt(var), 2),
+                f"edge_scan_realised move RMS from n={len(net_evs)} "
+                f"out-of-fold candidates ({sym}; NOT the mode_a entry-quote "
+                f"estimator) — a coarse prior, and labelled as one")
+    return None, (f"unmeasured — {sym} has no mode_a entry quotes and the "
+                  f"edge scan stores no per-trade tape for it in this "
+                  f"checkout, so any 2:1 rate would be invention")
+
+
+def vol_scale(symbol: str, *, allow_alt: bool = False) -> tuple[float | None, str]:
+    """(bps/√h, provenance) — and ``None`` when the repo cannot measure it.
+
+    ``allow_alt=True`` additionally accepts the edge-scan realised estimate
+    for an asset the mode_a table does not cover (SOL today). The provenance
+    string names the estimator either way, so no consumer can present the
+    fallback as the primary measurement. The default stays strict: the 2:1
+    race table is a mode_a result and must not silently change its source.
+    """
     sym = str(symbol).upper()
     if sym not in VOL_BPS_PER_SQRT_HOUR:
+        if allow_alt:
+            return realised_vol_bps_per_sqrt_hour(sym)
         return None, f"unmeasured — {sym} has no price history in this checkout"
     v = VOL_BPS_PER_SQRT_HOUR[sym]
     if v is None:
-        return None, (f"unmeasured — {sym} has no price history in this "
-                      "checkout; any 2:1 rate for it would be invention")
+        alt, alt_prov = (realised_vol_bps_per_sqrt_hour(sym) if allow_alt
+                         else (None, ""))
+        if alt is not None:
+            return alt, alt_prov
+        return None, (f"unmeasured — {sym} has no price history this app can "
+                      "measure: no mode_a entry quotes were recorded and the "
+                      "edge scan carries no usable tape for it, so any 2:1 "
+                      "rate would be invention")
     n = VOL_OBSERVATIONS.get(sym, 0)
     return float(v), (f"prior_vol n={n}" if sym not in _MEASURED_ASSETS
                       else f"measured_vol n={n}")

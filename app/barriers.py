@@ -29,11 +29,23 @@ import math
 # Defaults are the medians of the walk-forward fits, widened slightly for
 # the longer horizons where σ is larger and the relative cost of the stop
 # is smaller.
+#
+# ── THE LANE'S TARGET RATIO IS NOT FREE TO CHOOSE (2026-11-28) ──────────
+# `tf1` IS the 2:1 lane (config.TWO_TO_ONE_LANE) and the card footnotes every
+# target as "2:1 (global default)". `TF1` read (1.5, 1.0) here, so the only
+# lane the whole 2:1 thesis is stated about was publishing a 1.5:1 pair —
+# TP:SL 1.61:1 on the live board while the hero advertised 2:1. Whichever
+# number is right, they cannot both be: the ratio is now DERIVED from the
+# 2:1 lane's own stop multiple, so the geometry and the copy cannot drift
+# apart again. (1.5, 1.0) is kept in the comment because it is where the
+# walk-forward median sat; the lane cannot use it.
+TWO_TO_ONE_K_SL = 1.0
 MULTIPLES = {
-    "TF1": (1.5, 1.0),
-    "TF2": (1.7, 1.0),
-    "TF3": (2.0, 1.1),
-    "TF4": (2.2, 1.2),
+    "TF1": (2.0 * TWO_TO_ONE_K_SL, TWO_TO_ONE_K_SL),
+    "TF2": (2.0, 1.0),
+    "TF3": (2.0, 1.0),
+    "TF4": (2.0, 1.0),
+    "TF5": (2.0, 1.0),
 }
 FRICTION_MULT = 3.0      # a TP thinner than 3× friction is not a trade
 MAX_SIGMA_MULT = 4.0     # never ask for more than 4 σ in a single window
@@ -64,11 +76,14 @@ def vol_scaled(sigma_bps: float | None, tf: str = "TF1",
                 "k_sl": k_sl, "sigma_bps": None, "floor_bps": round(floor, 2),
                 "reason": "no realised σ yet"}
     sig = min(sig, 400.0)
-    tp = k_pt * sig
     sl = k_sl * sig
-    if tp > MAX_SIGMA_MULT * sig:      # belt and braces on the cap
-        tp = MAX_SIGMA_MULT * sig
-    ok = tp >= floor
+    tp_raw = k_pt * sig
+    # Preserve the measured stop. The target is derived from that same
+    # distance; a friction shortfall makes the geometry ineligible rather
+    # than silently widening the stop or publishing a different ratio.
+    tp = max(2.0 * sl, tp_raw)
+    tp = min(tp, 4.0 * sl)
+    ok = floor <= tp <= 4.0 * sl
     return {
         "ok": ok,
         "tp_bps": round(tp, 2),

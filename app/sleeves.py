@@ -339,11 +339,82 @@ def evaluate_sleeves(
             "reasons": reasons,
         }
 
+    # ── COVERAGE IS A MEASUREMENT, NOT AN INFERENCE ─────────────────────
+    # (2026-11-28) The registry the engine loads holds OPEN and SHADOW
+    # sleeves only (that is what backtest/edge_scan.py publishes). The
+    # engine then derived "which assets were tested" from the REGISTRY's
+    # own summary, so any asset whose every candidate the gate CLOSED was
+    # reported as "the edge scan never produced a candidate for SOL ...
+    # outside the scan's search space". SOL was in fact scanned: three
+    # candidates, all closed (catchup_btc_impulse::SOL: n=87, net −53.2bp,
+    # PF 0.80). Being told an asset was never looked at when it was
+    # measured and failed is the opposite kind of mistake to inventing an
+    # edge, and it hides the real answer ("tried, lost money").
+    #
+    # The scan's own full payload carries every candidate including the
+    # closed ones, so coverage comes from there when it is present, and
+    # each closed asset is reported WITH its measurement.
+    tested = _scan_tested_assets()
+    summary = dict(reg.get("summary") or {})
+    covered = set(summary.get("covered_assets") or [])
+    covered |= {s.get("asset", "") for s in (reg.get("sleeves") or [])}
+    covered |= set(tested)
+    summary["covered_assets"] = sorted(a for a in covered if a)
+    summary["closed_by_asset"] = {a: tested[a] for a in sorted(tested)
+                                 if a not in by_asset}
     return {
         "generated_at": reg.get("generated_at"),
-        "summary": reg.get("summary", {}),
+        "summary": summary,
         "signals": [s.as_dict() for s in signals],
         "assets": by_asset,
         "certified": sorted({s.asset for s in signals}),
+        "closed": {a: tested[a] for a in sorted(tested) if a not in by_asset},
         "note": reg.get("note", ""),
     }
+
+
+#: The scan's full payload (every candidate, including the CLOSED ones). The
+#: registry the engine ships is a filtered view of this file; coverage must
+#: be read from the unfiltered one or an asset that was measured and failed
+#: looks untouched.
+SCAN_RESULTS_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "backtest", "results", "EDGE_SCAN.json")
+
+
+def _scan_tested_assets() -> dict[str, dict]:
+    """{asset: measured summary} for every asset the edge scan actually ran.
+
+    Empty when the full scan payload is not in this checkout — in which case
+    the registry's own summary remains the only (narrower) evidence, and the
+    UI keeps saying so rather than inventing coverage.
+    """
+    try:
+        with open(SCAN_RESULTS_PATH, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except Exception:
+        return {}
+    out: dict[str, dict] = {}
+    for s in doc.get("sleeves") or []:
+        if not isinstance(s, dict):
+            continue
+        a = str(s.get("asset") or "")
+        if not a or s.get("status") != "closed":
+            continue
+        row = out.setdefault(a, {"asset": a, "n_sleeves": 0, "best": None,
+                                 "n": 0})
+        row["n_sleeves"] += 1
+        row["n"] = max(int(row["n"] or 0), int(s.get("n") or 0))
+        _ev = s.get("net_ev_bps")
+        if _ev is not None and (row["best"] is None
+                                or float(_ev) > float(row["best"].get("net_ev_bps")
+                                                      or -1e9)):
+            row["best"] = {
+                "sleeve_id": s.get("sleeve_id"),
+                "net_ev_bps": float(_ev),
+                "profit_factor": s.get("profit_factor"),
+                "win_rate": s.get("win_rate"),
+                "n": int(s.get("n") or 0),
+                "reasons": [str(r) for r in (s.get("reasons") or [])],
+            }
+    return out

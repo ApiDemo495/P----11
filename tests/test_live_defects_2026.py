@@ -142,18 +142,15 @@ def test_engine_verifies_the_pair_before_freezing_a_contract():
     assert "levels_mirrored" in inspect.getsource(_eng.PredictionEngine)
 
 
-# ── 2. a size hint may never outrank the published gate ───────────────────
-def test_tier_cannot_be_revived_above_the_floor_at_publish_time():
-    """`BNB tf3 · conf 0.019 · tier full · NO CALL`: _tier_for HAD capped
-    the tier, but the display mirror copied the cycle's stale tier over the
-    capped one and never re-derived it. The mirror now re-derives on the
-    numbers it is about to print."""
+# ── 2. weak evidence cannot reduce the published size ─────────────────────
+def test_weak_confidence_keeps_full_size_at_publish_time():
+    """A below-floor confidence is shown as risk, never as a size cut."""
     import inspect
     from app import engine as _eng
     src = inspect.getsource(_eng.PredictionEngine._sync_display)
     assert "_dfloor" in src
-    # the stated rule, however the f-string is wrapped across lines
-    assert "may never " in src and "outrank the published gate" in src
+    assert 'disp["tier"] = "full"' in src
+    assert "full size retained, risk accepted" in src
 
 
 def test_hold_policy_badge_is_not_rendered_as_a_size_tier():
@@ -305,28 +302,18 @@ def test_atr_fallback_scales_volatility_by_sqrt_of_time():
     assert block["sl_bps"] < 100.0
 
 
-def test_the_tf_envelope_may_not_break_the_ratio():
-    """The monotone-timeframe rule ran on TP ALONE and collapsed the ratio.
+def test_lane_barrier_geometry_is_exactly_two_to_one():
+    """Every timeframe uses 2:1; an unaffordable floor never alters the stop."""
+    from app.barriers import vol_scaled
 
-    `_prev_tp * 1.03` raised TP to keep targets increasing with the
-    timeframe while leaving SL untouched, so the PUBLISHED reward:risk
-    drifted off 2:1. Live: BTC tf2 shipped TP 7 bps against SL 7 bps
-    (1.00:1) and BNB tf4 1.28:1 beside tf1's 2.00:1 — the same badge
-    quoting three different strategies, when break-even is 62.5 % at 0.6:1
-    and 33.3 % at 2:1.
-
-    A display-side clamp could not fix this (the board must print the FROZEN
-    contract's exact levels — tests/test_engine.py asserts that), so the
-    envelope itself now widens the RANGE and re-derives TP from the stop.
-    """
-    import inspect
-    from app import engine as _eng
-    src = inspect.getsource(_eng.PredictionEngine)
-    assert "THE ENVELOPE RAN ON TP ALONE AND BROKE THE RATIO" in src
-    # the envelope no longer nudges tp_bps in isolation
-    assert '_b["tp_bps"] = round(_prev_tp * 1.03, 3)' not in src
-    # it widens the stop, then fixes the target at RR x that stop
-    assert '_RRT_ENV * _b["sl_bps"]' in src
+    base = vol_scaled(10.0, tf="TF2", friction_bps=2.0)
+    assert base["ratio"] == 2.0
+    assert base["tp_bps"] == 2 * base["sl_bps"]
+    costly = vol_scaled(1.0, tf="TF1", friction_bps=20.0)
+    assert costly["ratio"] == 2.0
+    assert costly["ok"] is False
+    assert costly["tp_bps"] < costly["floor_bps"]
+    assert costly["sl_bps"] == 1.0  # the measured stop is preserved
 
 
 def test_the_initial_lock_survives_the_restore_guard():
@@ -507,13 +494,13 @@ def test_levels_floor_rr_is_the_last_line_of_defence():
     from app.levels import floor_rr
 
     for side, tp, sl, want in (
-            (1, 100.5, 99.0, 1.0),          # 0.5:1 long
-            (-1, 99.2, 101.0, 1.0),         # 0.8:1 short
-            (1, 100.2, 99.0, 1.0),          # 0.2:1 long
+            (1, 100.5, 99.0, 2.0),          # legacy 0.5:1 long
+            (-1, 99.2, 101.0, 2.0),         # legacy 0.4:1 short
+            (1, 100.2, 99.0, 2.0),          # legacy 0.2:1 long
     ):
         out = floor_rr({"entry": 100.0, "tp": tp, "sl": sl,
                         "direction": side}, side)
-        assert out["tp"] == (101.0 if side > 0 else 99.0)
+        assert out["tp"] == 100.0 + side * 2.0 * abs(100.0 - sl)
         assert out["sl"] == sl, "the stop must never move"
         assert out["ratio"] == want
         assert out["below_floor"] is False
@@ -522,12 +509,12 @@ def test_levels_floor_rr_is_the_last_line_of_defence():
     assert floor_rr(dict(ok)) == ok, "a 2:1 pair must pass through untouched"
 
 
-def test_mandate_level_scale_does_not_rescale_an_already_scaled_stop():
-    """`tp_bps = sl_bps * R` read the ALREADY-scaled stop, so the published
-    ratio was R rather than k*R: eight cells asked for 2:1 and shipped
-    1.667:1 with nothing on the card saying so. Source-level pin."""
+def test_cycle_contract_normalizes_every_measured_pair_to_two_to_one():
+    """The frozen stop stays measured; the target is rebuilt at RR_TARGET."""
     import inspect
     from app import engine as _eng
-    src = inspect.getsource(_eng.PredictionEngine)
-    assert '_sl0 = float(_b["sl_bps"])' in src
-    assert '_b["tp_bps"] = round(_sl0 * _k * _Rm, 3)' in src
+    from app.moves_risk import RR_TARGET
+    src = inspect.getsource(_eng.PredictionEngine._install_cycle_contract)
+    assert 'tp_dist = _RR_TARGET * sl_dist' in src
+    assert 'cyc.ratio = _RR_TARGET' in src
+    assert RR_TARGET == 2.0

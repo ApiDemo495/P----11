@@ -124,6 +124,9 @@ BUNDLED: dict[str, Filters] = {
     # source field, so an unverified prior can never be mistaken for the
     # exchange's own word.
     "SOLUSDT": Filters(0.01, 0.01, 0.01, 20.0),
+    # PAXGUSDT futures availability/filters are not assumed from spot listings;
+    # refuse orders by default until exchangeInfo verifies the contract.
+    "PAXGUSDT": Filters(0.01, 1.0, 1.0, 10000.0),
 }
 
 #: The cheapest legal order on the majors. BTC alone needs 100 USDT.
@@ -216,7 +219,8 @@ def for_symbol(symbol: str, transport=None) -> Filters:
 #: 100 USDT budget cannot be filled at all. Quoting "the minimum is 100"
 #: would be true of the filter and false of the order.
 REFERENCE_PRICE = {"BTCUSDT": 68000.0, "ETHUSDT": 2450.0,
-                   "BNBUSDT": 440.0, "SOLUSDT": 150.0}
+                   "BNBUSDT": 440.0, "SOLUSDT": 150.0,
+                   "PAXGUSDT": 3000.0}
 
 
 def min_order_usdt(symbol: str = "BTC", price: float | None = None,

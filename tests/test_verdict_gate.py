@@ -1,5 +1,4 @@
-"""The badge must never contradict the number printed next to it, and the
-trend-interaction gate must only ever be able to WITHHOLD a call.
+"""The badge must agree with the printed side and never withhold it.
 
 Reported defect this file pins (from the live board): a BTC tf4 card read
 ``confidence 0.009`` · ``score_floor_ratio 2.132`` · ``tier half`` ·
@@ -29,32 +28,30 @@ def _clean_gate(monkeypatch):
 
 # ---------------------------------------------------------------- the badge
 
-def test_badge_is_derived_from_the_number_beside_it():
+def test_weak_confidence_is_disclosed_without_withholding_the_side():
     floor = config.asset_issue_floor("BTC")
-    ok, verdict, note = eng_mod.public_verdict("BTC", "tf4", 1, 0.009, "half")
-    assert ok is False and verdict == "NO CALL"
-    assert f"{floor:.3f}" in note
-
-    ok, verdict, _ = eng_mod.public_verdict("BTC", "tf4", 1, floor + 0.001, "half")
-    assert ok is True and verdict == "ISSUE"
+    ok, verdict, note = eng_mod.public_verdict("BTC", "tf4", 1, 0.009, "full")
+    assert (ok, verdict) == (True, "ISSUE")
+    assert "weak confidence 0.009" in note and f"{floor:.3f}" in note
+    assert "full size" in note and "risk accepted" in note
 
 
-def test_every_asset_floor_is_respected_not_the_flat_one():
-    # BTC .385 / ETH .4042 / BNB .3657 / PAXG .4042 in this build; a confidence
-    # between the flat floor and the asset floor must NOT be an ISSUE.
+
+def test_reference_floors_never_withhold_any_asset_side():
     for sym in ("BTC", "ETH", "BNB", "SOL"):
-        floor = config.asset_issue_floor(sym)
-        assert floor > config.CONFIDENCE_FLOOR
-        mid = (config.CONFIDENCE_FLOOR + floor) / 2
-        ok, verdict, _ = eng_mod.public_verdict(sym, "tf1", 1, mid, "full")
-        assert ok is False and verdict == "NO CALL", (sym, mid, floor)
+        mid = (config.CONFIDENCE_FLOOR + config.asset_issue_floor(sym)) / 2
+        ok, verdict, note = eng_mod.public_verdict(sym, "tf1", 1, mid, "full")
+        assert (ok, verdict) == (True, "ISSUE"), (sym, mid)
+        assert "risk accepted" in note
 
 
-def test_watch_only_never_issues():
-    floor = config.asset_issue_floor("ETH")
-    ok, verdict, _ = eng_mod.public_verdict("ETH", "tf2", 1, floor + 0.02,
-                                            "watch-only")
-    assert (ok, verdict) == (True, "WATCH")
+
+def test_legacy_watch_tier_cannot_withhold_a_resolved_side():
+    ok, verdict, note = eng_mod.public_verdict("ETH", "tf2", 1, 0.01,
+                                                "watch-only")
+    assert (ok, verdict) == (True, "ISSUE")
+    assert "full size" in note
+
 
 
 def test_flat_side_is_never_issued():
@@ -75,21 +72,13 @@ def test_verdict_has_a_single_derivation_site():
     assert "from .verdict import reconcile" in eng
 
 
-def test_reconcile_only_ever_downgrades():
+def test_reconcile_reissues_a_current_side_and_rebuilds_its_note():
     from app import verdict as vd
-    floor = config.asset_issue_floor("BTC")
-    # stored ISSUE whose confidence has since been cut below the floor
-    ok, verdict, note = vd.reconcile("BTC", "tf4", 1, 0.009, "half",
-                                     True, "ISSUE", "cleared the 0.385 floor")
-    assert (ok, verdict) == (False, "NO CALL") and "floor" in note
-    # stored NO CALL with a recovering confidence is NOT upgraded here
-    ok, verdict, _ = vd.reconcile("BTC", "tf1", 1, floor + 0.05, "full",
-                                  False, "NO CALL", "")
-    assert (ok, verdict) == (False, "NO CALL")
-    # a consistent card passes through untouched
-    ok, verdict, note = vd.reconcile("BTC", "tf1", 1, floor + 0.05, "full",
-                                     True, "ISSUE", "cleared the 0.385 floor")
-    assert (ok, verdict, note) == (True, "ISSUE", "cleared the 0.385 floor")
+    ok, verdict, note = vd.reconcile("BTC", "tf4", 1, 0.009, "watch-only",
+                                     False, "NO CALL", "weak confidence 0.70 from old pass")
+    assert (ok, verdict) == (True, "ISSUE")
+    assert "full size" in note and "risk accepted" in note
+
 
 
 def test_preview_card_uses_the_same_rule_as_a_locked_card():
@@ -311,17 +300,15 @@ def test_audit_reproduces_the_numbers_the_gate_ships():
     assert rep["split"]["hold_wr"] > rep["baseline_wr"]
 
 
-def test_note_states_every_reason_a_call_was_held_back():
+def test_note_names_flip_and_weak_confidence_without_withholding():
     from app import verdict as vd
     for c in (100.0, 101.0, 102.0):
         tg.observe("BTC", "tf4", c)
-    # below the floor AND flipped: say both
     ok, verdict, note = vd.public_verdict("BTC", "tf4", 1, 0.10, "full")
-    assert verdict == "NO CALL"
-    assert "chased" in note and "below floor" in note
-    # clears the floor and is flipped: the flip is the whole story
-    ok, verdict, note = vd.public_verdict("BTC", "tf4", 1, 0.90, "full")
-    assert verdict == "ISSUE" and "FLIPPED" in note and "floor" not in note
+    assert (ok, verdict) == (True, "ISSUE")
+    assert "chased" in note.lower() and "weak confidence" in note
+    assert "full size" in note
+
 
 
 def test_rejected_confidence_filter_is_documented_not_shipped():
@@ -365,18 +352,14 @@ def test_rejected_confidence_filter_is_documented_not_shipped():
     assert "tested and REJECTED" in src
 
 
-def test_note_prints_the_same_number_the_card_prints():
-    """The note and the card must round confidence identically."""
+def test_weak_confidence_note_prints_the_current_confidence():
     from app import verdict as vd
-    for conf in (0.2805, 0.0164, 0.3849, 0.3851, 0.9):
-        ok, _, note = vd.public_verdict("BTC", "tf1", 1, conf, "full")
-        # a CLEARED card prints the floor it cleared; a withheld card prints
-        # its own confidence. Both are 2-dp, matching the card's confidence.
-        expected = (f"{config.asset_issue_floor('BTC'):.3f}" if ok
-                    else f"{conf:.3f}")
-        assert expected in note, (conf, note)
-        # and the verdict must follow the printed numbers' ordering
-        assert ok == (conf > config.asset_issue_floor("BTC"))
+    conf = 0.2805
+    ok, verdict, note = vd.public_verdict("BTC", "tf1", 1, conf, "full")
+    assert (ok, verdict) == (True, "ISSUE")
+    assert f"{conf:.3f}" in note
+    assert "reference floor" in note and "risk accepted" in note
+
 
 
 # ------------------------------------------------- calibration de-duplication
@@ -499,46 +482,34 @@ def test_observe_ignores_a_repeated_price():
     assert tg.trend("BTC", "tf2") == 1        # reading survives
 
 
-def test_stale_trend_note_is_regenerated_once_the_reading_is_gone():
-    """Live symptom: ETH tf1 printed "chases the 2-decision trend (up) —
-    withheld" while its own trend field read 0. A note that describes a rule
-    decision must be re-derived like the floor note is."""
+def test_stale_trend_note_is_replaced_but_never_withholds():
     from app import verdict as vd
     stale = ("chases the 2-decision trend (up) — measured 46.0 % on 478 "
              "windows vs 60.3 % on 383 against; call withheld")
-    ok, verdict, note = vd.reconcile("ETH", "tf1", 1, 0.30, "half",
+    ok, verdict, note = vd.reconcile("ETH", "tf1", 1, 0.30, "full",
                                      False, "NO CALL", stale)
-    assert "chases" not in note
-    assert note == "below floor (0.300 <= 0.404)"
-    # and a genuinely live reading still produces its own note
-    from app import trend_gate as g
-    for c in (100.0, 101.0, 102.0):
-        g.observe("ETH", "tf1", c)
-    ok, verdict, note = vd.public_verdict("ETH", "tf1", 1, 0.30, "half")
-    assert "chased" in note and ok is False
+    assert (ok, verdict) == (True, "ISSUE")
+    assert "chases" not in note and "full size" in note
+    assert "weak confidence" in note and "risk accepted" in note
 
 
-def test_card_note_and_evidence_come_from_one_computation():
-    """A card must never print 'chases the trend — withheld' beside its own
-    trend_gate block saying trend 0 / not blocked (live symptom)."""
+
+def test_card_note_and_evidence_stay_consistent_for_weak_side():
     from app import verdict as vd
     card = {
-        "direction": 1, "confidence": 0.30, "tier": "half",
-        "gate_ok": True, "verdict": "ISSUE", "execution_eligible": True,
-        "issue_note": ("chases the 2-decision trend (up) — measured 46.0 % "
-                       "… call withheld"),
+        "direction": 1, "confidence": 0.30, "tier": "full",
+        "gate_ok": False, "verdict": "NO CALL", "execution_eligible": False,
+        "issue_note": "chases the trend — withheld",
         "trend_gate": {"trend": 0, "blocked": False},
     }
     out = vd.reconcile_card("BTC", "tf1", card)
     assert "chases" not in out["issue_note"]
     assert out["trend_gate"]["blocked"] is False
-    assert out["verdict"] == "NO CALL" and out["gate_ok"] is False
-    assert out["execution_eligible"] is False
-    # and the published evidence must agree with the published note
-    assert ("chases" in out["issue_note"]) == bool(
-        out["trend_gate"].get("blocked"))
-    src = open("app/engine.py", encoding="utf-8").read()
-    assert "reconcile_card" in src
+    assert out["verdict"] == "ISSUE" and out["gate_ok"] is True
+    # Routing eligibility is finalized later from feed + contract checks;
+    # this consistency pass must not turn a missing/stale lock into an order.
+    assert "full size" in out["issue_note"]
+
 
 
 # ------------------------------------------------- rungs stay on the locked side

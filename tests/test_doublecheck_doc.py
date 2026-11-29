@@ -1,4 +1,4 @@
-"""docs11-doublecheck: every window gets a side; gates become tiers."""
+"""Every directional window gets a side; quality gates disclose risk."""
 import pathlib
 
 ROOT = pathlib.Path(__file__).parent.parent
@@ -21,7 +21,8 @@ def test_recheck_and_vetoes_are_advisory():
     assert 'final["signal"] = "NO TRADE"' not in ENG
     assert "recheck_advisory" in ENG
     assert 'res["direction"] = 0' not in ENG     # tape veto can't flatten
-    assert 'res["tier"] = "watch-only"' in ENG
+    assert 'res["tier"] = "full"' in ENG       # disagreement cannot resize
+    assert "risk accepted" in ENG
 
 
 def test_tier_math():

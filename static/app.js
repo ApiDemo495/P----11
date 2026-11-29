@@ -3,22 +3,17 @@
    One snapshot contract, one tick stream, nine views.
    ═══════════════════════════════════════════════════════════════ */
 
-const TF = ["tf1", "tf2", "tf3", "tf4"];
+const TF = ["tf1", "tf2", "tf3", "tf4", "tf5"];
 const TF_META = {
-  // tf1 IS THE 2:1 LANE. It used to be a 22-MINUTE lane and that lane is
-  // gone: a 2:1 pair wins one race in three with no edge no matter how the
-  // barriers are set, so the only thing that moves the number is whether
-  // the pair resolves inside the window. At 22 minutes it resolved 15.4 % of
-  // the time; at 24 hours, 86.0 %. The same key now carries 24 hours.
-  tf1: { mins: 360, tps: [90, 180, 270, 360], twoToOne: true },   // 6h 2:1 lane
-  tf2: { mins: 44, tps: [11, 22, 33, 44] },
-  tf3: { mins: 130, tps: [30, 40, 90, 130] },
+  tf1: { mins: 40, tps: [10, 20, 30, 40] },
+  tf2: { mins: 60, tps: [15, 30, 45, 60] },
+  tf3: { mins: 130, tps: [30, 60, 90, 130] },
   tf4: { mins: 247, tps: [60, 120, 180, 247] },
+  tf5: { mins: 360, tps: [90, 180, 270, 360], twoToOne: true },
 };
-// PAXG removed 2026-11-27 (worst measured asset: 44.0 % WR, -768 bps gross,
-// CV 69 vs 3-5 for everything else). SOL took the slot — it beat ZEC on the
-// same geometry (29.9 % vs 29.5 % 2:1 win rate) at half the round trip.
-const ASSETS = ["BTC", "SOL", "ETH", "BNB"];
+// PAXG is restored as a live analysis asset. Its current hold-policy and
+// win-rate figures remain unmeasured until data is collected for these lanes.
+const ASSETS = ["BTC", "PAXG", "ETH", "BNB", "SOL"];
 // genuine MARKET emotions, named for what each E-channel measures
 // (Pride/Envy/Guilt were not market emotions — removed). Retail vs
 // hedge crowd reads are computed server-side from these channels.
@@ -195,28 +190,6 @@ const S = {
 /* ═══════════ shell: assets, tabs, focus bar ═══════════ */
 document.addEventListener("DOMContentLoaded", () => {
   $("#btn-repair-link")?.addEventListener("click", () => repairChartLink(true));
-  $("#btn-system")?.addEventListener("click", async () => {
-    const next = S.systemMode === "new" ? "old" : "new";
-    const b = $("#btn-system");
-    if (b) b.disabled = true;
-    try {
-      const r = await api("/api/system/mode", { method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: next }) });
-      if (r?.ok) {
-        S.systemMode = r.system_mode || next;
-        syncSystemBtn();
-        // retarget the OPEN cycles immediately (server already did); the
-        // snapshot below repaints every card from one source of truth
-        try { renderHero(); renderQuads(); } catch (e) { /* optional */ }
-        api("/api/snapshot").then(applySnapshot).catch(() => {});
-        toast(`prediction model: ${S.systemMode.toUpperCase()} · ${r.cycles_retargeted ?? 0} windows retargeted`, "ok");
-      } else {
-        toast("system switch refused", "bad");
-      }
-    } catch (e) { toast("system switch failed: " + (e.message || e), "bad"); }
-    finally { if (b) b.disabled = false; }
-  });
   $("#boot-dismiss")?.addEventListener("click", () => {
     S.bootDismissed = true;
     $("#boot-overlay")?.classList.add("gone");
@@ -599,7 +572,7 @@ function drawOwnChart() {
   // Fail closed on the exact rendered tape, not only a server-side link
   // sample. A stale chart must never sit below a current quote with no label.
   const age = a.feed_age_s;
-  const bucket0 = (S.focusTf === "tf3" || S.focusTf === "tf4") ? 300 : 60;
+  const bucket0 = (S.focusTf === "tf3" || S.focusTf === "tf4" || S.focusTf === "tf5") ? 300 : 60;
   const bt0 = Math.floor(now / bucket0) * bucket0;
   const tapeArr = S.tfBars?.[S.focusTf] || [];
   const tapeLast = tapeArr[tapeArr.length - 1];
@@ -764,7 +737,7 @@ function drawOwnChart() {
   }
   ownSetLines(inst, d);
   // markers: LOCK at the window boundary + settled hits (server-settled)
-  const bucket = (S.focusTf === "tf3" || S.focusTf === "tf4") ? 300 : 60;
+  const bucket = (S.focusTf === "tf3" || S.focusTf === "tf4" || S.focusTf === "tf5") ? 300 : 60;
   const markers = [];
   if (d.cycle_start) markers.push({ time: lt(Math.floor(d.cycle_start / bucket) * bucket),
     position: (d.direction || 0) < 0 ? "aboveBar" : "belowBar",
@@ -1601,6 +1574,14 @@ function chopChip(tf) {
         return `<span class="chip-ok" title="${title}">📈 impulse bull${conf}</span>`;
       if (r.state === "IMPULSE_BEAR")
         return `<span class="chip-err" title="${title}">📉 impulse bear${conf}</span>`;
+      // NO INVENTED DIRECTION (2026-11-28). The classifier used to answer an
+      // unremarkable tape with IMPULSE_BULL/IMPULSE_BEAR taken from the sign
+      // of a 0.00 drift, so the board showed "📉 impulse bear · conf 0.10"
+      // beside a "▲ BULLISH" call on a BTC tape whose own ER was 0.55 and
+      // drift z -0.26. A tape with no regime now says so, and the chip stops
+      // claiming a direction the classifier never measured.
+      if (r.state === "NO_CLEAR_REGIME")
+        return `<span class="chip-neutral" title="${title}">◌ no clear regime — neither impulse nor range (ER ${num(r.metrics?.er30)}, z ${num(r.metrics?.drift_z)})${r.drift_sign ? ` · drift leans ${r.drift_sign > 0 ? "up" : "down"} only` : ""}</span>`;
     }
   } catch { /* regime optional */ }
   // fallback: local Kaufman ER chip when the server regime is absent
@@ -1629,7 +1610,13 @@ function renderHero() {
   // certified (flipped by app/trend_gate.py when it chases the impulse), and
   // says plainly that routing is held back until the tape agrees with
   // itself. Never silence a call to resolve a contradiction; explain it.
-  const conflict = res.regime_conflict || cyc?.regime_conflict || null;
+  // A "conflict" against a state the classifier does not actually hold is
+  // not a conflict — it is the fallback branch inventing a side. The engine
+  // now only records one for a measured IMPULSE_* state, and this guard
+  // keeps an older payload from painting the banner anyway.
+  const _cfRaw = res.regime_conflict || cyc?.regime_conflict || null;
+  const conflict = (_cfRaw && String(_cfRaw.state || "").startsWith("IMPULSE"))
+    ? _cfRaw : null;
   const dir = cyc?.direction ?? res.direction ?? 0;
   // Backend now always publishes a card (provisional when no cycle is
   // locked yet); these fallbacks keep the hero honest even mid-boot.
@@ -1677,7 +1664,30 @@ function renderHero() {
       ${_pWinRow(res)}
       <div class="kv"><span>strength (voter agreement)</span><b>${fx(cyc?.strength ?? res.strength ?? 0, 2)}</b></div>
       <div class="kv"><span>measured win-rate (this conf)</span><b>${cyc?.winrate != null ? `${Math.round(cyc.winrate * 100)}% · n=${cyc.winrate_n}` : `collecting · n=${cyc?.winrate_n ?? 0}`}</b></div>
-      ${cyc?.forecast?.price ? `<div class="kv"><span>${cyc.forecast.mode === "new" ? "🎯 FORECAST (target)" : "forecast if NEW"} ${cyc.forecast.minutes}m</span><b>${px(cyc.forecast.price)} (${cyc.forecast.move_bps} bp)</b></div>` : ""}
+      ${(() => {
+        // THE LANE'S OWN σ AND THE WINDOW'S OWN MOVE (2026-11-28). The board
+        // published "TP 5.1bp / SL 3.4bp" beside a 360-minute window whose
+        // own σ was 221.3bp, and "▲ BULLISH" over a tape that had fallen.
+        // Both facts exist in the payload now, so both are printed here: the
+        // σ the barriers are measured in, and how far this window actually
+        // travelled relative to the side being called.
+        const lc = res.lane_contract || cyc?.lane_contract || null;
+        const tp = res.window_tape || cyc?.window_tape || lc?.tape || null;
+        const sc = res.side_check || cyc?.side_check || lc?.side_check || null;
+        const sig = res.window_sigma_bps ?? lc?.window_sigma_bps ?? null;
+        const out = [];
+        if (sig != null) {
+          out.push(`<div class="kv"><span>window σ (barrier unit)</span><b>${fx(sig, 1)} bp<span class="dim" style="font-size:11px"> · ${esc((res.window_sigma_source || lc?.window_sigma_source || "").slice(0, 120))}</span></b></div>`);
+        }
+        if (tp && tp.ok) {
+          const agreeCls = sc && sc.agrees === false ? "acc-warn" : "dim";
+          out.push(`<div class="kv"><span>this window's own move</span><b class="${agreeCls}">${fx(tp.move_bps, 1)} bp over ${m.mins}m<span class="dim" style="font-size:11px"> · ${esc((sc && sc.note) || "")}</span></b></div>`);
+        } else if (tp && !tp.ok) {
+          out.push(`<div class="kv"><span>this window's own move</span><b class="dim">unavailable — ${esc(tp.reason || "")}</b></div>`);
+        }
+        return out.join("");
+      })()}
+      ${(res.levels_trusted === false || cyc?.levels_trusted === false) ? `<div class="kv"><span>levels vs tape</span><b class="acc-warn">${esc(res.levels_trust_note || cyc?.levels_trust_note || "")}</b></div>` : ""}
       <div class="kv"><span>cci adj</span><b class="${dir && (res.cci_adjusted ?? 0) && Math.sign(dir) !== Math.sign(res.cci_adjusted) ? "acc-warn" : ""}">${num(res.cci_adjusted, 4)}${dir && res.cci_adjusted && Math.sign(dir) !== Math.sign(res.cci_adjusted)
         ? ` <span class="dim" style="font-size:11px">· opposite sign to the ${esc(res.direction_source || "rule")} side — the side was set by a mandate/hold rule, the CCI is the raw formula vote</span>` : ""}</b></div>
       <div class="kv"><span>countdown</span><b>${cyc?.countdown_s != null ? `${Math.floor(cyc.countdown_s / 60)}m ${cyc.countdown_s % 60}s` : "—"}</b></div>
@@ -1686,18 +1696,17 @@ function renderHero() {
       <div class="kv"><span>stop loss</span><b class="acc-dn">${heroSl ? px(heroSl) : "—"}${cyc?.sl_provisional ? ' <span class="dim" style="font-size:11px">prov</span>' : ""}${verdict === "NO CALL" && heroSl ? ' <span class="dim" style="font-size:11px">grading only — will not be traded</span>' : ""}</b></div>
       ${(() => {
         // The panel printed "TP:SL ratio 1.21:1" beside "TP 5.4bp / SL 3.4bp"
-        // (= 1.59) and a forecast target 0.57 above the entry — three
+        // (= 1.59) and a conflicting target 0.57 above the entry — three
         // numbers, three different ratios, no label saying which object each
         // belongs to. Compute the ratio from the SAME entry and stop that are
         // printed above and say which target it used.
         //
         // THE TARGET MUST BE ON THE CALL'S OWN SIDE (live defect 2026-11-27).
-        // The hero took `cyc.forecast.price` FIRST, without asking whether it
-        // sat on the side the card was calling. The reported card was a SELL
-        // at 3,632 whose printed target was 3,649 — ABOVE its own entry —
-        // because the forecast had been computed for the pre-flip BUY and the
-        // trend rule then flipped the side. The card rendered an unexecutable
-        // short with a "0.87:1" ratio. A target on the wrong side is not a
+        // The reported card was a SELL at 3,632 whose printed target was
+        // 3,649 — ABOVE its own entry — because the trend rule flipped the
+        // side after the levels were
+        // computed. The card rendered an unexecutable short with a "0.87:1"
+        // ratio. A target on the wrong side is not a
         // weak target, it is not a target at all: fall through to the next
         // source that IS on the call's side, and when none is, say so.
         if (!heroEntry || !heroSl) return `<div class="kv"><span>TP:SL ratio</span><b>—</b></div>`;
@@ -1707,7 +1716,6 @@ function renderHero() {
         const _ahead = (t) => t != null && Number.isFinite(+t) &&
           (_side === 0 || (_side > 0 ? +t > heroEntry : +t < heroEntry));
         const _cands = [
-          ["forecast target", cyc?.forecast?.price],
           ["cycle target", cyc?.tp],
           ["contract TP", res.contract_tp],
           ["locked contract TP", (cyc?.level_contract || {}).tp],
@@ -1723,42 +1731,37 @@ function renderHero() {
           const _seen = _wrong.length
             ? ` (${_wrong.map(([n, v]) => `${n} ${px(v)}`).join(", ")})`
             : "";
-          return `<div class="kv"><span>TP:SL ratio</span><b class="acc-warn">NO TARGET ON THE ${_label} SIDE<span class="dim" style="font-size:11px"> — every published target sits on the wrong side of entry ${px(heroEntry)}${_seen}; nothing can be executed, so no ratio is claimed</span></b></div>`;
+          // WHAT WAS ACTUALLY WRONG (live defect 2026-11-28). This line used
+          // to say "NO TARGET ON THE 1m SIDE". Two things were wrong with
+          // that. It was called on a 360-MINUTE card (the "1m" is the bar
+          // spacing, not the lane), and it blamed the TARGETS when the
+          // targets were fine — BTC tf1's SELL had its target 1,751 bp BELOW
+          // entry, correctly, and its STOP 875 bp below the live price, which
+          // is the actual defect. A message that names the wrong object sends
+          // the reader to inspect a target that is correct.
+          const _sideName = _side > 0 ? "LONG" : _side < 0 ? "SHORT" : "CALL";
+          const _stopWrong = res.levels_trusted === false || cyc?.levels_trusted === false;
+          const _tn = res.levels_trust_note || cyc?.levels_trust_note || "";
+          return `<div class="kv"><span>TP:SL ratio</span><b class="acc-warn">NOT CLAIMED — nothing sits ahead of the ${_sideName}<span class="dim" style="font-size:11px"> — every published target is on the wrong side of entry ${px(heroEntry)}${_seen}. ${_stopWrong ? "The BREAK is the " + esc(_tn || "level geometry against the live tape") + ", not the targets" : "Nothing can be executed, so no ratio is invented"}</span></b></div>`;
         }
         const [src, tgt0] = _pick;
-        // THE FLOOR WIDENS THE TARGET, NEVER NARROWS THE STOP (user rule,
-        // absolute). A sub-1:1 pair is REPAIRED, not demoted: the stop is
-        // exactly as measured above, the target moves out to 1.0x the risk,
-        // and the card prints BOTH numbers so the repair can never pass for
-        // a measurement. This is also what keeps the mode honest — before
-        // it, a flipped call could be drawn with a ratio under the floor.
-        const _rr0 = Math.abs(tgt0 - heroEntry) / risk;
-        const _floorHit = _rr0 < 1.0;
-        const tgt = _floorHit
-          ? +(heroEntry + _side * risk).toFixed(8)
-          : tgt0;
+        // This panel is read-only. It derives the displayed ratio from the
+        // server-published pair, identifies a mismatch, and never repairs or
+        // rewrites a sealed level in the browser.
+        // The server owns the canonical 2:1 contract; a mismatch is surfaced.
+        const tgt = tgt0;
         // recomputed from the target and the stop PRINTED ON THIS CARD, so
         // the number can never describe a different pair than the panel does
         const rr = Math.abs(tgt - heroEntry) / risk;
         const _warn = _wrong.length
           ? ` <span class="acc-warn" style="font-size:11px">· ignored ${_wrong.map(([n, v]) => `${n} ${px(v)} (wrong side)`).join(", ")}</span>`
           : "";
-        const _floor = _floorHit
-          ? ` <span class="dim" style="font-size:11px">· ${_rr0.toFixed(2)}:1 as published — target widened to the 1:1 floor (${px(tgt)}); stop left unchanged at ${px(heroSl)}</span>`
+        const _contractNote = Math.abs(rr - 2.0) > 0.01
+          ? ` <span class="acc-warn" style="font-size:11px">· contract mismatch: canonical 2:1 expected; recheck sealed levels</span>`
           : "";
-        // WHEN this ratio is one the data measured, say so and show the
-        // evidence that earned it. A target ratio with no provenance is
-        // just a number; the user asked for a win rate and is owed the
-        // number that was actually measured next to the ratio it came from.
-        const _fc = cyc?.forecast || {};
-        const _ev = _fc.rr_evidence || null;
-        const _provenance = _ev
-          ? ` <span class="acc-up" style="font-size:11px">· measured: ${_fc.rr_target}:1 target`
-            + ` — holdout WR ${(_ev.holdout_wr * 100).toFixed(1)}%, EV ${_ev.holdout_ev > 0 ? "+" : ""}${_ev.holdout_ev.toFixed(4)}R, PF ${_ev.pf} over n=${_ev.n_holdout}</span>`
-          : (_fc.rr_source
-            ? ` <span class="dim" style="font-size:11px">· target ratio ${_fc.rr_target}:1 (${esc(_fc.rr_source)} — this cell has no measured ≥1:1 win rate)</span>`
-            : "");
-        return `<div class="kv"><span>TP:SL ratio</span><b>${rr.toFixed(2)}:1 <span class="dim" style="font-size:11px">(${src} ${px(tgt)} vs stop ${px(heroSl)} from entry ${px(heroEntry)})</span>${_warn}${_floor}${_provenance}</b></div>`;
+        // The displayed ratio is derived from the same target and stop shown
+        // on this card; browser code never repairs the prediction.
+        return `<div class="kv"><span>TP:SL ratio</span><b>${rr.toFixed(2)}:1 <span class="dim" style="font-size:11px">(${src} ${px(tgt)} vs stop ${px(heroSl)} from entry ${px(heroEntry)})</span>${_warn}${_contractNote}</b></div>`;
       })()}`;
   }
   // TP ladder — the TF's own horizon ALWAYS first (user rule)
@@ -1799,14 +1802,23 @@ function renderHero() {
   const rep = (book.sleeves || []).find(r => r.asset === S.symbol && r.status !== "closed");
   const slBlock = $("#hero-sleeve");
   if (slBlock) {
-    if (!sl || sl.status === "none") {
+    if (!sl || sl.status === "none" || sl.status === "closed") {
       // "none" had two very different meanings and the panel said neither:
       // the scan TESTED this asset and every candidate failed the gate, or
       // the scan never produced a candidate for it at all. The payload now
       // distinguishes them (sl.untested / sl.note), so the row says which.
+      //
+      // 2026-11-28: SOL was the third case and had no row at all — it WAS
+      // scanned (3 candidates) and every one was closed, but the engine read
+      // coverage off the registry's filtered summary and announced "the edge
+      // scan never produced a candidate for SOL". Being told an asset was
+      // never looked at when it was measured and lost is the opposite error
+      // to inventing an edge, and it hides the real answer.
+      const _closed = sl && sl.status === "closed";
       slBlock.innerHTML = `
-        <div class="kv"><span>certified sleeve</span><b class="dim">${sl && sl.untested ? `UNTESTED — ${S.symbol}` : `none cleared the gate — ${S.symbol}`}</b></div>
+        <div class="kv"><span>certified sleeve</span><b class="dim">${_closed ? `TESTED, REJECTED — ${S.symbol}` : sl && sl.untested ? `UNTESTED — ${S.symbol}` : `none cleared the gate — ${S.symbol}`}</b></div>
         <div class="kv"><span>why</span><b class="dim">${esc((sl && sl.note) || "edge scan found no trigger clearing |t| ≥ 2.0 after friction")}</b></div>
+        ${_closed ? `<div class="kv"><span>measured</span><b class="acc-dn">${Number(sl.net_ev_bps).toFixed(1)} bp OOF · PF ${Number(sl.profit_factor).toFixed(2)} · WR ${(Number(sl.win_rate) * 100).toFixed(1)}% · n ${sl.n}</b></div>` : ""}
         ${sl && sl.gate_note ? `<div class="kv"><span>detail</span><b class="dim">${esc(sl.gate_note)}</b></div>` : ""}`;
     } else {
       const isOpen = sl.status === "open";
@@ -2069,7 +2081,7 @@ function buildQuads() {
       <div class="q-foot"><span id="qf-${tf}"></span><span id="qa-${tf}"></span></div>`;
     grid.appendChild(q);
     q.addEventListener("click", () => { if (S.focusTf !== tf) setFocusTf(tf); });
-    S.charts[tf] = quadChart($("#qc-" + tf), (tf === "tf3" || tf === "tf4") ? 300 : 60);
+    S.charts[tf] = quadChart($("#qc-" + tf), (tf === "tf3" || tf === "tf4" || tf === "tf5") ? 300 : 60);
   });
   // main OWN chart is the PriceChart renderer (drawMainChart)
   // into the corner under a multi-hour trend
@@ -2212,7 +2224,7 @@ function bindAutoChip() {
 /* ═══════ chart source: OWN charts ⇄ TradingView (proper toggle) ═══════ */
 const TV_SYMS = { BTC: "BINANCE:BTCUSDT", SOL: "BINANCE:SOLUSDT",
                   ETH: "BINANCE:ETHUSDT", BNB: "BINANCE:BNBUSDT" };
-const TV_INT = { tf1: "D", tf2: "15", tf3: "60", tf4: "240" };
+const TV_INT = { tf1: "5", tf2: "60", tf3: "120", tf4: "240", tf5: "360" };
 function applyChartSrc() {
   const mode = S.chartSrc || "binance";   // binance | tv | own
   $$("#seg-chart .seg-btn[data-chart]").forEach(b =>
@@ -2443,13 +2455,10 @@ function _tierCls(tier) {
   if (tier === "HOLD-OUT VERIFIED") return "tier-hold";
   if (tier === "HOLDOUT ROWS · ERA n<3") return "tier-rows";
   if (tier === "UNGRADEABLE / WARMUP") return "tier-warm";
-  // a certified geometry that pays less than it risks is a violation of a
-  // hard rule, not a soft "shadow" measurement — it must read as an error
-  // A repaired 1:1 is a LEGAL trade — the app ships it. It is unproven at
-  // the ratio it ships, which is a warning, not an error and certainly not
-  // an abstention. (It read "GEOMETRY BELOW 1:1 · NOT TRADEABLE" while the
-  // terminal placed the trade anyway, which was simply false.)
-  if (tier === "1:1-REPAIRED · LOCK ORIGIN UNMEASURED") return "tier-warn";
+  // Historical row geometry is below the floor, but live locks normalize
+  // to the canonical 2:1 contract. The old win rate does not certify that
+  // rebuilt payoff, so disclose as a warning rather than a live breach.
+  if (tier === "LEGACY GEOMETRY <1:1 · LIVE 2:1 UNMEASURED") return "tier-warn";
   // no signal at all is the more fundamental failure — the signal does not
   // predict a move, so no target ratio can repair it
   if (tier === "NO MEASURED EDGE · PATTERN NOT TRADEABLE") return "tier-err";
@@ -2498,16 +2507,16 @@ function renderCells() {
     // printed a 74 % win rate and never the payoff it was measured at
     // (0.15 x stop, i.e. 0.27:1), so the headline read as a good trade
     // when the certified geometry cannot pay for its own stop and the
-    // live lock runs a repaired 1:1 whose hit rate was never measured.
+    // live lock is canonical 2:1; the historical hit rate does not certify it.
     const _rrBad = c.geometry_feasible === false;
     const rrTxt = c.geometry_rr != null
       ? `<span class="${_rrBad ? "acc-dn" : "dim"}">${num(c.geometry_rr, 2)}:1${
-          _rrBad ? ` — BELOW THE 1:1 FLOOR` : ""}</span>`
+          _rrBad ? ` — HISTORICAL ROW GEOMETRY BELOW 1:1` : ""}</span>`
       : "";
     const conf = c.confidence != null ? `wilson lo ${(c.confidence * 100).toFixed(1)}%` :
       (c.tier === "UNGRADEABLE / WARMUP" ? "warmup — no certified WR" : "");
     const dir = c.live_direction > 0 ? `<span class="buy">▲ BUY</span>` :
-      c.live_direction < 0 ? `<span class="sell">▼ SELL</span>` : `<span class="dim">● no live side</span>`;
+      c.live_direction < 0 ? `<span class="sell">▼ SELL</span>` : `<span class="dim">◌ awaiting first live analysis</span>`;
     const era = c.era || {};
     const eraTxt = era.error ? "" :
       era.side ? `${era.in_position ? "IN" : "flat"} ${era.side > 0 ? "+" : "−"}${era.ride ? " ride" : ""}` +
@@ -3077,15 +3086,12 @@ function renderWhy() {
       </div>
       <div>
         ${(() => {
-          // the 1:1 floor is a hard rule; when it moved a level the card
-          // must say so, or the published ratio looks like it fell out of
-          // the maths instead of being corrected by policy.
+          // This is only a diagnostic for a legacy level path; the browser
+          // never edits the sealed pair. The server reports the normalized RR.
           const fl = s.rr_floor && s.rr_floor.before;
-          if (!fl || fl >= 1) return "";
-          return `<div class="kv"><span class="warn">1:1 FLOOR</span>`
-            + `<b class="dim">target raised from ${fmt(fl, 3)}:1 to 1:1 `
-            + `(stop unchanged) — a trade may never pay less than it risks`
-            + `</b></div>`;
+          if (!fl || Math.abs(fl - 2.0) < 0.01) return "";
+          return `<div class="kv"><span class="warn">2:1 CONTRACT NORMALIZED</span>`
+            + `<b class="dim">source ratio ${fmt(fl, 3)}:1; server preserved stop and derived TP at 2:1</b></div>`;
         })()}
         <h5>CONFIDENCE CHAIN — spec order</h5>
         ${(() => {
@@ -3143,7 +3149,14 @@ function renderWhy() {
           // side by side unexplained.
           const cg = s.chain_gap;
           if (!cg) return "";
-          return `<div class="kv"><span class="acc-warn" title="the chain below is regenerated on the published CCI; these later stages (fusion / asset behaviour / advanced layer) moved the final number">⚠ chain total ${fmt(cg.chain, 3)} vs published ${fmt(cg.published, 3)}</span><b class="dim">${esc(cg.why || "")}</b></div>`;
+          // WHY the gap exists, from the engine (2026-11-28). The note here
+          // used to be a fixed guess — "fusion / asset behaviour / advanced
+          // layer" — so a cell whose chain was simply a DIFFERENT PASS's
+          // chain got the same reassuring sentence. `reason_code` now says
+          // which of the two it is, and the stale case is flagged as
+          // unauditable rather than merely different.
+          const _stale = cg.reason_code === "chain_not_regenerated";
+          return `<div class="kv"><span class="${_stale ? "acc-warn" : "dim"}" title="${esc(cg.why || "")}">${_stale ? "⚠ NO FRESH CHAIN — the one below is from an earlier pass" : "⚠ chain total"} ${fmt(cg.chain, 3)} vs published ${fmt(cg.published, 3)}</span><b class="dim">${esc(cg.why || "")}</b></div>`;
         })()}
         <div class="kv"><span>1 · |CCI_adj| × min(1, DRHE ${fmt(m.drhe, 2)})</span><b>${fx(bd.base_confidence, 4)}</b></div>
         <div class="kv"><span>2 · × (0.7 + 0.3 × EQ ${fmt(m.eq, 2)})</span><b>brain B2</b></div>
@@ -3217,7 +3230,7 @@ function renderLedger() {
         ` · rows ${led.rows_total ?? 0}`;
     } else {
       ll.textContent =
-        "no window settled yet — windows are epoch-aligned: tf1 fills at :00/:22/:44, tf2 at :00/:44 (needs n≥20 to speak a rate)";
+        "no window settled yet — each call expires at its stated deadline; unresolved expiry is a loss, later price moves do not change the grade (needs n≥20 to speak a rate)";
     }
   }
   el.innerHTML = `<table class="tbl">
@@ -3384,8 +3397,8 @@ async function loadCandles() {
     // EACH timeframe card aggregates the tape at its OWN interval
     // (user: every TF chart must be different — they were all the same
     // 1-minute series photocopied four times). Wider TF = wider bars.
-    const QINT = { tf1: 5, tf2: 1, tf3: 5, tf4: 5 };    // doc C-2 resolutions
-    const QWIN = { tf1: 360, tf2: 44, tf3: 130, tf4: 247 };   // own horizon each
+    const QINT = { tf1: 1, tf2: 1, tf3: 5, tf4: 5, tf5: 5 };    // doc C-2 resolutions
+    const QWIN = Object.fromEntries(TF.map(tf => [tf, TF_META[tf].mins]));   // own horizon each
     if (S.tfBarsSymbol !== symbol) {
       S.tfBars = {}; S.tfBarsRevision = {}; S.tfBarsSymbol = symbol;
     }
@@ -3402,8 +3415,7 @@ async function loadCandles() {
       const intervalMin = QINT[tf] || 1;
       const windowMin = QWIN[tf] || 60;
       // Three completed horizon windows plus the current one, with a
-      // hard floor of 30 real candles. Preserve the chart spec's 90-bar
-      // first-paint context for the 22-minute / 1m view.
+      // hard floor of 30 real candles. Preserve first-paint context for tf1.
       const lookbackMin = Math.max(4 * windowMin, 30 * intervalMin,
         tf === "tf1" ? 90 * intervalMin : 0);
       const tmax = bars.length ? bars[bars.length - 1].t : 0;
@@ -3587,7 +3599,7 @@ async function loadFormulas() {
           // the pooled per-(formula, asset, tf) posterior. A "°" marks a
           // thin sample (n < 30) — the number is shown, never implied to
           // be settled.
-          const tds = ["tf1", "tf2", "tf3", "tf4"].map(tf => {
+          const tds = TF.map(tf => {
             const est = fwdEstimate(fwd.buckets?.[`F${fid} ${S.symbol} ${tf}`] || [],
                                     Math.max(-1, Math.min(1, core[fid])));
             if (!est) {
@@ -3606,7 +3618,7 @@ async function loadFormulas() {
           return `<tr><td title="${tOn ? "contributed this window" : tOn === null ? "no reading" : "did not contribute"}">${tk} F${fid} ${(fv.names?.[fid] || "")}</td><td>${fx(cur, 3)}</td>${tds}</tr>`;
         }).join("");
         fwEl.innerHTML = `<table class="fwd-table"><thead><tr><th>formula ✓/✗</th><th>now</th>
-          <th>tf1 P(up)</th><th>tf2 P(up)</th><th>tf3 P(up)</th><th>tf4 P(up)</th></tr></thead>
+          ${TF.map(tf => `<th>${tf} P(up)</th>`).join("")}</tr></thead>
           <tbody>${rows}</tbody></table>
           <div class="hint">Forward P(up) is a walked-forward frequency from this ledger. n≥30 in the exact reading bucket → plain %; below that the reading is POOLED with neighbouring buckets (±0.5 then ±1.0) and marked, and if the whole table is still thin the cell shows a Laplace-smoothed (up+1)/(n+2) frequency tagged <b>thin</b> — never an unexplained dash. Current value beside it: superposition (§2.8).</div>`;
       }
@@ -5038,16 +5050,20 @@ async function loadSealedPredictions() {
         <td class="mono">${px(r.entry)}</td>
         <td class="mono">${px(r.tp)}</td>
         <td class="mono">${px(r.sl)}</td>
+        <td class="mono">${Number.isFinite(Number(r.ratio)) ? Number(r.ratio).toFixed(2) + ":1" : "—"}</td>
         <td class="mono">${fmt(r.confidence, 3)}</td>
         <td class="mono">${r.kind === "watch" ? "watch" : "issued"}</td>
         <td>${outcome}${r.bps != null ? ` <span class="mono dim">${Number(r.bps) >= 0 ? "+" : ""}${fmt(r.bps, 1)}bp</span>` : ""}</td>
-        <td class="dim" style="text-transform:none">${esc(r.settle_reason || (r.why || []).join("; ") || r.reason || "")}</td>
+        <td class="dim" style="text-transform:none">${esc([
+          r.geometry_normalization ? `TP normalized from ${Number(r.geometry_normalization.input_ratio).toFixed(2)}:1 to 2:1 at the preserved stop` : "",
+          r.settle_reason || (r.why || []).join("; ") || r.reason || ""
+        ].filter(Boolean).join(" · "))}</td>
       </tr>`;
     }).join("");
     box.innerHTML = `<table class="tbl"><thead><tr>
       <th>ASSET</th><th>TF</th><th>LOCKED</th><th>SIDE</th><th>ENTRY</th>
-      <th>TP</th><th>SL</th><th>CONF</th><th>KIND</th><th>OUTCOME</th><th>WHY</th>
-      </tr></thead><tbody>${rows || '<tr><td colspan="11" class="dim">no sealed predictions yet — press ▶ ANALYSE</td></tr>'}</tbody></table>`;
+      <th>TP</th><th>SL</th><th>R:R</th><th>CONF</th><th>KIND</th><th>OUTCOME</th><th>WHY</th>
+      </tr></thead><tbody>${rows || '<tr><td colspan="12" class="dim">no sealed predictions yet — press ▶ ANALYSE</td></tr>'}</tbody></table>`;
   } catch (e) {
     box.innerHTML = `<div class="dim pad">sealed predictions unavailable: ${esc(e.message)}</div>`;
   }
@@ -5487,18 +5503,6 @@ async function loadSettings() {
   } catch { /* optional */ }
 }
 
-function syncSystemBtn() {
-  const b = $("#btn-system");
-  if (!b) return;
-  const m = (S.systemMode || "old").toUpperCase();
-  // "SYSTEM: OLD" read as "this build is out of date" (the version watch
-  // reloads on a new commit, so there was nothing to update). It is a MODEL
-  // selector, so the label says which one is selected and the tooltip says
-  // what tapping does instead of leaving the ambiguity to the reader.
-  b.textContent = `MODEL: ${m}`;
-  b.title = `prediction model in use: ${m} — tap to switch to ` +
-            (m === "OLD" ? "NEW" : "OLD");
-}
 /* ═══════════ boot overlay + timers ═══════════ */
 let bootDeadline = 0;
 function renderBoot(snap) {
@@ -5571,9 +5575,6 @@ setInterval(() => {
       if (S.priceHist.length > 900) S.priceHist = S.priceHist.slice(-900);
     }
   } catch (e2) { /* ring optional */ }
-  if (S.snap?.system_mode && S.snap.system_mode !== S.systemMode) {
-    S.systemMode = S.snap.system_mode; syncSystemBtn();
-  }
   // 1) boot countdown
   const ov = $("#boot-overlay");
   if (ov && !ov.classList.contains("gone") && bootDeadline) {

@@ -102,49 +102,6 @@ def cusum_events(bars, k_bar: int = 5, z_thr: float = 3.0,
 # ───────────────────────── execution ─────────────────────────
 
 
-def simulate_event(bars, ev: dict, pt_mult: float, sl_mult: float,
-                   horizon: int, fees_bps: float = DEFAULT_FEES_BPS) -> dict:
-    """Settle one event with taker execution on the next bar's open."""
-    o = np.asarray(bars.o, dtype=float)
-    h = np.asarray(bars.h, dtype=float)
-    l = np.asarray(bars.l, dtype=float)
-    c = np.asarray(bars.c, dtype=float)
-    i = int(ev["i"])
-    j = i + 1
-    if j >= c.size:
-        return {"taken": False}
-    entry = float(o[j])
-    if not (entry > 0):
-        return {"taken": False}
-    side = int(ev["side"])
-    sig_scale = float(ev["sigma"]) * math.sqrt(max(1, horizon))
-    tp = entry * (1 + side * pt_mult * sig_scale)
-    sl = entry * (1 - side * sl_mult * sig_scale)
-    end = min(j + horizon, c.size - 1)
-    fee = fees_bps / 1e4
-    for t in range(j, end + 1):
-        if side > 0:
-            if l[t] <= sl:                       # SL wins ties (conservative)
-                return {"taken": True, "exit": "sl", "bars": t - j,
-                        "gross": sl / entry - 1.0, "net": sl / entry - 1.0 - fee,
-                        "r": -(sl_mult * sig_scale) - fee}
-            if h[t] >= tp:
-                return {"taken": True, "exit": "tp", "bars": t - j,
-                        "gross": tp / entry - 1.0, "net": tp / entry - 1.0 - fee,
-                        "r": pt_mult * sig_scale - fee}
-        else:
-            if h[t] >= sl:
-                return {"taken": True, "exit": "sl", "bars": t - j,
-                        "gross": 1.0 - sl / entry, "net": 1.0 - sl / entry - fee,
-                        "r": -(sl_mult * sig_scale) - fee}
-            if l[t] <= tp:
-                return {"taken": True, "exit": "tp", "bars": t - j,
-                        "gross": 1.0 - tp / entry, "net": 1.0 - tp / entry - fee,
-                        "r": pt_mult * sig_scale - fee}
-    px = float(c[end])
-    g = (px / entry - 1.0) * side
-    return {"taken": True, "exit": "time", "bars": end - j,
-            "gross": g, "net": g - fee, "r": g - fee}
 
 
 def trade_stats(trades: list[dict]) -> dict:

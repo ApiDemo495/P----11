@@ -43,8 +43,8 @@ from backtest.data import venue_rt as _venue_rt
 
 # Round-trip cost per asset in bps (taker both ways + half-spread). PAXG's
 # 20 bps row is gone with the asset; SOL is 14 bps — one of the reasons it
-# beat ZEC (20 bps) on the same 2:1 geometry.
-ASSET_RT_BPS = {"BTC": 12.0, "ETH": 12.0, "BNB": 14.0, "SOL": 14.0}
+# beat ZEC (20 bps) on the same book depth — a cost fact, not a win rate.
+ASSET_RT_BPS = {"BTC": 12.0, "ETH": 12.0, "BNB": 14.0, "SOL": 14.0, "PAXG": 20.0}
 DEFAULT_FRICTION_BPS = 12.0            # BTC RT on the default venue
 
 
@@ -107,19 +107,58 @@ def rounded(v: float, n: int = 2) -> float:
 # Measured viability table (deep walk-forward, 12 bp floor). Used by the UI
 # to label a timeframe before any live σ is available, and as a prior for
 # the "which horizons should I trust" explanation.
+#
+# ── EVERY ROW MUST SAY WHICH WINDOW IT WAS MEASURED ON (2026-11-28) ────
+# Historical rows retain their measured duration, not just a timeframe key.
+# Current tf1/tf2/tf5 are 40/60/360m, while those rows were measured at
+# 22/44m and no 360m row exists. `prior()` may scale σ as a labelled derived
+# estimate, but refuses to carry `tradable_share` across durations because
+# resolution frequency is not √-scalable and represents a different experiment.
 MEASURED = {
-    "TF1": {"sigma_bps": 22.5, "friction_bps": 14.9, "tradable_share": 0.01},
-    "TF2": {"sigma_bps": 33.8, "friction_bps": 14.9, "tradable_share": 0.13},
-    "TF3": {"sigma_bps": 59.8, "friction_bps": 17.4, "tradable_share": 0.64},
-    "TF4": {"sigma_bps": 81.1, "friction_bps": 23.3, "tradable_share": 0.75},
+    "TF1": {"sigma_bps": 22.5, "friction_bps": 14.9, "tradable_share": 0.01,
+            "window_minutes": 22},
+    "TF2": {"sigma_bps": 33.8, "friction_bps": 14.9, "tradable_share": 0.13,
+            "window_minutes": 44},
+    "TF3": {"sigma_bps": 59.8, "friction_bps": 17.4, "tradable_share": 0.64,
+            "window_minutes": 130},
+    "TF4": {"sigma_bps": 81.1, "friction_bps": 23.3, "tradable_share": 0.75,
+            "window_minutes": 247},
 }
 
 
 def prior(tf: str) -> dict:
-    """The measured prior for a timeframe (BTC, 2026-01..08)."""
+    """The measured prior for a timeframe (BTC, 2026-01..08).
+
+    When the lane's configured window differs from the window the row was
+    measured on, σ is rescaled by √(now/then) and the result is labelled
+    DERIVED. Nothing else is carried over silently.
+    """
     m = MEASURED.get(str(tf).upper())
     if not m:
         return {"state": "unknown", "note": "unmeasured timeframe"}
-    c = classify(m["sigma_bps"], m["friction_bps"])
-    return {**c, "measured_tradable_share": m["tradable_share"],
-            "source": "deep walk-forward 2026-01..08"}
+    sig = float(m["sigma_bps"])
+    _measured_window = int(m.get("window_minutes") or 0)
+    _now_window = 0
+    try:
+        from .config import TIMEFRAMES
+        _now_window = int((TIMEFRAMES.get(str(tf).lower()) or {})
+                          .get("minutes") or 0)
+    except Exception:
+        _now_window = 0
+    derived = ""
+    share = m.get("tradable_share")
+    if _measured_window and _now_window and _now_window != _measured_window:
+        sig = sig * math.sqrt(_now_window / _measured_window)
+        derived = (f"σ rescaled √({_now_window}/{_measured_window}) from the "
+                   f"{_measured_window}-minute measurement — the lane is "
+                   f"{_now_window} minutes now; the tradable SHARE is "
+                   "dropped because it does not rescale")
+        share = None
+    c = classify(sig, m["friction_bps"])
+    out = {**c, "measured_tradable_share": share,
+           "sigma_measured_on_minutes": _measured_window or None,
+           "source": "deep walk-forward 2026-01..08"}
+    if derived:
+        out["derived"] = derived
+        out["note"] = f"{c['note']} · {derived}"
+    return out

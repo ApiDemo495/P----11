@@ -103,71 +103,29 @@ MANDATE: dict[str, dict] = {
     # with the certified walk, which is exactly why it is not being carried
     # over to SOL by analogy.
     #
-    # What SOL has instead: the same geometry every asset gets, the highest
-    # 2:1 win rate of the two candidates (29.9 % vs ZEC 29.5 % at the 24h
-    # lane) at half the round trip, and a per-asset profile in config.py
-    # marked as a prior. `tfs` is therefore the full lane set — nothing is
+    # What SOL has instead: the same geometry every asset gets, HALF the
+    # round trip of the ZEC alternative (14 vs 20 bps on a deeper book), and
+    # a per-asset profile in config.py marked as a prior. It has NO 2:1 win
+    # rate: the earlier "29.9 % vs 29.5 %" here was a number for an asset
+    # with no walk in this checkout, and 29.9 % exceeds the 1/3 ceiling a
+    # zero-edge pair cannot cross. `tfs` is therefore the full lane set — nothing is
     # capped on an assumption — and no `measured` block is claimed.
-    "SOL": {"tfs": ("tf1", "tf2", "tf3", "tf4"), "direction": "base",
+    "SOL": {"tfs": ("tf1", "tf2", "tf3", "tf4", "tf5"), "direction": "base",
             "k": 0.65, "R": 1.30, "filter": "none",
             "align": "off", "agree": "off",
             "measured": None},
+    # Restored asset; its earlier-duration measurements remain historical and
+    # do not certify the current lanes. Preserve a side in every window while
+    # exposing the absence of current measurements.
+    "PAXG": {"tfs": ("tf1", "tf2", "tf3", "tf4", "tf5"), "direction": "base",
+             "k": 0.65, "R": 1.30, "filter": "none",
+             "align": "off", "agree": "off",
+             "measured": None},
 }
 
 
-# ─────────────── measured target ratios at >= 1:1 ───────────────
-# Where the >= 1:1 win rate actually survives out of sample.
-#
-# Source: backtest/results/wr_audit_independent.json, a full k x m grid
-# with train/holdout splits. Selected on TRAIN EV, then reported on the
-# untouched holdout (see docs/WINRATE_AT_1_TO_1.md).
-#
-# The scan found the ratio is NOT cell-independent, which is why one
-# global target multiple was the wrong shape of knob. Cell counts of
-# positive-EV grid points at >= 1:1, AS MEASURED ON THE OLD LANES:
-#
-#   tf1 (22m)   0 of 56   median -0.057R      <- this lane no longer exists
-#   tf2 (44m)   0 of 84   median -0.085R
-#   tf3 (130m) 39 of 84   median -0.012R
-#   tf4 (247m) 52 of 84   median +0.016R
-#
-# That table is also the clearest argument for the 2026-11-27 change: at
-# 22 minutes there was no legal-ratio edge to find at all, on any of 56
-# grid points. Short windows cannot carry this geometry, which is why tf1
-# is now the 24-hour 2:1 lane instead of a 22-minute scalp.
-#
-# The three rows below are unaffected by that swap — none of them is tf1.
-# Cells absent from this table have no measured legal ratio and fall back
-# to the global default rather than being silenced.
-CELL_RR: dict[tuple[str, str], dict] = {
-    # BTC 247m — rr 1.00, holdout WR 51.6 %, EV +0.0288 R, PF 1.127
-    ("BTC", "tf4"): {"rr": 1.00, "holdout_wr": 0.516, "holdout_ev": 0.0288,
-                     "pf": 1.127, "n_holdout": 31},
-    # ETH 130m — rr 3.00, holdout WR 51.6 %, EV +0.1243 R, PF 1.275
-    ("ETH", "tf3"): {"rr": 3.00, "holdout_wr": 0.516, "holdout_ev": 0.1243,
-                     "pf": 1.275, "n_holdout": 62},
-    # ETH 247m — rr 2.00, holdout WR 41.9 %, EV +0.0338 R, PF 1.130
-    ("ETH", "tf4"): {"rr": 2.00, "holdout_wr": 0.419, "holdout_ev": 0.0338,
-                     "pf": 1.130, "n_holdout": 31},
-}
-
-
-def new_rr_cell(symbol: str, tf: str) -> float | None:
-    """The measured target ratio for ONE cell, if it was measured.
-
-    ``None`` means this cell has no positive-EV out-of-sample geometry at
-    >= 1:1, so the caller uses the global default. Note this does NOT
-    silence the cell (there is no abstention here) — it just means the
-    ratio is not one of the three the data supports.
-    """
-    row = CELL_RR.get((str(symbol).upper(), str(tf).lower()))
-    if not row:
-        return None
-    try:
-        rr = float(row["rr"])
-    except (TypeError, ValueError, KeyError):
-        return None
-    return rr if rr >= 1.0 else None
+# This module supplies measured direction priors only. Barrier geometry is
+# owned by the shared 2:1 contract; no per-cell target-ratio override lives here.
 
 
 def _raw() -> bool:
@@ -183,7 +141,7 @@ def cfg(symbol: str) -> dict | None:
 def allows(symbol: str, tf: str) -> bool:
     """False → this (asset, tf) may not issue (tier is capped watch-only).
 
-    The CERTIFIED HOLD POLICY owns every (asset, tf) cell (4×4 = 16) —
+    The policy registry covers every (asset, tf) cell (5×5 = 25) —
     the legacy mandate tf-subset cap only applies when hold_wr.json is
     missing."""
     try:
@@ -196,24 +154,6 @@ def allows(symbol: str, tf: str) -> bool:
     if c is None:
         return True
     return tf in c["tfs"]
-
-
-# ── THE NEW SYSTEM IS DELETED (2026-11-27) ──────────────────────────────
-# `mode()` used to return a per-asset old/new override and `new_rr()` a
-# target multiple for the forecast system. Both are REMOVED, not defaulted
-# to "old": there is no selector left to set, so no code path can reach a
-# forecast-priced target. Every caller that used to read them is gone too
-# (app/engine.py). The OLD measured ladder is the only geometry the app
-# builds. This is deliberate — a flag that merely defaults off is a flag
-# that can be turned back on by a stale state file or an API call.
-
-
-def level_scale(symbol: str, tf: str) -> tuple[float, float] | None:
-    """(k, R) for OLD-mode mandate cells; None = normal path."""
-    c = cfg(symbol)
-    if not c or tf not in c["tfs"]:
-        return None
-    return float(c["k"]), float(c["R"])
 
 
 # ─────────────────────── tape features (hourly resample) ───────────────────────
@@ -428,12 +368,12 @@ def _fade_prev_side(feed, symbol: str, tf: str) -> int:
     return -1 if move > 0.0 else 1
 
 
-def apply_direction(symbol: str, tf: str, raw: int, tf4_raw: int,
+def apply_direction(symbol: str, tf: str, raw: int, long_tf_raw: int,
                     feed) -> int:
     """Apply this cell's direction rule to the ladder's raw side.
 
-    ``raw`` is the ladder output for THIS tf, ``tf4_raw`` the same
-    pass's TF4 raw side (inv4g). Tape rules read the hourly resample.
+    ``raw`` is the ladder output for THIS tf, ``long_tf_raw`` the longest
+    lane's raw side (inv4g). Tape rules read the hourly resample.
 
     HOLD POLICY first: when hold_wr.json manages the cell the TRADE
     side is the certified rule's value (mom grid / down / …) — the

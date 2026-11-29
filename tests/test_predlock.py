@@ -49,27 +49,39 @@ def test_one_immutable_lock_per_window(tmp_path):
     assert c["locked"] and not c["already"]
 
 
-def test_settle_uses_tp_before_sl_and_strict_sign_at_expiry(tmp_path):
+def test_settle_uses_barriers_and_deadline_loss(tmp_path):
     j = _j(tmp_path)
     win = j.seal("ETH", "tf1", direction=1, entry=100, tp=102, sl=99, confidence=0.4,
-                 minutes=22, created_at=0)
+                 minutes=40, created_at=0)
     j.settle("ETH", "tf1", 102.5, now=60)
     row = next(r for r in j.rows if r["id"] == win["id"])
     assert row["outcome"] == "won" and row["settle_reason"].startswith("TP")
 
     loss = j.seal("ETH", "tf1", direction=-1, entry=100, tp=98, sl=101, confidence=0.4,
-                  minutes=22, created_at=10_000)
+                  minutes=40, created_at=10_000)
     j.settle("ETH", "tf1", 101.2, now=10_060)
     row = next(r for r in j.rows if r["id"] == loss["id"])
     assert row["outcome"] == "lost"
 
-    # expiry with no touch: sign decides
-    push = j.seal("BNB", "tf1", direction=1, entry=100, tp=110, sl=90, confidence=0.4,
-                  minutes=22, created_at=20_000)
-    assert j.settle("BNB", "tf1", 100.0, now=21_320)
-    row = next(r for r in j.rows if r["id"] == push["id"])
-    assert row["outcome"] == "push"
-    assert j.stats()["hit_rate"] == 0.5       # 1 won / 1 lost; the push is excluded
+    # An unresolved call expires as a loss even at a favorable mark.
+    expired = j.seal("BNB", "tf1", direction=1, entry=100, tp=110, sl=90,
+                     confidence=0.4, minutes=40, created_at=20_000)
+    assert j.settle("BNB", "tf1", 105.0, now=22_400)
+    row = next(r for r in j.rows if r["id"] == expired["id"])
+    assert row["outcome"] == "lost"
+    assert "deadline expiry is a loss" in row["settle_reason"]
+    assert row["bps"] == 500.0  # graded loss at expiry; actual mark is +5%
+
+
+def test_post_expiry_target_touch_cannot_resurrect_call(tmp_path):
+    j = _j(tmp_path)
+    sealed = j.seal("BTC", "tf2", direction=1, entry=100, tp=102, sl=99,
+                    confidence=0.4, minutes=60, created_at=10_000)
+    # Price only reaches target after the 60-minute prediction deadline.
+    out = j.settle("BTC", "tf2", 103, now=13_601)
+    row = next(r for r in j.rows if r["id"] == sealed["id"])
+    assert out and row["outcome"] == "lost"
+    assert "later recovery ignored" in row["settle_reason"]
 
 
 def test_extremes_decide_a_touch_inside_one_sample(tmp_path):

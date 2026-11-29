@@ -74,7 +74,7 @@ def _predlock(tmp_path):
     return PredictionJournal(os.path.join(tmp_path, "locks.json"))
 
 
-def test_era_ride_seal_lives_past_the_window_and_flips(tmp_path):
+def test_era_ride_is_capped_to_the_configured_window_and_flips(tmp_path):
     pl = _predlock(str(tmp_path))
     now = 1_700_000_000.0
     out = pl.seal("BTC", "tf2", direction=1, entry=100.0, tp=110.0,
@@ -83,17 +83,17 @@ def test_era_ride_seal_lives_past_the_window_and_flips(tmp_path):
     assert out["locked"] is True and not out["already"]
     row = pl.rows[-1]
     assert row["settle_mode"] == "era_ride"
-    assert row["expires_at"] == now + 7 * 24 * 3600.0
+    assert row["expires_at"] == now + 60 * 60.0
+    assert row["max_hold_s"] == 60 * 60.0
 
-    # a window's worth of time passes with NO barrier touch and the
-    # certified side UNCHANGED → the ride stays open (§18: a
-    # window-end settle is the −RT trade probes measured)
-    later = now + 45 * 60
+    # Before the configured deadline, with no barrier touch and the
+    # certified side unchanged, the prediction remains open.
+    later = now + 30 * 60
     settled = pl.settle("BTC", "tf2", 101.0, now=later, side_now=1)
     assert settled == []
     assert pl.rows[-1]["status"] == "open"
 
-    # the certified side FLIPS → exit at market, grade by strict sign
+    # Before deadline, the certified side FLIPS → exit at market by sign
     settled = pl.settle("BTC", "tf2", 103.0, now=later + 60,
                         side_now=-1)
     assert len(settled) == 1
@@ -125,6 +125,7 @@ def test_only_one_open_era_ride_per_symbol_tf(tmp_path):
                     sl=95.0, confidence=0.5, created_at=now,
                     max_hold_s=7 * 24 * 3600.0, gate_ok=True)
     assert first["locked"] and not first["already"]
+    assert first["expires_at"] == now + 60 * 60  # capped at tf2's duration
     second = pl.seal("BTC", "tf2", direction=1, entry=101.0, tp=111.0,
                      sl=96.0, confidence=0.5, created_at=now + 60,
                      max_hold_s=7 * 24 * 3600.0, gate_ok=True)
@@ -133,7 +134,7 @@ def test_only_one_open_era_ride_per_symbol_tf(tmp_path):
     # a settled ride releases the slot — the next seal must come from
     # the NEXT window (one lock per window stays a rule)
     pl.settle("BTC", "tf2", 112.0, now=now + 120, side_now=1)
-    W_S = 44 * 60
+    W_S = 60 * 60
     nxt = float((int(now) // W_S + 1) * W_S + 10)
     third = pl.seal("BTC", "tf2", direction=1, entry=112.0, tp=120.0,
                     sl=108.0, confidence=0.5, created_at=nxt,
@@ -141,23 +142,22 @@ def test_only_one_open_era_ride_per_symbol_tf(tmp_path):
     assert third["locked"] and not third["already"]
 
 
-def test_window_locks_still_expire_the_old_way(tmp_path):
-    """No max_hold → legacy window semantics, zero behaviour change."""
+def test_window_locks_are_losses_at_their_configured_deadline(tmp_path):
+    """A favorable mark without TP is still a loss at window expiry."""
     pl = _predlock(str(tmp_path))
     now = 1_700_000_000.0
     pl.seal("BTC", "tf1", direction=1, entry=100.0, tp=110.0,
             sl=95.0, confidence=0.5, created_at=now, gate_ok=True)
     row = pl.rows[-1]
     assert row["settle_mode"] == "window"
-    # the lock expires after the LANE's own window, not a hardcoded 22
-    # minutes — tf1 is a 1440-minute lane since the retiming
+    # the lock expires after the configured tf1=40m window.
     from app.config import TIMEFRAMES
     W = TIMEFRAMES["tf1"]["minutes"] * 60
     assert row["expires_at"] == now + W
     settled = pl.settle("BTC", "tf1", 101.0, now=now + W + 60,
                         side_now=-1)     # flip must NOT close a window lock
     assert len(settled) == 1
-    assert settled[0]["status"] == "won"     # sign settle at expiry
+    assert settled[0]["status"] == "lost"    # unresolved expiry is a loss
 
 
 # ───────────────────── 3) confidence + gates ────────────────────────

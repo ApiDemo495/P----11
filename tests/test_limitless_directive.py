@@ -52,16 +52,21 @@ def test_regime_five_states_no_dead_band():
         trend.append(px)
     r = classify_tape(trend)
     assert r["state"] in ("IMPULSE_BULL", "IMPULSE_BEAR"), r["state"]
-    # flat tape must classify as range, not impulse
+    # flat tape must not be sold as an impulse. 2026-11-28: an ordinary tape
+    # now has its OWN name (`NO_CLEAR_REGIME`) instead of a directional label
+    # taken from the sign of a ~0 drift — that fallback is what printed
+    # "📉 impulse bear · conf 0.10" next to a "▲ BULLISH" call.
     px, flat = 50000.0, []
     for _ in range(240):
         px *= 1 + rng.gauss(0, 0.0008)
         flat.append(px)
     r2 = classify_tape(flat)
     assert r2["state"] in ("MEAN_REVERTING_RANGE", "VOLATILE_RANGE",
-                           "IMPULSE_BULL", "IMPULSE_BEAR")
-    # every call names a state (no dead band)
+                           "NO_CLEAR_REGIME")
+    assert r2["state"] not in ("IMPULSE_BULL", "IMPULSE_BEAR")
+    # every call names a state (no dead band) — including the neutral one
     assert r2["state"]
+    assert r2["confidence"] <= 0.15
     assert isinstance(r["risk_throttle"], bool)
     assert "CHAOTIC_LIQUIDATION_SHOCK" in RISK_THROTTLE_STATES
 
@@ -268,11 +273,12 @@ def test_snapshot_stamps_and_per_asset_regime():
     assert s1["snapshot_ts"] > 0
     # subsystem blocks present
     assert "NEXT_TICK_PASS" in s1["sync"]
-    assert len(s1["metacog"]["statuses"]) == 16
+    from app.config import SYMBOL_ORDER, TF_ORDER
+    assert len(s1["metacog"]["statuses"]) == len(SYMBOL_ORDER) * len(TF_ORDER) == 25
     assert "committee" in s1
-    # per-asset regime + cell on every TF card
-    for sym in ("BTC", "ETH", "BNB", "SOL"):
-        for tf in ("tf1", "tf2", "tf3", "tf4"):
+    # per-asset regime + cell on every configured timeframe card
+    for sym in SYMBOL_ORDER:
+        for tf in TF_ORDER:
             d = s1["assets"][sym]["tfs"][tf]
             assert d.get("regime") is not None, f"{sym}|{tf} regime"
             assert d.get("cell") is not None, f"{sym}|{tf} cell"

@@ -16,7 +16,7 @@ specifies them:
    outcomes only.  Adjustments are bounded to ±3 percentage points per
    update so a bad streak cannot swing the panel.
 
-3. **Bounded reweighting** — Exp3-IX bandit weights over the 16 cells
+3. **Bounded reweighting** — Exp3-IX bandit weights over the 25 cells
    with L2 shrinkage toward uniform, updated ONLY when a window has
    SETTLED (closed trade / scored prediction).  Live in-flight windows
    never move the weights.
@@ -40,12 +40,12 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Callable, Sequence
 
-from .config import SYMBOL_ORDER
+from .config import SYMBOL_ORDER, TF_ORDER
 
 # ── the 16 Θ(a,τ) cells (mirrors app.cell_registry ids) ──────────────
 CELL_IDS: list[tuple[str, str]] = [
     (sym, tf) for sym in SYMBOL_ORDER
-    for tf in ("tf1", "tf2", "tf3", "tf4")
+    for tf in TF_ORDER
 ]
 
 #: cells below this DSR run SHADOW (no capital) — directive §4
@@ -324,7 +324,7 @@ class CalibrationBook:
 # 3 · bounded Exp3-IX + L2 shrink (settled windows only)
 # ══════════════════════════════════════════════════════════════════════
 class Exp3Ix:
-    """Bounded Exp3-IX over the 16 cells with L2 shrink to uniform.
+    """Bounded Exp3-IX over the 25 cells with L2 shrink to uniform.
 
     Weight updates happen ONLY via `update` when a window has settled.
     The exploration floor keeps every cell's weight ≥ EXP3_GAMMA_MIN/K,
@@ -486,7 +486,7 @@ def nested_purged_walk_forward(
     locked holdout: it is scored but never used to pick anything.
     CONFIRMED requires inner out-of-fold performance that survives the
     DSR > 0.90 gate against `n_trials` multiple testing (default: all
-    16 cells × the folds actually evaluated).
+    25 cells × the folds actually evaluated).
     """
     if n_trials is None:
         n_trials = max(16, folds * max(1, len(returns_by_cell)))

@@ -419,7 +419,8 @@ def meta_payload(engine) -> dict:
         ledger = engine.ledger
         symbols = list(getattr(engine, "SYMBOLS", []) or
                        ["BTC", "ETH", "SOL", "XRP"])
-        tfs = ("tf1", "tf2", "tf3", "tf4")
+        from .config import TF_ORDER
+        tfs = TF_ORDER
         for symbol in symbols:
             for tf in tfs:
                 rows = list((ledger.rows or {}).get(

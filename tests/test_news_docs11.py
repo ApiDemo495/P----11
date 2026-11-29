@@ -353,13 +353,14 @@ def test_acc10_429_cools_426_disables():
     assert ns.key_slot != s0
 
 
-# 11. The 4-second ticker emits: coverage, four indices, NIV, newest theme.
+# 11. The 4-second ticker emits: coverage, five horizons, NIV, newest theme.
 def test_acc11_ticker_payload_shape():
     ns = NewsSystem(); ns.initialize(); ns.items = []
     now = time.time()
     _wire(ns, [("War breaks out as sanctions hit exports", "Reuters")], now)
     ev = ns.evaluate("BTC", now)
-    assert set(ev["horizons"]) == {"tf1", "tf2", "tf3", "tf4"}
+    from app.config import TF_ORDER
+    assert set(ev["horizons"]) == set(TF_ORDER)
     for h in ev["horizons"].values():
         assert {"impact", "niv", "smd", "drivers"} <= set(h)
         assert -1.0 <= h["impact"] <= 1.0
@@ -371,14 +372,10 @@ def test_acc11_ticker_payload_shape():
 
 # 12. A critical headline raises PAXG, lowers BTC, keeps a print.
 def test_acc12_critical_divergence():
-    """A critical macro shock must reach EVERY lane, including the 24-hour one.
+    """A critical shock reaches every lane and the five-asset theme map.
 
-    Two real defects are pinned here, both created by the 2026-11-27 swap:
-      * `NEWS_CATEGORIES` durations topped out at 247 minutes, so the new
-        1440-minute lane received nothing from any headline — a 2:1 lane that
-        could not see news at all;
-      * `app/themes.json` carried a per-asset impact for PAXG and none for
-        SOL, so no macro theme could touch the asset that replaced gold.
+    The slow-burn categories cover tf5's six-hour deadline; all five assets,
+    including PAXG and SOL, have explicit theme priors.
     """
     from app.config import TIMEFRAMES
     ns = NewsSystem(); ns.initialize(); ns.items = []
@@ -405,8 +402,7 @@ def test_acc12_critical_divergence():
     from app.news import THEMES
     for th in THEMES:
         assert set(th["impacts"]) == set(SYMBOL_ORDER), th["name"]
-    # PAXG is not a live asset (removed 2026-11-27), so it must still TAG and
-    # still produce a print rather than a silent zero — the tagging rule is
-    # what that assertion is about, not the asset's tradeability.
+    # PAXG is live and carries the safe-haven prior for this geopolitical
+    # shock; its impact remains a qualitative theme prior, not a measured WR.
     agg = ns.aggregate("PAXG")
-    assert agg["value"] != 0.0          # print retained, never silent zero
+    assert agg["value"] != 0.0

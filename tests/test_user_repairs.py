@@ -216,15 +216,16 @@ def test_regime_conflict_no_longer_demotes_the_tier_to_watch_only():
 
 
 def test_no_side_collapses_the_tier_and_never_advertises_size():
-    """Live defect: `BTC tf4 · direction 0 · tier full · NO CALL`. A size
-    hint for a non-trade is a contradiction; it must collapse to watch-only
-    and explain itself."""
-    src = _read("app/engine.py")
-    assert 'if direction is not None and int(direction) == 0 \\' in src
-    assert 'and tier != "watch-only":' in src
-    assert "nothing to size" in src
-    # a caller that never states a side (pure tier maths) is NOT a flat call
-    assert "direction: int | None = None" in src
+    """A flat call is watch-only; weak evidence with a side remains full-size."""
+    from tests.test_engine import make_engine
+    engine, _, _ = make_engine()
+    flat = engine._tier_for("BTC", "tf2", 0.5, direction=0)
+    assert flat["tier"] == "watch-only"
+    assert "nothing to size" in flat["issue_note"]
+    # A caller that does not provide direction uses the normal full-size
+    # tier math; only an explicit flat side suppresses a sizing hint.
+    unspecified = engine._tier_for("BTC", "tf2", 0.5)
+    assert unspecified["tier"] == "full"
 
 
 def test_every_window_ships_a_side_never_a_flat_card():

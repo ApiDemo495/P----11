@@ -111,12 +111,23 @@ def kyle_lambda(bars: Any, i: int, window: int = 60) -> float:
 
     Units: log-return per unit of net base volume. Only the sign and the
     relative magnitude matter — `friction_bps` below normalises it.
+
+    WITHOUT AN AGGRESSOR SPLIT THIS MEASUREMENT DOES NOT EXIST, and it says
+    so by returning NaN. It used to RAISE instead (a zero-length
+    ``taker_buy_v`` broadcast against 60 volumes of flow), which is how one
+    optional exchange field took down every microstructure consumer:
+    ``features()`` propagated the ValueError, the engine caught it around the
+    whole block, and the card printed `microstructure — · HORIZON unknown ·
+    COST GATE unavailable` for every asset on a perfectly healthy tape. An
+    absent input is a missing reading, never an error.
     """
     c = _arr(bars, "c")
     v = _arr(bars, "v")
     tb = _arr(bars, "taker_buy_v")
     if c.size < window + 2 or i < window:
         return float("nan")
+    if tb.size != v.size or v.size != c.size:
+        return float("nan")             # no aggressor split -> no signed flow
     px = np.log(np.maximum(c[i - window:i + 1], 1e-12))
     dp = np.diff(px)
     flow = (2.0 * tb[i - window + 1:i + 1] - v[i - window + 1:i + 1])

@@ -150,7 +150,8 @@ def test_docs_html_zero_extension_viewer():
     assert "PREDICT · docs" in h
     assert "README.md" in h and "API_SETUP.md" in h
     assert "<h3" in h or "<h2" in h          # headings really rendered
-    assert "markdown.showPreview" in h       # banner explains the fix
+    assert "Current prediction contract" in h
+    assert "360 minutes (six hours)" in h
     assert (root / "scripts" / "make_docs_html.py").exists()
 
 
@@ -184,29 +185,31 @@ def test_boot_overlay_dismissible_and_honest():
     assert "computable" in eng and "_enough_any" in eng
 
 
-def test_two_systems_toggle_and_confidence_pair():
+def test_measured_system_only_and_confidence_pair():
     root = Path(__file__).resolve().parents[1]
     html = (root / "static" / "index.html").read_text()
     js = (root / "static" / "app.js").read_text()
     eng = (root / "app" / "engine.py").read_text()
-    assert 'id="btn-system"' in html and "system_mode" in js
-    assert '"system_mode": "old"' in (root / "app" / "agents.py").read_text()
-    # confidence shown BOTH ways: strength + measured win-rate
+    agents = (root / "app" / "agents.py").read_text()
+    assert 'id="btn-system"' not in html
+    assert "system_mode" not in js + eng + agents
+    assert "cyc.forecast" not in eng
+    assert "below_ratio_floor" not in eng
     assert "strength (voter agreement)" in js
     assert "measured win-rate (this conf)" in js
-    # NEW system: forecast price at horizon end is the target
-    assert "cyc.forecast" in eng and '"mode": _mode' in eng
-    # below 1:1 -> watch-only, never a trade
-    assert "below_ratio_floor" in eng
 
 
-def test_ratio_band_measured_not_forced():
-    import random, sys
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from app.moves_risk import risk_block
-    random.seed(7)
-    closes = [100.0]; p = 100.0
-    for _ in range(600):
-        p *= (1 + random.gauss(0, 0.0015)); closes.append(p)
-    b = risk_block(closes[-1], 1, 22, 0.5, closes, closes, closes)
-    assert 1.0 <= b["rr"] <= 4.0 and "below_floor" in b
+
+def test_tf5_is_six_hours_and_default_geometry_is_two_to_one():
+    from app.config import TIMEFRAMES
+    from app.moves_risk import RR_TARGET, risk_block
+    from app.barriers import MULTIPLES
+
+    assert TIMEFRAMES["tf5"]["minutes"] == 360
+    assert TIMEFRAMES["tf1"]["minutes"] == 40
+    assert TIMEFRAMES["tf2"]["minutes"] == 60
+    assert RR_TARGET == 2.0
+    assert MULTIPLES["TF5"][0] / MULTIPLES["TF5"][1] == 2.0
+    block = risk_block(100.0, 1, 360, 0.5, [], [], [], atr=0.1,
+                       bar_minutes=1.0)
+    assert block["rr"] == 2.0

@@ -108,6 +108,64 @@ def known_cells() -> list[tuple[str, str]]:
     return [(s, t) for s in SYMBOL_ORDER for t in TF_ORDER]
 
 
+def nearest_measured(symbol: str, tf: str) -> dict | None:
+    """The closest walked lane for this asset, and why it is NOT borrowed.
+
+    On 2026-11-28 the board grouped most of its cells as "UNGRADEABLE /
+    WARMUP" and left it there. The tier was honest but the reason attached
+    only to the cell detail, not to the gap: the ARTIFACT does hold a walk
+    for this asset at a NEIGHBOURING duration (22 / 44 / 130 / 247 minutes),
+    and for SOL it holds nothing at all because the walk was run when the
+    fourth asset was PAXG. Either way a reader is owed the difference
+    between "never walked" and "walked next door, and not reused".
+
+    Returns ``{asset, tf_min, tf, win_rate, same_asset, note}`` or None when
+    this asset has no walked lane whatsoever.
+    """
+    doc = _load_doc()
+    want = TF_MINUTES.get(tf)
+    if not want or not doc:
+        return None
+    best = None
+    for key, rec in doc.items():
+        try:
+            sym, mins = key.split("|")
+            mins = int(mins)
+        except (ValueError, AttributeError):
+            continue
+        if sym != symbol:
+            continue
+        d = abs(mins - want)
+        if best is None or d < best[0]:
+            best = (d, mins, rec)
+    if best is None:
+        same = any(str(k).split("|")[0] == symbol for k in doc)
+        return {"asset": symbol, "tf_min": None, "same_asset": False,
+                "win_rate": None,
+                "note": (f"the certified artifact carries NO row for {symbol} "
+                         f"at any duration — it was walked when this slot "
+                         f"held a different asset, and no numbers from the "
+                         f"removed asset are borrowed here")}
+    _d, mins, rec = best
+    try:
+        _wr = ((rec.get("targets") or {}).get("holdout") or {}).get("row_wr")
+    except AttributeError:
+        _wr = None
+    return {"asset": symbol, "tf_min": mins,
+            "tf": next((t for t, m in TF_MINUTES.items() if m == mins), None),
+            "same_asset": True, "win_rate": _wr,
+            "note": (f"the artifact DOES hold a {mins}-minute walk for "
+                     f"{symbol} (hold-out row WR "
+                     f"{(100 * _wr):.1f} %) — it is not borrowed for this "
+                     f"{want}-minute window, because a hit rate measured on "
+                     f"one window is not a hit rate for another: the "
+                     f"resolution frequency, the cost per trade and the "
+                     f"stop in σ units all differ"
+                     if _wr is not None else
+                     f"the artifact holds a {mins}-minute walk for {symbol}, "
+                     f"not a {want}-minute one")}
+
+
 def tier_counts() -> dict[str, int]:
     out: dict[str, int] = {}
     for symbol, tf in known_cells():
@@ -130,19 +188,12 @@ TIER_UNECONOMIC = "UNECONOMIC · BELOW ROUND TRIP"
 # recorded, so it cannot beat the v8 reference).  Honest intermediate:
 # the measurement is real, the ship claim is not earned.
 TIER_SHIPGATE = "ROWS VERIFIED · SHIP GATE FAIL"
-# The CERTIFIED geometry pays less than it risks (every shipped cell was
-# selected at row_k = 0.15, i.e. 0.15:1), so its 72.9 % win rate describes
-# a trade the app refuses to place: a target an eighth of the stop needs an
-# 87 % first-touch rate just to break even.
-#
-# WHAT THE APP ACTUALLY PLACES IS 1:1 OR BETTER.  _cost_aware widens every
-# target to the RR_LIVE_MIN floor and raises AssertionError if it cannot,
-# so "NOT TRADEABLE" was false: the app does trade these cells, at a
-# repaired ratio whose hit rate is the thing that has not been measured.
-# The old label also collided with the user's absolute rule — a cell that
-# can only ever read NOT TRADEABLE is an abstention, and abstention is not
-# allowed.  The cell is UNPROVEN at the ratio it ships, not untradeable.
-TIER_SUB1 = "1:1-REPAIRED · LOCK ORIGIN UNMEASURED"
+# Some historical certified row geometries paid less than they risked.
+# Their hit rates describe those old rows only, not the active 2:1 contract.
+# The historical row geometry was below 1:1, but the active prediction
+# contract now keeps its measured stop and derives TP at 2:1. The archived
+# row win rate does not certify the active 2:1 payoff.
+TIER_SUB1 = "LEGACY GEOMETRY <1:1 · LIVE 2:1 UNMEASURED"
 # The engine's own direction carries no edge on this cell, measured GROSS of
 # fees. No target geometry can repair that: a signal whose expected move is
 # zero before costs has negative expectancy after any cost, at every ratio.
@@ -165,18 +216,22 @@ TIER_NO_EDGE = "NO MEASURED EDGE · PATTERN NOT TRADEABLE"
 #   BNB  tf1  +10.6 (62)   tf2  +58.8 (65)   tf3 +144.5 (69)   tf4 +205.1 (67)
 #   BTC  tf1  +28.7 (59)   tf2  +45.6 (59)   tf3 +151.3 (62)   tf4 +235.6 (58)
 #   ETH  tf1  +40.6 (45)   tf2  +87.6 (45)   tf3 +290.5 (47)   tf4 +594.4 (46)
-#   (PAXG removed 2026-11-27 — see the note below the table)
+#   (PAXG's earlier 22/44/130/247-minute measurements are archived below;
+#    the restored 40/60/130/247/360-minute lanes are not certified by them.)
 #
 # Every BTC/ETH/BNB cell is gross-positive at EVERY confidence band
 # (+29.9 / +218.2 / +267.0 / +148.2 bps across the four bands).
 #
-# PAXG'S ROWS ARE GONE, and the reason is the whole point of this segment.
-# PAXG was the only asset that flipped sign between bands
-# (-9.5 / -35.9 / +60.0 / -28.9), and its per-cell means above were -16.1 /
-# -0.7 / -0.3 / +0.2 bps — the only asset in the set that was not positive
-# GROSS. It also paid 18 bps a side trip against a median |move| of 109 bps,
-# versus 12 bps against 147-154 bps for the crypto majors. A cell that is
-# not positive before any fee is not a fee problem; the asset was removed.
+# PAXG has sparse, mixed legacy results: it was the only asset that flipped
+# sign between confidence bands (-9.5 / -35.9 / +60.0 / -28.9), and its
+# per-cell means were -16.1 / -0.7 / -0.3 / +0.2 bps. These observations
+# motivate caution but do not support deleting the restored asset or claiming
+# an edge. Legacy durations do not certify today's 40m/60m/360m lanes.
+# Source measurement windows for CELL_GROSS_BPS; timeframe keys alone are
+# insufficient after retiming. Only exact duration matches may be displayed.
+CELL_GROSS_WINDOWS: dict[str, int] = {
+    "tf1": 22, "tf2": 44, "tf3": 130, "tf4": 247,
+}
 CELL_GROSS_BPS: dict[tuple[str, str], dict[str, float]] = {
     ("BTC", "tf1"): {"gross": 28.7, "n": 59},
     ("BTC", "tf2"): {"gross": 45.6, "n": 59},
@@ -191,29 +246,25 @@ CELL_GROSS_BPS: dict[tuple[str, str], dict[str, float]] = {
     ("BNB", "tf3"): {"gross": 144.5, "n": 69},
     ("BNB", "tf4"): {"gross": 205.1, "n": 67},
 }
-# ── ARCHIVED: PAXG's measured rows, kept as the evidence FOR the removal ──
-# PAXG left the asset set on 2026-11-27 (app/config.py). These four numbers
-# are not deleted, because they are the reason: the only asset in the walk
-# that was not gross-positive in any cell. `has_gross_edge` therefore still
-# answers False for PAXG → the cell reports NO MEASURED EDGE, and the tier's
-# behaviour (label, no per-window veto) stays exercised and testable instead
-# of becoming dead code the moment the asset was swapped out. Nothing trades
-# PAXG: it is not in SYMBOL_ORDER, so no card, order or cell resolves for it.
+# ── ARCHIVED PAXG measurements ──
+# These four observations came from older durations and remain for audit only.
+# They are not pooled into active results or used to certify a current lane;
+# PAXG is live again, with current-horizon performance explicitly unmeasured.
 ARCHIVED_CELL_GROSS_BPS: dict[tuple[str, str], dict[str, float]] = {
     ("PAXG", "tf1"): {"gross": -16.1, "n": 45},
     ("PAXG", "tf2"): {"gross": -0.7, "n": 50},
     ("PAXG", "tf3"): {"gross": -0.3, "n": 56},
     ("PAXG", "tf4"): {"gross": 0.2, "n": 58},
 }
-CELL_GROSS_BPS.update(ARCHIVED_CELL_GROSS_BPS)
+# Archived PAXG samples are not merged into active cell statistics: the
+# current lane durations differ, so they cannot certify today's predictions.
 
-# SOL is DELIBERATELY absent from CELL_GROSS_BPS.
-#
+# SOL and active-duration PAXG are deliberately absent from CELL_GROSS_BPS.
 # The table above is a measurement: 893 settled windows of this engine's own
-# walk over real tape. There is no equivalent walk for SOL or ZEC in this
-# repo (backtest/cache/ is empty, so it cannot be re-derived here), and
-# inventing a number would put a fabricated win rate on a live card. With no
-# row, gross_edge() returns None and both assets report the honest
+# walk over real tape. There is no equivalent current-duration walk for SOL or
+# PAXG in this repo (backtest/cache/ is empty, so it cannot be re-derived
+# here). Inventing a number would put a fabricated win rate on a live card.
+# With no matching row, gross_edge() returns None and these cells report the honest
 # UNGRADEABLE / WARMUP tier — the same state BTC/ETH/BNB were in before their
 # walk ran. Their cells, weights and learning state are all independent and
 # real; only the evidence is still pending.
@@ -225,7 +276,12 @@ MIN_GROSS_EDGE_BPS = 1.0
 
 def gross_edge(symbol: str, tf: str) -> float | None:
     """Measured mean gross bps this cell's signal produced. None = unmeasured."""
-    row = CELL_GROSS_BPS.get((str(symbol).upper(), str(tf).lower()))
+    key = str(tf).lower()
+    from .config import TIMEFRAMES
+    current_minutes = int((TIMEFRAMES.get(key) or {}).get("minutes") or 0)
+    if current_minutes != CELL_GROSS_WINDOWS.get(key):
+        return None
+    row = CELL_GROSS_BPS.get((str(symbol).upper(), key))
     if not row:
         return None
     try:
@@ -460,10 +516,10 @@ def tier_reason(symbol: str, tf: str) -> str:
                 "this cell has no measured gross edge")
     if c is None:
         # Say WHY it is missing, not just that it is. The artifact is keyed by
-        # LANE DURATION, so a lane whose window changed is a lane that was
-        # never certified — a specific, fixable fact. tf1 became a 24-hour
-        # window on 2026-11-27 (it was 22 minutes) and no certified walk
-        # exists at 1440 minutes yet, which is exactly this state.
+        # LANE DURATION, so a lane whose window changed is not certified
+        # merely because its key has a historical row: tf1 is now 40m (the
+        # source walk used 22m), tf2 is now 60m (the walk used 44m), and tf5
+        # has no matching six-hour row. Those durations have not been walked.
         _m = TF_MINUTES.get(tf)
         return (f"no certified hold-policy row exists for a {_m}-minute "
                 f"window on {symbol}: the artifact is keyed by lane duration "
@@ -493,21 +549,13 @@ def tier_reason(symbol: str, tf: str) -> str:
                 "this cell has no measured gross edge")
     if t == TIER_SUB1:
         g = sub_1_to_1_geometry(symbol, tf) or {}
-        _wr = g.get("certified_win_rate")
-        _rt = round(float(c.get("round_trip_bps")
-                          or round_trip_bps(symbol)), 1)
         _live = live_rr(symbol, tf)
-        return (f"the CERTIFIED geometry paid {g.get('rr')}x what it risked "
-                f"(target = {g.get('k'):g} x stop), which cannot cover the "
-                f"{_rt} bps round trip at any win rate. "
-                + (f"Every lock therefore ships at the repaired "
-                   f"{_live:.2f}:1 — a legal trade, at a ratio the "
-                   f"certification never measured. " if _live else
-                   "Every lock ships at the repaired 1:1 floor. ")
-                + f"The {g.get('win_rate_needed')}% in the artifact is the "
-                "break-even rate for the OLD pair and does not apply to the "
-                "one that ships; the shipped ratio's rate is unmeasured, so "
-                "this cell is unproven, not forbidden.")
+        return (f"the historical certified row geometry paid {g.get('rr')}x "
+                "what it risked, below the live 1:1 minimum. The active lock "
+                f"preserves the measured stop and derives TP at {_live:.2f}:1; "
+                "the archived row win rate does not certify that 2:1 payoff. "
+                "The current geometry is disclosed, not forbidden, and its "
+                "realized win rate remains unmeasured.")
     if t == TIER_HOLDOUT:
         return ("rows AND eras cleared out-of-fold, and the artifact passes "
                 "its own ship gates")
@@ -562,7 +610,7 @@ def is_hold_cell(symbol: str, tf: str) -> bool:
 
 
 def managed(symbol: str, tf: str) -> bool:
-    """True when hold policy owns the cell at all (all 16 cells)."""
+    """True when hold policy owns the cell at all (all 25 configured cells)."""
     return cell(symbol, tf) is not None
 
 
@@ -575,6 +623,7 @@ def summary(symbol: str, tf: str) -> dict[str, Any]:
         "symbol": symbol, "tf": tf, "minutes": TF_MINUTES.get(tf),
         "tier": t, "managed": c is not None,
         "certified": is_hold_cell(symbol, tf),
+        "live_rr": live_rr(symbol, tf),
         # WHY the badge says what it says — carried on the payload so the
         # card can explain itself instead of showing a bare coloured label.
         "tier_reason": tier_reason(symbol, tf),
@@ -680,8 +729,8 @@ def summary(symbol: str, tf: str) -> dict[str, Any]:
            if _wr is not None and _rr is not None else None)
     base["breakeven_tp_bps"] = _be
     base["win_rate_is_money"] = None
-    # ── the reward:risk the CERTIFIED geometry implies, and therefore
-    # whether the published win rate describes a trade the app may place.
+    # Historical row payoff and canonical live payoff are separate fields.
+    _live = live_rr(symbol, tf)
     _geo = sub_1_to_1_geometry(symbol, tf, base.get("row_k"), base.get("row_m"))
     if _geo is not None:
         base["geometry_rr"] = _geo["rr"]
@@ -691,12 +740,10 @@ def summary(symbol: str, tf: str) -> dict[str, Any]:
             "certified geometry pays "
             f"{_geo['rr']}x what it risks"
             + ("" if _geo["feasible"] else
-               f" — BELOW the {RR_LIVE_MIN:g}:1 floor, so live locks are "
-               f"built on a repaired {RR_LIVE_MIN:g}:1 geometry and this "
-               "win rate does NOT describe the trade that is placed"))
-    # the ratio the terminal ACTUALLY ships, published beside the certified
-    # one — a card may not report a geometry the app refuses to place
-    _live = live_rr(symbol, tf)
+               f" — below the live 1:1 minimum. The sealed lock uses "
+               f"{_live:g}:1 at the preserved measured stop; this historical "
+               "win rate does NOT certify that payoff"))
+    # Publish the canonical ratio beside any legacy row geometry.
     if _live is not None:
         base["live_rr"] = _live
     base["min_tp_note"] = (
@@ -715,7 +762,8 @@ def summary(symbol: str, tf: str) -> dict[str, Any]:
                  if (_wr is not None and _rr) else None)
     base["tp_multiple_of_rt_needed"] = (round(_fee_mult, 3)
                                         if _fee_mult is not None else None)
-    base["enforced_tp_bps"] = _be
+    base["historical_breakeven_tp_bps"] = _be
+    base["enforced_tp_bps"] = None  # no historical cost target overrides live 2:1
     base["cannot_pay_at_any_target"] = bool(
         _wr is not None and _rr is not None and _be is None)
     #: NO target can satisfy the 1.5x fee rule, because the ROUND TRIP ALONE
@@ -728,7 +776,7 @@ def summary(symbol: str, tf: str) -> dict[str, Any]:
         _need = round(100.0 / (1.0 + float(_rr)), 1)
         _tp_bp = full.get("row_tp_bps_median")
         base["cost_note"] = (
-            "at the SHIPPED geometry the target is "
+            "at the historical certified geometry the target was "
             f"{float(_rr):g}x the stop, so a first-touch rate above {_need}% "
             f"is needed before the {rt:.1f} bps round trip is covered, and "
             f"the certified gross rate is {round(float(_wr) * 100, 1)}%")
@@ -742,14 +790,14 @@ def summary(symbol: str, tf: str) -> dict[str, Any]:
         # put it), but no target that is 1.5x the round trip can also be the
         # break-even. Say that precisely instead of "cannot pay".
         base["cost_note"] = (
-            f"break-even at this hit rate and payoff needs {_be:.1f} bps, "
+            f"historical break-even at this hit rate and payoff was {_be:.1f} bps, "
             f"which is wider than the {_fee_floor:.1f} bps the cost rule "
             "allows — the target cannot satisfy both")
     else:
         base["cost_note"] = (
-            "win_rate is the gross first-touch hit rate; the target must be "
-            f">= {MIN_TP_OVER_RT}x the {rt:.1f} bps round trip before a win "
-            "pays. Live locks enforce that floor (see geometry_cost_check).")
+            "this is the historical gross first-touch rate and row geometry; "
+            f"its target needed >= {MIN_TP_OVER_RT}x the {rt:.1f} bps round trip. "
+            "The live lock uses the separate canonical 2:1 contract.")
     return base
 
 
@@ -866,35 +914,19 @@ def sub_1_to_1_geometry(symbol: str, tf: str, k: float | None = None,
 
 
 def live_rr(symbol: str, tf: str, probes: int = 6) -> float | None:
-    """The reward:risk the LIVE lock actually ships, whatever k/m say.
+    """Canonical target/stop ratio for any configured live prediction cell.
 
-    ``sub_1_to_1_geometry`` answers "what did certification measure", which
-    for every shipped cell is 0.27:1 — a pair the app refuses to place.
-    ``_cost_aware`` then widens the target to the RR_LIVE_MIN floor, so the
-    trade a user actually gets is a different ratio, and until now nothing
-    published it.  A badge reading "below 1:1" therefore described the
-    certificate while the terminal placed something else.
-
-    Probes the repair across a range of barrier scales and returns the
-    WORST ratio it produces, so the answer is a floor, not a best case.
+    The live engine seals a target at RR_TARGET times the measured stop. This
+    is a contract value, not a measured win rate; the historical row geometry
+    remains separately available through ``sub_1_to_1_geometry``.
+    ``probes`` is accepted for call-site compatibility and intentionally has
+    no effect on the canonical ratio.
     """
-    g = row_geometry(symbol, tf)
-    if g is None:
+    from .config import SYMBOL_ORDER, TF_ORDER
+    if symbol not in SYMBOL_ORDER or tf not in TF_ORDER:
         return None
-    k, m = float(g[0]), float(g[1])
-    worst: float | None = None
-    # 0.25x .. 6x the certified stop, spanning a quiet tape to a violent one
-    for i in range(int(max(1, probes))):
-        mult = 0.25 * (24.0 ** (i / max(1, probes - 1)))
-        try:
-            tp_sl, sl_px, _meta = _cost_aware(
-                symbol, 100.0, 1, m * 100.0 * mult, k, m)
-        except Exception:                               # pragma: no cover
-            continue
-        if sl_px > 0:
-            r = float(tp_sl) / float(sl_px)
-            worst = r if worst is None else min(worst, r)
-    return (round(worst, 3) if worst is not None else None)
+    from .moves_risk import RR_TARGET
+    return float(RR_TARGET)
 
 
 def era_geometry(symbol: str, tf: str) -> tuple[float, float] | None:
@@ -1231,11 +1263,12 @@ def _mom44h_live(times, closes, i_entry: int, side_name: str) -> int:
 
 # ─────────────────── row settlement (hold rules) ─────────────────────
 def row_settle_rules(symbol: str, tf: str) -> dict[str, Any]:
-    """How a sealed lock for this cell must be graded — the certified
-    benchmark row rules. The backtest reports SL-first as a pessimistic
-    bound; live OHLC cannot order same-bar TP/SL, so live grading marks
-    that bar ambiguous and never learns a guessed result. A flat expiry
-    is a push (friction belongs to measured trades/eras, never rows)."""
+    """Historical row evidence plus the live prediction deadline contract.
+
+    Same-bar TP/SL ambiguity remains explicitly ungraded. At the configured
+    window deadline, however, an unresolved prediction is a loss; its bps
+    use the actual deadline mark and later price action is ignored.
+    """
     c = cell(symbol, tf)
     if not is_hold_cell(symbol, tf):
         return {"hold_rules": False}
@@ -1246,7 +1279,9 @@ def row_settle_rules(symbol: str, tf: str) -> dict[str, Any]:
         "row_m": g[1] if g else None,
         "tie_rule": ("live: both barriers in one closed OHLC bar = "
                      "ambiguous, no W/L; backtest SL-first is pessimistic bound"),
-        "flat_rule": "zero move at max hold = push (not a fabricated loss)",
+        "deadline_minutes": TF_MINUTES.get(tf),
+        "flat_rule": ("unresolved at the configured window deadline = loss; "
+                      "bps use the deadline mark and later moves are ignored"),
         "friction": ("charged once per era round trip by the era "
                      "accountant — rows carry none"),
     }

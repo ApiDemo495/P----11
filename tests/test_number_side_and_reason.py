@@ -212,7 +212,8 @@ def test_a_seal_refuses_a_pair_the_market_has_already_passed():
     assert _barrier_behind_market(1, 100.0, 110.0, 95.0, 100.5) == ""
 
 
-def test_the_seal_overlay_publishes_the_ratio_it_built_on():
+def test_the_seal_overlay_separates_live_rr_from_historical_rows():
     src = inspect.getsource(__import__("app.engine", fromlist=["x"]))
-    i = src.index('"row_tp": tp, "row_sl": sl,')
-    assert '"row_rr"' in src[i:i + 700]
+    assert '"live_geometry": "canonical 2:1 measured ladder"' in src
+    assert '"reference_row_tp"' in src and '"reference_row_sl"' in src
+    assert '"row_rr"' in src and '"row_rr_certified"' in src

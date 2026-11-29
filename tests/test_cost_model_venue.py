@@ -168,28 +168,24 @@ def test_geometry_check_finds_the_graded_barrier_distance():
     """"unknown" must mean no evidence, never a wrong-file lookup.
 
     geometry_cost_check read full["row_sl_bps_median"] out of
-    hold_wr.json, which has never carried that key, so all 16 cells
-    answered pays_round_trip=None.  The medians live in wr_rereg_5m.json.
+    hold_wr.json, which has never carried that key. The medians live in
+    wr_rereg_5m.json; only exact-duration rows count as measured.
     """
     from app import hold_policy as hp
     got_known = 0
-    # tf1 is a 24-hour lane as of 2026-11-27 and the artifact is keyed by
-    # duration, so it correctly answers "unknown" — it is excluded from the
-    # count rather than being allowed to inflate or deflate it. The three
-    # certified sub-day lanes on four assets are 12 cells.
-    for sym in ("BTC", "ETH", "BNB", "SOL"):
-        for tf in ("tf2", "tf3", "tf4"):
+    # tf1/tf2 were retimed and tf5 has no matching row. Only 130m/247m
+    # artifact lanes are eligible to answer this duration-keyed query.
+    for sym in ("BTC", "ETH", "BNB", "SOL", "PAXG"):
+        for tf in ("tf3", "tf4"):
             g = hp.geometry_cost_check(sym, tf)
             if g.get("tp_bps") is not None:
                 got_known += 1
                 assert g["pays_round_trip"] in (True, False)
                 assert g["why"]
-    # 7 is the CURRENT certified set: BTC/ETH on all three sub-day lanes,
-    # BNB on tf4 only. SOL has no artifact row at all (it arrived 2026-11-27
-    # with no walk), and tf1 is a duration the artifact has never covered —
-    # both answer "unknown", which is the correct answer and not a
-    # regression. The floor guards the LOOKUP, not the coverage.
-    assert got_known >= 7, (
+    # Six exact-duration rows remain in the shipped artifact across
+    # BTC/ETH/BNB and the matching PAXG tf4 row. SOL has no matching record.
+    # The floor guards the LOOKUP, not the coverage.
+    assert got_known >= 6, (
         f"only {got_known} cells could resolve their graded target — the "
         "artifact lookup has regressed to returning unknown")
 
@@ -199,8 +195,8 @@ def test_no_measured_cell_lost_payability_under_the_cheaper_venue():
     from app import hold_policy as hp
     from backtest.data import ROUND_TRIP_BPS
     OLD = {"BTC": 28.872, "ETH": 29.808, "BNB": 30.963, "PAXG": 37.400}
-    for sym in ("BTC", "ETH", "BNB", "SOL"):
-        for tf in ("tf1", "tf2", "tf3", "tf4"):
+    for sym in ("BTC", "ETH", "BNB", "SOL", "PAXG"):
+        for tf in ("tf1", "tf2", "tf3", "tf4", "tf5"):
             g = hp.geometry_cost_check(sym, tf)
             tp = g.get("tp_bps")
             if tp is None:
@@ -215,9 +211,9 @@ def test_no_measured_cell_lost_payability_under_the_cheaper_venue():
 def test_summary_does_not_echo_the_historical_per_side_constant():
     from app import hold_policy as hp
     from backtest.data import ROUND_TRIP_BPS
-    # tf2 (44 min) — tf1 is the uncertified 24-hour lane and has no summary
-    # cost context to echo, by design.
-    s = hp.summary("BTC", "tf2")
+    # tf4 is an exact 247-minute row; retimed tf1/tf2 must not borrow cost
+    # context from their former durations.
+    s = hp.summary("BTC", "tf4")
     assert s["friction_bps_per_side"] == pytest.approx(
         ROUND_TRIP_BPS["BTC"] / 2.0)
     # the stale grading cost is still reported, just not as the live one

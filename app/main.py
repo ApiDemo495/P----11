@@ -477,7 +477,7 @@ async def health() -> dict:
         "seconds_to_grc": round(seconds_to_next_grc(), 1),
         # watchdog (advice 9): a stalled window must be visible
         "seconds_since_window": age,
-        "stalled": age > (TIMEFRAMES["tf4"]["minutes"] * 60 + 45),
+        "stalled": age > (TIMEFRAMES[TF_ORDER[-1]]["minutes"] * 60 + 45),
         "locks": len(engine.locks),
         "ledger_n": sum(1 for rows in engine.ledger.rows.values()
                         for r in rows if r.get("result") in ("win", "loss")),
@@ -490,11 +490,11 @@ async def watchdog() -> JSONResponse:
     state (feeds /api/degrade L4)."""
     now = time.time()
     age = now - engine.last_window_ts
-    stalled = age > (TIMEFRAMES["tf4"]["minutes"] * 60 + 45)
+    stalled = age > (TIMEFRAMES[TF_ORDER[-1]]["minutes"] * 60 + 45)
     engine._watchdog = {
         "alert": stalled,
         "seconds_since_window": round(age, 1),
-        "threshold_s": TIMEFRAMES["tf4"]["minutes"] * 60 + 45,
+        "threshold_s": TIMEFRAMES[TF_ORDER[-1]]["minutes"] * 60 + 45,
         "last_window_ts": engine.last_window_ts,
         "checked_at": now,
     }
@@ -1252,14 +1252,31 @@ async def backtest_report() -> dict:
     exists — never synthetic numbers dressed as results."""
     import csv as _csv
     import os as _os
-    path = "backtest/out/mode_a_trades.csv"
-    if not _os.path.exists(path):
+    # ── THE ARTIFACT THIS CHECKOUT ACTUALLY HAS (2026-11-28) ─────────────
+    # This endpoint read `backtest/out/mode_a_trades.csv`, a path no file in
+    # this repository occupies, so it answered "no real backtest yet — it
+    # runs automatically where Binance is reachable" forever. Meanwhile the
+    # measured run sat in `backtest/results/mode_a_trades_real_1h.csv` (206
+    # real trades, 4 assets) and the same numbers were being quoted by the
+    # cost model, the 2:1 panel and the sleeve universe. A page that says
+    # "no results" next to four pages that cite them is the exact
+    # out-of-sync the user reported, and an empty state is worse than a
+    # stale one because it reads as an honest negative.
+    #
+    # Both paths are still checked (the writer may land in `out/` on a
+    # machine where the daily job runs), the FIRST existing one is used, and
+    # the response names the file it read so a reader can verify it.
+    _candidates = ("backtest/out/mode_a_trades.csv",
+                   "backtest/results/mode_a_trades_real_1h.csv")
+    path = next((p for p in _candidates if _os.path.exists(p)), None)
+    if path is None:
         return {"ok": False, "reason": "no real backtest yet — it runs "
-                "automatically (max daily) where Binance is reachable"}
+                "automatically (max daily) where Binance is reachable",
+                "looked_for": list(_candidates)}
     from backtest.analytics import by_asset, metrics
     from backtest.runner import Trade
     raw = []
-    with open(path) as f:
+    with open(path, encoding="utf-8-sig") as f:
         for r in _csv.DictReader(f):
             raw.append(Trade(r["asset"], int(r["ts"]), r["direction"],
                              float(r["entry"]), float(r["sl"]),
@@ -1268,6 +1285,7 @@ async def backtest_report() -> dict:
                              float(r["r_net"]), float(r["pnl"]),
                              r.get("tier", ""), r.get("source", "raw")))
     return {"ok": True, "source": "Binance 15m via CCXT",
+            "artifact": path, "trades": len(raw),
             "per_asset": by_asset(raw), "combined": metrics(raw)}
 
 
@@ -1549,13 +1567,7 @@ async def settings_put(body: dict) -> JSONResponse:
     from .agents import KEY_ALIASES, KEY_FIELDS
     rejected, applied = [], []
     for k, v in body.items():
-        if k == "system_mode":
-            # The old/new selector is DELETED (2026-11-27). This key is now
-            # rejected rather than silently accepted: reporting a model
-            # switch that cannot happen is the exact "the button claims it
-            # changed something" defect the user rejected.
-            rejected.append(k)
-        elif k == "feed_mode":
+        if k == "feed_mode":
             rejected.append(k)      # applied through /api/feeds/connect
         elif k in engine.agents.settings or k in KEY_ALIASES:
             # blank key field = keep: never reported as applied
@@ -1568,33 +1580,10 @@ async def settings_put(body: dict) -> JSONResponse:
             rejected.append(k)
     return JSONResponse({"ok": True, "settings": _public_settings(),
                          "applied": sorted(set(applied)),
-                         "system_mode": "old",
                          "ignored": sorted(set(rejected)),
                          "note": ("feed_mode is applied with "
                                   "POST /api/feeds/connect"
                                   if rejected else "all keys applied")})
-
-
-@app.post("/api/system/mode")
-async def system_mode(body: dict) -> JSONResponse:
-    """The old/new switch no longer exists — the new system was deleted.
-
-    Kept as an explicit refusal instead of a 404 so a stale client gets a
-    truthful answer ("there is only one system") rather than an error it
-    might retry forever.
-    """
-    return JSONResponse({"ok": True, "system_mode": "old",
-                         "applied": False, "removed": True,
-                         "note": ("the NEW forecast system was removed on "
-                                  "2026-11-27; the OLD measured ladder is "
-                                  "the only system the app builds")})
-
-
-@app.get("/api/system/mode")
-async def system_mode_get() -> JSONResponse:
-    return JSONResponse({"ok": True, "system_mode": "old",
-                         "systems": ["old"],
-                         "note": "single system — old measured ladder"})
 
 
 @app.get("/api/predictions")
@@ -1886,7 +1875,13 @@ async def cost_model() -> JSONResponse:
         "marginal_multiplier": MARGINAL_MULT,
         "assets": assets,
         "venues_available": VENUE_RT_BPS,
-        "lanes": {tf: classify(m["sigma_bps"], asset_rt("BTC") / 2.0)
+        # ONE UNIT FOR THE GATE (2026-11-28): `asset_rt` is the FULL round
+        # trip, so the gate compares σ against the full round trip — which is
+        # what `horizon.classify` documents and what the lane contract, the
+        # cost gate and the 2:1 panel all charge. This endpoint alone divided
+        # it by two, so the same lane read "tradable" here and "not tradable"
+        # on the card.
+        "lanes": {tf: classify(m["sigma_bps"], asset_rt("BTC"))
                   for tf, m in __import__("app.horizon", fromlist=["x"])
                   .MEASURED.items()},
         "rule": ("cost = the venue app/trading.py actually posts to "
@@ -1925,12 +1920,29 @@ async def rr_geometry_endpoint(symbol: str = "BTC") -> JSONResponse:
                               TWO_TO_ONE_SIDE, ZERO_EDGE_THEOREM, best_lane,
                               best_pair, race_summary, side_policy, vol_scale)
     sym = str(symbol).upper()
+    # THE STRICT ESTIMATOR FIRST, THE ALTERNATIVE SECOND, AND SAY WHICH.
+    # SOL has no mode_a entry quotes (the table's own source), so before
+    # 2026-11-28 this card answered "no measured volatility" for an asset the
+    # app trades. The edge scan DID measure SOL; that estimate is used here,
+    # named as a different estimator, and the strict answer travels beside it
+    # so nobody has to guess which number they are reading.
     v, prov = vol_scale(sym)
+    v_strict, prov_strict = v, prov
+    used = "mode_a entry quotes" if v is not None else ""
+    if v is None:
+        v_alt, prov_alt = vol_scale(sym, allow_alt=True)
+        if v_alt is not None:
+            v, prov = v_alt, prov_alt
+            used = "edge-scan realised estimate (alternative estimator)"
+        else:
+            prov = f"{prov} · {prov_alt}"
     rt = asset_rt(sym)
     lanes = {tf: float(m["minutes"]) for tf, m in TIMEFRAMES.items()}
     base = {
         "ok": True, "symbol": sym,
         "vol_bps_per_sqrt_hour": v, "vol_provenance": prov,
+        "vol_estimator": used or None,
+        "vol_strict": {"value": v_strict, "provenance": prov_strict},
         "round_trip_bps": rt,
         "two_to_one_lane": TWO_TO_ONE_LANE,
         "lane_minutes": lanes.get(TWO_TO_ONE_LANE),

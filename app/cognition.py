@@ -514,8 +514,7 @@ def self_check(payload: dict) -> dict:
 
 
 def think(*, symbol: str, tf: str, res: dict, store: dict,
-          graded: list[dict] | None = None, floor: float = 0.21,
-          system_mode: str = "old") -> dict:
+          graded: list[dict] | None = None, floor: float = 0.21) -> dict:
     """Produce the full trace. Pure: reads ``res``/``store`` only."""
     res = dict(res or {})
     res["_tf"] = tf
@@ -538,14 +537,12 @@ def think(*, symbol: str, tf: str, res: dict, store: dict,
 
     steps = [
         _step("observe", "What I am looking at",
-              (f"{symbol} \u00b7 {tf} \u00b7 {system_mode.upper()} system \u00b7 "
-               f"confidence {conf_txt} \u00b7 call {signal}"
+              (f"{symbol} \u00b7 {tf} \u00b7 confidence {conf_txt} \u00b7 call {signal}"
                + (f" \u00b7 verdict {res.get('verdict')}"
                   if res.get("verdict") else "")
                + (f" \u00b7 {note[:180]}" if note else "")),
               cites=["engine.compute_asset", "emotion.compute"],
-              data={"signal": signal, "confidence": conf,
-                    "system_mode": system_mode}),
+              data={"signal": signal, "confidence": conf}),
         _step("recall", "What already reached this decision",
               wm["summary"], status="done" if wm["present"] else "partial",
               cites=["learning.formula_accuracy", "ledger.stats"], data=wm),
@@ -573,7 +570,7 @@ def think(*, symbol: str, tf: str, res: dict, store: dict,
               cites=["learning", "ledger"], data=comp),
     ]
     payload = {
-        "ok": True, "symbol": symbol, "tf": tf, "system_mode": system_mode,
+        "ok": True, "symbol": symbol, "tf": tf,
         "steps": steps, "working_memory": wm, "deliberation": delib,
         "assumptions": assum, "confidence_logic": clogic,
         "counterfactual": cfact, "competence": comp, "abstain": abst,

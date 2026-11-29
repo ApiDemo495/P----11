@@ -5,7 +5,7 @@ Responsibilities
     warning flag on expiry)
   * GRC orchestration: full recalculation of every formula, brain state,
     emotion calculation, news impact, weightage and prediction across all
-    four timeframes and all four assets, exactly at :00 :04 ... :56
+    all configured timeframes and assets, exactly at :00 :04 ... :56
   * Prediction lock rules (sequential Tp1->Tp2->Tp3, stable Tp4, lock
     strengths 0.3 / 0.5, Extreme Override conditions)
   * Sub-target hit detection (event-driven locks between GRCs), countdown
@@ -85,7 +85,6 @@ NON_VOTING_IDS = frozenset({20, 97, 98, 99, 100, 101})
 # NEW-mode target: signal-tilled multiple of the measured stop (tail
 # units). Tuned on the 2y real-data mandate (backtest/mandate.py) —
 # candidates {1.2, 1.6, 2.0}, selected on train, validated on holdout.
-NEW_TARGET_RR = 2.0
 EMERGENCY_RELOCK_COOLDOWN_S = 900.0
 EMERGENCY_RELOCK_MIN_MOVE_ATR = 3.0
 #: WINDOW FREEZE (audit §1.3). A locked contract is immutable for the
@@ -129,7 +128,7 @@ def _pearson(a, b):
     if da < 1e-12 or db < 1e-12:
         return 0.0
     return max(-1.0, min(1.0, num / (da * db)))
-AGENT_DEADLINE_S = 20.0        # §0.1 agent timeout at the 22-min horizon
+AGENT_DEADLINE_S = 20.0        # agent budget is independent of lane expiry
 from .formulas.f01_f10 import abs_changes as _abs_changes
 from .formulas._helpers import mean as _mean, pearson as _pearson, sign as _sign, std_pop as _std_pop
 from .formulas.f22_f31 import f30_pcv, fractal_boundary_levels
@@ -172,24 +171,15 @@ def _recheck_prediction(*, direction: int, conf: float, floor: float,
     are never unanimous and the old gate demanded unanimity, so it never
     fired: the "always says no trade / pessimistic" report.
 
-    What is HARD (never negotiable, these are correctness or user rules):
-      * the tape is live (tick <= 20 s old);
-      * all four timeframes were computed in this run;
-      * conviction is within reach of the floor (conf >= 0.6 x floor —
-        better than 40 % short is not a call, it is noise);
-      * levels are valid and TP:SL >= 1:1 (below 1:1 is never worth trading);
-      * the call does not contradict the window's locked side (the lock
-        stands; a flip mid-window is the churn the user reported);
-      * measured expectancy is not negative when the ledger has >= 20
-        settled windows.
+    Hard checks cover runtime correctness and the user's geometry contract:
+      * fresh tape and all configured timeframe inputs are available;
+      * valid preview levels exist; sealing canonicalizes the published TP:SL to 2:1.
+      * a newly computed side does not contradict an already sealed window.
 
-    What is GRADED (partial credit, weighted into a score):
-      * subsystem consensus (credit = agreeing/4, capped at 1);
-      * confidence above the floor (credit = conf/floor, capped at 1).
-    A prediction is produced when no hard rule fails and the weighted score
-    clears `RECHECK_PASS_SCORE` (0.55). Every check is listed with its
-    weight and credit, so a refusal always says what would have to change
-    and by how much instead of a blanket NO TRADE.
+    Consensus, confidence, price-action disagreement, and measured expectancy
+    are reported as evidence, never issuance vetoes. The score is descriptive
+    only. Every check is included so weakness is named beside the full-size
+    side rather than converted into a silent NO TRADE.
     """
     checks: list[dict] = []
     hard_failed: list[str] = []
@@ -208,8 +198,8 @@ def _recheck_prediction(*, direction: int, conf: float, floor: float,
     add("live data", live_ok,
         (f"feed age {feed_age_s:.1f}s" if feed_age_s is not None
          else "no ticks yet"), 0.0, hard=True)
-    add("all timeframes computed", tfs_computed >= 4,
-        f"{tfs_computed}/4 timeframes in this run", 0.0, hard=True)
+    add("all timeframes computed", tfs_computed >= len(TF_ORDER),
+        f"{tfs_computed}/{len(TF_ORDER)} timeframes in this run", 0.0, hard=True)
 
     agreeing = [k for k, v in voters.items()
                 if v and direction and (v > 0) == (direction > 0)]
@@ -219,18 +209,15 @@ def _recheck_prediction(*, direction: int, conf: float, floor: float,
         + (f" ({', '.join(agreeing)})" if agreeing else "")
         if direction else "no direction to agree with",
         0.45, credit=(min(1.0, n_agree / 4.0) if direction else 0.0))
-    if pa_conflict:
-        add("strong opposing price action", False,
-            "closed-bar structure + level + trigger oppose the proposed side; "
-            "watch-only until the conflict resolves", 0.0, hard=True)
-    else:
-        add("strong opposing price action", True,
-            "no strong context-gated price-action veto", 0.0, hard=True)
+    add("strong opposing price action", not pa_conflict,
+        ("closed-bar structure + level + trigger oppose the proposed side; "
+         "risk disclosed, side retained" if pa_conflict else
+         "no strong context-gated conflict"), 0.0, hard=False)
 
     ratio_ok = bool(levels_ok and ratio is not None
                     and 1.0 <= float(ratio) <= 4.0)
-    add("levels valid + ratio ≥ 1:1", ratio_ok,
-        (f"ratio {ratio} (band 1:1–4:1, 2:1 preferred)"
+    add("preview levels valid", ratio_ok,
+        (f"input ratio {ratio}; sealed live contract is canonical 2:1"
          if ratio is not None else "no levels"), 0.0, hard=True)
 
     conf_credit = (min(1.0, max(0.0, conf) / floor) if floor > 0 else 0.0)
@@ -242,32 +229,28 @@ def _recheck_prediction(*, direction: int, conf: float, floor: float,
                     else f"confidence below floor ({conf:.3f} ≤ {floor:.3f})"
                          f" — gap {floor - conf:.3f}")
     add("confidence above floor", above_floor, _conf_detail,
-        0.30, credit=conf_credit if direction != 0 else 0.0)
+        0.30, hard=False,
+        credit=conf_credit if direction != 0 else 0.0)
     reachable = direction != 0 and conf >= RECHECK_CONF_REACH * floor
     add("conviction within reach of the floor", reachable,
         f"conf {conf:.3f} vs minimum {RECHECK_CONF_REACH * floor:.3f} "
-        f"(0.6 × floor)", 0.0, hard=True)
+        "reference (weak confidence is not a veto)", 0.0, hard=False)
 
     if exp_bps is not None and exp_n >= 20:
-        # Refuse only on EVIDENCE. A negative mean over a handful of noisy
-        # windows (t ≈ −1) is indistinguishable from zero; treating it as a
-        # veto is pessimism dressed up as rigour — the "always NO TRADE"
-        # report. A mean that is negative AND significant (t ≤ −2) is a
-        # real measured edge against us, and stays hard.
+        # Keep the measured mean, sample count and t-stat as evidence. Even
+        # strong negative expectancy remains a risk disclosure, not a gate.
         import math as _m
         _t = None
         if exp_sd and exp_n > 1:
             _t = exp_bps / (float(exp_sd) / _m.sqrt(exp_n))
-        _significant = (_t is None) or (_t <= -2.0)
         _all = (f" · all-time {exp_bps_all:+.1f} bp/window over n={exp_n_all}"
                 if exp_bps_all is not None and exp_n_all else "")
-        _hard = bool(exp_bps <= 0 and _significant)
         add("measured expectancy (settled ledger)", exp_bps > 0,
             f"recent {exp_bps:+.1f} bp/window over n={exp_n} settled"
             + (f" (t={_t:.2f}" + (", significant" if _t <= -2.0 else
                                   ", not significant") + ")"
                if _t is not None else "")
-            + _all, 0.20, hard=_hard,
+            + _all, 0.20, hard=False,
             credit=(1.0 if exp_bps > 0 else
                     max(0.0, min(1.0, 0.5 + 0.25 * (_t or -2.0)))))
     if lock_dir:
@@ -283,7 +266,7 @@ def _recheck_prediction(*, direction: int, conf: float, floor: float,
     score = sum(c["weight"] * (c.get("credit", 1.0 if c["ok"] else 0.0))
                 for c in graded) / total_w
     failed = [c["name"] for c in checks if not c["ok"]]
-    passed = (not hard_failed) and direction != 0 and score >= RECHECK_PASS_SCORE
+    passed = (not hard_failed) and direction in (-1, 1)
     if hard_failed:
         _det = {c["name"]: c["detail"] for c in checks if c["hard"]}
         verdict = ("WATCH ONLY — hard rule failed: " + "; ".join(
@@ -291,10 +274,10 @@ def _recheck_prediction(*, direction: int, conf: float, floor: float,
     elif direction == 0:
         verdict = "NO CALL — no direction to issue"
     elif passed:
-        verdict = (f"RECHECK PASSED — graded score {score:.2f} ≥ "
-                   f"{RECHECK_PASS_SCORE:.2f}"
-                   + (f" (soft flags: {', '.join(failed)})" if failed
-                      else " (every check green)"))
+        verdict = (f"SIGNAL ISSUED — graded evidence score {score:.2f} "
+                   f"(reference {RECHECK_PASS_SCORE:.2f}; score is not a veto)"
+                   + (f"; risks disclosed: {', '.join(failed)}" if failed
+                      else "; all measured checks green"))
     else:
         verdict = (f"WATCH ONLY — graded score {score:.2f} < "
                    f"{RECHECK_PASS_SCORE:.2f}; weakest: "
@@ -1821,25 +1804,24 @@ class PredictionEngine:
             except Exception:
                 _chase_z = 0.0
             fin["mom_chase_z"] = round(float(_chase_z), 3)
-            fin["exec_ok"] = bool(fin.get("issued") and _dir_final != 0
-                                  and fin["confidence"] > fin["asset_floor"]
-                                  and _chase_z <= 1.0)
+            fin["exec_ok"] = bool(_dir_final in (-1, 1))
+            if _chase_z > 1.0:
+                fin["issue_note"] = (str(fin.get("issue_note") or "")
+                                     + f"; momentum chase z={_chase_z:.2f}; risk accepted")
             fin["issued"] = True
             # DISPLAY GATE: `issued` stays True by contract (every window
             # gets a side), but no panel may PRINT "ISSUED" for a side that
             # never cleared the floor — that is exactly how the card said
             # ISSUED at 0.176 while ANALYSE simultaneously said NO TRADE.
             try:
-                fin["gate_ok"] = bool(_dir_final != 0 and
-                                      float(fin["confidence"])
-                                      > float(fin["asset_floor"]))
+                fin["gate_ok"] = bool(_dir_final in (-1, 1))
             except (TypeError, ValueError):
                 fin["gate_ok"] = False
             fin["issue_note"] = (
-                f"cleared the {float(fin['asset_floor']):.3f} floor"
-                if fin["gate_ok"] else
-                f"below floor ({float(fin.get('confidence') or 0):.3f} "
-                f"<= {float(fin['asset_floor']):.3f})")
+                f"confidence {float(fin.get('confidence') or 0):.3f}; "
+                f"reference floor {float(fin['asset_floor']):.3f}; "
+                + ("cleared reference" if float(fin.get("confidence") or 0) > float(fin["asset_floor"])
+                   else "weak signal, full size retained, risk accepted"))
             # ADVANCED MATHEMATICS LAYER (user-approved items 3-7, 9,
             # 11-16, 20-21): additional voters blended into the fused
             # score (nothing existing is removed or muted), soft
@@ -1894,95 +1876,136 @@ class PredictionEngine:
                 confidence=float(fin["confidence"]))
             fin.update(_tier)
             fin["raw_score"] = round(float(_beh["score"]), 5)
-            # ── volatility-scaled barriers (app/barriers.py) ──────────
-            # Geometry, not just direction: a target thinner than 3x the
-            # round-trip friction cannot be traded. Published so a
-            # watch-only window can say why.
-            # (Merge fix: the f07a line read a bare `atr` that was never
-            # bound in this scope, so every block below died with a
-            # NameError into its except-leg and the telemetry was always
-            # None. Bind the lane ATR once, honestly.)
+            # ── ONE LANE CONTRACT: σ, barriers, microstructure, horizon ──
+            # (rewritten 2026-11-28 — user: "implement six hours properly …
+            # everything is above the surface not in sync with anything")
+            #
+            # What this replaces, and why each piece was wrong:
+            #
+            # 1. VOL BARRIERS fed the ONE-MINUTE ATR into `vol_scaled` as if
+            #    it were the WINDOW's σ, so a 360-minute BTC window printed
+            #    "TP 5.1bp / SL 3.4bp" beside its own measured window σ of
+            #    221.3bp — 28x apart, both on screen, neither labelled.
+            #    `lane_contract.geometry` now derives every barrier from the
+            #    window's own σ (moves_stats when present, else the tape's
+            #    log returns scaled by sqrt(window/bar)), and publishes the
+            #    provenance so the unit is never again implicit.
+            # 2. MICROSTRUCTURE, HORIZON and COST GATE were one `try` block.
+            #    A missing taker-buy split raised inside `micro_alpha`, so a
+            #    single absent optional field published "microstructure — ·
+            #    HORIZON unknown · COST GATE unavailable" on every asset.
+            #    They are now independent: microstructure degrades per
+            #    measurement (and names the missing field), the horizon
+            #    verdict is computed from σ and friction only, and the cost
+            #    gate does not depend on either.
+            # 3. `friction_bps` from the micro model was computed and then
+            #    never billed; the lane was judged against the venue fee while
+            #    the card showed the micro λ reading. One number is charged
+            #    and the same number is printed.
             try:
                 _atr_lane = float(self._atr(ctxs[tf]) or 0.0)
             except Exception:
                 _atr_lane = 0.0
+            _px_lane = float(price or 0.0)
             try:
-                from .barriers import vol_scaled as _vol_barriers
                 from .horizon import asset_rt as _asset_rt
-                # §18.1: the real Binance round trip (28.9–37.4 bps) —
-                # every friction check below charges the SAME number
-                _hz_rt = _asset_rt(symbol)
-                _px = float(price or 0.0)
-                _atr = _atr_lane
-                _sig_bps = (_atr / _px * 1e4) if (_px > 0 and _atr > 0) else None
-                fin["vol_barriers"] = _vol_barriers(
-                    _sig_bps, tf=tf, friction_bps=_hz_rt)
-            except Exception:
-                fin["vol_barriers"] = None
-            # ── MICROSTRUCTURE + HORIZON VIABILITY (deep overhaul) ────
-            # OFI / VPIN / Kyle λ / size skew / Hawkes from the lane's own
-            # bars, plus the honest question the deep walk-forward raised:
-            # does this horizon's σ clear 3x the round trip at all?
+                from . import lane_contract as _lc
+                # §18.1: the real venue round trip — ONE number charged by
+                # every gate below and printed on every panel.
+                _hz_rt = float(_asset_rt(symbol))
+                _closes_lane = list(getattr(ctxs[tf], "P", None) or [])
+                # the measured-moves block for THIS window, when this pass
+                # already priced one: its σ is the measurement the app
+                # publishes, so it is reused rather than re-derived.
+                _meas_block = None
+                try:
+                    _meas_block = (self.last_result.get((symbol, tf)) or {}
+                                   ).get("risk") or None
+                except Exception:
+                    _meas_block = None
+                _lcc = _lc.lane_contract(
+                    tf, int(_dir_final or 0) or int(pack.get("direction") or 0),
+                    _px_lane, _closes_lane, _hz_rt, atr=_atr_lane,
+                    measured=_meas_block,
+                    bar_minutes=_lc.bar_minutes_for(tf))
+                fin["lane_contract"] = _lcc
+                fin["window_sigma_bps"] = _lcc.get("window_sigma_bps")
+                fin["window_sigma_source"] = _lcc.get("window_sigma_source")
+                # the VOL BARRIERS line is now a VIEW of the lane contract,
+                # never a second computation
+                _lgeo = _lcc.get("geometry") or {}
+                fin["vol_barriers"] = {
+                    "ok": bool(_lgeo.get("pays")),
+                    "tp_bps": _lgeo.get("tp_bps"),
+                    "sl_bps": _lgeo.get("sl_bps"),
+                    "ratio": _lgeo.get("ratio"),
+                    "k_pt": _lgeo.get("k_pt"), "k_sl": _lgeo.get("k_sl"),
+                    "sigma_bps": _lgeo.get("sigma_bps"),
+                    "floor_bps": _lgeo.get("floor_bps"),
+                    "reason": _lgeo.get("reason"),
+                    "basis": "window σ (this lane)",
+                    "sigma_source": _lgeo.get("sigma_source"),
+                }
+                fin["horizon"] = _lcc.get("horizon")
+            except Exception as _e:
+                log.exception("lane contract failed %s/%s", symbol, tf)
+                _hz_rt = 12.0
+                _closes_lane = []
+                fin["lane_contract"] = None
+                fin["window_sigma_bps"] = None
+                fin["window_sigma_source"] = None
+                fin["vol_barriers"] = {"ok": False, "tp_bps": None,
+                                       "sl_bps": None, "sigma_bps": None,
+                                       "reason": f"lane contract failed: {str(_e)[:90]}"}
+                fin["horizon"] = {"state": "unknown",
+                                  "note": f"lane contract failed: {str(_e)[:90]}"}
+            # ── MICROSTRUCTURE (independent, degrades per measurement) ──
             try:
-                from .micro_alpha import features as _micro_feats
-                from .horizon import classify as _lane_state
-                from types import SimpleNamespace as _SNS
+                from . import lane_contract as _lc2
                 _mb = ctxs[tf]
-                # micro_alpha reads lowercase bar fields (c/o/h/l/v, ...);
-                # the live context carries P/V/O/H/L. Adapt honestly: cash
-                # series pass through, quote volume is close×volume, and
-                # taker/trade-count fields stay absent (those readings
-                # report None instead of inventing flow).
-                _mP = list(getattr(_mb, "P", []) or [])
-                _mV = list(getattr(_mb, "V", []) or [])
-                _mO = list(getattr(_mb, "O", []) or []) or list(_mP)
-                _mH = list(getattr(_mb, "H", []) or []) or list(_mP)
-                _mL = list(getattr(_mb, "L", []) or []) or list(_mP)
-                _madapt = _SNS(o=_mO, h=_mH, l=_mL, c=_mP, v=_mV,
-                               quote_v=[p * v for p, v in zip(_mP, _mV)])
-                _mic = _micro_feats(_madapt, len(_mP) - 1)
-                fin["micro"] = {k: (None if (v != v) else round(float(v), 4))
-                                for k, v in _mic.items()}
-                _sig_bps = ((_atr_lane / float(price or 1.0) * 1e4)
-                            if price else None)
-                _fr = _mic.get("friction_bps")
-                # §18.1: the lane gate charges the CERTIFIED round
-                # trip (the micro λ stays informational on the card)
-                from .horizon import asset_rt as _asset_rt2
-                fin["horizon"] = _lane_state(_sig_bps, _asset_rt2(symbol))
-                # ── COST GATE: does the *measured* edge clear friction? ──
-                # The horizon check asks whether σ is wide enough to be
-                # worth trading at all; this asks whether the out-of-fold
-                # gross expectancy on record actually pays the round trip.
-                # Directional cards may still print, but a blocked lane is
-                # never presented as tradable telemetry.
+                _micro = _lc2.micro_features({
+                    "c": list(getattr(_mb, "P", None) or []),
+                    "o": list(getattr(_mb, "O", None) or []),
+                    "h": list(getattr(_mb, "H", None) or []),
+                    "l": list(getattr(_mb, "L", None) or []),
+                    "v": list(getattr(_mb, "V", None) or []),
+                    # the live context carries no aggressor split or trade
+                    # counts: pass them through only when they exist, so the
+                    # helper reports the absence instead of inventing flow
+                    "taker_buy_v": getattr(_mb, "TB", None),
+                    "trades": getattr(_mb, "N", None),
+                })
+                fin["micro"] = _micro
+            except Exception as _e:
+                log.exception("micro_features failed %s/%s", symbol, tf)
+                fin["micro"] = {"available": False,
+                                "reasons": {"*": f"{type(_e).__name__}: {str(_e)[:90]}"},
+                                "missing_fields": []}
+            # ── COST GATE: does the *measured* edge clear friction? ──────
+            # The horizon check asks whether σ is wide enough to be worth
+            # trading at all; this asks whether the out-of-fold gross
+            # expectancy on record actually pays the round trip. Directional
+            # cards may still print, but a blocked lane is never presented as
+            # tradable telemetry.
+            try:
                 from .cost_gate import bucket as _edge_bucket, gate as _edge_gate
                 # (Merge fix: the f07a map keyed "TF1".. while lanes are
                 # "tf1".. so every lane read 60.0. Use the real window.)
                 _hz_min = float((TIMEFRAMES.get(tf) or {}).get("minutes")
                                 or 22.0)
-                # §18.1: the cost gate charges the certified Binance
-                # round trip (micro λ is shown, never billed)
-                from .horizon import asset_rt as _asset_rt3
-                _fric = _asset_rt3(symbol)
-                fin["edge"] = _edge_gate(symbol, _edge_bucket(_hz_min), _fric)
-                # ── EVENT SLEEVES (multi-year derivatives programme) ──
-                # Measured out-of-fold sleeves that trade this asset, with
-                # their verdict. `unproven` is a first-class state: positive
-                # net expectancy whose bootstrap t is still inside the noise.
-                # (Merge: the two fourth-pass positives were retracted per
-                # ALPHA_RESEARCH §0 and gate as `blocked`, so the UI — which
-                # filters `blocked` — no longer shows them as evidence.
-                # Certified sleeves come from app/edge_gate.py instead.)
-                from .cost_gate import gates_for as _gates_for
-                _sv = _gates_for(symbol)
-                fin["sleeves"] = _sv or None
+                fin["edge"] = _edge_gate(symbol, _edge_bucket(_hz_min), _hz_rt)
             except Exception as _e:
-                fin["micro"] = None
-                fin["horizon"] = {"state": "unknown",
-                                  "note": f"micro unavailable: {str(_e)[:80]}"}
+                log.exception("cost gate failed %s/%s", symbol, tf)
                 fin["edge"] = {"state": "unknown",
-                               "note": f"edge gate unavailable: {str(_e)[:80]}"}
+                               "note": f"edge gate unavailable: {str(_e)[:90]}"}
+            # ── EVENT SLEEVES (multi-year derivatives programme) ────────
+            # Measured out-of-fold sleeves that trade this asset, with their
+            # verdict. `unproven` is a first-class state: positive net
+            # expectancy whose bootstrap t is still inside the noise.
+            try:
+                from .cost_gate import gates_for as _gates_for
+                fin["sleeves"] = _gates_for(symbol) or None
+            except Exception:
                 fin["sleeves"] = None
             # RE-JUDGE THE GATE on the FINAL confidence: the advanced layer
             # multiplies confidence by its soft gate AFTER the first check,
@@ -1990,15 +2013,15 @@ class PredictionEngine:
             # 0.349 to a 0.350 floor and failed the same check. One number,
             # one verdict.
             try:
-                fin["gate_ok"] = bool(_dir_final != 0 and
-                                      float(fin["confidence"])
-                                      > float(fin["asset_floor"]))
-                # 3-dp, the same rounding the card prints confidence with
+                fin["gate_ok"] = bool(_dir_final in (-1, 1))
+                # Floor is a disclosed confidence reference, not a veto.
+                _final_conf = float(fin.get("confidence") or 0.0)
+                _final_floor = float(fin["asset_floor"])
                 fin["issue_note"] = (
-                    f"cleared the {float(fin['asset_floor']):.3f} floor"
-                    if fin["gate_ok"] else
-                    f"below floor ({float(fin['confidence']):.3f} "
-                    f"<= {float(fin['asset_floor']):.3f})")
+                    f"confidence {_final_conf:.3f}; reference floor "
+                    f"{_final_floor:.3f}; "
+                    + ("cleared reference" if _final_conf > _final_floor
+                       else "weak signal, full size retained, risk accepted"))
             except (TypeError, ValueError, KeyError):
                 fin["gate_ok"] = False
             # ── HONEST CONFIDENCE (app/calib.py) ─────────────────────
@@ -2215,17 +2238,62 @@ class PredictionEngine:
                     fin["published_chain_conf"] = round(
                         float(_fcal_f["confidence"]), 4)
                     fin["published_chain_snr"] = _fcal_f["snr"]
-                    if abs(float(_fcal_f["confidence"])
-                           - float(fin.get("confidence") or 0.0)) > 0.02:
-                        # say so rather than pretend the chain equals the
-                        # published number
-                        fin["chain_gap"] = {
-                            "chain": round(float(_fcal_f["confidence"]), 4),
-                            "published": round(float(
-                                fin.get("confidence") or 0.0), 4),
-                            "why": "later stages (fusion/behaviour/advanced "
-                                   "layer) moved confidence after the chain",
-                        }
+                    _gap = (float(_fcal_f["confidence"])
+                            - float(fin.get("confidence") or 0.0))
+                    if abs(_gap) > 0.02:
+                        # ── A GAP MUST NAME THE STAGE THAT OPENED IT ───
+                        # (2026-11-28). The note was a guess — "later
+                        # stages (fusion/behaviour/advanced layer)" — printed
+                        # as if it were a finding, and on the live board it
+                        # was wrong in both directions at once: BNB tf1
+                        # published 0.0195 with a chain reading 0.9407 (a
+                        # 0.92 gap the behaviour factor cannot produce), and
+                        # SOL published 0.6729 above a chain of 0.3943 (a
+                        # chain CANNOT sit below the number it produced).
+                        #
+                        # Two real causes, both now reported:
+                        #   * the published number was authored after this
+                        #     block (behaviour clamp, advanced layer,
+                        #     recalibration) — an ORDER problem; or
+                        #   * this block never ran at all (no fusion inputs
+                        #     or no pack for the cell) and `published_chain`
+                        #     is simply a different pass's chain —
+                        #     a PROVENANCE problem, which is what 14 of 16
+                        #     cells actually had.
+                        _has_final = bool(fin.get("published_chain"))
+                        if not _has_final:
+                            fin["chain_gap"] = {
+                                "chain": (round(float(_fcal_f["confidence"]), 4)
+                                          if _fcal_f else None),
+                                "published": round(float(
+                                    fin.get("confidence") or 0.0), 4),
+                                "reason_code": "chain_not_regenerated",
+                                "why": ("no final chain was regenerated for "
+                                        "this cell (it needs fusion inputs "
+                                        "and a weighted pack), so any chain "
+                                        "on screen was produced by an "
+                                        "EARLIER pass against a different "
+                                        "score — compare it, do not audit "
+                                        "with it"),
+                            }
+                        else:
+                            fin["chain_gap"] = {
+                                "chain": round(float(_fcal_f["confidence"]), 4),
+                                "published": round(float(
+                                    fin.get("confidence") or 0.0), 4),
+                                "delta": round(_gap, 4),
+                                "direction": ("published_above_chain"
+                                              if _gap < 0 else
+                                              "published_below_chain"),
+                                "reason_code": "post_chain_stage",
+                                "why": ("the published confidence was "
+                                        + ("RAISED" if _gap < 0 else "CUT")
+                                        + " after this chain was computed "
+                                        f"({_bfac_f:.3f} behaviour factor, "
+                                        "then the advanced/RL layer) — the "
+                                        "chain audits the fused score, not "
+                                        "the final number"),
+                            }
             except Exception:
                 log.exception("final chain regeneration failed %s|%s",
                               symbol, tf)
@@ -2261,6 +2329,9 @@ class PredictionEngine:
                 "confidence_chain": (fin.get("published_chain")
                                      or fin.get("confidence_chain")),
                 "chain_gap": fin.get("chain_gap"),
+                # did the chain that ships come from THIS pass? (see the
+                # chain_gap note above — a stale chain audits a stale score)
+                "chain_regenerated": bool(fin.get("published_chain")),
                 "chain_confidence": fin.get("published_chain_conf"),
                 "chain_snr": fin.get("published_chain_snr"),
                 "fusion_inputs": fin.get("fusion_inputs"),
@@ -2903,17 +2974,17 @@ class PredictionEngine:
                         br["polarity"]),
                 }
         # ── mandate inv4g (post-loop): the traded side for these cells
-        # is the inverse of THIS pass's TF4 raw side, so it can only be
-        # applied once every TF has been computed (the search read the
-        # same-pass pack["tf4"]). Side-derived display fields (mass,
+        # is the inverse of the longest lane's raw side, so it can only be
+        # applied once every TF has been computed. Side-derived display fields (mass,
         # double-check verdict) are re-derived with the final side.
         from . import mandate_cfg as _mcfg_i
         for _tf, _res in list(results.items()):
             if _mcfg_i.direction_rule(symbol, _tf) != "inv4g":
                 continue
-            _tf4r = results.get("tf4") or {}
-            _t4raw = int(_tf4r.get("direction_raw",
-                                  _tf4r.get("direction") or 0) or 0)
+            _long_tf = TF_ORDER[-1]
+            _long_result = results.get(_long_tf) or {}
+            _t4raw = int(_long_result.get("direction_raw",
+                                         _long_result.get("direction") or 0) or 0)
             _oldd = int(_res.get("direction") or 0)
             _newd = _mcfg_i.apply_direction(symbol, _tf, _oldd, _t4raw,
                                             self.feed)
@@ -2998,19 +3069,14 @@ class PredictionEngine:
                   direction: int | None = None,
                   dirs_by_tf: dict | None = None,
                   confidence: float | None = None) -> dict:
-        """docs11-doublecheck §4: calibrated P(side) + tier. The noise
-        floor lives in SCORE units and only sets the tier — it can
-        never suppress the side. Provisional Platt: a = 1/median|s|
-        (a typical score maps to P≈0.73), labelled provisional until
-        40 score samples exist for this asset+TF.
+        """Return the full-size tier and disclose weak evidence beside it.
 
-        The scale MUST come from measured score history. It used to fall
-        back to `p_side = 0.5` whenever fewer than 10 samples existed — and
-        since the ladder only appends one score per *cycle*, a fresh
-        process sat at P 0.50 → `watch-only` for hours: the permanent
-        "NO TRADE" the user reported. Now the pool falls back to the
-        persisted |score| ring (survives restarts), then to the measured
-        voter-agreement purity, each labelled with its source.
+        A weak score, low confidence, missing certification, or absent
+        confluence is risk information, not permission to withhold a side or
+        reduce size. The directional ladder has already chosen a side; this
+        function never reduces size for weak evidence; only a missing side
+        returns watch-only because there is nothing to size. Measured
+        calibration and hold-policy evidence remain visible in the reason.
         """
         import math as _m
         pool = [abs(float(v)) for v in
@@ -3026,150 +3092,61 @@ class PredictionEngine:
                     pool, source = ring_vals, "persisted |score| ring"
             except Exception:
                 pass
-        med = 0.0
-        if len(pool) >= 10:
-            _o = sorted(pool); med = _o[len(_o) // 2]
+        med = sorted(pool)[len(pool) // 2] if len(pool) >= 10 else 0.0
         floor_s = max(0.02, 0.5 * med)
-        # THE FLOOR AND THE PROBABILITY MUST SHARE ONE SCALE. The score was
-        # compared to a floor built from `med`, but P was mapped with `med`
-        # itself — when med was tiny the floor defaulted to 0.02 while
-        # |score|/med ran to 3+, so the same window read "P 0.97" and
-        # "watch-only" at once. P is now the logistic of the score in
-        # FLOOR units, and the tier bands are those same units:
-        #   <=1.0× floor → watch-only (indistinguishable from noise)
-        #   <=1.5×       → quarter
-        #   <=2.5×       → half
-        #   > 2.5×       → full
+        x = abs(float(score)) / floor_s if floor_s > 0 else 0.0
+        p_side = 1.0 / (1.0 + _m.exp(-min(20.0, x)))
         if not pool:
             source = ("absolute floor 0.02 (no score history yet) — provisional"
                       + (f"; voter agreement {float(strength):.2f}"
                          if strength is not None else ""))
-        x = abs(float(score)) / floor_s if floor_s > 0 else 0.0
-        p_side = 1.0 / (1.0 + _m.exp(-min(20.0, x)))
+
+        notes = ["full size by directive; weak evidence is disclosed, not gated"]
         if x <= 1.0:
-            tier = "watch-only"
-        elif x <= 1.5:
-            tier = "quarter"
-        elif x <= 2.5:
-            tier = "half"
-        else:
-            tier = "full"
-        # ── per-asset mandate (2y real measurement, mandate_search):
-        # a configured asset only issues on its measured TFs and past
-        # its measured filter (§10: all four assets ≥ +0.070R full
-        # sample, 6/6 folds positive).
-        # Non-measured cells are capped; the side still stands (the
-        # ladder never suppresses it), only the tier caps.
-        _mandate_note = ""
-        # TIER AND CONFIDENCE MUST AGREE (fixed 2026-11-26). The tier band is
-        # derived from |score|/floor, so a window can read "full size" on a
-        # score that is 4× its noise floor while its CALIBRATED confidence is
-        # 0.009 (the advanced multipliers, PCV and DRHE can all cut it) —
-        # the live board printed exactly that: `conf 0.01 · tier full ·
-        # verdict NO CALL`. A size hint that outranks the published gate is
-        # not a hint, it is a contradiction. The tier may now never be more
-        # optimistic than the verdict rule allows.
+            notes.append(f"weak fused score {abs(float(score)):.4f} is within "
+                         f"the measured noise floor {floor_s:.4f} (x={x:.2f})")
+        if confidence is not None:
+            try:
+                conf = float(confidence)
+                from .config import asset_issue_floor
+                floor = float(asset_issue_floor(symbol))
+                if conf <= floor:
+                    notes.append(f"confidence {conf:.3f} is below reference "
+                                 f"floor {floor:.3f}; risk accepted")
+            except Exception:
+                pass
+        no_side = direction == 0
+        if no_side:
+            notes.append("direction fallback is unavailable; nothing to size")
+
         try:
-            from .config import asset_issue_floor as _aif_t
-            _band_floor = float(_aif_t(symbol))
-        except Exception:
-            _band_floor = 0.35
-        # NO SIDE, NO SIZE (fixed 2026-11-26, live defect). The board printed
-        # `BTC tf4 · direction 0 · tier full · verdict NO CALL` — a card
-        # advertising FULL SIZE on a window where the engine had not even
-        # picked a side. A tier is a size hint for a trade; with no direction
-        # there is no trade to size, so the hint must collapse to watch-only
-        # and say why. (The tier never suppresses the side — it never could:
-        # this branch only runs when there is nothing to suppress.)
-        # ``direction is None`` means the caller did not tell us a side (a
-        # pure tier-math probe); only a CALLER-DECLARED flat is a non-trade.
-        if direction is not None and int(direction) == 0 \
-                and tier != "watch-only":
-            tier = "watch-only"
-            _mandate_note += (
-                " · watch-only: no side was derived this window (the fused "
-                "score sat inside the noise gate), so there is nothing to "
-                "size — the card must not advertise a tier for a non-trade; "
-                "there is nothing to size in a window with no side")
-        _conf_for_tier = float(confidence) if confidence is not None else None
-        if _conf_for_tier is not None and tier != "watch-only":
-            # watch-only at/below the floor; quarter in (floor, floor×1.1]
-            if _conf_for_tier <= _band_floor:
-                tier = "watch-only"
-                _mandate_note += (
-                    f" · tier capped at watch-only: confidence "
-                    f"{_conf_for_tier:.3f} <= issue floor {_band_floor:.3f} "
-                    "(the size hint may never outrank the published gate)")
-            elif _conf_for_tier <= _band_floor * 1.1 and tier in (
-                    "half", "full"):
-                tier = "quarter"
-                _mandate_note += (
-                    f" · tier cut to quarter: confidence {_conf_for_tier:.3f} "
-                    f"is within 10 % of the {_band_floor:.3f} issue floor")
-        # ── per-asset mandate (2y real measurement, mandate_search):
-        # a configured asset only issues on its measured TFs and past
-        # its measured filter (§10: all four assets ≥ +0.070R full
-        # sample, 6/6 folds positive).
-        # Non-measured cells are capped; the side still stands (the
-        # ladder never suppresses it), only the tier caps.
-        if tier != "watch-only":
-            from . import mandate_cfg as _mcfg
-            if not _mcfg.allows(symbol, tf):
-                tier = "watch-only"
-                _c = _mcfg.MANDATE.get(symbol) or {}
-                if _c.get("tfs"):
-                    _mandate_note = (
-                        f" · mandate: {symbol} issues only on "
-                        f"{', '.join(_c['tfs'])} (2y-measured cells)")
+            from . import hold_policy as _hp
+            if _hp.managed(symbol, tf):
+                _hs = _hp.summary(symbol, tf)
+                _nearest = _hp.nearest_measured(symbol, tf)
+                if _hs.get("win_rate") is None:
+                    notes.append(f"hold-policy certification [{_hs.get('tier')}] "
+                                 "with win rate unmeasured")
                 else:
-                    _mandate_note = (
-                        f" · {symbol} capped watch-only by the 2y mandate "
-                        "(negative EV both modes, both splits)")
-            else:
-                _mok, _mwhy = _mcfg.filter_ok(
-                    symbol, tf, getattr(self, "feed", None))
-                if not _mok:
-                    tier = "watch-only"
-                    _mandate_note = f" · {_mwhy}"
-                else:
-                    # win-rate search confluence (abstention only):
-                    # regime align + cross-TF agree, both causal
-                    _cok, _cwhy = _mcfg.confluence_ok(
-                        symbol, tf, int(direction or 0),
-                        getattr(self, "feed", None),
-                        dirs_by_tf or self._sibling_dirs(symbol, tf))
-                    if not _cok:
-                        tier = "watch-only"
-                        _mandate_note = f" · {_cwhy}"
-        # HOLD POLICY: every managed cell carries its certified badge
-        # (HOLD-OUT VERIFIED / IN-SAMPLE SHADOW / UNGRADEABLE · WARMUP)
-        # and measured win rate — the tier may size the position but the
-        # hold side itself is never gated (no abstention).
-        try:
-            from . import hold_policy as _hp_t
-            if _hp_t.managed(symbol, tf):
-                _hs = _hp_t.summary(symbol, tf)
-                _wr = _hs.get("win_rate")
-                _lo = _hs.get("confidence")
-                _wr_txt = (f"wr {100 * _wr:.1f}%, wilson lo {100 * _lo:.1f}%"
-                           if _wr and _lo else
-                           "no certified wr — warmup")
-                # `_hs['tier']` is the HOLD POLICY'S certification badge
-                # ("ROWS VERIFIED · SHIP GATE FAIL"), not this card's size
-                # tier — printing it as "tier" put a status sentence in a
-                # field every panel reads as full/half/quarter. Name it.
-                _mandate_note += (f" · hold-policy certification "
-                                  f"[{_hs.get('tier')}] {_wr_txt}")
+                    notes.append(f"hold-policy certification [{_hs.get('tier')}] "
+                                 f"measured win rate {100 * float(_hs['win_rate']):.1f}%")
+                if (_nearest and _hs.get("win_rate") is None
+                        and _nearest.get("tf_min") != _hp.TF_MINUTES.get(tf)):
+                    notes.append(str(_nearest.get("note") or "nearest measured lane disclosed"))
         except Exception:
             pass
-        return {"tier": tier, "p_side": round(p_side, 4),
+
+        issue_note = "; ".join(notes)
+        return {"tier": "watch-only" if no_side else "full",
+                "p_side": round(p_side, 4),
                 "noise_floor_s": round(floor_s, 5),
                 "score_floor_ratio": round(x, 3),
                 "calib_n": len(pool), "calib_source": source,
                 "calib_provisional": len(pool) < 40,
-                "tier_rule": ("size hint only — the side is never suppressed "
-                              "by the tier; watch-only = below the measured "
-                              "noise floor" + _mandate_note)}
+                "weak_score": bool(x <= 1.0),
+                "issue_note": issue_note,
+                "tier_rule": issue_note}
+
 
     def _direction_ladder(self, symbol: str, tf: str, score: float,
                           comps: list, brain: dict, prev_side: int) -> tuple[int, str, float]:
@@ -3374,7 +3351,7 @@ class PredictionEngine:
         # click arms a tf-minute (22/44/130/247) background timer on
         # THIS (asset, tf) only.  While it runs the app refuses any
         # other prediction for the same cell; every other cell — and
-        # this asset on other timeframes — stays free (4×4 = 16
+        # this asset on other timeframes — stays free (5×5 = 25
         # independent predictions).  Only timer expiry re-enables the
         # cell.  The timer starts at the CLICK, before the stages run.
         from . import hold_policy as _hp
@@ -3972,10 +3949,29 @@ class PredictionEngine:
             _dir_lv = int(_lv["direction"]) if _lv else direction
             _tp_lv = (float(_lv["tp"]) if _lv else
                       (tps[-1]["level"] if tps else None))
+            # Canonical published pair: keep the observed stop and derive
+            # the target at exactly 2:1. This is the same pair rechecked,
+            # displayed, and sealed; no side panel gets its own ratio.
+            _pub_tp = float(_tp_lv) if _tp_lv else None
+            _pub_sl = round(float(sl), 6) if sl else None
+            final_floor = {}
+            if (_pub_sl and entry_used and int(direction or 0) in (-1, 1)):
+                _entry_pair = float(entry_used)
+                _stop_dist = abs(_entry_pair - float(_pub_sl))
+                if _stop_dist > 0:
+                    _old_tp_dist = (abs(float(_pub_tp) - _entry_pair)
+                                    if _pub_tp else 0.0)
+                    _pub_tp = round(_entry_pair + int(direction) * 2.0
+                                    * _stop_dist, 6)
+                    if _old_tp_dist > 0:
+                        final_floor = {"rr_before_floor": round(
+                            _old_tp_dist / _stop_dist, 4)}
+            _ratio_canonical = (2.0 if _pub_tp and _pub_sl else ratio_used)
             from .levels import valid as _lv_valid
             _levels_ok = bool(_lv_valid({
-                "entry": entry_used, "tp": _tp_lv, "sl": sl,
-                "direction": _dir_lv}) if _tp_lv and sl else False)
+                "entry": entry_used, "tp": _pub_tp, "sl": _pub_sl,
+                "direction": int(direction or 0)})
+                if _pub_tp and _pub_sl else False)
             _lstats = {}
             try:
                 _lstats = self.ledger.stats(symbol, tf) or {}
@@ -3985,7 +3981,7 @@ class PredictionEngine:
                 direction=direction, conf=conf,
                 floor=float(res.get("asset_floor") or CONFIDENCE_FLOOR),
                 feed_age_s=_age, voters=_voters, levels_ok=_levels_ok,
-                ratio=ratio_used,
+                ratio=_ratio_canonical,
                 lock_dir=int(getattr(cyc, "direction", 0) or 0) if cyc else 0,
                 tfs_computed=len(res_pack),
                 exp_bps=(_lstats.get("exp_bps_recent")
@@ -4010,30 +4006,6 @@ class PredictionEngine:
             wts = damp_all(self.cci.get_weights(symbol, tf))
             top_w = sorted(wts.items(), key=lambda kv: -abs(kv[1]))[:8]
             ai = job.get("ai") or {}
-            # ── floor the PUBLISHED pair at 1:1 (USER RULE) ─────────────
-            # Computed here, once, so the card cannot show a target closer
-            # than its stop on either the contract path or the preview
-            # fallback. Widens the target; never narrows the measured stop.
-            _pub_tp = (float(_tp_lv) if _tp_lv else
-                       (float(tps[-1]["level"]) if tps else None))
-            _pub_sl = round(sl, 6) if sl else None
-            if (_pub_tp and _pub_sl and entry_used
-                    and int(direction or 0) in (-1, 1)):
-                try:
-                    _e = float(entry_used)
-                    _d = int(direction)
-                    _sd = abs(_e - float(_pub_sl))
-                    _td = abs(float(_pub_tp) - _e)
-                    if _sd > 0 and (_td < _sd or (_pub_tp - _e) * _d <= 0):
-                        _pub_tp = round(_e + _d * _sd, 6)
-                        final_floor = {"rr_before_floor": round(
-                            _td / _sd if _sd else 0.0, 4)}
-                    else:
-                        final_floor = {}
-                except (TypeError, ValueError):
-                    final_floor = {}
-            else:
-                final_floor = {}
             final = {
                 "signal": "BUY" if direction > 0 else ("SELL" if direction < 0 else "FLAT"),
                 "direction": direction,
@@ -4056,31 +4028,16 @@ class PredictionEngine:
                 "entry": round(entry_used, 6),
                 "atr": round(atr, 6),
                 "tps": tps,
-                # THE HEADLINE TP (fixed 2026-11-26): this box never carried
-                # a `tp`/`tier` at all — the UI read `tp: null · tier: null`
-                # beside a valid sealed contract (`contract_tp`), which reads
-                # as "no target" on the one panel the user opens on purpose.
-                # Publish the same number the ladder ends at, and the tier
-                # the size hint actually resolved to.
-                # THE PUBLISHED PAIR IS FLOORED AT 1:1 (USER RULE).
-                # When no contract is locked the card falls back to the
-                # horizon target from `tps` and a SEPARATELY measured `sl` —
-                # two numbers that were never compared, so the board could
-                # publish a target closer than the stop. Live proof
-                # 2026-11-27: 7 of 16 cells below 1:1 on this path alone
-                # (BNB tf1 0.474, BTC tf1/tf3 0.500, ETH tf1/tf2 0.800,
-                # ETH tf3 0.545, PAXG tf1 0.543) while the contract path had
-                # already been floored. Flooring at the publish point is
-                # what makes the rule true of the CARD, not just of the
-                # contract behind it.
+                # Publish the canonical pair assembled above; the displayed
+                # ratio, UI levels, recheck, and lock all use that derivation.
                 "tp": _pub_tp,
                 "sl": _pub_sl,
                 "rr_floor": final_floor or None,
-                "tp_source": ("locked contract — horizon target"
-                              if _lv else
-                              "preview ladder — measured, no lock"),
+                "tp_source": ("canonical 2:1 contract"
+                              if _pub_tp and _pub_sl else
+                              "unmeasured — no valid stop/target pair"),
                 "tier": (res.get("tier")
-                         or getattr(cyc, "tier", None) or "watch-only"),
+                         or getattr(cyc, "tier", None) or "full"),
                 "verdict_snapshot": {
                     "verdict": (getattr(cyc, "verdict", None)
                                 if cyc is not None else None),
@@ -4089,7 +4046,7 @@ class PredictionEngine:
                     "issue_note": (getattr(cyc, "issue_note", None)
                                    if cyc is not None else None),
                 },
-                "ratio": ratio_used,
+                "ratio": _ratio_canonical,
                 "levels_source": levels_source,
                 "contract_state": ("locked" if _lv and cyc and cyc.level_contract
                                    else "legacy-locked" if _lv else "preview-only"),
@@ -4316,7 +4273,6 @@ class PredictionEngine:
                                 target="re-anchored on the live price",
                                 source=str((self.analyse_job or {})
                                            .get("source") or "analyse"),
-                                system_mode="old",
                                 now_price=_live_r)
                     except Exception:
                         log.exception("stale-anchor re-seal failed for %s|%s",
@@ -4357,6 +4313,11 @@ class PredictionEngine:
                     symbol, tf, int(final.get("direction") or 0))
                 cyc.regime_conflict = _conflict
                 cyc.prediction_lock = dict(final.get("prediction_lock") or {})
+                # the lane contract travels WITH the card, so a panel that
+                # renders a cycle (not just an analysis) still has the
+                # window's own σ and cannot recompute a different one
+                cyc.lane_contract = (dict(final["lane_contract"])
+                                     if final.get("lane_contract") else None)
                 if _conflict is not None:
                     # routing held on the next tick; the tier, the side and
                     # the sealed contract are untouched (see the note above)
@@ -5144,11 +5105,11 @@ class PredictionEngine:
                 dc["message"] = "MIXED SIGNALS"
             res["double_check"] = dc
             if not dc["issued"]:
-                # disagreement is shown, never a veto (docs11-doublecheck
-                # §5: pick the stronger side, display both) — cap the
-                # tier at quarter as degraded evidence instead
-                res["tier"] = "quarter" if res.get("tier") in ("full", "half") else res.get("tier", "watch-only")
+                # Disagreement is a visible risk note, not a size or side veto.
+                res["tier"] = "full"
                 res["degraded_evidence"] = True
+                res["issue_note"] = (str(res.get("issue_note") or "")
+                                     + "; mixed votes; risk accepted")
             _dc_before = float(res.get("confidence") or 0.0)
             res["confidence"] = dc["confidence"]
             try:
@@ -5189,7 +5150,7 @@ class PredictionEngine:
         except Exception:
             log.exception("groq synthesis failed")
         # ---- tape veto + lock sync (advice 8.1) ----
-        self._apply_tape_veto(symbol, res_pack)
+        self._record_adverse_tape_risk(symbol, res_pack)
         # Do not rewrite the settlement lock from a later live recompute.
         # Its side/confidence/reason are the frozen prediction for this W;
         # only a new cycle or an explicit emergency re-lock may replace it.
@@ -5369,24 +5330,8 @@ class PredictionEngine:
                 "original_id": lock["original_id"], "old_entry": old_entry,
                 "new_entry": price, "halt_s": 30, "row": row}
 
-    def _apply_tape_veto(self, symbol: str, res_pack: dict[str, dict]) -> None:
-        """Adverse tape cuts SIZE, graded by how adverse it actually is.
-
-        It used to trip on a flat 4 bps move over three bars whenever
-        confidence < 0.62 — on a tape whose per-minute sigma is ~7 bps that
-        is ordinary noise, so nearly every window was cut to watch-only and
-        the board read as a permanently pessimistic "no trade" system.
-
-        Now the threshold is measured: `need = max(4 bps, 2·sigma_bar·√3)`
-        (a two-sigma, three-bar adverse move for THIS asset and timeframe).
-        ratio = |move| / need:
-          * ratio >= 1.0  → tier cut to watch-only (the tape really is
-            contradicting the call), side untouched, reason printed;
-          * 0.6 … 1.0     → one notch (full→half→quarter): partial credit,
-            size reduced instead of the trade cancelled;
-          * below 0.6     → not a contradiction; only the measurement is
-            recorded (`tape_z`) so the claim can be audited later.
-        """
+    def _record_adverse_tape_risk(self, symbol: str, res_pack: dict[str, dict]) -> None:
+        """Record adverse tape risk without vetoing or resizing a side."""
         price = self.feed.prices().get(symbol, 0.0)
         if price <= 0:
             return
@@ -5403,39 +5348,26 @@ class PredictionEngine:
             if not opposes:
                 res["tape_z"] = 0.0
                 continue
-            base_bps = 4e-4
             _ring = self.hist.ring(self.hist.tf_key(symbol, tf, "std_r"),
                                    HIST_STD_R)
             _sig = float(_ring.mean()) if len(_ring) else 0.0
-            _need_bps = max(base_bps, 2.0 * _sig * (3.0 ** 0.5)) if _sig else base_bps
+            _need_bps = max(4e-4, 2.0 * _sig * (3.0 ** 0.5)) if _sig else 4e-4
             ratio = abs(move) / price / _need_bps
             res["tape_z"] = round(ratio, 3)
             res["tape_need_bps"] = round(_need_bps * 1e4, 2)
             conf = float(res.get("confidence") or 0.0)
             if conf >= 0.62 or ratio < 0.6:
                 continue
-            # an issued call with no explicit tier is a full-size call
-            before = str(res.get("tier") or "full")
-            if ratio >= 1.0:
-                res["tier"] = "watch-only"     # side still stands (never 0)
-                after = "watch-only"
-            else:
-                after = {"full": "half", "half": "quarter",
-                         "quarter": "quarter"}.get(before, before)
-            if after == before:
-                continue
-            res["tier"] = after
-            res["tape_veto"] = True
-            res["reason"] = (
-                f"TAPE VETO {ratio:.2f}× noise ({abs(move) / price * 1e4:+.1f} bps "
-                f"over 3 bars vs {_need_bps * 1e4:.1f} bps needed) against the "
-                f"call at conf {conf:.2f}: size {before}→{after}, side stands. "
-                + str(res.get("reason") or ""))[:420]
+            note = (f"ADVERSE TAPE {ratio:.2f}× noise ({abs(move) / price * 1e4:.1f} bps "
+                    f"over 3 bars vs {_need_bps * 1e4:.1f} bps reference) against "
+                    f"the call at confidence {conf:.2f}; full size retained, risk accepted")
+            res["tape_risk_alert"] = True
+            res["issue_note"] = (str(res.get("issue_note") or "") + "; " + note).strip("; ")
             disp = self.display_systems.get((symbol, tf))
             if disp is not None:
-                disp["tier"] = after
-                disp["reason"] = res["reason"]
-                disp["tape_veto"] = True
+                disp["tier"] = "full"
+                disp["issue_note"] = res["issue_note"]
+                disp["tape_risk_alert"] = True
                 disp["tape_z"] = res["tape_z"]
                 disp["tape_need_bps"] = res["tape_need_bps"]
 
@@ -5867,17 +5799,16 @@ class PredictionEngine:
                         from .config import asset_issue_floor as _aif_d
                         _dfloor = float(_aif_d(symbol))
                         _dconf = float(cyc.confidence or 0.0)
-                        if _dconf <= _dfloor and _tier_before != "watch-only":
-                            disp["tier"] = "watch-only"
-                            disp["tier_rule"] = (
-                                str(disp.get("tier_rule") or "")
-                                + f" · tier capped at watch-only at publish: "
-                                  f"confidence {_dconf:.3f} <= issue floor "
-                                  f"{_dfloor:.3f} (the size hint may never "
-                                  f"outrank the published gate)")
+                        if _dconf <= _dfloor:
+                            _risk_note = (f"weak confidence {_dconf:.3f} below "
+                                          f"reference floor {_dfloor:.3f}; "
+                                          "full size retained, risk accepted")
+                            disp["tier"] = "full"
+                            disp["tier_rule"] = _risk_note
+                            disp["issue_note"] = _risk_note
                             if cyc is not None:
-                                # the cycle is what the next tick reads
-                                cyc.tier = "watch-only"
+                                cyc.tier = "full"
+                                cyc.issue_note = _risk_note
                     except Exception:
                         log.exception("tier re-derivation failed for %s/%s",
                                       symbol, tf)
@@ -5901,9 +5832,6 @@ class PredictionEngine:
         price = self.feed.prices().get(symbol, 0.0)
         if not cyc.issued or cyc.active_k is None or price <= 0:
             return None, None, None, None, None
-        if cyc.confidence < CONFIDENCE_FLOOR:
-            return None, None, None, None, None
-
         # F28: ratio band from the ARC computed during the pipeline pass
         arc_info = res.get("arc") or {}
         ratio = arc_info.get("ratio")
@@ -6002,9 +5930,19 @@ class PredictionEngine:
             cyc.execution_eligible = False
             return None
 
-        # A restart inside an unexpired prediction window must restore the
-        # exact serialized contract, not refit it from the newly warmed tape.
+        # A restart inside an unexpired prediction window restores only a
+        # contract that still matches the current 2:1 payoff contract. Older
+        # sealed ratios are retained in history but rebuilt for the active
+        # lane instead of silently persisting the obsolete rule.
+        from .moves_risk import RR_TARGET as _RR_TARGET
         saved = lock_row.get("level_contract")
+        #: the side the stored pair was sealed for — read from the row itself,
+        #: never inferred from the pair (a pair cannot say which way it was
+        #: meant to be traded)
+        saved_dir = int((lock_row.get("contract_direction")
+                         or lock_row.get("direction")
+                         or (saved or {}).get("side")
+                         or (saved or {}).get("direction") or 0) or 0)
         saved_lock = lock_row.get("contract_lock")
         saved_cycle = lock_row.get("contract_cycle_id")
         saved_revision = int(lock_row.get("level_revision") or 0)
@@ -6015,6 +5953,8 @@ class PredictionEngine:
                     saved, symbol=cyc.symbol, timeframe=cyc.tf,
                     cycle=saved_cycle, side=side, revision=saved_revision,
                     lock_id=saved_lock.get("lock_id"), entry=entry)
+                and abs(float((saved or {}).get("ratio") or 0.0)
+                        - _RR_TARGET) < 1e-6
                 and saved_end > now):
             cyc.cycle_id = saved_cycle
             cyc.lock_id = saved_lock["lock_id"]
@@ -6032,17 +5972,7 @@ class PredictionEngine:
             cyc.sl_tighten = float(lock_row.get("contract_sl_tighten") or cyc.sl_tighten)
             cyc.issued = bool(lock_row.get("contract_issued", cyc.issued))
             if lock_row.get("contract_tier"):
-                # Restore the window's tier, but never let a row written by
-                # an older build (different bands / no floor provenance)
-                # contradict the freshly computed one: the board then shows
-                # "P 0.97 · watch-only" and looks rigged. A restored tier is
-                # accepted only when its own band agrees with this window's
-                # measured score/floor ratio.
-                _rt = str(lock_row["contract_tier"])
-                _rx = float(cyc.score_floor_ratio or 0.0)
-                _band = ("watch-only" if _rx <= 1.0 else "quarter" if _rx <= 1.5
-                         else "half" if _rx <= 2.5 else "full")
-                cyc.tier = _rt if (_rx <= 0 or _rt == _band) else _band
+                cyc.tier = "full"
             if lock_row.get("contract_confidence") is not None:
                 # ── A RESTORED CONFIDENCE MAY NOT INFLATE (2026-11-26) ──
                 # The tier three lines up is already protected ("a restored
@@ -6092,6 +6022,32 @@ class PredictionEngine:
                     target.locked_cci = saved_target.get("locked_cci")
             if isinstance(lock_row.get("contract_risk"), dict):
                 cyc.risk = dict(lock_row["contract_risk"])
+            # ── A RESTORED CONTRACT MAY NOT RE-ARM ITSELF (2026-11-28) ──
+            # `saved` is this window's frozen pair and it is adopted whole —
+            # INCLUDING when the stored row was written for a side the tape
+            # has since left behind. On the live board that is exactly what
+            # happened: BTC tf1 printed `▼ BEARISH` with its stop at 62,292
+            # while the market traded 68,337, i.e. a stop 875 bp BELOW a
+            # rising tape. The row was legal when it was written and inert
+            # now, but `execution_eligible` is re-derived two lines down from
+            # "is a side issued", not from "does this side still describe
+            # anything".
+            #
+            # A restored contract keeps its LEVELS (they are the frozen
+            # evidence and the grading anchor) but it may never be
+            # EXECUTION-ELIGIBLE against a direction the live analysis no
+            # longer holds. The direction itself is NOT rewritten: relabelling
+            # a stored pair would invent a trade nobody took.
+            _live_dir = int(getattr(cyc, "direction", 0) or 0)
+            _saved_dir = int((saved or {}).get("side") or saved_dir or 0)
+            _dir_mismatch = bool(_live_dir and _saved_dir
+                                 and _live_dir != _saved_dir)
+            if _dir_mismatch:
+                cyc.restore_note = (
+                    f"stored contract was sealed for side {_saved_dir:+d}; "
+                    f"this window's analysis reads {_live_dir:+d} — the "
+                    "levels are kept as the frozen record and are NOT a "
+                    "live order")
             cyc.tp, cyc.sl = saved["tp"], saved["sl"]
             cyc.tp_dist, cyc.sl_dist, cyc.ratio = saved["tp_dist"], saved["sl_dist"], saved["ratio"]
             if cyc.targets:
@@ -6100,11 +6056,10 @@ class PredictionEngine:
                 cyc.issued and cyc.tier != "watch-only"
                 and not saved.get("below_floor") and not cyc.contract_tp_hit
                 and not cyc.sl_observed and not cyc.pending_reset
+                and not _dir_mismatch
                 and getattr(self.feed, "mode", None) == "binance")
             return cyc.level_contract
 
-        # Cap only the TP distance at the user's 4:1 maximum, keeping the
-        # measured stop and recording the uncapped evidence in the risk block.
         tp, sl = _levels._number(cyc.tp), _levels._number(cyc.sl)
         lv = {"entry": entry, "tp": tp, "sl": sl, "direction": side}
         if not _levels.valid(lv):
@@ -6114,51 +6069,33 @@ class PredictionEngine:
                 side=side)
             cyc.execution_eligible = False
             return None
-        tp_dist, sl_dist = abs(tp - entry), abs(entry - sl)
-        rr = tp_dist / sl_dist if sl_dist else 0.0
-        if rr > _levels.MAX_RR:
-            risk.setdefault("raw_tp_bps", risk.get("tp_bps"))
-            risk.setdefault("raw_ratio", rr)
-            tp_dist = _levels.MAX_RR * sl_dist
-            tp = entry + side * tp_dist
-            cyc.tp = round(tp, 8)
-            if cyc.targets:
-                cyc.target(len(cyc.targets)).level = cyc.tp
-            risk["tp"] = cyc.tp
-            risk["tp_dist"] = tp_dist
-            risk["tp_bps"] = tp_dist / entry * 1e4
-            risk["rr"] = risk["ratio"] = _levels.MAX_RR
-            rr = _levels.MAX_RR
-        # ── THE 1:1 FLOOR (USER RULE), applied to the CONTRACT ──────────
-        # This used to demote the cycle to watch-only when the ratio came
-        # out below 1:1 — i.e. exactly the abstention the user forbids — and
-        # it published the sub-1:1 pair anyway, so the card showed a trade
-        # paying less than it risked. Live board 2026-11-27 before this fix:
-        # 9 of 16 cells below 1:1 (BNB tf1 0.474, BTC tf1/tf3 0.500, ETH tf1/
-        # tf2 0.800, ETH tf3 0.545, PAXG tf2 0.543).
-        #
-        # The floor WIDENS THE TARGET to meet the measured stop; it never
-        # narrows the stop, because the stop is the risk unit and shrinking
-        # it to buy a prettier ratio would raise the loss frequency. The
-        # window still ships a side at full size — nothing abstains.
-        if sl_dist > 0 and rr < 1.0 - 1e-6:
-            risk.setdefault("rr_before_floor", round(rr, 6))
-            tp_dist = sl_dist
-            tp = entry + side * tp_dist
-            cyc.tp = round(tp, 8)
-            if cyc.targets:
-                cyc.target(len(cyc.targets)).level = cyc.tp
-            risk["tp"] = cyc.tp
-            risk["tp_dist"] = tp_dist
-            risk["tp_bps"] = tp_dist / entry * 1e4
-            risk["rr"] = risk["ratio"] = 1.0
-            risk["rr_floor_applied"] = True
-            rr = 1.0
-            if not any(e.get("type") == "rr_floor_applied" for e in cyc.events):
-                cyc.events.append({"ts": now, "type": "rr_floor_applied",
-                                   "from": risk["rr_before_floor"], "to": 1.0})
+        sl_dist = abs(entry - sl)
+        if sl_dist <= 0:
+            cyc.execution_eligible = False
+            return None
+        old_tp_dist = abs(tp - entry)
+        old_ratio = old_tp_dist / sl_dist
+        # One contract, everywhere: retain the measured stop and place the
+        # target at RR_TARGET × that stop. This both widens sub-2:1 targets
+        # and normalizes targets above 2:1; stop risk is never narrowed.
+        risk.setdefault("raw_tp_bps", risk.get("tp_bps"))
+        risk.setdefault("raw_ratio", old_ratio)
+        tp_dist = _RR_TARGET * sl_dist
+        tp = entry + side * tp_dist
+        cyc.tp = round(tp, 8)
+        if cyc.targets:
+            cyc.target(len(cyc.targets)).level = cyc.tp
+        risk.update({"tp": cyc.tp, "tp_dist": tp_dist,
+                     "tp_bps": tp_dist / entry * 1e4,
+                     "rr": _RR_TARGET, "ratio": _RR_TARGET,
+                     "rr_target_applied": True})
+        if abs(old_ratio - _RR_TARGET) > 1e-6 and not any(
+                e.get("type") == "rr_target_applied" for e in cyc.events):
+            cyc.events.append({"ts": now, "type": "rr_target_applied",
+                               "from": round(old_ratio, 6),
+                               "to": _RR_TARGET})
         cyc.tp_dist, cyc.sl_dist = tp_dist, sl_dist
-        cyc.ratio = round(rr, 6) if sl_dist else None
+        cyc.ratio = _RR_TARGET
 
         # Give each issuance/relock a fresh lock fingerprint, distinct from
         # the settlement-window row's mutable metadata.
@@ -6173,7 +6110,7 @@ class PredictionEngine:
         revision = max(1, int(lock_row.get("level_revision") or 0) + 1)
         cycle_id = f"{cyc.symbol}:{cyc.tf}:{int(float(cyc.cycle_start or now) * 1000)}"
         frozen = {"entry": entry, "tp": tp, "sl": sl, "direction": side}
-        source = "horizon-forecast" if (cyc.forecast or {}).get("mode") == "new" else "measured-moves"
+        source = "measured-moves"
         contract = _levels.make_contract(
             frozen, symbol=cyc.symbol, timeframe=cyc.tf, cycle=cycle_id,
             side=side, revision=revision, lock_id=contract_lock["lock_id"],
@@ -6502,8 +6439,7 @@ class PredictionEngine:
         }
         out = think(symbol=symbol, tf=tf, res=res, store=store,
                     graded=self._graded_rows(symbol, tf),
-                    floor=float(CONFIDENCE_FLOOR),
-                    system_mode="old")
+                    floor=float(CONFIDENCE_FLOOR))
         cyc = _cyc
         if cyc is not None:
             out["verdict"] = cyc.verdict
@@ -6532,15 +6468,16 @@ class PredictionEngine:
         brain_sigs = [float(inst.get("h_signal", 0.0))
                       for inst in (res.get("brain") or {}).get("instances", [])]
         tps = final.get("tps") or []
-        tp = final.get("contract_tp")
+        # The explicit canonical pair used by recheck/display takes priority
+        # over legacy ladder fields; a stale sub-target must not seal a
+        # different RR from the one the user saw.
+        tp = final.get("tp") or final.get("contract_tp")
         if tp is None and tps:
             tp = tps[-1].get("level")
         if tp is None:
             tp = final.get("prediction", {}).get("tp")
         sl = final.get("sl") or final.get("contract_sl")
-        # The sealed target is ALWAYS the measured ladder (old system). The
-        # forecast used to be able to override it here; the new system is
-        # deleted (2026-11-27), so there is no branch to take.
+        # The sealed target is the canonical measured 2:1 ladder.
         from . import mandate_cfg as _mcfg_s
         # CERTIFIED HOLD POLICY — the sealed prediction carries the
         # cell's decoupled ROW geometry (TP = k_row·m_row·q80-scale,
@@ -6569,10 +6506,6 @@ class PredictionEngine:
                 _era_m = float(_sum.get("era_m") or 0.0)
                 _use_era_geometry = bool(_scale and _scale > 0 and _era_m
                                          and 0 < _era_m < 999.0)
-                # Every hold-cell lock is bounded, even if warmup data is
-                # too thin to derive row geometry (then retain the measured
-                # analysis levels but still enforce maximum hold).
-                _use_era = True
                 _bars_pair = (
                     _hp_s.build_era_bars(
                         symbol, tf, entry_hold,
@@ -6602,14 +6535,16 @@ class PredictionEngine:
                 except Exception:
                     log.exception("cost-floor check failed for %s|%s",
                                   symbol, tf)
-                if _bars_pair:
-                    tp, sl = float(_bars_pair[0]), float(_bars_pair[1])
+                # The hold-policy pair is retained as a research reference
+                # only. The live lock continues using the canonical 2:1 pair.
                 hold_block = {
                     **_sum,
                     "hold_rules": True,
                     "scale": _scale,
                     "scale_source": _scale_src,
-                    "row_tp": tp, "row_sl": sl,
+                    "reference_row_tp": (float(_bars_pair[0]) if _bars_pair else None),
+                    "reference_row_sl": (float(_bars_pair[1]) if _bars_pair else None),
+                    "live_geometry": "canonical 2:1 measured ladder",
                     # the ratio and the floors this lock was BUILT on, so
                     # no surface has to derive a payoff from the two prices
                     # and guess which geometry it belongs to
@@ -6617,10 +6552,9 @@ class PredictionEngine:
                     "row_rr_certified": (_cost_meta or {}).get("rr_certified"),
                     "rr_floor": (_cost_meta or {}).get("rr_floor"),
                     "cost_floor": _cost_meta,
-                    "era_ride": _use_era,
+                    "era_ride": False,
                     "geometry": "guarded_era" if _use_era_geometry else "row",
-                    "era_max_hold_s": (_hp_s.ERA_MAX_HOLD_S
-                                       if _use_era else None),
+                    "max_hold_s": TIMEFRAMES[tf]["minutes"] * 60,
                     "settle_rules": _hp_s.row_settle_rules(symbol, tf),
                     "era_geometry": {"k": _sum.get("era_k"),
                                      "m": _sum.get("era_m"),
@@ -6686,32 +6620,12 @@ class PredictionEngine:
             evidence=evidence,
             target=target,
             source=str((self.analyse_job or {}).get("source") or "analyse"),
-            system_mode="old",
             cycle_id=(getattr(cyc, "cycle_id", None) if cyc else None),
             lock_id=(getattr(cyc, "lock_id", None) if cyc else None),
             # §18 era ride: the lock outlives the window (TP, SL or
             # the certified side flipping settle it first)
-            max_hold_s=(float(hold_block.get("era_max_hold_s"))
-                        if (hold_block or {}).get("era_ride") else None),
+            max_hold_s=None,
         )
-
-    # ==================================================================
-    # prediction system — OLD ONLY
-    # ==================================================================
-    # The old-ladder ⇄ new-horizon-forecast selector, `_retarget_display`
-    # and `set_system_mode` were DELETED on 2026-11-27 on instruction:
-    # "remove new system completely, pure focus on old system".
-    #
-    # Deleted rather than defaulted, for a specific reason: a selector that
-    # merely defaults to "old" keeps two code paths alive, and the forecast
-    # path could still price a target if any stale state file, API call or
-    # saved setting said "new". There is now one geometry builder, one
-    # target, and nothing to switch.
-    #
-    # What the forecast STILL does: it is computed and shown, and graded at
-    # the window's horizon like any other call. It is a published opinion,
-    # not a barrier. That keeps the panel the user can read without letting
-    # an unsealed number set a stop.
 
     def _save_cycles_state(self) -> None:
         """Persist display retargets only if the lock/cycle writer supports it.
@@ -7149,6 +7063,19 @@ class PredictionEngine:
                 row["rule"] = _mcfg_c.direction_rule(symbol, tf)
             except Exception:
                 pass
+            # ── WHY THIS CELL IS UNGRADEABLE, AND WHAT IS NEXT DOOR ────
+            # A WARMUP cell is honest but silent: it says no certified row
+            # exists for this DURATION, and stops there. The artifact does
+            # hold a walk for the same asset at a neighbouring duration (and
+            # for SOL, none at all — the walk was run when this slot held
+            # PAXG). Those are three different facts and the board grouped
+            # them under one badge. `nearest_measured` names the difference
+            # and refuses to lend the other lane's hit rate.
+            if not row.get("certified"):
+                try:
+                    row["nearest_measured"] = _hp.nearest_measured(symbol, tf)
+                except Exception:
+                    row["nearest_measured"] = None
             out[f"{symbol}|{tf}"] = row
         return out
 
@@ -8312,104 +8239,30 @@ class PredictionEngine:
                       or _hz_block.get("measured_sigma_bps") or 0.0) or None)
         except Exception:
             log.exception("trend sigma publish failed for %s/%s", symbol, tf)
-        # per-asset MANDATE geometry (2y measured, mandate_search):
-        # sl ×= k, tp = sl × R on the raw measured block — exactly the
-        # geometry the EV numbers were computed on, so the generic
-        # asset profile and TF envelope are skipped for this cell.
-        from . import mandate_cfg as _mcfg_c
-        _mscale = _mcfg_c.level_scale(symbol, tf)
-        _mandate_cell = _mscale is not None
-        if _mscale:
-            _k, _Rm = _mscale
-            # NOTE: sl_bps is scaled FIRST and tp_bps is then k x R times the
-            # ORIGINAL stop, because reading the already-scaled stop made
-            # the published ratio R and no longer k x R — a mandate cell
-            # asking for 2:1 shipped 1.667:1 on eight of sixteen cells
-            # (BTC tf2/tf4, ETH tf1/tf2, BNB tf2/tf3) with
-            # nothing on the card to say the number had moved.
-            for _b in _blocks.values():
-                _sl0 = float(_b["sl_bps"])
-                _b["sl_bps"] = round(_sl0 * _k, 3)
-                _b["tp_bps"] = round(_sl0 * _k * _Rm, 3)
-                _b["tp"] = round(_price0 * (1 + _dir * _b["tp_bps"] / 1e4), 6)
-                _b["sl"] = round(_price0 * (1 - _dir * _b["sl_bps"] / 1e4), 6)
-                _b["rr"] = (round(_b["tp_bps"] / _b["sl_bps"], 3)
-                            if _b["sl_bps"] else None)
-                _b["below_floor"] = bool(
-                    _b["sl_bps"] > 0 and _b["tp_bps"] / _b["sl_bps"] < 1.0)
-                _b["note"] = ((_b.get("note") or "")
-                              + f" · mandate k={_k} × SL, R={_Rm} "
-                                "(2y-measured)")
-        # per-asset nature scales the measured distances (gold wider,
-        # BNB tighter, ETH wider) — bps scaled, levels recomputed from
-        # the same locked anchor so the invariant cannot break
-        _prof = asset_profile(symbol)
-        if (not _mandate_cell
-                and (_prof["sl_mult"] != 1.0 or _prof["tp_mult"] != 1.0)):
-            for _b in _blocks.values():
-                # asset nature scales the 1 unit (SL); TP scales by the
-                # SAME factor so the block's measured ratio survives
-                _b["sl_bps"] = round(_b["sl_bps"] * _prof["sl_mult"], 3)
-                _b["tp_bps"] = round(_b["tp_bps"] * _prof["sl_mult"]
-                                     * (_prof["tp_mult"] / _prof["sl_mult"]), 3)
-                _b["below_floor"] = bool(
-                    _b["sl_bps"] > 0 and _b["tp_bps"] / _b["sl_bps"] < 1.0)
-                _b["tp"] = round(_price0 * (1 + _dir * _b["tp_bps"] / 1e4), 6)
-                _b["sl"] = round(_price0 * (1 - _dir * _b["sl_bps"] / 1e4), 6)
-                _b["rr"] = round(_b["tp_bps"] / _b["sl_bps"], 3) \
-                    if _b["sl_bps"] else None
-                _b["note"] = (_b.get("note", "")
-                              + f" · asset profile ×{_prof['sl_mult']} SL"
-                                f" TP = 2x unit ({symbol} nature)")
-        # TF ENVELOPE (user rule): a longer timeframe can never carry a
-        # smaller TP/SL range than a shorter one. The measured q80 MAE is
-        # noisy at small samples and can invert (tf2 < tf1 on a quiet tape),
-        # which reads as "the range does not scale with the timeframe".
-        # Enforce a monotone floor of +3% per step on the bps distances and
-        # re-anchor the levels at the SAME locked entry; the measured value
-        # is kept in `measured_*_bps` so nothing is hidden.
-        _prev_sl = _prev_tp = 0.0
+        # Barrier geometry comes from the shared 2:1 lane contract. Historical
+        # per-cell RR overrides are deliberately not applied here.
+        # Keep the measured stop monotone across the lane set, then derive
+        # every target from that same stop at the 2:1 contract. This avoids
+        # the old per-asset/per-cell overrides that produced different ratios.
+        _prev_sl = 0.0
         for _m in sorted(_blocks):
             _b = _blocks[_m]
             _b["measured_sl_bps"] = _b.get("sl_bps")
             _b["measured_tp_bps"] = _b.get("tp_bps")
-            if (not _mandate_cell and _prev_sl > 0
-                    and _b["sl_bps"] < _prev_sl * 1.03):
-                _b["sl_bps"] = round(_prev_sl * 1.03, 3)
-                _b["envelope"] = "raised to keep SL increasing with the timeframe"
-            if (not _mandate_cell and _prev_tp > 0
-                    and _b["tp_bps"] < _prev_tp * 1.03):
-                # ── THE ENVELOPE RAN ON TP ALONE AND BROKE THE RATIO ────
-                # This raised TP to keep targets increasing with the
-                # timeframe but left SL where it was, so the PUBLISHED
-                # reward:risk collapsed. Live: BTC tf2 shipped TP 7 bps
-                # against SL 7 bps (1.00:1) and BNB tf4 1.28:1, while tf1
-                # showed 2.00:1 — the same badge quoting three strategies.
-                # Break-even is 62.5 % at 0.6:1 and 33.3 % at 2:1, so this
-                # is not cosmetic.
-                #
-                # The monotone-timeframe rule is kept, but it is now applied
-                # to the RANGE and the target is then re-derived from it:
-                # SL is widened with the timeframe, and TP follows at
-                # exactly RR_TARGET x the resulting stop. The measured q80
-                # MAE stays in `measured_*_bps`, so the envelope is still
-                # visible and nothing is hidden.
-                from .moves_risk import RR_TARGET as _RRT_ENV
-                _b["sl_bps"] = round(max(_b["sl_bps"], _prev_sl * 1.03), 3)
-                _b["tp_bps"] = round(_RRT_ENV * _b["sl_bps"], 3)
-                _b["envelope"] = ("range raised to keep SL increasing with "
-                                  f"the timeframe; TP re-fixed at {_RRT_ENV:g}x "
-                                  "the stop")
+            _sl = float(_b.get("sl_bps") or 0.0)
+            if _prev_sl > 0 and _sl < _prev_sl * 1.03:
+                _sl = _prev_sl * 1.03
+                _b["envelope"] = "stop widened to preserve timeframe ordering"
+            _b["sl_bps"] = round(_sl, 3)
+            _b["tp_bps"] = round(2.0 * _sl, 3)
             _b["tp"] = round(_price0 * (1 + _dir * _b["tp_bps"] / 1e4), 6)
             _b["sl"] = round(_price0 * (1 - _dir * _b["sl_bps"] / 1e4), 6)
-            _b["rr"] = (round(_b["tp_bps"] / _b["sl_bps"], 3)
-                        if _b["sl_bps"] else None)
-            _b["below_floor"] = bool(
-                _b["sl_bps"] > 0 and _b["tp_bps"] / _b["sl_bps"] < 1.0)
+            _b["rr"] = 2.0 if _sl > 0 else None
+            _b["below_floor"] = False
             if _b.get("envelope"):
                 _b["note"] = (_b.get("note", "")
                               + f" · TF envelope: {_b['envelope']}")
-            _prev_sl, _prev_tp = float(_b["sl_bps"]), float(_b["tp_bps"])
+            _prev_sl = _sl
         _horizon_block = _blocks[_mins[-1]]     # horizon TP ALWAYS calculated FIRST
         # CANONICAL LADDER (audit §1.2): TP1 is a monotone fraction of the
         # entry → TF-TP span, built in ONE place (app/contracts.py). It used
@@ -8472,7 +8325,7 @@ class PredictionEngine:
             trend_gate=_trend_evidence(symbol, tf,
                                        int(res.get("direction") or 0)),
             trend_flip=(_trend_flip or {}),
-            tier=str(res.get("tier") or "watch-only"),
+            tier=str(res.get("tier") or "full"),
             p_side=float(res.get("p_side") or 0.5),
             calib_n=int(res.get("calib_n") or 0),
             calib_source=str(res.get("calib_source") or ""),
@@ -8490,86 +8343,6 @@ class PredictionEngine:
             refreshed_at=now,
             qdpc_tau=res.get("qdpc_tau"),
         )
-        # ── NEW system (horizon forecast): the forecast price at the
-        # end of this timeframe IS the target; SL stays from the
-        # measured block. Magnitude = σ-scaled expected move, tilted
-        # by signal strength — labelled a model forecast, and graded
-        # against the realised price at the horizon like any call.
-        # ── THE NEW (FORECAST) SYSTEM IS GONE ───────────────────────────
-        # This block used to pick a mode from the agents' settings and let a
-        # forecast price REPLACE cyc.tp. That is deleted, not disabled: the
-        # mode variable is a constant now and the forecast is computed only
-        # to be DISPLAYED (it is graded at the horizon like any call, and
-        # the card still shows it), never to price a target. The user's
-        # instruction was "remove new system completely, pure focus on old
-        # system" — a selector that happens to default to "old" would still
-        # be the new system waiting to be switched back on.
-        _mode = "old"
-        _sigma = max(float(_horizon_block.get("sigma_bps") or 0.0),
-                     float(_horizon_block.get("q50") or 0.0))
-        # TAIL-UNIT SCALING (2y real-data mandate): the old formula
-        # (factor × σ) is a MEAN-scaled target measured against a
-        # q80-MAE stop — on real bars that ratio is structurally
-        # 0.65–0.80, so EVERY new-mode window fell below the 1:1
-        # floor and the model could never issue. The stop is the
-        # tape's own tail unit; the target is now that unit tilted
-        # by signal strength. σ stays in the payload for display.
-        #
-        # THE TILT MAY NEVER PUSH A SIGNAL UNDER 1:1 (user rule, absolute).
-        # The old band started at 0.7 because 0.35 × 2.0 = 0.7 — any signal
-        # that was not almost saturated landed below the floor and the cell
-        # went "watch-only" permanently. That is what the board showed for
-        # six days: 12 of 16 cells NOT TRADEABLE, 4 ungradeable. The tilt
-        # now modulates how FAR ABOVE the floor a target sits (1:1 .. 2:1)
-        # instead of deciding whether the trade is legal at all. A weak
-        # signal still gets the smallest legal target and still carries the
-        # weak score in its tier/issue_note — it is no longer silenced.
-        _factor = (0.5 + 0.5 * min(1.0, abs(float(
-            res.get("cci_adjusted") or res.get("cci") or 0.0)) / 0.08))
-        _sl_bps = float(_horizon_block.get("sl_bps") or 0.0)
-        # WHICH target ratio to aim at, most specific first:
-        #   1. the ratio this exact (asset, tf) cell measured out of sample
-        #      (app/mandate_cfg.py CELL_RR — only 3 cells clear both the
-        #      1:1 floor and positive holdout EV);
-        #   2. the per-asset mandate override;
-        #   3. the global default.
-        # The scan in docs/WINRATE_AT_1_TO_1.md found the optimal ratio is
-        # NOT constant across cells — tf1/tf2 have zero positive-EV points
-        # at >= 1:1 while tf4 has 52 of 84 — so a single global knob was
-        # the wrong shape. A cell with no measurement keeps the default
-        # rather than being silenced.
-        #   1. the ratio this exact (asset, tf) cell measured out of sample;
-        #   2. otherwise the global default.
-        # There is no per-asset forecast override any more: the new system
-        # is deleted, so this ratio is used ONLY to place the displayed
-        # forecast, never to set a barrier.
-        _rr_cell = _mcfg_c.new_rr_cell(symbol, tf)
-        _rr_n = _rr_cell or NEW_TARGET_RR
-        _rr_src = ("measured cell ratio" if _rr_cell else "global default")
-        _mag = _factor * _rr_n * _sl_bps if _sl_bps > 0 \
-            else _factor * _sigma
-        _fc_price = round(_price0 * (1 + _dir * _mag / 1e4), 6) \
-            if _price0 > 0 else None
-        cyc.forecast = {
-            "mode": _mode, "price": _fc_price,
-            "move_bps": round(_mag, 2), "minutes": W,
-            "end_ts": _g_end,
-            "direction": (1 if (_fc_price or 0) >= _price0 else -1)
-            if _fc_price else int(_dir),
-            # where this window's target ratio came from, and — when it was
-            # measured — the out-of-sample evidence behind it. A ratio
-            # presented without its provenance is a number nobody can audit.
-            "rr_target": round(float(_rr_n), 4),
-            "rr_source": _rr_src,
-            "rr_evidence": (dict(_mcfg_c.CELL_RR.get((symbol, tf)) or {})
-                            if _rr_cell else None),
-        }
-        # (the forecast no longer prices anything — see the block above)
-        # user rule: below 1:1 is not worth trading -> watch-only
-        if (cyc.ratio is not None and cyc.ratio < 1.0):
-            cyc.tier = "watch-only"
-            cyc.events.append({"ts": now, "type": "below_ratio_floor",
-                               "ratio": cyc.ratio})
         cyc.events.append({"ts": now, "type": "cycle_fresh", "reason": reason})
         cyc.risk = dict(_horizon_block)
 
@@ -9219,29 +8992,14 @@ class PredictionEngine:
             new_direction = original_direction
 
         if new_direction == original_direction:
-            # SAFE — BE CAUTIOUS (amber): prediction stays active,
-            # SL tightened by 15%, next sub-target recalculated, confidence -0.15
+            # SAFE — BE CAUTIOUS (amber): retain the sealed entry/TP/SL.
+            # A reaction to a stop probe is risk context, not permission to
+            # rewrite the contract already recorded in prediction history.
             cyc.safe_events += 1
-            cyc.sl_tighten *= (1.0 - SL_TIGHTEN_FACTOR)
             cyc.confidence = max(0.0, cyc.confidence - SL_CONFIDENCE_PENALTY)
-            # docs11-doublecheck: the side stays issued + graded; the
-            # penalty is expressed as a one-step tier cut
-            _steps = ["watch-only", "quarter", "half", "full"]
-            if cyc.tier in _steps and _steps.index(cyc.tier) > 0:
-                cyc.tier = _steps[_steps.index(cyc.tier) - 1]
-            # next sub-target recalculated with updated parameters
-            if cyc.issued and cyc.active_k is not None:
-                t = cyc.target(cyc.active_k)
-                if t.status == "locked":
-                    t.level = self._project_level(
-                        self.feed.prices().get(symbol, 0.0),
-                        cyc.direction,
-                        cyc.confidence,
-                        res["atr"],
-                        t.minutes,
-                    )
-                    t.locked_at = now
-                    t.locked_cci = res["cci_adjusted"]
+            cyc.tier = "full"
+            cyc.issue_note = (str(cyc.issue_note or "")
+                              + "; SAFE penalty recorded; stop and size unchanged")
             # the penalty above changed the number; the badge follows it
             cyc.gate_ok, cyc.verdict, cyc.issue_note = public_verdict(
                 symbol, tf, int(cyc.direction or 0), cyc.confidence, cyc.tier,
@@ -9639,9 +9397,45 @@ class PredictionEngine:
         # which assets it actually covered; anything outside that set is
         # reported as UNTESTED, with the scan's own candidate count.
         _covered = set((block.get("assets") or {}).keys())
-        _tested = int((block.get("summary") or {}).get("total") or 0)
+        _summary = block.get("summary") or {}
+        _tested = int(_summary.get("total") or 0)
+        _scanned = set(_summary.get("covered_assets") or []) | _covered
+        _closed = block.get("closed") or {}
         for symbol in SYMBOL_ORDER:
             if symbol in _covered:
+                continue
+            if symbol in _scanned:
+                # SCANNED AND REJECTED IS NOT "NEVER SCANNED" (2026-11-28).
+                # SOL was reported as outside the scan's search space while
+                # three of its candidates sat in the scan's own payload,
+                # all closed (best: catchup_btc_impulse::SOL, n=87,
+                # net -53.2bp, PF 0.80). The user asked for SOL to be
+                # implemented "properly" and the app told them it had never
+                # looked. It looked; the answer was no. Both facts are now on
+                # the card, with the numbers that produced the no.
+                _c = (_closed or {}).get(symbol) or {}
+                _best = _c.get("best") or {}
+                block["assets"][symbol] = {
+                    "sleeve_id": str(_best.get("sleeve_id") or ""),
+                    "asset": symbol,
+                    "status": "closed",
+                    "state": "rejected",
+                    "untested": False,
+                    "n_sleeves": int(_c.get("n_sleeves") or 0),
+                    "n": int(_best.get("n") or 0),
+                    "net_ev_bps": _best.get("net_ev_bps"),
+                    "profit_factor": _best.get("profit_factor"),
+                    "win_rate": _best.get("win_rate"),
+                    "note": (f"the edge scan DID test {symbol}: "
+                             f"{int(_c.get('n_sleeves') or 0)} candidate(s), "
+                             f"every one of them closed by the gate. Best "
+                             f"reading {str(_best.get('sleeve_id') or '—')}: "
+                             f"net {float(_best.get('net_ev_bps') or 0):+.1f}bp "
+                             f"over n={int(_best.get('n') or 0)}, PF "
+                             f"{float(_best.get('profit_factor') or 0):.2f}"),
+                    "gate_note": ("; ".join(_best.get("reasons") or [])
+                                  or "closed by the sleeve gate"),
+                }
                 continue
             block["assets"][symbol] = {
                 "sleeve_id": "",
@@ -9862,17 +9656,9 @@ class PredictionEngine:
                                 _lv_note = (" · levels mirrored onto the "
                                             "published side (the stored pair "
                                             "was inverted)")
-                        # ── THE 1:1 FLOOR ON THE SCREEN (USER RULE) ─────
-                        # `mirror` preserves distances but nothing compared
-                        # them, and the legacy frozen block was never floored
-                        # at all. Live board 2026-11-27: 7 of 16 cells
-                        # published a target closer than their stop (BNB tf1
-                        # 0.474, BTC tf1/tf3 0.500, ETH tf1/tf2 0.800, ETH
-                        # tf3 0.545, PAXG tf2 0.544). This is the one place
-                        # the card's levels are written, so the invariant is
-                        # enforced here: the target is widened to meet the
-                        # measured stop, the stop never moves, and the card
-                        # says when it happened.
+                        # Normalize this display path to the canonical 2:1
+                        # contract. The measured stop remains unchanged; the
+                        # target is derived from it, never repaired in-browser.
                         try:
                             from .levels import floor_rr as _rrfloor
                             _lv_floored = _rrfloor(lv, _lv_side) or lv
@@ -9880,23 +9666,84 @@ class PredictionEngine:
                             _lv_floored = lv
                         if (float(_lv_floored["tp"]) != float(lv["tp"])):
                             _lv_note = ((_lv_note or "") +
-                                        " · target raised to 1:1 (it sat "
-                                        f"closer than the stop: "
-                                        f"{_lv_floored.get('rr_floor_applied')}:1)")
+                                        " · live target normalized to 2:1 "
+                                        f"from {_lv_floored.get('rr_normalized_from')}:1; "
+                                        "measured stop unchanged")
                             _lv_floored["mirrored"] = lv.get("mirrored", False)
                         lv = _lv_floored
                         d["tp"], d["sl"] = lv["tp"], lv["sl"]
                         d["tp_dist"], d["sl_dist"] = lv["tp_dist"], lv["sl_dist"]
                         d["ratio"] = lv["ratio"]
                         d["entry"] = lv["entry"]
-                        d["rr_floor"] = ({"before": lv.get("rr_floor_applied")}
-                                         if lv.get("rr_floor_applied") else None)
+                        d["rr_floor"] = ({"before": lv.get("rr_normalized_from")}
+                                         if lv.get("rr_normalized_from") is not None
+                                         else None)
                         d["levels_ok"] = bool(_lv_ok or _lv_note)
                         d["levels_mirrored"] = lv.get("mirrored") is True
                         if _lv_note:
                             d["levels_note"] = _lv_note.strip(" ·")
                             d["issue_note"] = ((d.get("issue_note") or "")
                                                + _lv_note)
+                        # ── THE STOP MUST BE ON THE SIDE THE MARKET WENT ──
+                        # (live defect 2026-11-28, and the worst one on the
+                        # board). BTC tf1 published `▼ BEARISH` with a stop
+                        # at 62,292 while the live price was 68,337: the stop
+                        # sat 875 bp BELOW the anchor, i.e. on the BUY side
+                        # of a window that had risen. The label and the
+                        # geometry were each self-consistent; neither was
+                        # compared with the tape.
+                        #
+                        # The levels gate above checks the pair against the
+                        # SIDE (`tp much-less-than entry much-less-than sl`
+                        # for a sell). That is necessary and not sufficient:
+                        # a pair can be legal for its side and still be
+                        # priced off an anchor the market never traded at.
+                        # This check compares the pair against the WINDOW'S
+                        # OWN DISPLACEMENT (`lane_contract.tape_side`) and,
+                        # for a SELL, against the live price a stop must
+                        # never be below.
+                        #
+                        # Nothing is withheld: the side, the tier and the
+                        # grading stay exactly as they were. What changes is
+                        # that the card can no longer present that geometry
+                        # as if it were the market's.
+                        try:
+                            from . import lane_contract as _lcg
+                            _cl = list(st.closes or [])
+                            _tape = _lcg.tape_side(tf, _cl,
+                                                   bar_minutes=1.0)
+                            _sc = _lcg.side_check(_lv_side, _tape)
+                            d["window_tape"] = _tape
+                            d["side_check"] = _sc
+                            _bad_stop = (
+                                _lv_side != 0
+                                and float(d.get("sl") or 0) > 0
+                                and float(price or 0) > 0
+                                and ((_lv_side < 0
+                                      and float(d["sl"]) < float(price))
+                                     or (_lv_side > 0
+                                         and float(d["sl"]) > float(price))))
+                            if _sc.get("agrees") is False                                     or (_bad_stop and _tape.get("ok")):
+                                d["levels_trusted"] = False
+                                _why_tape = (
+                                    f"published side {_lv_side:+d} does not "
+                                    f"match this window's own move of "
+                                    f"{float(_tape.get('move_bps') or 0):+.1f}"
+                                    f" bp"
+                                    if _sc.get("agrees") is False else
+                                    f"the stop {float(d['sl']):.2f} sits on "
+                                    f"the wrong side of the live price "
+                                    f"{float(price):.2f} for a "
+                                    f"{'SELL' if _lv_side < 0 else 'BUY'}")
+                                d["levels_trust_note"] = (
+                                    _why_tape + " — the levels are shown as "
+                                    "a stored contract and are NOT evidence "
+                                    "the market agrees; routing is held")
+                            else:
+                                d["levels_trusted"] = True
+                        except Exception:
+                            log.exception("tape-side check failed for %s|%s",
+                                          symbol, tf)
                         _live_tape = getattr(self.feed, "mode", None) == "binance"
                         _open = bool(cyc.issued
                                      and cyc.tier != "watch-only"
@@ -9955,8 +9802,8 @@ class PredictionEngine:
                         # why a high-P window is still watch-only: name the
                         # rule and the measured number, never a bare label
                         _ds = self.display_systems.get((symbol, tf)) or {}
-                        if _ds.get("tape_veto"):
-                            d["tape_veto"] = True
+                        if _ds.get("tape_risk_alert"):
+                            d["tape_risk_alert"] = True
                             d["tape_z"] = _ds.get("tape_z")
                             d["tape_need_bps"] = _ds.get("tape_need_bps")
                         _rank = {"watch-only": 0, "quarter": 1,
@@ -9988,16 +9835,12 @@ class PredictionEngine:
                                 _why.append(
                                     f"{_safe} SAFE event(s) cut size one step each "
                                     f"(SL tightened, confidence −0.15 per event)")
-                            if _ds.get("tape_veto"):
+                            if _ds.get("tape_risk_alert"):
                                 _why.append(
-                                    f"tape veto {float(_ds.get('tape_z') or 0):.2f}× "
-                                    f"noise against the call")
+                                    f"adverse tape {float(_ds.get('tape_z') or 0):.2f}× "
+                                    "noise; full size retained, risk accepted")
                             _ev = [str(e.get("type")) for e in
                                    (getattr(cyc, "events", None) or [])]
-                            if "below_ratio_floor" in _ev and \
-                                    not any("ratio" in x for x in _why):
-                                _why.append("ratio below 1:1 at lock "
-                                            "(below_ratio_floor event)")
                             if "sl_crossed" in _ev:
                                 _why.append("stop was crossed in this window")
                             if not _why:
@@ -10033,11 +9876,7 @@ class PredictionEngine:
                                 reason="cycle lock/level contract failed validation",
                                 lock_id=cyc.lock_id, side=cyc.direction,
                                 revision=cyc.level_revision)
-                # The displayed TP is the contract TP. There is no forecast
-                # override any more (new system deleted 2026-11-27) — a card
-                # could previously show one target while the ledger graded a
-                # different one, which is the class of contradiction the user
-                # rejected outright.
+                # A card and the ledger use the same measured contract TP.
                 if d and price > 0:
                     bs = self.branch_stats_cached(symbol, tf, d, price, now)
                     if bs:
@@ -10165,7 +10004,6 @@ class PredictionEngine:
             "state_version": self._state_version,
             "snapshot_ts": now,
             "phase": self.phase,
-            "system_mode": "old",
             "grc": {
                 "count": self.grc_count,
                 "last": self.last_grc,
@@ -10191,7 +10029,7 @@ class PredictionEngine:
             "sync": _sync_block(),
             "metacog": _metacog_block(),
             "committee": _committee_block(),
-            # the certified hold policy's 16 cells: tier + win rate +
+            # the hold-policy registry's 25 cells: tier + win rate +
             # Wilson confidence + ANALYSE countdowns + era position
             "cells": self.hold_cells_block(now),
             "bgn": {
@@ -10330,7 +10168,7 @@ class PredictionEngine:
             "watchdog": {
                 "seconds_since_window": round(time.time() - self.last_window_ts, 1),
                 "stalled": (time.time() - self.last_window_ts) >
-                            (TIMEFRAMES["tf4"]["minutes"] * 60 + 45),
+                            (TIMEFRAMES[TF_ORDER[-1]]["minutes"] * 60 + 45),
             },
             # SELF-EXAMINATION OF THE SEALED RECORD. The app checks its own
             # journal on every snapshot and publishes what it finds, so an

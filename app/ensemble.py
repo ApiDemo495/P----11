@@ -113,9 +113,6 @@ def cost_labels(fwd: np.ndarray, side: np.ndarray, hurdle_bps: np.ndarray
     return (net > 0).astype(float)
 
 
-def net_edge_bps(fwd: np.ndarray, side: np.ndarray,
-                 hurdle_bps: np.ndarray) -> np.ndarray:
-    return side * fwd * 1e4 - hurdle_bps
 
 
 def fit_platt(features: np.ndarray, y: np.ndarray, l2: float = 4.0,

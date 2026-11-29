@@ -29,11 +29,9 @@ def test_e9_never_dominant_on_up_tape():
 
 def test_quad_charts_aggregate_per_tf():
     js = open("static/app.js").read()
-    # Resolution is per lane and must stay readable: tf1's window is 360
-    # minutes, so 1-minute bars would be 360 on screen — it aggregates at 5.
-    # The other lanes keep their original resolution.
-    assert "QINT = { tf1: 5, tf2: 1, tf3: 5, tf4: 5 }" in js
-    assert "QWIN = { tf1: 360, tf2: 44, tf3: 130, tf4: 247 }" in js
+    # Resolution and visible window are derived from the five configured lanes.
+    assert "QINT = { tf1: 1, tf2: 1, tf3: 5, tf4: 5, tf5: 5 }" in js
+    assert "Object.fromEntries(TF.map(tf => [tf, TF_META[tf].mins]))" in js
     assert "agg(md.bars || [], QINT[tf] || 1)" in js
     # per-TF server charts: server revision when bound, else local history
     assert "S.tfBarsRevision[tf] = useSrv ? String(srv.revision" in js

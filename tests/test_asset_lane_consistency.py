@@ -1,17 +1,7 @@
-"""One asset set, one lane set — and every table must agree.
+"""The configured asset and timeframe registries must agree across modules.
 
-2026-11-27: PAXG was removed and SOL took its slot (PAXG was the only asset
-in the certified walk that lost money GROSS of fees: 44.0 % hit rate, -768 bps
-over 209 windows, coefficient of variation 69 against 3-5 for the others).
-At the same time `tf22` — the 22-minute lane — was removed and the 24-hour 2:1
-lane took its key.
-
-Both changes touch a dozen independent tables, and the failure mode of a
-half-applied swap is nasty and quiet: a profile for an asset that no longer
-trades, a cost row inherited by an asset that never paid it, a lane that one
-module thinks is 22 minutes and another thinks is 24 hours. This file is the
-gate on that class of drift. If it fails, the swap is half-done — not "the
-test is stale".
+PAXG is restored, while its old measurements remain historical and cannot
+certify the new 40m/60m/360m lanes. SOL remains a separate unmeasured asset.
 """
 from __future__ import annotations
 
@@ -23,12 +13,10 @@ from app.config import (ASSET_PROFILES, SYMBOL_ORDER, SYMBOLS, TF_ORDER,
                         TIMEFRAMES, TWO_TO_ONE_LANE)
 
 
-def test_asset_set_is_four_and_is_paxg_and_zec_free():
-    assert SYMBOL_ORDER == ["BTC", "SOL", "ETH", "BNB"]
+def test_asset_set_restores_paxg_without_removing_sol():
+    assert SYMBOL_ORDER == ["BTC", "PAXG", "ETH", "BNB", "SOL"]
     assert set(SYMBOLS) == set(SYMBOL_ORDER)
-    assert "PAXG" not in SYMBOLS and "ZEC" not in SYMBOLS
-    # exactly ONE of the two candidates was added, per the instruction
-    assert ("SOL" in SYMBOLS) != ("ZEC" in SYMBOLS)
+    assert "ZEC" not in SYMBOLS
 
 
 def test_every_per_asset_table_covers_exactly_the_asset_set():
@@ -52,9 +40,12 @@ def test_every_per_asset_table_covers_exactly_the_asset_set():
     ):
         assert set(table) == wanted, (name, set(table) ^ wanted)
 
-    # the ARCHIVE deliberately holds PAXG's rows as the evidence for the
-    # removal; it must contain nothing else
-    assert set(hp.ARCHIVED_CELL_GROSS_BPS) == {("PAXG", tf) for tf in TF_ORDER}
+    # PAXG history is retained for audit but never promoted to active
+    # current-window evidence.
+    assert set(hp.ARCHIVED_CELL_GROSS_BPS) == {
+        ("PAXG", tf) for tf in ("tf1", "tf2", "tf3", "tf4")}
+    assert all(hp.gross_edge("PAXG", tf) is None for tf in TF_ORDER)
+    assert mc.MANDATE["PAXG"]["measured"] is None
 
     # the exchange-keyed tables are the same set in ticker form
     tickers = {SYMBOLS[s] for s in SYMBOL_ORDER}
@@ -62,38 +53,29 @@ def test_every_per_asset_table_covers_exactly_the_asset_set():
     assert set(REFERENCE_PRICE) == tickers
 
 
-def test_sol_carries_no_fabricated_measurement():
+def test_unmeasured_assets_carry_no_fabricated_measurement():
     """SOL arrived with no walk. Everywhere it would quote a number, it must
     say unknown instead of borrowing PAXG's deleted rows."""
     from app import hold_policy as hp
     from app.cost_gate import MEASURED
     from app.mandate_cfg import MANDATE
 
-    assert MANDATE["SOL"]["measured"] is None
+    for sym in ("SOL", "PAXG"):
+        assert MANDATE[sym]["measured"] is None
+        assert not any(a == sym for a, _ in hp.CELL_GROSS_BPS)
+        for tf in TF_ORDER:
+            assert hp.gross_edge(sym, tf) is None
     assert not any(a == "SOL" for a, _ in MEASURED), "cost_gate must not invent"
-    assert not any(a == "SOL" for a, _ in hp.CELL_GROSS_BPS)
-    for tf in TF_ORDER:
-        assert hp.gross_edge("SOL", tf) is None
-        assert hp.cell("SOL", tf) is None
 
 
-def test_the_22_minute_lane_is_gone_and_its_key_is_the_2to1_lane():
-    """`tf22` is removed by REPLACING its key's window, not by adding a lane.
-
-    Four lanes, no fifth key, no 22-minute duration anywhere.
-    """
-    assert TF_ORDER == ["tf1", "tf2", "tf3", "tf4"]
-    assert set(TIMEFRAMES) == set(TF_ORDER)
+def test_configured_timeframes_and_canonical_lane_match_user_request():
+    assert TF_ORDER == ["tf1", "tf2", "tf3", "tf4", "tf5"]
     mins = {tf: TIMEFRAMES[tf]["minutes"] for tf in TF_ORDER}
-    assert 22 not in mins.values(), mins
-    # the user's directive: six hours, not a 24-hour swing lane
-    assert mins["tf1"] == 360
-    assert mins["tf1"] == max(mins.values())
-    assert TWO_TO_ONE_LANE == "tf1"
-    # tf1's own sub-targets must fit inside its new window
-    assert TIMEFRAMES["tf1"]["targets"][-1] <= mins["tf1"]
+    assert mins == {"tf1": 40, "tf2": 60, "tf3": 130,
+                    "tf4": 247, "tf5": 360}
+    assert TWO_TO_ONE_LANE == "tf5"
     for tf in TF_ORDER:
-        assert TIMEFRAMES[tf]["targets"][-1] <= TIMEFRAMES[tf]["minutes"]
+        assert TIMEFRAMES[tf]["targets"][-1] == mins[tf]
 
 
 def test_warmup_gate_clears_the_longest_lane_not_tf4():
@@ -105,19 +87,13 @@ def test_warmup_gate_clears_the_longest_lane_not_tf4():
     assert BACKFILL_BARS >= MIN_BARS_FULL_WINDOW
 
 
-def test_display_metadata_does_not_describe_a_lane_that_is_gone():
-    """The UI's own copies of the lane table must match the server's."""
+def test_display_metadata_matches_all_current_assets_and_lanes():
     js = Path(__file__).resolve().parents[1] / "static" / "app.js"
     src = js.read_text()
-    assert 'const TF = ["tf1", "tf2", "tf3", "tf4"];' in src
-    assert "tf5" not in src, "the seg-16 fifth lane was folded into tf1"
-    assert "tf1: { mins: 360" in src
-    # and the asset list matches, exactly
-    assert 'const ASSETS = ["BTC", "SOL", "ETH", "BNB"];' in src
-    # the chart tables must agree with the server's lane minutes
-    from app.config import TIMEFRAMES
+    assert 'const TF = ["tf1", "tf2", "tf3", "tf4", "tf5"];' in src
+    assert 'const ASSETS = ["BTC", "PAXG", "ETH", "BNB", "SOL"];' in src
     for tf, m in TIMEFRAMES.items():
-        assert f"{tf}: {m['minutes']}" in src, tf
+        assert f"{tf}: {{ mins: {m['minutes']}" in src, tf
 
 
 def test_the_new_system_has_no_switch_left_to_flip():
@@ -149,8 +125,8 @@ def test_the_measured_2to1_race_and_the_lane_that_hosts_it():
     assert r["side_policy"]["pnl_if_flipped_r"] == pytest.approx(
         -r["side_policy"]["pnl_if_shipped_r"], abs=1e-9)
     assert TWO_TO_ONE_SIDE == "flipped"        # the label
-    # and the hosting lane is the SIX-HOUR one
-    assert TWO_TO_ONE_LANE == "tf1"
+    # the user-selected six-hour 2:1 lane is tf5
+    assert TWO_TO_ONE_LANE == "tf5"
     assert TIMEFRAMES[TWO_TO_ONE_LANE]["minutes"] == 360
 
 
