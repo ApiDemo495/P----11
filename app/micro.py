@@ -65,7 +65,6 @@ class MicroPhysics:
     # ------------------------------------------------------------- inputs
     def on_aggtrade(self, symbol: str, t_ms: int, e_ms: int,
                     agg_id: int, price: float, qty: float) -> None:
-        now = time.time()
         if t_ms and e_ms:
             ring = self._tau.setdefault(symbol, deque())
             ring.append(float(e_ms - t_ms))

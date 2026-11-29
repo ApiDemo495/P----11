@@ -34,7 +34,7 @@ import urllib.request
 from pathlib import Path
 
 from . import levels as _levels
-from .exchange_filters import cheapest_legal_notional, legal_order
+from .exchange_filters import legal_order
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 CFG_PATH = DATA / "trading.json"

@@ -78,6 +78,11 @@ def freeze(entry: float, direction: int, block: dict | None) -> dict | None:
            "sl_dist": round(abs(entry - sl), 8),
            "ratio": round(tp_bps / sl_bps, 6),
            "entry": entry, "direction": d}
+    # STRICT 1:1 MINIMUM (user order 2026-11-29: "never ever give me any
+    # predictions below 1:1 tp sl ratio — it can give above but not below").
+    # A sub-1:1 target never leaves this factory: the stop is preserved and
+    # only the target moves out to exactly 1:1, disclosed.
+    out = floor_rr(out, d) or out
     return out if valid(out) else None
 
 
@@ -173,11 +178,13 @@ def mirror(levels: dict | None, side: int) -> dict | None:
         return None
     if have == want and valid({"entry": entry, "tp": tp, "sl": sl,
                                "direction": want}):
-        return {"entry": entry, "tp": tp, "sl": sl, "direction": want,
-                "tp_dist": abs(tp - entry), "sl_dist": abs(entry - sl),
-                "ratio": (abs(tp - entry) / abs(entry - sl)
-                          if abs(entry - sl) > 0 else None),
-                "mirrored": False}
+        out = {"entry": entry, "tp": tp, "sl": sl, "direction": want,
+               "tp_dist": abs(tp - entry), "sl_dist": abs(entry - sl),
+               "ratio": (abs(tp - entry) / abs(entry - sl)
+                         if abs(entry - sl) > 0 else None),
+               "mirrored": False}
+        # same strict 1:1 floor as the mirrored branch (2026-11-29)
+        return floor_rr(out, want) or out
     # Place each leg at ITS OWN frozen distance, on the new side.
     #
     # This used to swap the two prices (old TP became new SL and vice
@@ -209,6 +216,10 @@ def mirror(levels: dict | None, side: int) -> dict | None:
     if not (ratio > 0) or ratio > MAX_RR + 1e-6:
         return None
     out["ratio"] = round(ratio, 6)
+    # STRICT 1:1 MINIMUM (2026-11-29): a mirrored pair keeps its ratio —
+    # but never BELOW 1:1. Sub-1:1 legacy geometry is raised to the 1:1
+    # floor (stop preserved, only the target moves) and disclosed.
+    out = floor_rr(out, want) or out
     return out
 
 

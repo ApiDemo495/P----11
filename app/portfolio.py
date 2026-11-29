@@ -79,7 +79,6 @@ def run_sleeve(bars, score, mask=None, *, pt=2.0, sl=1.0, hz=60,
     ok &= np.isfinite(sg) & (sg > 0)
     maker = str(entry) == "maker_pullback"
     fallback_fee = float(fees_bps) / 1e4
-    taker_leg = float(taker_fee_bps) / 1e4
     attempts = 0
     trades: list[dict] = []
     i = 0

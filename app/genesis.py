@@ -142,7 +142,6 @@ def _d05_tropical(f: dict) -> list[tuple[str, Callable]]:
         t = float(np.max(a) + np.max(b) - np.max(a) - np.max(b))  # =0 structurally
         # use the deviation of the max-plus sum from the sum of maxima of
         # the concatenated series as the coupling signal
-        both = np.concatenate([a, b])
         t2 = float(np.max(a) * np.max(b)) if np.max(a) * np.max(b) != 0 else 0.0
         return _clip(math.tanh((t + t2) * 10.0))
     return [("tropical.max_plus_coupling", tropical_coupling)]

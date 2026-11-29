@@ -139,7 +139,6 @@ def nearest_measured(symbol: str, tf: str) -> dict | None:
         if best is None or d < best[0]:
             best = (d, mins, rec)
     if best is None:
-        same = any(str(k).split("|")[0] == symbol for k in doc)
         return {"asset": symbol, "tf_min": None, "same_asset": False,
                 "win_rate": None,
                 "note": (f"the certified artifact carries NO row for {symbol} "
@@ -533,7 +532,6 @@ def tier_reason(symbol: str, tf: str) -> str:
                 + (f" — {why}" if why else "")
                 + " · live tape keeps computing, nothing is certified")
     sel = c.get("selected") or {}
-    full = sel.get("full") or {}
     hold = sel.get("holdout") or {}
     tg = c.get("targets") or {}
     if t == TIER_NO_EDGE:
@@ -774,7 +772,6 @@ def summary(symbol: str, tf: str) -> dict[str, Any]:
                                    and _rr / (1.0 + float(_rr)) > 0.5)
     if base["cannot_pay_at_any_target"]:
         _need = round(100.0 / (1.0 + float(_rr)), 1)
-        _tp_bp = full.get("row_tp_bps_median")
         base["cost_note"] = (
             "at the historical certified geometry the target was "
             f"{float(_rr):g}x the stop, so a first-touch rate above {_need}% "
@@ -1015,8 +1012,8 @@ def side_value(side_name: str, closes: np.ndarray, i_entry: int,
     if side_name == "mom44h":
         # needs absolute timestamps — the feed path uses
         # ``_mom44h_live``; series paths use ``_series_for``
-        raise ValueError(f"mom44h requires timestamps — use _series_for "
-                         f"or _mom44h_live")
+        raise ValueError("mom44h requires timestamps — use _series_for "
+                         "or _mom44h_live")
     raise ValueError(f"unknown certified side {side_name!r}")
 
 
@@ -1269,7 +1266,6 @@ def row_settle_rules(symbol: str, tf: str) -> dict[str, Any]:
     window deadline, however, an unresolved prediction is a loss; its bps
     use the actual deadline mark and later price action is ignored.
     """
-    c = cell(symbol, tf)
     if not is_hold_cell(symbol, tf):
         return {"hold_rules": False}
     g = row_geometry(symbol, tf)

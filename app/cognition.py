@@ -299,7 +299,6 @@ def _deliberation(res: dict) -> dict:
     """
     direction = int(_num(res.get("direction")) or 0)
     mass = res.get("mass") or {}
-    bd = res.get("breakdown") or {}
     f, a = _num(mass.get("for")), _num(mass.get("against"))
     voters = mass.get("subsystem_votes") or {}
     supporters = mass.get("supporters") or []

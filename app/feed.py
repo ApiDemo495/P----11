@@ -361,7 +361,7 @@ class MarketFeed:
                              f"real feed unreachable after {self._real_attempts} "
                              f"attempt(s): {self._real_error} — retrying every 30 s. "
                              "Prices on screen are SIMULATED, not market prices")),
-            "label": (f"SIMULATED TAPE" if self.mode != "binance"
+            "label": ("SIMULATED TAPE" if self.mode != "binance"
                       else f"live · {self.source} · {tps:.1f} ticks/s"),
         }
 
@@ -492,7 +492,7 @@ class MarketFeed:
                     self.mode = "binance"
                     log.info("feed: Binance mode active")
                     break
-                except Exception as exc:  # pragma: no cover - network dependent
+                except Exception:  # pragma: no cover - network dependent
                     if time.time() >= deadline:
                         raise
                     await asyncio.sleep(5.0)

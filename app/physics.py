@@ -51,8 +51,6 @@ import numpy as np
 from .config import (
     CONFIDENCE_FLOOR,
     ETA_PHYSICS,
-    PHYSICS_W_MAX,
-    PHYSICS_W_MIN,
     PHYSICS_ALPHA_COUNT,
     PHYSICS_COUPLING_WINDOW,
     PHYSICS_STATE_FILE,
@@ -169,7 +167,7 @@ def lvd_contribution(profile: dict[str, Any], price: float,
     if not bins or profile["avg"] <= 0 or atr <= 0:
         return 0.0
     # local volume within 0.25 ATR of the level
-    lo, hi, width = profile["lo"], profile["hi"], profile["width"]
+    width = profile["width"]
     span = max(width, 0.25 * atr)
     local = 0.0
     covered = 0.0

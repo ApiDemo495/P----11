@@ -390,8 +390,6 @@ class PredictionJournal:
             # Walk closed bars for every lock, not just hold rows. OHLC
             # cannot reveal which barrier traded first inside one candle;
             # label that result unresolved rather than guessing SL-first.
-            hold = (row.get("evidence") or {}).get("hold_policy") or {}
-            hold_rules = bool(hold.get("hold_rules"))
             result = None
             reason = None
             if series:

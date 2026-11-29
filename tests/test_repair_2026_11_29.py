@@ -15,8 +15,25 @@
    rung and one side check governs the whole ladder in app.js.
 4. Asset nature factors: one named factor per tracked asset
    (btc/eth/paxg/bnb/sol) that actually feeds predictions.
-5. Trigger panel cleanup: exactly BTC/ETH/BNB/SOL, live z readings on
-   closed sleeves, untested branch untouched.
+5. Trigger panel: the five tracked assets (BTC/ETH/BNB/SOL/PAXG — PAXG
+   restored same day after the user called its removal a prompt mistake),
+   live z readings on closed sleeves.
+
+Same-day follow-up brief (items 6-10 of this file):
+
+6. Strict 1:1: NO published TP/SL ratio below 1:1 anywhere
+   (levels.freeze/mirror, contracts.build_contract, the residence pass) —
+   tests/test_rr_never_below_one.py carries the arithmetic matrix.
+7. The brain-recheck ANALYSE stage: 4 brains x 2 rounds over the five
+   systems, between hedge and ai_review (9 analyse stages total).
+8. Never FLAT: the app ships BUY or SELL, never HOLD/FLAT — a forced
+   direction-0 resolves through the measured chain (forward buckets ->
+   brain consensus -> trend fade -> last bar) and labels its evidence.
+9. Win-rate levers: the forward-bucket P(up) record decides weak/zero
+   directions before the coin-flip last bar (see _forward_pick).
+10. The blue WORTH-IT box below the signal (test_worth_it_box_*): the
+    call always ships; this says whether to ACT on it, with the payoff
+    arithmetic and every measured reason.
 """
 import time
 
@@ -303,13 +320,14 @@ def test_temper_payload_carries_nature_through():
 
 
 # ───────────────────────── 5. trigger panel cleanup ───────────────────────
-def test_trigger_panel_is_exactly_the_four_wanted_assets():
-    assert tuple(TRIGGER_PANEL_ASSETS) == ("BTC", "ETH", "BNB", "SOL")
-    # the removed cards stay gone, PAXG keeps predictions (only its card
-    # was removed), and SOL is in — the two "fix" assets
-    for gone in ("ADA", "XRP", "BASKET"):
+def test_trigger_panel_is_the_tracked_five():
+    # 2026-11-29 revision ("you didn't needed to remove paxg that was my
+    # mistake"): PAXG is RESTORED — the panel is the five tracked assets.
+    assert tuple(TRIGGER_PANEL_ASSETS) == ("BTC", "ETH", "BNB", "SOL", "PAXG")
+    # the removed cards stay gone; the two "fix" assets stay in
+    for gone in ("ADA", "XRP", "BASKET", "GOLD"):
         assert gone not in TRIGGER_PANEL_ASSETS
-    assert "PAXG" not in TRIGGER_PANEL_ASSETS
+    assert "PAXG" in TRIGGER_PANEL_ASSETS
     assert "SOL" in TRIGGER_PANEL_ASSETS
 
 
@@ -373,3 +391,96 @@ def test_compact_css_keeps_the_pinned_rule():
     assert ".hcell .hc-cost { font-size: 10px; color: #d8a13a; }" in css
     assert ".hc-why" in css and "-webkit-line-clamp: 2" in css
     assert "trig-row" in css
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 14. THE BLUE WORTH-IT BOX (user order 2026-11-29: "Add a blue box
+#    below buy sell signal telling me is that trade worth it or not
+#    ... since it either gives buy or sell signal it can't give hold
+#    ... on blue box I need proper reason"). The app never withholds a
+#    side; this verdict says whether to ACT on it, and every word of
+#    its reason must come from arithmetic or measured records.
+# ═══════════════════════════════════════════════════════════════════
+
+def test_worth_it_box_calls_the_trade_and_justifies_it():
+    from app.verdict import worth_the_trade
+
+    # a clean call: 2:1 payoff, measured win rate above break-even,
+    # voters agree, brains confirmed
+    w = worth_the_trade(
+        direction=1, confidence=0.4, entry=100.0, tp=102.0, sl=99.0,
+        ratio=2.0, p_correct=0.55, p_correct_n=60,
+        strength=0.7,
+        brain_recheck={"systems": {
+            "formulas": {"agreement": 0.75, "disputed": False},
+            "emotions": {"agreement": 0.62, "disputed": False}}})
+    assert w["worth"] is True
+    assert w["label"] == "WORTH IT"
+    assert w["breakeven"] is not None and 0.0 < w["breakeven"] < 0.5
+    assert any(r["kind"] == "for" for r in w["reasons"])
+    assert w["why"]
+
+    # a trade whose calibrated win rate is BELOW break-even is not worth it
+    w2 = worth_the_trade(
+        direction=-1, confidence=0.2, entry=100.0, tp=101.0, sl=99.0,
+        ratio=1.0, p_correct=0.35, p_correct_n=80)
+    assert w2["worth"] is False
+    assert w2["label"] == "NOT WORTH IT"
+    assert any("break-even" in r["text"] for r in w2["reasons"])
+
+    # routing held by a regime disagreement = watch, not act
+    w3 = worth_the_trade(
+        direction=1, confidence=0.3, ratio=2.0,
+        regime_conflict={"state": "IMPULSE_BEAR", "regime_conf": 0.2})
+    assert w3["worth"] is False
+    assert any("HELD" in r["text"] for r in w3["reasons"])
+
+    # the fresh analysis contradicting the sealed window is a hard no
+    w4 = worth_the_trade(
+        direction=1, confidence=0.3, ratio=2.0,
+        locked_call={"direction": -1})
+    assert w4["worth"] is False
+
+    # nothing measured yet: the payoff arithmetic carries it, honestly
+    w5 = worth_the_trade(direction=1, ratio=2.0)
+    assert w5["label"] in ("WORTH IT", "NOT WORTH IT")
+    assert w5["why"]
+    assert all(isinstance(r["text"], str) and r["text"] for r in w5["reasons"])
+
+    # an AI correction against the call counts against it
+    w6 = worth_the_trade(
+        direction=1, ratio=2.0,
+        ai={"correction": {"direction": -1, "by": "gemini",
+                           "reason": "the impulse is bearish"}})
+    assert w6["worth"] is False
+
+    # a whisper under the issue floor is not worth acting on — the call
+    # still ships and is graded; the box just says do not act
+    w7 = worth_the_trade(direction=1, confidence=0.01, conf_floor=0.15,
+                         ratio=2.0)
+    assert w7["worth"] is False
+    assert any("floor" in r["text"] for r in w7["reasons"])
+
+
+def test_worth_it_box_never_withholds_the_call():
+    """The verdict is an ACTING decision — the signal still ships."""
+    from pathlib import Path
+    from app.verdict import worth_the_trade
+    w = worth_the_trade(direction=0)
+    assert w["worth"] is False
+    assert "no side" in w["why"]
+    # the UI renders the box from this dict on BOTH the hero and the
+    # analyse panel
+    js = (Path(__file__).resolve().parent.parent
+          / "static" / "app.js").read_text()
+    assert "worthBoxHtml" in js
+    i = js.index("function worthBoxHtml")
+    block = js[i:i + 1400]
+    assert "WORTH IT" not in block  # label comes from the server, never
+    # invented client-side
+    assert "worth-why" in block and "worth-reasons" in block
+    assert "${worthBox}" in js or "worthBoxHtml(r.worth)" in js
+    assert "worthBoxHtml(res.worth)" in js   # hero
+    css = (Path(__file__).resolve().parent.parent
+           / "static" / "style.css").read_text()
+    assert ".worth-box" in css and "worth-yes" in css and "worth-no" in css

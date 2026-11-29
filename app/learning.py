@@ -309,7 +309,7 @@ class LearningSystem:
             self.tf_hits[tf].append(0)
         self._refresh_tf_hr()
         # return history for the MSRC HMM
-        fr = self._acc_ring(self.f_returns, (symbol, tf), 62)
+        self._acc_ring(self.f_returns, (symbol, tf), 62)
 
     def feed_return(self, symbol: str, tf: str, ret: float) -> None:
         r = self._acc_ring(self.f_returns, (symbol, tf), 62)

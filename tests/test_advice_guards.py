@@ -330,7 +330,7 @@ def test_analyse_pipeline_stages_and_readonly():
     assert job["status"] == "done", job.get("error")
     order = [s["stage"] for s in job["stages"]]
     assert order == ["formulas", "emotions", "physics", "news", "hedge",
-                     "ai_review", "recheck", "final"], order
+                     "brain_recheck", "ai_review", "recheck", "final"], order
     # every stage carries the calculation period (start/end/duration)
     for st in job["stages"]:
         assert st["t_start_ms"] <= st["t_end_ms"]
@@ -338,7 +338,9 @@ def test_analyse_pipeline_stages_and_readonly():
         assert st["summary"]
     # final box: signal + 4 TPs + SL + per-asset weightage + total time
     r = job["result"]
-    assert r["signal"] in ("BUY", "SELL", "FLAT")   # never NO TRADE
+    assert r["signal"] in ("BUY", "SELL")   # never NO TRADE and never
+    # HOLD/FLAT (user order 2026-11-29: "it either gives buy or sell
+    # signal it can't give hold")
     assert r["recheck"] and "checks" in r["recheck"]  # recheck gate ran
     # recheck verifies arithmetic; it can never veto the call (doc §1)
     assert r["prediction"] is not None
@@ -351,7 +353,7 @@ def test_analyse_pipeline_stages_and_readonly():
     types = [m["type"] for m in msgs]
     assert types[0] == "analyse_started"
     assert "analyse_done" in types   # live SL/target events may follow now
-    assert types.count("analyse_stage") == 8  # + recheck stage (user: recheck everything before producing)
+    assert types.count("analyse_stage") == 9  # + brain_recheck + recheck stages (user: recheck everything before producing)
     # keyless AI stage is honest about skipping
     ai_stage = next(s for s in job["stages"] if s["stage"] == "ai_review")
     if not eng.agents.settings.get("gemini_key"):
@@ -410,7 +412,8 @@ def test_flat_analysis_survives_having_no_levels():
         pass
 
     eng.emit = _emit
-    # Force exactly the state that crashed: no direction, therefore no rungs.
+    # Force exactly the state that crashed: no direction (pre-never-FLAT),
+    # therefore no rungs.
     # `res` is read from `last_result[(symbol, tf)]` first, so patching the
     # return value alone is not enough — the dict the finale actually reads
     # has to be flat too.
@@ -443,13 +446,18 @@ def test_flat_analysis_survives_having_no_levels():
     assert job["status"] == "done", job.get("error")
     assert "IndexError" not in (job.get("error") or "")
     final = job["result"]
-    assert final["signal"] in ("BUY", "SELL", "FLAT")
-    # the stage line must degrade instead of raising. On a flat call it says
-    # so explicitly rather than printing a TP1 that does not exist.
+    # NEVER FLAT (user order 2026-11-29: "it either gives buy or sell
+    # signal it can't give hold or flat signals"): a forced direction-0
+    # input must come out as a resolved SIDE with its evidence labelled.
+    assert final["signal"] in ("BUY", "SELL"), final["signal"]
+    assert int(final["direction"]) in (-1, 1)
+    assert final.get("direction_fallback") or final.get("direction_source"), \
+        "the side-resolve must label where the side came from"
+    # the stage line must degrade instead of raising. With no locked
+    # contract it names the missing levels rather than indexing an empty
+    # ladder.
     line = next(s for s in job["stages"] if s["stage"] == "final")["summary"]
-    assert final["signal"] == "FLAT", final["signal"]
-    assert final["tps"] == [], "flat + no lock must have no rungs"
-    assert "no levels" in line, line
+    assert "no levels" in line or "TP1" in line, line
 
 
 def test_flat_call_summary_never_indexes_an_empty_ladder():

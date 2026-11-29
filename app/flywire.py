@@ -498,7 +498,6 @@ class FlyWireBrain:
             import gzip
             CACHE_DIR.mkdir(parents=True, exist_ok=True)
             tmp = self.npz_path().with_suffix(".npz.part")
-            want = bundled.stat().st_size or 1
             # gunzip 61 MB -> 193 MB took 33 s on a 2-core box. Copying in
             # one `copyfileobj` call meant no heartbeat and a frozen "5 %"
             # for half a minute: unreadable, and long enough for the
@@ -799,7 +798,6 @@ class FlyWireBrain:
     # ------------------------------------------------------ verification
     def verify(self) -> list[dict]:
         """Five steps, every outcome logged and shown (brain.md §3)."""
-        now = time.time()
         npz = self.npz_path()
         steps: list[dict] = []
 
@@ -1057,7 +1055,6 @@ class FlyWireBrain:
         kc_l = self._kc_local
         dan_l = self._dan_local
         mbon_acc = np.zeros(len(self.mbon), dtype=np.float32)
-        lh_acc = 0.0
         kc_act = None
         for hop in range(VALENCE_HOPS):
             h_prev = h

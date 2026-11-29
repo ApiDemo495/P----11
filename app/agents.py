@@ -2470,7 +2470,25 @@ class AgentManager:
         reviews: dict[str, dict] = {}
         tried: list[str] = []
 
-        # 1) cloud slots (same failover order as query)
+        # 1) OFFLINE AGENT FIRST (user order 2026-11-29: "rechecked by ...
+        # ai agent offline one and then by ai api I putted (optional)").
+        # The local model (llama.cpp GGUF or Ollama) is the PRIMARY
+        # reviewer — short JSON only: 200 tokens on CPU took ~132 s and
+        # starved the loop (banner).
+        local_res = await self._call_local(prompt, max_tokens=120)
+        if local_res.get("ok"):
+            reviews["local"] = {"ok": True,
+                                "reason": local_res.get("insight", ""),
+                                "errors": local_res.get("errors") or [],
+                                "direction": local_res.get("direction"),
+                                "confidence": local_res.get("confidence"),
+                                "backend": local_res.get("backend") or "local"}
+        elif self.settings.get("local_enabled", True) and self.local.available:
+            reviews["local"] = {"ok": False,
+                                "error": local_res.get("reason", "no answer")}
+
+        # 2) the OPTIONAL cloud API second — the user's own key is a second
+        # opinion over the offline agent (same failover order as query).
         for slot, keyname in (("gemini", "gemini_key"),
                               ("backup1", "backup1_key"),
                               ("backup2", "backup2_key"),
@@ -2494,20 +2512,6 @@ class AgentManager:
                              {"ok": False, "error": res.get("reason", "")})
             if res.get("ok"):
                 break
-
-        # 2) local agent (llama.cpp GGUF or Ollama) — short JSON only:
-        # 200 tokens on CPU took ~132 s and starved the loop (banner)
-        local_res = await self._call_local(prompt, max_tokens=120)
-        if local_res.get("ok"):
-            reviews["local"] = {"ok": True,
-                                "reason": local_res.get("insight", ""),
-                                "errors": local_res.get("errors") or [],
-                                "direction": local_res.get("direction"),
-                                "confidence": local_res.get("confidence"),
-                                "backend": local_res.get("backend") or "local"}
-        elif self.settings.get("local_enabled", True) and self.local.available:
-            reviews["local"] = {"ok": False,
-                                "error": local_res.get("reason", "no answer")}
 
         ok = {k: v for k, v in reviews.items() if v.get("ok")}
         if not ok:

@@ -46,7 +46,6 @@ from .config import (
     SYMBOL_ORDER,
     WEIGHT_IDS,
 )
-from .formulas._helpers import sign
 
 BRAIN_IDS = ["DB-1", "DB-2", "DB-3", "DB-4"]
 _STATE_DIR = {"accumulation": 1, "markup": 1, "distribution": -1,
@@ -412,7 +411,7 @@ class BrainSystem:
     def _evaluate_real(self, real, symbol: str, tf: str,
                        thing2: dict, advance: bool,
                        raws: dict | None) -> dict:
-        from .config import BRAIN_MARKET_STATES, WEIGHT_IDS
+        from .config import BRAIN_MARKET_STATES
         from . import loadgov as _gov
         results = []
         for b in self.instances:
@@ -967,12 +966,11 @@ class BrainSystem:
         """A-6: re-run verification on demand — status rows must never be
         a stale ❌ while the brain is actually healthy. Also re-runs the
         FlyWire five-step and restarts a failed/absent build (brain.md)."""
-        fw_out = {}
         if getattr(self, "fw", None) is not None:
             try:
-                fw_out = self.fw.rebuild()
-            except Exception as exc:
-                fw_out = {"ok": False, "error": repr(exc)}
+                self.fw.rebuild()
+            except Exception:
+                pass
         try:
             self.initialize()
         except Exception:
@@ -999,7 +997,7 @@ class BrainSystem:
                        f'{self.connectome.edge_count} edges'},
             {"step": "four-brain backend",
              "ok": self._real is not None,
-             "detail": (f"REAL FlyWire v783 neurons: "
+             "detail": ("REAL FlyWire v783 neurons: "
                         + ", ".join(
                             f"{k} {v['neurons']}n/{v['synapses']}s"
                             for k, v in

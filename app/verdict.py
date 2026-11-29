@@ -243,3 +243,220 @@ def reconcile_card(symbol: str, tf: str, card: dict) -> dict:
     card["trend_gate"] = _desc["trend_gate"]
     card["execution_eligible"] = bool(card.get("execution_eligible")) and ok
     return card
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# IS THIS TRADE WORTH IT? (user order 2026-11-29)
+#
+# The app never withholds a side — a BUY or SELL always ships (the
+# standing "no abstention" directive). So the question the trader
+# actually has is: "the signal is BUY or SELL — is THIS one worth
+# acting on?" The blue box answers exactly that, and every word of its
+# reason comes from arithmetic or the app's own measured records:
+# payoff break-even, the calibrated win probability, the lane's settled
+# expectancy, voter agreement, the 4-brain recheck, the AI review, and
+# whether routing is currently held. Nothing is invented; when nothing
+# measured exists yet, the box says so and leans on the arithmetic.
+# ═══════════════════════════════════════════════════════════════════════
+
+def worth_the_trade(*, direction: int, confidence: float = 0.0,
+                    conf_floor: float = 0.0,
+                    entry: float = 0.0, tp: float | None = None,
+                    sl: float | None = None, ratio: float | None = None,
+                    round_trip_bps: float = 0.0,
+                    p_correct: float | None = None, p_correct_n: int = 0,
+                    winrate: float | None = None, winrate_n: int = 0,
+                    exp_bps: float | None = None, exp_n: int = 0,
+                    strength: float | None = None,
+                    gate_ok: bool = True,
+                    regime_conflict: dict | None = None,
+                    trend_flip: dict | None = None,
+                    impulse_rescue: dict | None = None,
+                    forward_rescue: dict | None = None,
+                    brain_recheck: dict | None = None,
+                    ai: dict | None = None,
+                    recheck_passed: bool = True,
+                    locked_call: dict | None = None,
+                    levels_ok: bool = True) -> dict:
+    """Return ``{worth, label, score, why, reasons, breakeven}``.
+
+    ``worth`` is a recommendation to ACT, never a withheld call: the
+    signal itself always ships and is always graded. Reasons are ordered
+    with the deciding one first.
+    """
+    reasons: list[dict] = []
+    hard: list[str] = []
+    score = 0.0
+
+    def _add(kind: str, text: str, weight: float = 0.0) -> None:
+        nonlocal score
+        reasons.append({"kind": kind, "text": text})
+        score += weight
+
+    if int(direction or 0) not in (-1, 1):
+        return {"worth": False, "label": "NOT WORTH IT",
+                "score": 0.0, "breakeven": None,
+                "why": "no side was resolved — there is no trade to take",
+                "reasons": [{"kind": "against",
+                             "text": "the analysis resolved no side"}]}
+
+    # ── 1. payoff arithmetic: what win rate does this trade even need? ──
+    breakeven = None
+    try:
+        e = float(entry or 0.0)
+        if e > 0 and tp and sl:
+            tp_d = abs(float(tp) - e)
+            sl_d = abs(e - float(sl))
+            cost = abs(float(round_trip_bps or 0.0)) / 1e4 * e
+            if sl_d > 0 and tp_d > 0:
+                breakeven = round((sl_d + cost) / (tp_d + sl_d), 4)
+        elif ratio:
+            breakeven = round(1.0 / (float(ratio) + 1.0), 4)
+    except (TypeError, ValueError):
+        breakeven = None
+    if breakeven is not None:
+        _add("info",
+             f"the payoff needs only {100 * breakeven:.1f}% wins to break "
+             f"even (TP/SL {round(abs(float(tp) - float(entry)) / abs(float(entry) - float(sl)), 2) if (entry and tp and sl) else ratio}:1"
+             + (f", round trip {float(round_trip_bps):.1f}bp"
+                if round_trip_bps else "") + ")", 0.15)
+
+    # ── 2. measured win probability (calibrated, settled ledger) ────────
+    if p_correct is not None and int(p_correct_n or 0) >= 30:
+        if breakeven is not None and float(p_correct) >= breakeven + 0.03:
+            _add("for",
+                 f"the calibrated win probability is {100 * float(p_correct):.1f}% "
+                 f"over {int(p_correct_n)} settled windows — above the "
+                 f"{100 * breakeven:.1f}% break-even", 0.30)
+        elif breakeven is not None and float(p_correct) < breakeven:
+            _add("against",
+                 f"the calibrated win probability is only "
+                 f"{100 * float(p_correct):.1f}% over {int(p_correct_n)} "
+                 f"settled windows — BELOW the {100 * breakeven:.1f}% "
+                 f"break-even", -0.30)
+            hard.append("calibrated win probability is below break-even")
+        else:
+            _add("info",
+                 f"calibrated win probability {100 * float(p_correct):.1f}% "
+                 f"({int(p_correct_n)} windows) is near break-even", 0.0)
+    else:
+        _add("info",
+             "the calibrated win probability is not measured yet "
+             f"(needs 30 settled windows, has {int(p_correct_n or 0)})", 0.0)
+
+    # ── 3. the lane's settled expectancy ────────────────────────────────
+    if exp_bps is not None and int(exp_n or 0) >= 20:
+        if float(exp_bps) > 2.0:
+            _add("for",
+                 f"the lane's settled record books {float(exp_bps):+.1f}bp "
+                 f"per window over {int(exp_n)} windows", 0.15)
+        elif float(exp_bps) < -2.0:
+            _add("against",
+                 f"the lane's settled record books {float(exp_bps):+.1f}bp "
+                 f"per window over {int(exp_n)} windows — this lane has been "
+                 f"paying to lose", -0.15)
+            hard.append("the lane's settled expectancy is negative")
+
+    # ── 4. voter agreement across the engine's own panels ───────────────
+    if strength is not None:
+        if float(strength) >= 0.6:
+            _add("for",
+                 f"{100 * float(strength):.0f}% of the engine's directional "
+                 f"voters agree with this side", 0.10)
+        elif float(strength) <= 0.4:
+            _add("against",
+                 f"only {100 * float(strength):.0f}% of the engine's "
+                 f"directional voters agree with this side", -0.10)
+
+    # ── 5. the 4-brain recheck (4 brains × 2 rounds over 5 systems) ─────
+    br = brain_recheck or {}
+    sysd = br.get("systems") or {}
+    disputed = [n for n, v in sysd.items() if isinstance(v, dict)
+                and v.get("disputed")]
+    confirmed = [n for n, v in sysd.items() if isinstance(v, dict)
+                 and v.get("agreement") is not None
+                 and not v.get("disputed") and v["agreement"] >= 0.5]
+    if disputed and len(disputed) > len(confirmed):
+        _add("against",
+             f"the 4-brain recheck disputed {len(disputed)} of "
+             f"{len(sysd)} systems ({', '.join(disputed)})", -0.15)
+    elif confirmed:
+        _add("for",
+             f"the 4-brain recheck (2 rounds) confirmed "
+             f"{len(confirmed)} of {len(sysd)} systems", 0.10)
+
+    # ── 6. deliberate measured fade / measured rescues ──────────────────
+    if (trend_flip or {}).get("applied"):
+        _add("for",
+             "this call deliberately fades the recent chase — the measured "
+             "fade wins 56.2% vs 46.0% for the chase", 0.10)
+    if (impulse_rescue or {}).get("applied"):
+        _add("for",
+             "the side was chosen by the impulse rescue — the measured "
+             "regime state was the stronger evidence", 0.05)
+    if (forward_rescue or {}).get("applied"):
+        _add("for",
+             "the side was chosen by the settled forward record, not the "
+             "weak fused score", 0.05)
+
+    # ── 7. the AI review (advisory) ─────────────────────────────────────
+    _ai = ai or {}
+    _corr = _ai.get("correction") or {}
+    if _corr and int(_corr.get("direction") or 0) not in (0, int(direction)):
+        _add("against",
+             f"the AI review corrects this call to "
+             f"{'BUY' if int(_corr['direction']) > 0 else 'SELL'} "
+             f"({str(_corr.get('by') or 'agent')}: "
+             f"{str(_corr.get('reason') or '')[:90]})", -0.20)
+        hard.append("the AI review corrects the call")
+    elif _corr:
+        _add("for", "the AI review concurs with this call", 0.05)
+
+    # ── 8. routing / integrity hard flags ───────────────────────────────
+    if conf_floor and float(confidence or 0.0) < float(conf_floor):
+        _add("against",
+             f"the call's confidence {float(confidence or 0.0):.3f} is under "
+             f"the asset's issue floor {float(conf_floor):.3f} — publish and "
+             f"grade it, but do not act on a whisper", -0.25)
+        hard.append("the call is under its issue floor")
+    if regime_conflict:
+        _add("against",
+             f"routing is HELD — the 5-state chip reads "
+             f"{regime_conflict.get('state')} while this call is "
+             f"{'BUY' if int(direction) > 0 else 'SELL'}; worth watching, "
+             f"not acting", -0.25)
+        hard.append("order routing is held by a regime disagreement")
+    if not levels_ok:
+        _add("against", "the TP/SL pair does not pass the geometry check",
+             -0.30)
+        hard.append("levels fail the geometry check")
+    if not recheck_passed:
+        _add("against",
+             "the arithmetic recheck flagged items on this prediction",
+             -0.10)
+    if not gate_ok:
+        _add("against",
+             "the call is below its issue floor — it is published and "
+             "graded but sized watch-only", -0.15)
+    _lc = locked_call or {}
+    if (_lc.get("direction") and int(_lc["direction"]) != int(direction)):
+        _add("against",
+             f"the fresh analysis says "
+             f"{'BUY' if int(direction) > 0 else 'SELL'} while the sealed "
+             f"window locked "
+             f"{'BUY' if int(_lc['direction']) > 0 else 'SELL'} — the two "
+             f"disagree; take the sealed call or wait for the window",
+             -0.25)
+        hard.append("the fresh analysis contradicts the sealed window")
+
+    worth = not hard
+    why = (hard[0] if hard else
+           next((r["text"] for r in reasons if r["kind"] == "for"),
+                "the payoff arithmetic is fine and nothing measured "
+                "argues against this side"))
+    return {"worth": bool(worth),
+            "label": "WORTH IT" if worth else "NOT WORTH IT",
+            "score": round(score, 4),
+            "breakeven": breakeven,
+            "why": why,
+            "reasons": reasons}

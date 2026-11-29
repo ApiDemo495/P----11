@@ -609,7 +609,6 @@ class EmotionSystem:
         vols = market.get("volumes") or [0.0] * len(mc)
         v5 = sum(vols[-5:]) / min(5, len(vols)) if vols else 0.0
         v30 = sum(vols[-30:]) / min(30, len(vols)) if vols else 0.0
-        hist = ctx.hist
         zero_reasons: dict[str, str] = {}
         emos: dict[int, float] = {}
         dirs: dict[int, int] = {}
@@ -747,7 +746,6 @@ class EmotionSystem:
         # ── E7 WYCKOFF SMART-MONEY ABSORPTION (state) ─────────────────
         # high relative volume inside a compressed range, signed by CLV
         _rng5 = sum(ranges[-min(5, n_b):]) / min(5, n_b) if n_b else 0.0
-        _rng30 = sum(ranges[-min(30, n_b):]) / min(30, n_b) if n_b else 0.0
         _vz = _z(v5, vols[-min(60, len(vols)):]) if vols else 0.0
         _rz = _z(_rng5, ranges[-min(60, n_b):]) if n_b else 0.0
         _absorb = (_vz - _rz) * 0.6 + clv * 2.0

@@ -172,6 +172,15 @@ def build_contract(*, symbol: str, timeframe: str, direction: int,
     # the SL must sit on the opposite side of the entry
     if (d > 0 and not stop < e) or (d < 0 and not stop > e):
         return {}
+    # STRICT 1:1 MINIMUM (user order 2026-11-29: "never ever give me any
+    # predictions below 1:1 tp sl ratio — it can give above but not below").
+    # The measured stop is preserved; only a sub-1:1 target moves out to
+    # exactly 1:1, and the repair is disclosed on the payload.
+    _tp_dist, _sl_dist = abs(tp - e), abs(e - stop)
+    _rr_norm = None
+    if _sl_dist > 0 and _tp_dist < _sl_dist:
+        _rr_norm = round(_tp_dist / _sl_dist, 4)
+        tp = e + d * _sl_dist
     rows = build_ladder(e, d, tp, minutes)
     if not rows:
         return {}
@@ -193,6 +202,7 @@ def build_contract(*, symbol: str, timeframe: str, direction: int,
         "sl_dist_bps": round(abs(e - stop) / e * 1e4, 2),
         "tp_dist_bps": round(abs(tp - e) / e * 1e4, 2),
         "rr": round(abs(tp - e) / abs(e - stop), 4) if abs(e - stop) > 0 else None,
+        "rr_normalized_from": _rr_norm,
         "base_confidence": round(float(_num(base_confidence) or 0.0), 4),
         "final_confidence": round(float(_num(final_confidence) or 0.0), 4),
         "cci_adjusted": round(float(_num(cci_adjusted) or 0.0), 6),

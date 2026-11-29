@@ -116,15 +116,14 @@ def asset_profile(symbol: str) -> dict:
     return ASSET_PROFILES.get(symbol, ASSET_PROFILES["BTC"])
 
 
-#: ASSET TRIGGERS panel universe (2026-11-29, user directive: "why their is
-#: Ada, basket, xrp and paxg rejected, fix and remove"). The sleeve-edge
-#: coverage panel shows only the assets it can actually measure live
-#: triggers for; ADA / BASKET / XRP / GOLD / PAXG cards are removed from the
-#: panel (PAXG stays a full prediction asset everywhere else). SOL is FIXED,
-#: not removed: a closed-by-the-gate asset still carries a live trigger
-#: reading, so the card says what the trigger does NOW instead of a bare
-#: "rejected".
-TRIGGER_PANEL_ASSETS: tuple[str, ...] = ("BTC", "ETH", "BNB", "SOL")
+#: ASSET TRIGGERS panel universe (2026-11-29; revised same day: "you didn't
+#: needed to remove paxg that was my mistake"). The sleeve-edge coverage
+#: panel shows the assets the user tracks: ADA / BASKET / XRP / GOLD cards
+#: are removed; PAXG is RESTORED (its removal was a prompt mistake); SOL is
+#: fixed, not removed: a closed-by-the-gate asset still carries a live
+#: trigger reading, so the card says what the trigger does NOW instead of a
+#: bare "rejected".
+TRIGGER_PANEL_ASSETS: tuple[str, ...] = ("BTC", "ETH", "BNB", "SOL", "PAXG")
 DOUBLE_CHECK_RATIO = 0.6
 DOUBLE_CHECK_PENALTY = 0.5
 

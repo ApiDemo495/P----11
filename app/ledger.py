@@ -274,7 +274,7 @@ class SettlementLedger:
                 touch_counts[touch] += 1
             if touch in ("target", "stop"):
                 resolved.append(touch)
-        streak = best = cur = 0
+        best = cur = 0
         for row in reversed(graded):
             if row.get("result") == "win":
                 cur += 1

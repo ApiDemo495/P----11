@@ -432,8 +432,8 @@ def test_emotion_and_physics_eta_clamps():
     """Accuracy-driven recalibration: floor eta kept, cold-start rates
     added, clamps widened so informative channels can dominate."""
     from app.emotion import ETA as E_ETA, W_CLAMP_LO, W_CLAMP_HI, ETA_COLD
-    from app.physics import (ETA_PHYSICS, PHYSICS_W_MIN, PHYSICS_W_MAX,
-                             ETA_COLD_PHYS)
+    from app.physics import ETA_PHYSICS, ETA_COLD_PHYS
+    from app.config import PHYSICS_W_MIN, PHYSICS_W_MAX
     assert E_ETA == 0.015
     assert ETA_COLD == 0.08
     assert W_CLAMP_LO == 0.005 and W_CLAMP_HI == 0.30

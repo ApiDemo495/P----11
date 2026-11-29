@@ -808,3 +808,32 @@ canvas { max-width: 100%; }
   #view-dashboard .panel-h { margin-top: 6px !important; }
   #view-dashboard #hero-stats { gap: 4px; }
 }
+
+/* ── THE BLUE WORTH-IT BOX (user order 2026-11-29) ─────────────────────
+   "Add a blue box below buy sell signal telling me is that trade worth it
+   or not ... since it either gives buy or sell signal it can't give hold
+   ... on blue box I need proper reason." The signal ALWAYS ships (BUY or
+   SELL, never an abstention); this blue box is the acting decision —
+   WORTH IT / NOT WORTH IT — with the reason and every measured input. */
+.worth-box { background: #0e2a4a; border: 1px solid #2e6fb7; border-radius: 8px; padding: 8px 10px; margin: 8px 0; text-align: left; }
+.worth-box.worth-yes { background: #0e2a4a; border-color: #2e6fb7; }
+.worth-box.worth-no { background: #33161c; border-color: #b3414f; }
+.worth-head { font-size: 13px; color: #cfe3ff; margin-bottom: 3px; }
+.worth-box.worth-no .worth-head { color: #ffd2d9; }
+.worth-be { font-size: 10.5px; color: #7fa8d9; margin-left: 8px; font-weight: 400; }
+.worth-box.worth-no .worth-be { color: #d98a95; }
+.worth-why { font-size: 11.5px; color: #9fc2ea; margin-bottom: 4px; }
+.worth-box.worth-no .worth-why { color: #e2a7af; }
+.worth-reasons { display: flex; flex-direction: column; gap: 2px; }
+.wr { font-size: 10.5px; color: #8fb4e2; }
+.wr-for { color: #7fd0a0; }
+.wr-against { color: #e88a96; }
+
+/* MORE POWERFUL TRIGGER ROWS (2026-11-29): an armed trigger is the
+   loudest thing in the panel — bold state, and a proximity bar showing
+   exactly how close |z| is to its threshold (gold = armed). */
+.trig-row { position: relative; }
+.trig-armed > b { font-size: 12.5px; }
+.trig-bar { display: block; height: 3px; background: #22344c; border-radius: 2px; overflow: hidden; margin-top: 3px; }
+.trig-bar > i { display: block; height: 100%; background: #2e6fb7; }
+.trig-armed .trig-bar > i { background: #d8a13a; }

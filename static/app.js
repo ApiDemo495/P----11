@@ -1415,20 +1415,27 @@ function renderBook() {
       const state = ((_shadow || a.status === "closed") ? _trig : _st).toUpperCase();
       const c = state === "LONG" ? "acc-up" : state === "SHORT" ? "acc-dn"
         : state === "FLAT" ? "dim" : "acc-warn";
-      const z = a.z == null ? "no live reading yet"
-        : `live z ${Number(a.z).toFixed(2)} / ${Number(a.threshold || 2.5)}`;
       const kind = a.untested ? "UNTESTED — not in the scan"
         : a.status === "closed" ? `scan closed ${a.n_sleeves ?? "?"} candidate(s)`
         : _shadow ? "SHADOW — gate rejected, watched only"
         : a.status === "warming_up" ? "WARMING UP — needs real tape"
         : String(a.status || "none").toUpperCase();
-      // COMPACT CARDS (2026-11-29: "reduce the size of asset triggers …
-      // they are taking whole page"): one row per asset, the full honest
-      // note + gate reason preserved on hover instead of paragraphs.
+      // MORE POWERFUL TRIGGERS (2026-11-29): armed rows fire visibly,
+      // every row shows % to trigger + the scan's settled payoff.
+      const zv = a.z == null ? null : Number(a.z);
+      const thr = Number(a.threshold || 2.5);
+      const armed = zv != null && Math.abs(zv) >= thr;
+      const pct = zv == null ? 0 : Math.min(100, Math.round(100 * Math.abs(zv) / thr));
+      const z = zv == null ? "no live reading yet"
+        : `live z ${zv.toFixed(2)} / ${thr}` + (armed
+          ? ` · ARMED — fires ${zv > 0 ? "LONG" : "SHORT"}`
+          : ` · ${pct}% to trigger`);
+      const payoff = a.n ? ` · settled n ${a.n} · net ${fx(a.net_ev_bps ?? 0, 1)}bp · PF ${fx(a.profit_factor ?? 0, 2)}${a.win_rate != null ? ` · win ${Math.round(a.win_rate * 100)}%` : ""}` : "";
       const _why = `${a.note || ""}${a.gate_note ? ` — failed: ${a.gate_note}` : ""}`;
-      return `<div class="kv trig-row" title="${esc(_why)}"><span>${sym}</span>`
+      return `<div class="kv trig-row${armed ? " trig-armed" : ""}" title="${esc(_why)}"><span>${sym}</span>`
         + `<b class="${c}">${state}</b>`
-        + `<span class="dim">${esc(kind)} · ${esc(z)}</span>`
+        + `<span class="dim">${esc(kind)} · ${esc(z)}${esc(payoff)}</span>`
+        + `<span class="trig-bar" style="grid-column:1/-1"><i style="width:${pct}%"></i></span>`
         + `</div>`;
     }).join("");
     assetWrap.innerHTML = rowsA || `<div class="dim pad">no assets evaluated</div>`;
@@ -1596,6 +1603,27 @@ function chopChip(tf) {
   return `<span class="chip-warn" title="Kaufman efficiency ratio ${c.er.toFixed(2)} vs ${c.base.toFixed(2)} expected from noise over ${c.n} bars (${(c.rel * 100).toFixed(0)}% of random-walk efficiency) — price is going nowhere faster than chance; whipsaw risk high"
     >⚠ SIDEWAYS${c.level === "severe" ? " (SEVERE)" : ""} — trade with caution</span>`;
 }
+// ── THE BLUE WORTH-IT BOX (user order 2026-11-29) ─────────────────────
+// "Add a blue box below buy sell signal telling me is that trade worth it
+// or not ... since it either gives buy or sell signal it can't give hold
+// or flat signals ... on blue box I need proper reason." The signal ALWAYS
+// ships (BUY or SELL — no abstention ever); this box says whether to ACT
+// on it, and every reason behind the answer. Rendered under the signal in
+// both the hero and the ▶ ANALYSE result box.
+function worthBoxHtml(w) {
+  if (!w || !w.label) return "";
+  const reasons = (w.reasons || []).map(x =>
+    `<div class="wr wr-${esc(x.kind || "info")}">` +
+    `${x.kind === "for" ? "▲" : x.kind === "against" ? "▼" : "·"} ` +
+    `${esc(x.text)}</div>`).join("");
+  return `<div class="worth-box ${w.worth ? "worth-yes" : "worth-no"}" style="grid-column:1/-1">
+    <div class="worth-head">${w.worth ? "✅" : "⛔"} <b>${esc(w.label)}</b>
+      ${w.breakeven != null ? `<span class="worth-be">break-even ${Math.round(w.breakeven * 100)}% wins</span>` : ""}
+      <span class="worth-be">score ${fx(w.score ?? 0, 2)}</span></div>
+    <div class="worth-why">${esc(w.why || "")}</div>
+    ${reasons ? `<div class="worth-reasons">${reasons}</div>` : ""}
+  </div>`;
+}
 function renderHero() {
   const tf = S.focusTf;
   const a = S.snap?.assets?.[S.symbol] || {};
@@ -1671,6 +1699,7 @@ function renderHero() {
   const stats = $("#hero-stats");
   if (stats) {
     stats.innerHTML = `
+      ${worthBoxHtml(res.worth)}
       <div class="kv"><span>call</span><b class="${dir > 0 ? (weak ? "flat" : "up") : dir < 0 ? (weak ? "flat" : "down") : "flat"}">${dir > 0 ? "▲ BULL" : dir < 0 ? "▼ BEAR" : "● FLAT"}${weak && dir ? "*" : ""}${conflict ? ' <span class="acc-warn" style="font-size:11px">· ungraded-free: no order routed</span>' : ""}</b></div>
       ${flatMarket ? `<div class="flat-market-notice" role="status"><b>FLAT / RANGE MARKET</b><span>Market may keep ranging. Avoid trading this ${dir > 0 ? "BUY" : dir < 0 ? "SELL" : "signal"}; direction is shown for tracking only.</span></div>` : ""}
       ${conflict ? `<div class="kv"><span>regime disagreement</span><b class="acc-warn">the 5-state chip reads ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) against this ${dir > 0 ? "BUY" : "SELL"} — the side stands and is graded, only routing is held</b></div>` : ""}
@@ -2811,9 +2840,8 @@ function onAnalyseDone(msg) {
     ? `<div class="conf acc-warn">⚠ REGIME DISAGREEMENT — the 5-state chip reads ${esc(r.regime_conflict.state)} (conf ${num(r.regime_conflict.regime_conf)}) while the certified side is ${esc(r.signal)}. The call stands and is graded; only ORDER ROUTING is held back until the tape agrees with itself. A withheld call is not a safer call — it is an ungraded one.</div>`
     : "";
   const ai = r.ai || {};
-  // The review object now always carries available/backend/note, so the
-  // panel can say WHICH brain answered and why it did not — "keyless" was
-  // printed even when a local agent was loaded but silent.
+  // ── THE BLUE WORTH-IT BOX (user order 2026-11-29): see worthBoxHtml ──
+  const worthBox = worthBoxHtml(r.worth);
   const aiWhere = ai.backend ? ` via ${esc(ai.backend)}` : "";
   let aiLine = ai.available
     ? Object.entries(ai.reviews || {}).map(([name, rv]) => {
@@ -2832,6 +2860,7 @@ function onAnalyseDone(msg) {
     <div class="an-signal ${dirCls}">
       <div class="big">${bigWord}</div>
       ${conflictBanner}
+      ${worthBox}
       <div class="conf">confidence ${fx(r.confidence, 3)} · ${r.verdict === "ISSUE" ? "ISSUED" : (r.verdict || (r.gate_ok ? "WATCH" : "NO CALL"))}${r.issue_note ? ` · ${esc(r.issue_note)}` : ""}${r.cell_certainty != null ? ` · certainty ${fx(r.cell_certainty, 3)} (n=${r.cell_certainty_n ?? "?"})` : ""}</div>
       ${r.cell_win_rate_net != null ? `<div class="conf">real win rate ${fx(r.cell_win_rate_net * 100, 1)}% after ${fx(r.cell_round_trip_bps ?? 0, 1)} bps round trip · gross ${fx((r.cell_win_rate ?? 0) * 100, 1)}%</div>`
         : (r.cell_win_rate != null ? `<div class="conf acc-warn">gross hit rate ${fx(r.cell_win_rate * 100, 1)}% — no post-cost win rate is recorded for this cell${r.cell_min_tp_bps != null ? `; a win only pays if the target clears ${fx(r.cell_min_tp_bps, 1)} bps (${fx(r.cell_round_trip_bps ?? 0, 1)} bps round trip × 1.5)` : ""}</div>` : "")}

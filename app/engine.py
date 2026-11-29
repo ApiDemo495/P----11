@@ -55,9 +55,7 @@ from .config import (
     NEWS_COMPONENT_ID,
     NEWS_CATEGORIES,
     PHYSICS_COMPONENT_ID,
-    PHYSICS_NAMES,
     SL_CONFIDENCE_PENALTY,
-    SL_TIGHTEN_FACTOR,
     SYMBOL_ORDER,
     TARGET_SCALE,
     TF_ORDER,
@@ -108,10 +106,6 @@ RELOCK_MIN_AGE_S = 15 * 60.0
 _ADV_CONF_FLOOR = 0.60
 
 
-def _mean(xs):
-    return sum(xs) / len(xs) if xs else 0.0
-
-
 def np_var(xs):
     if not xs:
         return 0.0
@@ -119,18 +113,6 @@ def np_var(xs):
     return sum((x - m) ** 2 for x in xs) / len(xs)
 
 
-def _pearson(a, b):
-    n = min(len(a), len(b))
-    if n < 3:
-        return 0.0
-    a, b = a[:n], b[:n]
-    ma, mb = _mean(a), _mean(b)
-    num = sum((x - ma) * (y - mb) for x, y in zip(a, b))
-    da = sum((x - ma) ** 2 for x in a) ** 0.5
-    db = sum((y - mb) ** 2 for y in b) ** 0.5
-    if da < 1e-12 or db < 1e-12:
-        return 0.0
-    return max(-1.0, min(1.0, num / (da * db)))
 AGENT_DEADLINE_S = 20.0        # agent budget is independent of lane expiry
 from .formulas.f01_f10 import abs_changes as _abs_changes
 from .formulas._helpers import mean as _mean, pearson as _pearson, sign as _sign, std_pop as _std_pop
@@ -579,6 +561,49 @@ def _reside_published_geometry(card: dict, side: int) -> dict:
         fixed_targets.append(t)
     if fixed_targets:
         card["targets"] = fixed_targets
+    # ── STRICT 1:1 MINIMUM (user order 2026-11-29: "never ever give me
+    # any predictions below 1:1 tp sl ratio — it can give above but not
+    # below"). No published pair, contract or canonical horizon may sit
+    # below 1:1 reward:risk. The measured stop is preserved; only a
+    # sub-1:1 target moves out to exactly 1:1, disclosed like every other
+    # display repair.
+    try:
+        from .levels import floor_rr as _frr
+        _flo = _frr({"entry": entry, "tp": card.get("tp"),
+                     "sl": card.get("sl"), "direction": side}, side)
+        if _flo and _flo.get("rr_normalized_from") is not None:
+            card["tp"] = _flo["tp"]
+            card["tp_dist"] = _flo.get("tp_dist")
+            card["ratio"] = _flo.get("ratio")
+            notes.append("target raised to the 1:1 minimum (never below)")
+        lc = card.get("level_contract")
+        if isinstance(lc, dict) and lc.get("tp"):
+            _flc = _frr(dict(lc), side)
+            if _flc and _flc.get("rr_normalized_from") is not None:
+                lc = dict(lc)
+                for _k in ("tp", "tp_dist", "sl_dist", "ratio"):
+                    if _k in _flc:
+                        lc[_k] = _flc[_k]
+                lc["rr_normalized_from"] = _flc["rr_normalized_from"]
+                card["level_contract"] = lc
+                notes.append("locked-contract target raised to the 1:1 "
+                             "minimum (never below)")
+        can = card.get("canonical")
+        if isinstance(can, dict) and can.get("horizon_tp") and can.get("sl"):
+            _ce = float(can.get("entry") or entry)
+            _ch = float(can.get("horizon_tp"))
+            _cs = float(can.get("sl"))
+            if _ce > 0 and abs(_ce - _cs) > 0 and abs(_ch - _ce) < abs(_ce - _cs):
+                can = dict(can)
+                can["horizon_tp"] = round(_ce + side * abs(_ce - _cs), 8)
+                can["rr_normalized_from"] = round(
+                    abs(_ch - _ce) / abs(_ce - _cs), 4)
+                card["canonical"] = can
+                notes.append("canonical horizon raised to the 1:1 minimum "
+                             "(never below)")
+    except Exception:
+        log.exception("1:1 floor failed for %s/%s",
+                      card.get("symbol"), card.get("tf"))
     # disclosed only when something actually moved — a silent correction can
     # never look like a measurement, and a no-op must never look like one
     card["levels_mirrored"] = bool(notes)
@@ -586,6 +611,49 @@ def _reside_published_geometry(card: dict, side: int) -> dict:
         card["levels_note"] = "; ".join(notes)
     card["flip_pending_levels"] = False
     return card
+
+
+def _forward_pick(eng, symbol: str, tf: str, raws: dict) -> dict:
+    """Measured forward-bucket evidence for a SIDE (win-rate tables).
+
+    WIN-RATE LEVER (user order 2026-11-29: "increase win rate without
+    abstention, whatever possible"): once a bucket has settled outcomes,
+    its empirical P(up) is a MEASURED probability — strictly better
+    evidence than the coin-flip last-bar fallback. This aggregates the
+    |raw|-weighted P(up) across the formula tables and returns the side
+    the settled record supports, with its sample size. It never invents a
+    reading: with no settled bucket it reports ``used: False`` and the
+    callers fall through to their existing chain.
+    """
+    out = {"side": 0, "edge": 0.0, "n": 0, "tables": 0, "used": False,
+           "note": "no forward bucket has enough settled readings yet"}
+    num = den = 0.0
+    n_min = 10 ** 9
+    for fid, v in (raws or {}).items():
+        try:
+            w = abs(float(v))
+            p, n = eng.forward.p_up(int(fid), symbol, tf, float(v))
+        except Exception:
+            continue
+        if p is None or w <= 0:
+            continue
+        num += w * (float(p) - 0.5)
+        den += w
+        n_min = min(n_min, int(n))
+        out["tables"] += 1
+    if den <= 0 or not out["tables"]:
+        return out
+    edge = num / den
+    out.update({
+        "side": 1 if edge > 0.0 else (-1 if edge < 0.0 else 0),
+        "edge": round(edge, 4),
+        "n": int(0 if n_min >= 10 ** 9 else n_min),
+        "used": True,
+        "note": (f"forward-bucket P(up) {50.0 + 50.0 * edge:.1f}% across "
+                 f"{out['tables']} formula table(s) (min bucket "
+                 f"n={out['n']}) — the settled record, not a guess"),
+    })
+    return out
 
 
 class PredictionEngine:
@@ -1876,29 +1944,44 @@ class PredictionEngine:
             # from this fallback must never look like a measured edge.
             if _dir_final == 0:
                 _fb = ""
-                try:
-                    from .trend_gate import trend as _tg_trend
-                    _tr = int(_tg_trend(symbol, tf) or 0)
-                except Exception:
-                    _tr = 0
-                if _tr in (-1, 1):
-                    # fade the impulse: the measured side of the record
-                    _dir_final = -_tr
-                    _fb = ("trend-fade (score inside the noise gate; the "
-                           "2-decision impulse is the only measured reading "
-                           "left, and the record says fade it)")
+                # WIN-RATE ORDER (2026-11-29): measured evidence first —
+                # the forward-bucket P(up) from settled outcomes, then the
+                # trend fade (56.2 %), then the coin-flip last bar only
+                # when nothing measured is left.
+                _fw = _forward_pick(self, symbol, tf, raws[tf])
+                if _fw["used"] and _fw["side"] in (-1, 1) \
+                        and abs(_fw["edge"]) >= 0.05:
+                    _dir_final = int(_fw["side"])
+                    _fb = (f"forward-bucket side ({_fw['note']}) — the "
+                           "settled record supports this side")
+                    fin["forward_pick"] = _fw
+                    fin["direction_source"] = "forward-bucket fallback"
                 else:
                     try:
-                        _cl = list(self.feed.state(symbol).closes or [])
-                        _last = (1 if _cl[-1] >= _cl[-2] else -1) \
-                            if len(_cl) >= 2 else 1
+                        from .trend_gate import trend as _tg_trend
+                        _tr = int(_tg_trend(symbol, tf) or 0)
                     except Exception:
-                        _last = 1
-                    _dir_final = _last
-                    _fb = ("last-bar direction (score inside the noise gate "
-                           "and no trend reading yet — UNINFORMATIVE: this is "
-                           "a coin flip shipped so the window is not skipped)")
-                fin["direction_source"] = "noise-gate fallback"
+                        _tr = 0
+                    if _tr in (-1, 1):
+                        # fade the impulse: the measured side of the record
+                        _dir_final = -_tr
+                        _fb = ("trend-fade (score inside the noise gate; the "
+                               "2-decision impulse is the only measured "
+                               "reading left, and the record says fade it)")
+                        fin["direction_source"] = "noise-gate fallback"
+                    else:
+                        try:
+                            _cl = list(self.feed.state(symbol).closes or [])
+                            _last = (1 if _cl[-1] >= _cl[-2] else -1) \
+                                if len(_cl) >= 2 else 1
+                        except Exception:
+                            _last = 1
+                        _dir_final = _last
+                        _fb = ("last-bar direction (score inside the noise "
+                               "gate and no trend reading yet — "
+                               "UNINFORMATIVE: this is a coin flip shipped "
+                               "so the window is not skipped)")
+                        fin["direction_source"] = "noise-gate fallback"
                 fin["direction_fallback"] = _fb
             # LOCK HYSTERESIS (the "analysis and chart are not in sync"
             # report): the fused score is routinely 0.03 against a 0.02
@@ -1964,6 +2047,38 @@ class PredictionEngine:
                     }
                     _dir_final = _imp_side
                     fin["direction_source"] = "impulse-rescue"
+                    fin["direction_fallback"] = ""
+            # ── FORWARD RESCUE — the settled record over noise ─────────
+            # WIN-RATE LEVER (user order 2026-11-29: "increase win rate
+            # without abstention"): when the fused call is still WEAK (its
+            # score sits under 1.5x the noise gate) and the forward-bucket
+            # tables — settled outcomes, not opinions — strongly support
+            # the OTHER side (|P(up) - 0.5| >= 0.10, every used bucket at
+            # MIN_N_USE+ readings), the settled side is the better bet and
+            # becomes the call, disclosed. It ranks BELOW the impulse
+            # rescue (a measured regime state outranks the table average),
+            # never fights lock hysteresis, and only fires when no rescue
+            # already applied. Never an abstention: always a side.
+            if (not (fin.get("impulse_rescue") or {}).get("applied")
+                    and not fin.get("direction_hold")):
+                _fw2 = fin.get("forward_pick") or _forward_pick(
+                    self, symbol, tf, raws[tf])
+                if (_fw2.get("used") and _fw2.get("side") in (-1, 1)
+                        and abs(float(_fw2.get("edge") or 0)) >= 0.10
+                        and _dir_final in (-1, 1)
+                        and int(_fw2["side"]) != _dir_final
+                        and abs(float(_beh["score"])) < 1.5 * _gate):
+                    fin["forward_rescue"] = {
+                        "applied": True, "from": int(_dir_final),
+                        "to": int(_fw2["side"]),
+                        "edge": _fw2["edge"], "n": _fw2["n"],
+                        "why": ("fused call was weak (score under 1.5x the "
+                                "noise gate) while the settled forward "
+                                "record supports the other side ("
+                                + str(_fw2["note"]) + ")"),
+                    }
+                    _dir_final = int(_fw2["side"])
+                    fin["direction_source"] = "forward-rescue"
                     fin["direction_fallback"] = ""
             fin["direction_conflict"] = bool(
                 _locked_dir and _dir_final and _dir_final != _locked_dir)
@@ -2252,6 +2367,56 @@ class PredictionEngine:
             except Exception:
                 fin["p_correct"] = None
                 fin["calib_iso"] = {"source": "error", "p": None, "n": 0}
+            # ── THE WORTH-IT VERDICT on every card (user order 2026-11-29:
+            # "Add a blue box below buy sell signal telling me is that trade
+            # worth it or not ... on blue box I need proper reason"). It is
+            # computed here with the GRC's own measured inputs so the HERO
+            # card carries it continuously; the ▶ ANALYSE box recomputes it
+            # with the full recheck chain (4 brains × 2 rounds, offline
+            # agent, optional API) and the sealed-window comparison. It
+            # never withholds the call — it says whether to ACT on it.
+            try:
+                from .verdict import worth_the_trade as _worth_g
+                from .config import asset_issue_floor as _aif_g
+                _rc_g = self.regime_conflict(symbol, int(_dir_final or 0))
+                fin["regime_conflict"] = _rc_g
+                _lstats_g: dict = {}
+                try:
+                    _lstats_g = self.ledger.stats(symbol, tf) or {}
+                except Exception:
+                    _lstats_g = {}
+                _cyc_w = self.cycles.get((symbol, tf))
+                _exp_bps_g = (_lstats_g.get("exp_bps_recent")
+                              if int(_lstats_g.get("exp_n_recent") or 0) >= 20
+                              else _lstats_g.get("exp_bps"))
+                _exp_n_g = int(_lstats_g.get("exp_n_recent")
+                               if int(_lstats_g.get("exp_n_recent") or 0) >= 20
+                               else (_lstats_g.get("n") or 0))
+                fin["worth"] = _worth_g(
+                    direction=int(_dir_final or 0),
+                    confidence=float(fin.get("confidence") or 0.0),
+                    conf_floor=float(_aif_g(symbol)),
+                    ratio=2.0,
+                    p_correct=fin.get("p_correct"),
+                    p_correct_n=int(fin.get("calib_n") or 0),
+                    winrate=(fin.get("winrate")
+                             if isinstance(fin.get("winrate"),
+                                           (int, float)) else None),
+                    winrate_n=int(fin.get("winrate_n") or 0),
+                    exp_bps=_exp_bps_g, exp_n=_exp_n_g,
+                    gate_ok=bool(fin.get("gate_ok")),
+                    regime_conflict=_rc_g,
+                    trend_flip=fin.get("trend_flip"),
+                    impulse_rescue=fin.get("impulse_rescue"),
+                    forward_rescue=fin.get("forward_rescue"),
+                    locked_call=({"direction": int(getattr(_cyc_w, "direction",
+                                                           0) or 0)}
+                                 if _cyc_w is not None else None),
+                    levels_ok=True)
+            except Exception:
+                log.exception("worth-the-trade (grc) failed %s/%s",
+                              symbol, tf)
+                fin["worth"] = None
             pack = dict(pack)
             pack["direction"] = _dir_final
             pack["cci_adjusted_raw"] = pack["cci_adjusted"]
@@ -2583,6 +2748,13 @@ class PredictionEngine:
                 # impulse side became the call, the deciding evidence
                 # travels on the payload — same rule as the trend flip
                 "impulse_rescue": fin.get("impulse_rescue"),
+                "forward_rescue": fin.get("forward_rescue"),
+                "forward_pick": fin.get("forward_pick"),
+                # the blue worth-it verdict (2026-11-29) — the hero card
+                # renders it under the signal; ANALYSE recomputes it with
+                # the full recheck chain
+                "worth": fin.get("worth"),
+                "regime_conflict": fin.get("regime_conflict"),
                 "strength": fin.get("strength", 0.0),
                 "winrate": fin.get("winrate"),
                 "winrate_n": fin.get("winrate_n", 0),
@@ -3495,7 +3667,7 @@ class PredictionEngine:
         # §7: genesis is ONE fusion vote whose weight is earned by the
         # active set's record — it joins the lean, printed with it
         try:
-            gv = self.genesis.vote()
+            self.genesis.vote()
             g_vals = self._genesis_values.get((symbol, tf)) or {}
             gscore = self.genesis.live_score(g_vals)
             g_term = float(gscore.get("score") or 0.0) * float(gscore.get("weight") or 0.0)
@@ -3510,6 +3682,21 @@ class PredictionEngine:
             return (d,
                     f"score {score:+.4f} inside noise floor {floor:.4f} → "
                     f"formula lean {lean:+.4f} ({'; '.join(lean_top[:3])})",
+                    floor)
+
+        # rung 2.5: the settled forward-bucket record (win-rate lever
+        # 2026-11-29 — MIN_N_USE readings per bucket, so this is measured)
+        try:
+            _raws_l = {int(c.get("id")): float(c.get("value") or 0.0)
+                       for c in (comps or []) if c.get("id") is not None}
+            _fwp = _forward_pick(self, symbol, tf, _raws_l)
+        except Exception:
+            _fwp = {"used": False}
+        if (_fwp.get("used") and _fwp.get("side") in (-1, 1)
+                and abs(float(_fwp.get("edge") or 0)) >= 0.05):
+            return (int(_fwp["side"]),
+                    f"score and lean both flat (floor {floor:.4f}) → "
+                    f"forward-bucket record ({_fwp['note']})",
                     floor)
 
         # rung 3: brain vote at ≥ 25 % confidence
@@ -3570,15 +3757,18 @@ class PredictionEngine:
                 "subsystem_votes": subsystems}
 
     # ==================================================================
-    # Staged ANALYSE flow: formulas → emotions → physics → news → hedge →
-    # AI review (Gemini + local qwen2.5-coder) → final box (signal, 4 TPs,
-    # SL). Each stage carries its own timestamps — the "calculation
-    # period" the user sees from the moment ANALYSE is pressed. Read-only:
-    # locks are NEVER mutated by an analysis (they change only at the
-    # window boundary).
+    # Staged ANALYSE flow (2026-11-29 recompute order, user: "it calculates
+    # everything after I click analysis"): formulas → emotions → physics →
+    # news → hedge → brain recheck (4 brains × 2 rounds over every system)
+    # → AI review (OFFLINE AGENT first, then the optional user API) →
+    # recheck → final box (signal, 4 TPs, SL). Each stage carries its own
+    # timestamps — the "calculation period" the user sees from the moment
+    # ANALYSE is pressed. The FINAL numbers are computed by THIS click
+    # (never served from a prepared cache); window locks remain read-only
+    # (they change only at the window boundary).
     # ==================================================================
     ANALYSE_STAGES = ("formulas", "emotions", "physics", "news", "hedge",
-                      "ai_review", "recheck", "final")
+                      "brain_recheck", "ai_review", "recheck", "final")
 
     def start_analyse(self, symbol: str, tf: str = "tf1",
                       source: str = "manual",
@@ -3607,7 +3797,7 @@ class PredictionEngine:
                             f"{TIMEFRAMES[tf]['minutes']}-minute analysis "
                             f"window — retry when the countdown ends; other "
                             f"cells are unaffected")}
-        _armed = _locks.start(symbol, tf)
+        _locks.start(symbol, tf)
         # §1.1 stamping: every analyse_* event carries {asset, timeframe,
         # request_id} so the UI can atomically discard superseded work.
         # Latest-wins: a newer request_id for the same cell replaces the
@@ -3967,33 +4157,129 @@ class PredictionEngine:
                 f"combined {he['combined']:+.4f} · IFR {he['ifr']:+.3f} · "
                 f"dark-pool {he['dpad']:+.3f} · smart-money {he['smdi']:+.3f}",
                 hedge_out)
-            # 6 ── AI review: Gemini + local qwen2.5-coder -----------------
+            # 6 ── BRAIN RECHECK: the 4 brains recheck EVERY system, twice
+            # (user order 2026-11-29: "each emotion each formula each
+            # physics each hedge each news system gets rechecked by 4 brains
+            # 2 times and then by ai agent offline one and then by ai api").
+            # Two settle rounds over the live connectome — read-only
+            # (`advance=False`: an analysis never trains anything) but each
+            # round is a real second computation at a deeper settle depth.
+            # Every brain votes agree/disagree with every system's own
+            # directional reading; the consensus travels with the final call
+            # as a voter and the disagreements are printed — never a silent
+            # override, never hidden.
+            t0 = time.time()
+
+            def _system_dirs():
+                try:
+                    _w = self.cci.get_weights(symbol, tf)
+                    _cc = sum(_w.get(fid, 0.0) * raws[tf].get(fid, 0.0)
+                              for fid in FORMULA_FUNCTIONS)
+                except Exception:
+                    _cc = 0.0
+
+                def _sg(v):
+                    return 1 if float(v or 0) > 1e-9 else \
+                        (-1 if float(v or 0) < -1e-9 else 0)
+                return {
+                    "formulas": _sg(_cc),
+                    "emotions": _sg((em_out[tf] or {}).get("cerc")),
+                    "physics": _sg((phys_out[tf] or {}).get("ufp")),
+                    "news": _sg(news_out.get("niv")),
+                    "hedge": _sg((hedge_out[tf] or {}).get("combined")),
+                }
+
+            def _stage_brain_recheck():
+                report: dict = {"rounds": [],
+                                "systems": {n: {"agree": 0, "dispute": 0,
+                                                "neutral": 0}
+                                            for n in ("formulas", "emotions",
+                                                      "physics", "news",
+                                                      "hedge")},
+                                "n_voters": 8}
+                sig_total = 0
+                for rnd, settle in ((1, 1), (2, 2)):
+                    _gov.cooperate()
+                    sys_dir = _system_dirs()
+                    ctx = self.build_ctx(symbol, tf)
+                    br = self.brains.evaluate(
+                        symbol, tf, market,
+                        {fid: abs(v) for fid, v in raws[tf].items()
+                         if abs(v) > 0.7},
+                        self._thing2(symbol, tf, ctx, self._atr(ctx), market),
+                        advance=False, settle_steps=settle, raws=raws[tf])
+                    _gov.cooperate()
+                    inst_votes = []
+                    for inst in br.get("instances") or []:
+                        sig = (1 if float(inst.get("signal") or 0) > 1e-6
+                               else -1 if float(inst.get("signal") or 0)
+                               < -1e-6 else 0)
+                        sig_total += sig
+                        row = {"brain": inst.get("id"), "signal": sig}
+                        for name, sdir in _system_dirs().items():
+                            if sig == 0 or sdir == 0:
+                                report["systems"][name]["neutral"] += 1
+                                row[name] = 0
+                            elif sig == sdir:
+                                report["systems"][name]["agree"] += 1
+                                row[name] = 1
+                            else:
+                                report["systems"][name]["dispute"] += 1
+                                row[name] = -1
+                        inst_votes.append(row)
+                    report["rounds"].append({
+                        "round": rnd, "settle_steps": settle,
+                        "consensus": br.get("consensus"),
+                        "polarity": br.get("polarity"),
+                        "agreement": br.get("agreement"),
+                        "systems": sys_dir,
+                        "brains": inst_votes})
+                for name, v in report["systems"].items():
+                    tot = v["agree"] + v["dispute"]
+                    v["agreement"] = (round(v["agree"] / tot, 4)
+                                      if tot else None)
+                    v["disputed"] = bool(tot and v["dispute"] > v["agree"])
+                report["consensus_direction"] = (
+                    1 if sig_total > 0 else -1 if sig_total < 0 else 0)
+                report["consensus_strength"] = round(
+                    abs(sig_total) / 8.0, 4)
+                return report
+
+            br_recheck = await run_pass(_stage_brain_recheck)
+            store["brain_recheck"] = br_recheck
+            _disputed = [n for n, v in br_recheck["systems"].items()
+                         if v.get("disputed")]
+            _bd = br_recheck["consensus_direction"]
+            await self._emit_stage(
+                job, "brain_recheck", "done", t0, time.time(),
+                "4 brains × 2 rounds over 5 systems · consensus "
+                + ("BUY" if _bd > 0 else "SELL" if _bd < 0 else "split")
+                + f" (strength {br_recheck['consensus_strength']:.2f})"
+                + (f" · disputed: {', '.join(_disputed)}" if _disputed
+                   else " · all five systems confirmed"),
+                br_recheck)
+            # 7 ── AI review: offline agent first, then the optional API --
             await self._analyse_ai_review(job, store, tf)
             # 7 ── final: authoritative fusion + box ------------------------
             t0 = time.time()
             res_pack = await run_pass(
                 self.compute_asset, symbol, record=False, display=True)
-            # SAME-NUMBER RULE: the FINAL stage must analyse exactly what the
-            # card publishes. Recomputing produced a second, different
-            # answer (card 0.176 BULL vs analysis 0.055 FLAT), so the
-            # engine shouted NO TRADE at a signal it had just issued.
-            # DISPLAY FALLBACK (fixed 2026-11-26): `display_systems` is a
-            # whitelist built in compute_asset, and the FINAL analysis box
-            # was reading richer fields off it than it carries. When
-            # `last_result` was cold (first manual ANALYSE, or a lane whose
-            # cycle was just rebuilt) `res` came from the whitelist, so
-            # `res["direction"]`/`res["confidence"]` were 0 and `tier` was
-            # absent — the result box printed `tp: null · tier: null` next to
-            # a perfectly valid locked contract. Fill the gaps from the fresh
-            # per-TF pass and, failing that, from the LIVE CYCLE (which always
-            # has the sealed side + tier), instead of publishing blanks.
-            res = dict(self.last_result.get((symbol, tf)) or {})
+            # FRESH-FIRST (user order 2026-11-29: "it calculates everything
+            # after I click analysis" — the box used to serve the PREPARED
+            # `last_result` and only fill gaps from this run, so the numbers
+            # were computed before the click). The FRESH compute of THIS
+            # click is the base; the cached card and the live cycle fill
+            # only fields the fresh pass does not carry. The window lock
+            # itself stays read-only (it changes only at the window
+            # boundary) — but the answer in this box is computed NOW.
             _disp = getattr(self, "display_systems", {}).get((symbol, tf)) or {}
             _fresh = res_pack.get(tf) or {}
             _cyc_pre = self.cycles.get((symbol, tf))
+            res = dict(_fresh)
+            _cached = dict(self.last_result.get((symbol, tf)) or {})
             _fill = {
-                "direction": (getattr(_cyc_pre, "direction", None)
-                              or _fresh.get("direction")
+                "direction": (_fresh.get("direction")
+                              or getattr(_cyc_pre, "direction", None)
                               or _disp.get("direction")),
                 "confidence": (_fresh.get("confidence")
                                if _fresh.get("confidence") is not None
@@ -4009,9 +4295,23 @@ class PredictionEngine:
                 "atr": _fresh.get("atr"),
                 "ladder": _fresh.get("ladder") or _disp.get("ladder"),
             }
-            for _k, _v in _fill.items():
-                if res.get(_k) is None and _v is not None:
-                    res[_k] = _v
+            for _src in (_fill, _cached):
+                for _k, _v in _src.items():
+                    if res.get(_k) is None and _v is not None:
+                        res[_k] = _v
+            # what the SEALED WINDOW says, kept beside the fresh answer so
+            # any divergence is NAMED (the blue worth-it box reads it)
+            locked_call = None
+            if _cyc_pre is not None and getattr(_cyc_pre, "direction", 0):
+                locked_call = {
+                    "direction": int(_cyc_pre.direction),
+                    "confidence": getattr(_cyc_pre, "confidence", None),
+                    "entry": getattr(_cyc_pre, "entry", None),
+                    "contract_id": ((getattr(_cyc_pre, "level_contract",
+                                             None) or {}).get("id")),
+                    "direction_source": getattr(_cyc_pre,
+                                                "direction_source", None),
+                }
             price = self.feed.prices().get(symbol, 0.0)
             atr = float(res.get("atr") or self._atr(self.build_ctx(symbol, tf)))
             # ── THE SIDE THE APP ACTUALLY PUBLISHES (live defect 2026-11-27)
@@ -4025,6 +4325,50 @@ class PredictionEngine:
             # note and the side described different trades. Resolve ONCE,
             # here, and publish that side with the levels priced from it.
             direction = int(res.get("direction") or 0)
+            if direction == 0:
+                # NEVER FLAT (user order 2026-11-29: "it either gives buy or
+                # sell signal — it can't give hold or flat signals"). The
+                # side resolves from measured evidence, best first: the
+                # forward-bucket record, THIS run's 4-brain recheck
+                # consensus, the trend fade (56.2 %), then the tape's last
+                # bar — each labelled in direction_fallback.
+                _fb2 = ""
+                _fwf = _forward_pick(self, symbol, tf,
+                                     (store.get("raws") or {}).get(tf) or {})
+                if (_fwf["used"] and _fwf["side"] in (-1, 1)
+                        and abs(_fwf["edge"]) >= 0.05):
+                    direction = int(_fwf["side"])
+                    _fb2 = f"forward-bucket side ({_fwf['note']})"
+                    res["forward_pick"] = _fwf
+                else:
+                    _bd2 = int((store.get("brain_recheck") or {})
+                               .get("consensus_direction") or 0)
+                    if _bd2 in (-1, 1):
+                        direction = _bd2
+                        _fb2 = ("4-brain recheck consensus of THIS analysis "
+                                "(strength "
+                                + str((store.get("brain_recheck") or {})
+                                      .get("consensus_strength")) + ")")
+                    else:
+                        try:
+                            from .trend_gate import trend as _tg_t2
+                            _tr2 = int(_tg_t2(symbol, tf) or 0)
+                        except Exception:
+                            _tr2 = 0
+                        if _tr2 in (-1, 1):
+                            direction = -_tr2
+                            _fb2 = ("trend-fade (measured 56.2 % — fade the "
+                                    "chase)")
+                        else:
+                            _cl2 = list(self.feed.state(symbol).closes or [])
+                            direction = (1 if _cl2[-1] >= _cl2[-2] else -1) \
+                                if len(_cl2) >= 2 else 1
+                            _fb2 = ("last-bar direction — UNINFORMATIVE (a "
+                                    "coin flip shipped so the window is not "
+                                    "skipped)")
+                res["direction"] = direction
+                res["direction_source"] = "analyse-side-resolve"
+                res["direction_fallback"] = _fb2
             conf = float(res.get("confidence") or 0.0)
             _side_resolved = direction
             try:
@@ -4214,11 +4558,16 @@ class PredictionEngine:
                 # momentum tilt (backtest/results/ALPHA_LAB.md)
                 "spillover": int(((res.get("spillover") or {})
                                   .get("direction")) or 0),
+                # the 4-brain recheck consensus of THIS run (2 rounds)
+                "brains": int((store.get("brain_recheck") or {})
+                              .get("consensus_direction") or 0),
+                # the settled forward-bucket record, when it has readings
+                "forward": int((res.get("forward_pick") or {})
+                               .get("side") or 0),
             }
             _st = self.feed.state(symbol)
             _age = (round(time.time() - float(_st.last_tick), 1)
                     if getattr(_st, "last_tick", 0) else None)
-            _dir_lv = int(_lv["direction"]) if _lv else direction
             _tp_lv = (float(_lv["tp"]) if _lv else
                       (tps[-1]["level"] if tps else None))
             # Canonical published pair: keep the observed stop and derive
@@ -4336,6 +4685,16 @@ class PredictionEngine:
                 "raw_signal": ("BUY" if direction > 0 else
                                "SELL" if direction < 0 else "FLAT"),
                 "recheck": recheck,
+                # the fresh-vs-sealed comparison and the 4-brain recheck
+                # trail — the blue worth-it box reads both
+                "locked_call": locked_call,
+                # where the SIDE came from — especially the never-FLAT
+                # resolve labels (forward-bucket / brains / trend-fade /
+                # last-bar), which must never look like a measured edge
+                "direction_source": res.get("direction_source"),
+                "direction_fallback": res.get("direction_fallback"),
+                "brain_recheck": store.get("brain_recheck"),
+                "forward_pick": res.get("forward_pick"),
                 # the confidence audit trail, on the ANALYSE result too —
                 # the CONFIDENCE CHAIN panel lives in this box and had no
                 # way to name a stage that moved the number (2026-11-27)
@@ -4467,6 +4826,61 @@ class PredictionEngine:
                     f"stands and is graded; only ORDER ROUTING is held back "
                     f"until the tape agrees with itself. A withheld call is "
                     f"not a safer call — it is an ungraded one")
+            # ── THE BLUE WORTH-IT BOX (user order 2026-11-29) ──────────
+            # "Add a blue box below buy sell signal telling me is that
+            # trade worth it or not ... since it either gives buy or sell
+            # signal it can't give hold ... on blue box I need proper
+            # reason." The signal always ships; this says whether to ACT
+            # on it — every word from arithmetic or measured records.
+            try:
+                from .verdict import worth_the_trade as _worth_fn
+                from . import hold_policy as _hp_w
+                from .config import asset_issue_floor as _aif_w
+                _wr_row = {}
+                try:
+                    _wr_row = _hp_w.summary(symbol, tf) or {}
+                except Exception:
+                    _wr_row = {}
+                _exp_bps_w = (_lstats.get("exp_bps_recent")
+                              if int(_lstats.get("exp_n_recent") or 0) >= 20
+                              else _lstats.get("exp_bps"))
+                _exp_n_w = int(_lstats.get("exp_n_recent")
+                               if int(_lstats.get("exp_n_recent") or 0) >= 20
+                               else (_lstats.get("n") or 0))
+                final["worth"] = _worth_fn(
+                    direction=int(direction or 0),
+                    confidence=float(conf or 0.0),
+                    conf_floor=float(_aif_w(symbol)),
+                    entry=float(entry_used or 0.0),
+                    tp=_pub_tp, sl=_pub_sl,
+                    ratio=_ratio_canonical,
+                    round_trip_bps=float(_wr_row.get("round_trip_bps") or 0.0),
+                    p_correct=res.get("p_correct"),
+                    p_correct_n=int(res.get("calib_n") or 0),
+                    winrate=(_wr_row.get("win_rate")
+                             if isinstance(_wr_row.get("win_rate"),
+                                           (int, float)) else None),
+                    winrate_n=int(_wr_row.get("winrate_n")
+                                  or _lstats.get("n") or 0),
+                    exp_bps=_exp_bps_w, exp_n=_exp_n_w,
+                    strength=final.get("strength"),
+                    gate_ok=bool(final.get("gate_ok")),
+                    regime_conflict=final.get("regime_conflict"),
+                    trend_flip=res.get("trend_flip"),
+                    impulse_rescue=res.get("impulse_rescue"),
+                    forward_rescue=res.get("forward_rescue"),
+                    brain_recheck=store.get("brain_recheck"),
+                    ai=ai,
+                    recheck_passed=bool(recheck.get("passed")),
+                    locked_call=locked_call,
+                    levels_ok=bool(_levels_ok))
+            except Exception:
+                log.exception("worth-the-trade failed %s/%s", symbol, tf)
+                final["worth"] = {"worth": None, "label": "",
+                                  "score": None, "breakeven": None,
+                                  "why": ("the worth check failed — treat "
+                                          "this call as unreviewed"),
+                                  "reasons": []}
             final["verdict"] = ("ISSUE" if (final.get("gate_ok")
                                             and recheck["passed"])
                                 else "WATCH" if final.get("direction")
@@ -4651,26 +5065,6 @@ class PredictionEngine:
         """
         t0 = time.time()
         symbol = job["symbol"]
-        raws = store.get("raws", {}).get(tf, {})
-        top = sorted(raws.items(), key=lambda kv: -abs(kv[1]))[:8]
-        payload = {
-            "symbol": symbol, "tf": tf,
-            "formulas_top": {f"F{k}": round(v, 4) for k, v in top},
-            "emotions": store.get("emotions", {}).get(tf),
-            "physics": store.get("physics", {}).get(tf),
-            "news": store.get("news"),
-            "hedge": store.get("hedge", {}).get(tf),
-        }
-        prompt = (
-            "You are reviewing an intraday market analysis BEFORE it is "
-            "shown to a trader. Find mistakes or contradictions in this "
-            "analysis (sign conflicts, stale/absurd numbers, risk that does "
-            "not match volatility) and give your own call. "
-            'Reply ONLY with JSON: {"errors": ["..."], "fixes": ["..."], '
-            '"direction": 1|-1|0, "confidence": 0.0..1.0, '
-            '"reason": "one sentence"}. Data:\n'
-            + json.dumps(payload, default=str)[:4000]
-        )
         # OFFLINE/SLOW-AGENT BUDGET (user order: "agents mostly,
         # always or partially offline"): the advisory review gets a
         # hard 8 s wall — a dead cloud endpoint (12 s transport
@@ -7109,7 +7503,6 @@ class PredictionEngine:
         """Settle due locks and learn from each one that closed."""
         try:
             prices = self.feed.prices()
-            extremes = {}
             series_by_sym = {}
             for symbol in SYMBOL_ORDER:
                 st = self.feed.state(symbol)
@@ -8149,7 +8542,7 @@ class PredictionEngine:
             # every other input: sign vs realised move)
             try:
                 _tv = self._tracer_last.get((symbol, tf))
-                if move_ok := (float(prev.get("price") or 0.0) > 0):
+                if float(prev.get("price") or 0.0) > 0:
                     _move = price - float(prev.get("price") or 0.0)
                     if _tv is not None and abs(_tv) > 0.02 and _move != 0:
                         self.hist.ring(
@@ -9149,9 +9542,7 @@ class PredictionEngine:
             self.fresh_cycle(symbol, tf, now, res, reason="confidence_recovered")
             return
 
-        prev_cci = cyc.cci
         new_cci = res["cci_adjusted"]
-        shift = abs(new_cci - prev_cci)
 
         # --- Tp1: lowest lock strength — adjusts at every GRC before being hit
         #

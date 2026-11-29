@@ -1916,7 +1916,7 @@ async def rr_geometry_endpoint(symbol: str = "BTC") -> JSONResponse:
     from .config import TIMEFRAMES, TWO_TO_ONE_LANE
     from .horizon import asset_rt
     from .rr_geometry import (CALIBRATION, P_TP_FIRST_FAIR, TWO_TO_ONE_EDGE,
-                              TWO_TO_ONE_EDGE_OBSERVED, TWO_TO_ONE_EDGE_SHIPPED,
+                              TWO_TO_ONE_EDGE_SHIPPED,
                               TWO_TO_ONE_SIDE, ZERO_EDGE_THEOREM, best_lane,
                               best_pair, race_summary, side_policy, vol_scale)
     sym = str(symbol).upper()

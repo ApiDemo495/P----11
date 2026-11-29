@@ -285,7 +285,6 @@ class AgentCommittee:
             governor_vote(metacog_status, pillar_report, regime,
                           allows_capital=allows_capital),
         ]
-        by_name = {v.agent: v for v in votes}
         total_w = sum(WEIGHTS[v.agent] for v in votes) or 1.0
         consensus = sum(WEIGHTS[v.agent] * v.direction
                         for v in votes) / total_w

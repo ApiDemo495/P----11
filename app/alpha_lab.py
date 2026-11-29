@@ -544,7 +544,6 @@ def evaluate_symbol(bars: Bars, horizon: int, friction_bps: float = 12.0,
                                     col["jump_ratio"]]], np.abs(after)])
         ok_tr = ((np.sign(after[tr]) * np.sign(fwd[tr])) > 0).astype(float)
         mw, mb = fit_logistic(mX[tr], ok_tr, l2=6.0)
-        p_tr = sigmoid(mX[tr] @ mw + mb)
         cut = max(60, int(tr.size * 0.7))
         # calibrate CONFIDENCE (|score|) → P(correct); the card prints a
         # confidence, so that is the quantity that must be honest.
@@ -582,7 +581,6 @@ def evaluate_symbol(bars: Bars, horizon: int, friction_bps: float = 12.0,
     fw = np.asarray(oos["fwd"]); sg = np.asarray(oos["sig"])
     ix = np.asarray(oos["idx"])
     up = y > 0.5
-    fric = friction_bps / 1e4
 
     def sign_acc(score, mask=None):
         m = np.ones(y.size, bool) if mask is None else mask
@@ -613,7 +611,6 @@ def evaluate_symbol(bars: Bars, horizon: int, friction_bps: float = 12.0,
     ks = oos["barriers"] or [(2.0, 1.0)]
     kpt_f = float(np.median([k[0] for k in ks]))
     ksl_f = float(np.median([k[1] for k in ks]))
-    conf_b = np.abs(bf) / 3.0
     conf_a = np.abs(af) / 3.0
     hi = conf_a >= floor
     gate = hi & (p_corr >= 0.52)

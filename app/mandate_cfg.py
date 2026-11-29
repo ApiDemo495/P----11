@@ -397,7 +397,7 @@ def apply_direction(symbol: str, tf: str, raw: int, long_tf_raw: int,
     if rule == "fade":
         return -raw
     if rule == "inv4g":
-        return -tf4_raw if tf4_raw else raw
+        return -long_tf_raw if long_tf_raw else raw
     if rule == "fade_prev":
         side = _fade_prev_side(feed, symbol, tf)
         return side if side else raw

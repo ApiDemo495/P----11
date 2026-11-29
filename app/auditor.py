@@ -14,7 +14,6 @@ The daemon is optional: if Ollama is not running the auditor records
 """
 from __future__ import annotations
 
-import json
 import os
 import threading
 import time

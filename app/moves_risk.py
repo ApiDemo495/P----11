@@ -154,7 +154,6 @@ def risk_block(entry: float, direction: int, minutes: int, edge: float,
     # with too few windows — and the fallback scales volatility by
     # sqrt(time), i.e. by SQRT(MINUTES / BAR MINUTES), not by
     # sqrt(bars) as if `minutes` were a bar count.
-    _bars_per_window = max(1, int(round(minutes / max(_bmin, 1e-9))))
     _too_coarse = (_bmin > 0 and minutes < _bmin)
     provisional = n < MIN_WINDOWS or _too_coarse
     _why_provisional = ("window shorter than the tape's bar spacing "

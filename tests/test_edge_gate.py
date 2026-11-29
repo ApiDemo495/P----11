@@ -297,10 +297,10 @@ def test_missing_registry_is_silent_not_fatal(tmp_path):
 
 def test_engine_sleeve_block_covers_every_ui_asset():
     """Every TRIGGER-PANEL asset must render a sleeve row, even with nothing
-    certified. The panel is BTC/ETH/BNB/SOL since 2026-11-29, when the user
-    said "fix and remove": ADA/BASKET/XRP/PAXG trigger cards are removed
-    (PAXG keeps its predictions and paxg_factor — only its card is gone),
-    and SOL is fixed rather than dropped.
+    certified. The panel is the tracked five (BTC/ETH/BNB/SOL/PAXG) since
+    2026-11-29: ADA/BASKET/XRP/GOLD cards are removed, PAXG is restored
+    (its removal was a prompt mistake), and SOL is fixed rather than
+    dropped.
 
     2026-11-28: a fourth status joined the set. `closed` means the scan DID
     test the asset and every candidate failed the gate — the row carries the
