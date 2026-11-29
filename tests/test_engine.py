@@ -214,11 +214,45 @@ def test_every_asset_timeframe_uses_the_same_valid_frozen_contract(live_engine):
             assert view["entry"] == contract["entry"]
             assert view["tp"] == contract["tp"]
             assert view["sl"] == contract["sl"]
-            assert contract["ratio"] == pytest.approx(2.0)
+            assert contract["ratio"] == pytest.approx(2.0, abs=1e-3)
             assert view["execution_eligible"] is False  # harness uses simulated tape
             ids.add(contract["id"])
     assert len(ids) == len(SYMBOL_ORDER) * len(TF_ORDER)
     assert feed.mode == "sim"
+
+
+def test_cycle_sealer_floors_only_sub_one_to_one_and_preserves_above():
+    from types import SimpleNamespace
+    from app.engine import PredictionEngine
+    from app.models import TFCycle
+
+    def seal(ratio):
+        engine = PredictionEngine.__new__(PredictionEngine)
+        engine.locks = {("BTC", "tf1"): {"price": 100.0,
+                                           "level_revision": 0,
+                                           "relocks": 0}}
+        engine.feed = SimpleNamespace(mode="binance")
+        engine._save_locks = lambda: None
+        cycle = TFCycle(symbol="BTC", tf="tf1", W=22, direction=1,
+                        cycle_start=1000.0, cycle_end=2000.0,
+                        issued=True, tier="full")
+        cycle.risk = {"entry": 100.0}
+        cycle.tp, cycle.sl = 100.0 + ratio, 99.0
+        contract = engine._install_cycle_contract(cycle, 1100.0, "test")
+        return cycle, contract
+
+    below, repaired = seal(0.5)
+    assert repaired["tp"] == below.tp == 101.0
+    assert repaired["sl"] == below.sl == 99.0
+    assert repaired["ratio"] == 1.0
+    assert below.risk["rr_floor_applied"] is True
+    assert below.risk["below_floor"] is False
+
+    above, unchanged = seal(1.5)
+    assert unchanged["tp"] == above.tp == 101.5
+    assert unchanged["sl"] == above.sl == 99.0
+    assert unchanged["ratio"] == pytest.approx(1.5)
+    assert "rr_floor_applied" not in above.risk
 
 
 def test_tp4_locked_and_tp23_pending_at_lock(live_engine):

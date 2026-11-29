@@ -173,7 +173,7 @@ def _recheck_prediction(*, direction: int, conf: float, floor: float,
 
     Hard checks cover runtime correctness and the user's geometry contract:
       * fresh tape and all configured timeframe inputs are available;
-      * valid preview levels exist; sealing canonicalizes the published TP:SL to 2:1.
+      * valid preview levels exist; sealing raises only sub-1:1 targets to 1:1.
       * a newly computed side does not contradict an already sealed window.
 
     Consensus, confidence, price-action disagreement, and measured expectancy
@@ -217,7 +217,7 @@ def _recheck_prediction(*, direction: int, conf: float, floor: float,
     ratio_ok = bool(levels_ok and ratio is not None
                     and 1.0 <= float(ratio) <= 4.0)
     add("preview levels valid", ratio_ok,
-        (f"input ratio {ratio}; sealed live contract is canonical 2:1"
+        (f"input TP:SL ratio {ratio}; minimum is 1:1 and compliant geometry is preserved"
          if ratio is not None else "no levels"), 0.0, hard=True)
 
     conf_credit = (min(1.0, max(0.0, conf) / floor) if floor > 0 else 0.0)
@@ -5936,11 +5936,8 @@ class PredictionEngine:
             cyc.execution_eligible = False
             return None
 
-        # A restart inside an unexpired prediction window restores only a
-        # contract that still matches the current 2:1 payoff contract. Older
-        # sealed ratios are retained in history but rebuilt for the active
-        # lane instead of silently persisting the obsolete rule.
-        from .moves_risk import RR_TARGET as _RR_TARGET
+        # A restart restores any valid frozen geometry under the current
+        # minimum 1:1 contract; it must not re-normalize compliant ratios.
         saved = lock_row.get("level_contract")
         #: the side the stored pair was sealed for — read from the row itself,
         #: never inferred from the pair (a pair cannot say which way it was
@@ -5959,8 +5956,7 @@ class PredictionEngine:
                     saved, symbol=cyc.symbol, timeframe=cyc.tf,
                     cycle=saved_cycle, side=side, revision=saved_revision,
                     lock_id=saved_lock.get("lock_id"), entry=entry)
-                and abs(float((saved or {}).get("ratio") or 0.0)
-                        - _RR_TARGET) < 1e-6
+                and float((saved or {}).get("ratio") or 0.0) >= 1.0 - 1e-6
                 and saved_end > now):
             cyc.cycle_id = saved_cycle
             cyc.lock_id = saved_lock["lock_id"]
@@ -6087,27 +6083,29 @@ class PredictionEngine:
             return None
         old_tp_dist = abs(tp - entry)
         old_ratio = old_tp_dist / sl_dist
-        # One contract, everywhere: retain the measured stop and place the
-        # target at RR_TARGET × that stop. This both widens sub-2:1 targets
-        # and normalizes targets above 2:1; stop risk is never narrowed.
+        # Enforce a 1:1 minimum, not a fixed ratio: preserve the measured
+        # stop, move only a sub-floor target, and leave every compliant TP
+        # exactly where it was sealed.
         risk.setdefault("raw_tp_bps", risk.get("tp_bps"))
         risk.setdefault("raw_ratio", old_ratio)
-        tp_dist = _RR_TARGET * sl_dist
-        tp = entry + side * tp_dist
-        cyc.tp = round(tp, 8)
-        if cyc.targets:
-            cyc.target(len(cyc.targets)).level = cyc.tp
-        risk.update({"tp": cyc.tp, "tp_dist": tp_dist,
-                     "tp_bps": tp_dist / entry * 1e4,
-                     "rr": _RR_TARGET, "ratio": _RR_TARGET,
-                     "rr_target_applied": True})
-        if abs(old_ratio - _RR_TARGET) > 1e-6 and not any(
-                e.get("type") == "rr_target_applied" for e in cyc.events):
-            cyc.events.append({"ts": now, "type": "rr_target_applied",
-                               "from": round(old_ratio, 6),
-                               "to": _RR_TARGET})
+        if old_ratio < 1.0:
+            tp_dist = sl_dist
+            tp = entry + side * tp_dist
+            cyc.tp = round(tp, 8)
+            if cyc.targets:
+                cyc.target(len(cyc.targets)).level = cyc.tp
+            risk.update({"tp": cyc.tp, "tp_dist": tp_dist,
+                         "tp_bps": tp_dist / entry * 1e4,
+                         "rr": 1.0, "ratio": 1.0,
+                         "below_floor": False,
+                         "rr_floor_applied": True})
+            if not any(e.get("type") == "rr_floor_applied" for e in cyc.events):
+                cyc.events.append({"ts": now, "type": "rr_floor_applied",
+                                   "from": round(old_ratio, 6), "to": 1.0})
+        else:
+            tp_dist = old_tp_dist
         cyc.tp_dist, cyc.sl_dist = tp_dist, sl_dist
-        cyc.ratio = _RR_TARGET
+        cyc.ratio = tp_dist / sl_dist
 
         # Give each issuance/relock a fresh lock fingerprint, distinct from
         # the settlement-window row's mutable metadata.
@@ -9727,9 +9725,9 @@ class PredictionEngine:
                                 _lv_note = (" · levels mirrored onto the "
                                             "published side (the stored pair "
                                             "was inverted)")
-                        # Normalize this display path to the canonical 2:1
-                        # contract. The measured stop remains unchanged; the
-                        # target is derived from it, never repaired in-browser.
+                        # Apply the same 1:1 minimum as the sealed contract
+                        # on this legacy/display path. Compliant geometry is
+                        # preserved; the measured stop never moves.
                         try:
                             from .levels import floor_rr as _rrfloor
                             _lv_floored = _rrfloor(lv, _lv_side) or lv
@@ -9737,7 +9735,7 @@ class PredictionEngine:
                             _lv_floored = lv
                         if (float(_lv_floored["tp"]) != float(lv["tp"])):
                             _lv_note = ((_lv_note or "") +
-                                        " · live target normalized to 2:1 "
+                                        " · live target raised to 1:1 floor "
                                         f"from {_lv_floored.get('rr_normalized_from')}:1; "
                                         "measured stop unchanged")
                             _lv_floored["mirrored"] = lv.get("mirrored", False)

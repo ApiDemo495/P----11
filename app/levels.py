@@ -11,8 +11,6 @@ import hashlib
 import json
 import math
 
-from .moves_risk import RR_TARGET
-
 CONTRACT_VERSION = 1
 MAX_RR = 4.0
 
@@ -183,11 +181,11 @@ def mirror(levels: dict | None, side: int) -> dict | None:
     # Place each leg at ITS OWN frozen distance, on the new side.
     #
     # This used to swap the two prices (old TP became new SL and vice
-    # versa), which silently INVERTED reward:risk: a certified 2:1 pair
-    # arrived on the screen as 1:2. The shared contract now derives TP at
-    # 2:1 from the preserved stop after mirroring. Swapping prices is only
-    # equivalent when both legs are equidistant from the entry, which is
-    # why the original docstring example (a 1:1 pair) never exposed it.
+    # versa), which silently INVERTED reward:risk. Keep each measured leg's
+    # own distance when reflecting the pair; the shared contract later floors
+    # only ratios below 1:1. Swapping prices is only equivalent when both
+    # legs are equidistant from entry, which is why the original 1:1 example
+    # never exposed the defect.
     #
     # The target is not "the stop's price on the other side" — it is a
     # DISTANCE that was measured for this window. Keep the target at its
@@ -230,13 +228,17 @@ def make_contract(levels: dict | None, *, symbol: str, timeframe: str,
     tp_dist, sl_dist = abs(tp - entry), abs(entry - sl)
     if sl_dist <= 0:
         return None
-    # Canonical contract: preserve the measured stop and derive TP at
-    # RR_TARGET. Do not inherit a stale target multiple from a preview or
-    # historical cell; every serialized live contract has the same ratio.
-    tp_dist = RR_TARGET * sl_dist
-    tp = entry + side * tp_dist
-    ratio = RR_TARGET
-    if not math.isfinite(ratio) or ratio <= 0 or ratio > MAX_RR + 1e-6:
+    # Apply only the user's minimum reward:risk rule. Preserve both measured
+    # barriers when the input is already >= 1:1; below 1:1, keep the stop and
+    # move only the target out to exactly 1:1.
+    ratio = tp_dist / sl_dist
+    if not math.isfinite(ratio) or ratio <= 0:
+        return None
+    if ratio < 1.0:
+        tp_dist = sl_dist
+        tp = entry + side * tp_dist
+        ratio = 1.0
+    if ratio > MAX_RR + 1e-6:
         return None
     contract = {
         "version": CONTRACT_VERSION, "valid": True,
@@ -277,9 +279,9 @@ def contract_valid(contract: dict | None, *, symbol: str | None = None,
     stored_sl_dist = _number(contract.get("sl_dist"))
     if any(value is None for value in (stored_ratio, stored_tp_dist, stored_sl_dist)):
         return False
-    if (not math.isfinite(ratio) or ratio > MAX_RR + 1e-6
-            or abs(ratio - stored_ratio) > 1e-5
-            or abs(ratio - RR_TARGET) > 1e-5):
+    if (not math.isfinite(ratio) or ratio < 1.0 - 1e-6
+            or ratio > MAX_RR + 1e-6
+            or abs(ratio - stored_ratio) > 1e-5):
         return False
     tp_dist = abs(float(contract["tp"]) - float(contract["entry"]))
     sl_dist = abs(float(contract["entry"]) - float(contract["sl"]))
@@ -340,15 +342,12 @@ def unavailable_contract(*, symbol: str, timeframe: str, cycle: str | None,
             "reason": reason}
 
 
-RR_MIN = RR_TARGET  # Live target is exactly 2:1; historical row geometry is separate.
+RR_MIN = 1.0
 
 
 def floor_rr(levels: dict | None, side: int | None = None) -> dict | None:
-    """Normalize every returned live pair to the canonical 2:1 ratio.
-
-    The measured stop remains fixed; only TP is derived from it. This is
-    applied to frozen/legacy level paths as a final consistency guard, so
-    the displayed ratio and the sealed prediction cannot drift apart.
+    """Raise only sub-1:1 targets to 1:1, preserving the stop and all
+    compliant geometry exactly. This also guards legacy frozen-level paths.
     """
     if not levels:
         return levels
@@ -364,7 +363,7 @@ def floor_rr(levels: dict | None, side: int | None = None) -> dict | None:
     tp_dist = abs(tp - e) if (tp - e) * d > 0 else -1.0
     if sl_dist <= 0:
         return levels
-    if math.isclose(tp_dist / sl_dist, RR_MIN, rel_tol=0.0, abs_tol=1e-9):
+    if tp_dist <= 0 or tp_dist / sl_dist >= RR_MIN:
         return levels
     out = dict(levels)
     out["tp"] = round(e + d * RR_MIN * sl_dist, 6)
@@ -372,7 +371,7 @@ def floor_rr(levels: dict | None, side: int | None = None) -> dict | None:
     out["sl_dist"] = round(sl_dist, 6)
     out["ratio"] = RR_MIN
     out["below_floor"] = False
-    out["rr_normalized_from"] = round((tp_dist / sl_dist) if tp_dist > 0 else 0.0, 4)
+    out["rr_normalized_from"] = round(tp_dist / sl_dist, 4)
     return out
 
 

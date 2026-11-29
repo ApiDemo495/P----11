@@ -20,26 +20,31 @@ def test_contract_is_bound_to_lock_cycle_side_and_revision():
     assert levels.validate_cycle_contract(cycle) is None
 
 
-def test_contract_normalizes_to_two_to_one_while_preserving_the_stop():
-    """The measured stop is immutable; the canonical target is derived."""
+def test_contract_floors_sub_one_to_one_and_preserves_compliant_geometry():
+    """Only a sub-1:1 target moves; the measured stop is always immutable."""
     lock_id = "lock-test"
     below = levels.make_contract(
         levels.freeze(100.0, 1, {"tp_bps": 50.0, "sl_bps": 100.0}),
         symbol="BTC", timeframe="tf1", cycle="c1", side=1,
         revision=1, lock_id=lock_id)
     assert below is not None
-    assert below["ratio"] == 2.0
+    assert below["ratio"] == 1.0
     assert below["sl_dist"] == 1.0
     assert below["sl"] == 99.0
-    assert below["tp"] == 102.0
+    assert below["tp"] == 101.0
     assert not below["below_floor"]
-    # A stale wider preview target is not inherited; live contract remains 2:1.
-    above = levels.make_contract(
-        levels.freeze(100.0, 1, {"tp_bps": 500.0, "sl_bps": 100.0}),
+    equal = levels.make_contract(
+        levels.freeze(100.0, 1, {"tp_bps": 100.0, "sl_bps": 100.0}),
         symbol="BTC", timeframe="tf1", cycle="c2", side=1,
         revision=1, lock_id=lock_id)
-    assert above is not None and above["ratio"] == 2.0
-    assert above["tp"] == 102.0 and above["sl"] == 99.0
+    assert equal is not None and equal["ratio"] == 1.0
+    assert equal["tp"] == 101.0 and equal["sl"] == 99.0
+    above = levels.make_contract(
+        levels.freeze(100.0, 1, {"tp_bps": 150.0, "sl_bps": 100.0}),
+        symbol="BTC", timeframe="tf1", cycle="c3", side=1,
+        revision=1, lock_id=lock_id)
+    assert above is not None and above["ratio"] == 1.5
+    assert above["tp"] == 101.5 and above["sl"] == 99.0
 
 
 def test_simulated_feed_cannot_be_marked_execution_eligible():

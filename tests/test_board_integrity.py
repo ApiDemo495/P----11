@@ -254,11 +254,11 @@ def test_the_history_page_renders_the_self_audit():
 
 
 def test_browser_surfaces_contract_mismatch_without_repairing_levels():
-    """The server owns 2:1 canonicalization; UI must never mutate its pair."""
+    """The server owns the 1:1 floor; UI must never mutate its pair."""
     start = APP_JS.index("// This panel is read-only.")
     end = APP_JS.index("// The displayed ratio is derived", start)
     block = APP_JS[start:end]
     assert "const tgt = tgt0;" in block
-    assert "canonical 2:1 expected" in block
+    assert "supported TP:SL range is 1:1–4:1" in block
     assert "const rr = Math.abs(tgt - heroEntry) / risk;" in block
     assert "heroEntry + _side * risk" not in block

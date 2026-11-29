@@ -19,8 +19,8 @@ Rules
   "locked" means; it is not a to-do list that moves every 45 s.
 * **Nothing invalid is sealed.**  A FLAT call, a missing/wrong-side level, a
   non-finite price or a zero confidence is refused with the exact reasons.
-  A below-floor call may still be sealed as ``kind="watch"`` — it is a
-  prediction, it is graded, it is simply not execution-eligible.
+  A valid sub-1:1 pair is repaired at seal time by moving only TP to 1:1;
+  compliant geometry is preserved.
 * **Settlement is bounded by the stated deadline.** Completed pre-deadline
   bars may settle a TP/SL touch. If TP and SL are both inside one OHLC bar,
   sequence is unknowable and the result is ``ambiguous``. If TP was not
@@ -45,7 +45,6 @@ import time
 from typing import Any, Iterable
 
 from .config import SYMBOL_ORDER, TF_ORDER, TIMEFRAMES
-from .moves_risk import RR_TARGET
 
 JOURNAL_FILE = os.environ.get("PRED_JOURNAL_PATH",
                               os.path.join("data", "prediction_locks.json"))
@@ -210,15 +209,15 @@ class PredictionJournal:
         if ok:
             stop_distance = abs(entry_f - sl_f)
             input_ratio = abs(tp_f - entry_f) / stop_distance
-            canonical_tp = entry_f + int(direction) * RR_TARGET * stop_distance
-            if abs(tp_f - canonical_tp) > max(1e-8, abs(canonical_tp) * 1e-10):
+            if input_ratio < 1.0:
+                normalized_tp = entry_f + int(direction) * stop_distance
                 normalization = {
                     "input_tp": round(tp_f, 8),
                     "input_ratio": round(input_ratio, 6),
-                    "ratio": RR_TARGET,
-                    "reason": "TP derived at canonical RR_TARGET from the preserved stop",
+                    "ratio": 1.0,
+                    "reason": "sub-1:1 TP moved to 1:1; stop preserved",
                 }
-                tp_f = canonical_tp
+                tp_f = normalized_tp
         # the anchor itself must be the market, not a stale copy of it
         _live = _finite(now_price)
         if _live is not None and _live > 0 and entry_f > 0:

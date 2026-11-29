@@ -1,8 +1,7 @@
-"""User rule (current): TP:SL 2:1 preferred; measured ratios from
-1:1 to 4:1 are shown, above 4:1 is capped, below 1:1 is flagged
-below_floor (watch-only, never executes). The provisional ATR path
-uses exactly 2:1. The analysis finale must use the locked cycle
-levels, never a confidence-projected TP = entry."""
+"""TP:SL 2:1 remains the default, but the locked contract applies only a
+1:1 minimum: sub-floor targets move to 1:1 and compliant geometry survives.
+The provisional ATR path uses the default 2:1. Analysis must use locked
+cycle levels, never a confidence-projected TP = entry."""
 from app.moves_risk import risk_block
 from app.levels import freeze, valid
 
