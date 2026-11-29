@@ -3562,6 +3562,7 @@ class PredictionEngine:
         # its wins are big). Its calibrated weight stays INSIDE the fused z
         # where it was fitted (edge_beta in _score_z), and its state is
         # published below — measured discipline, not omission.
+        _em_side = 0   # the model's vote — an evidence input to the chain
         try:
             from . import edge_model as _em
             if _em.available():
@@ -3573,6 +3574,7 @@ class PredictionEngine:
                                   list(_st_e.times or []))
                 if _pe:
                     self._edge_model = _pe   # reported in the reason block
+                    _em_side = int(_pe.get("side") or 0)
         except Exception:
             log.exception("edge model state failed %s/%s", symbol, tf)
 
@@ -3638,6 +3640,10 @@ class PredictionEngine:
             "score": float(score), "gate": float(floor),
             "conf": float(conf or 0.0),
             "lock": int(prev_side or 0),
+            # the edge model's raw vote is EVIDENCE: the per-cell chain
+            # decides where (and whether) it may speak — the matrix
+            # measured it winning in some cells and hurting in others
+            "edge_side": _em_side,
             "fwd_side": int(_fwd_c.get("side") or 0),
             "fwd_edge": float(_fwd_c.get("edge") or 0.0),
             "imp_side": sidechain.regime_side(_imp_reg),
