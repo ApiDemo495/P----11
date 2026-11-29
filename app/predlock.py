@@ -21,11 +21,12 @@ Rules
   non-finite price or a zero confidence is refused with the exact reasons.
   A below-floor call may still be sealed as ``kind="watch"`` — it is a
   prediction, it is graded, it is simply not execution-eligible.
-* **Settlement is measured from closed bars.**  A single barrier touch
-  grades the lock. If TP and SL are both inside one OHLC bar, sequence is
-  unknowable and the result is ``ambiguous`` (ungraded, no bps), never an
-  invented loss. The backtest retains SL-first only as a pessimistic bound.
-  Flat at exit is a ``push`` and is excluded from the hit-rate.
+* **Settlement is bounded by the stated deadline.** Completed pre-deadline
+  bars may settle a TP/SL touch. If TP and SL are both inside one OHLC bar,
+  sequence is unknowable and the result is ``ambiguous``. If TP was not
+  confirmed by expiry, the prediction is graded a loss even if price later
+  recovers or reaches TP. Expiry bps use the actual deadline mark, not a
+  fabricated stop fill. Flat era exits can still be pushes.
 * **Learning is attached, not implied.**  ``settle_all`` returns the rows
   that just closed; the engine feeds their stored evidence (formula signs,
   subsystem votes, confidence, agent call) into the existing learners.
@@ -44,6 +45,7 @@ import time
 from typing import Any, Iterable
 
 from .config import SYMBOL_ORDER, TF_ORDER, TIMEFRAMES
+from .moves_risk import RR_TARGET
 
 JOURNAL_FILE = os.environ.get("PRED_JOURNAL_PATH",
                               os.path.join("data", "prediction_locks.json"))
@@ -165,15 +167,15 @@ class PredictionJournal:
              gate_ok: bool = False, recheck_ok: bool | None = None,
              reason: str = "", evidence: dict | None = None,
              target: str = "measured TP/SL ladder",
-             source: str = "analyse", system_mode: str = "old",
+             source: str = "analyse",
              cycle_id: str | None = None, lock_id: str | None = None,
              max_hold_s: float | None = None,
              now_price: float | None = None) -> dict:
         """Seal one prediction, or refuse with every failing check named.
 
-        ``max_hold_s`` seals an **era ride** (§18): the lock no longer
-        dies at the window boundary — it lives until TP, SL, the
-        certified side flipping (the era exit), or this maximum hold.
+        ``max_hold_s`` optionally enables an era-side exit, but is capped
+        at the prediction's configured window. It cannot extend the stated
+        deadline; unresolved expiry is still graded as a loss.
 
         ``now_price`` is the live quote at the moment of the seal. When it
         is supplied, a barrier the market has ALREADY passed is refused
@@ -187,6 +189,14 @@ class PredictionJournal:
         if tf not in TF_ORDER:
             return self._refuse(["unknown timeframe " + str(tf)])
         W = int(minutes or TIMEFRAMES[tf]["minutes"])
+        effective_max_hold_s = None
+        if max_hold_s is not None:
+            requested_hold = _finite(max_hold_s)
+            if requested_hold is None or requested_hold <= 0:
+                return self._refuse(["max_hold_s must be positive and finite"])
+            # The stated prediction window is an absolute ceiling; research
+            # era rides may not extend a sealed prediction beyond it.
+            effective_max_hold_s = min(requested_hold, W * 60.0)
         entry_f, tp_f, sl_f = _finite(entry), _finite(tp), _finite(sl)
         conf = _finite(confidence)
         checks: list[str] = []
@@ -196,6 +206,19 @@ class PredictionJournal:
         ok, why = _side_ok(int(direction), entry_f, tp_f, sl_f)
         if not ok:
             checks.append(why)
+        normalization = None
+        if ok:
+            stop_distance = abs(entry_f - sl_f)
+            input_ratio = abs(tp_f - entry_f) / stop_distance
+            canonical_tp = entry_f + int(direction) * RR_TARGET * stop_distance
+            if abs(tp_f - canonical_tp) > max(1e-8, abs(canonical_tp) * 1e-10):
+                normalization = {
+                    "input_tp": round(tp_f, 8),
+                    "input_ratio": round(input_ratio, 6),
+                    "ratio": RR_TARGET,
+                    "reason": "TP derived at canonical RR_TARGET from the preserved stop",
+                }
+                tp_f = canonical_tp
         # the anchor itself must be the market, not a stale copy of it
         _live = _finite(now_price)
         if _live is not None and _live > 0 and entry_f > 0:
@@ -269,10 +292,10 @@ class PredictionJournal:
             # §18 era ride: expires_at becomes the MAXIMUM HOLD (the
             # ride exits earlier at TP, SL or the certified side
             # flipping); a plain window lock keeps the window horizon.
-            "expires_at": (now + float(max_hold_s)
-                           if max_hold_s else now + W * 60.0),
-            "settle_mode": ("era_ride" if max_hold_s else "window"),
-            "max_hold_s": (float(max_hold_s) if max_hold_s else None),
+            "expires_at": (now + effective_max_hold_s
+                           if effective_max_hold_s else now + W * 60.0),
+            "settle_mode": ("era_ride" if effective_max_hold_s else "window"),
+            "max_hold_s": effective_max_hold_s,
             "direction": int(direction),
             "side": "BUY" if int(direction) > 0 else "SELL",
             "entry": round(entry_f, 8),
@@ -283,12 +306,12 @@ class PredictionJournal:
             "sl_bps": round(abs(sl_f / entry_f - 1.0) * 1e4, 2),
             "ratio": (round(abs(tp_f - entry_f) / abs(sl_f - entry_f), 4)
                       if abs(sl_f - entry_f) > 1e-12 else None),
+            "geometry_normalization": normalization,
             "kind": "issued" if gate_ok else "watch",
             "gate_ok": bool(gate_ok),
             "recheck_ok": (None if recheck_ok is None else bool(recheck_ok)),
             "source": str(source),
             "target": str(target)[:80],
-            "system_mode": str(system_mode),
             "cycle_id": cycle_id,
             "engine_lock_id": lock_id,
             "reason": str(reason)[:600],
@@ -356,16 +379,15 @@ class PredictionJournal:
             entry = _finite(row.get("entry")) or 0.0
             tp = _finite(row.get("tp")) or 0.0
             sl = _finite(row.get("sl")) or 0.0
+            expired = now >= float(row.get("expires_at") or 0.0)
             # If the caller supplied a bar series (even an empty one),
-            # only completed bars may trigger TP/SL. The live spot price
-            # is reserved for a market exit at side-flip/expiry, not a
-            # substitute for a completed-bar barrier touch.
-            if series is None:
+            # only completed, pre-deadline bars may trigger TP/SL. A live
+            # quote sampled after expiry cannot resurrect an expired call.
+            if series is None and not expired:
                 hit_tp = (hi >= tp) if d > 0 else (lo <= tp)
                 hit_sl = (lo <= sl) if d > 0 else (hi >= sl)
             else:
                 hit_tp = hit_sl = False
-            expired = now >= float(row.get("expires_at") or 0.0)
             # Walk closed bars for every lock, not just hold rows. OHLC
             # cannot reveal which barrier traded first inside one candle;
             # label that result unresolved rather than guessing SL-first.
@@ -419,7 +441,7 @@ class PredictionJournal:
                 result, reason = "won", "TP touched before SL"
             elif result is None and hit_sl:
                 result, reason = "lost", "SL touched before TP"
-            elif (result is None
+            elif (result is None and not expired
                     and row.get("settle_mode") == "era_ride"
                     and side_now is not None
                     and int(side_now) != 0 and int(side_now) != d):
@@ -436,18 +458,14 @@ class PredictionJournal:
                     reason = ("certified side flipped — era ride exit "
                               "at market (§18)")
             elif result is None and expired:
-                # strict sign at the horizon: a tie is a push, not a win
-                move = p - entry
-                if move > 1e-12:
-                    result = "won" if d > 0 else "lost"
-                elif move < -1e-12:
-                    result = "lost" if d > 0 else "won"
-                else:
-                    result = "push"
-                if reason is None:
-                    reason = (f"window expired at the "
-                              f"{row.get('minutes')}-minute mark: price "
-                              f"{p:g} vs entry {entry:g}")
+                # A prediction has a hard validity horizon. If neither
+                # barrier was reached before expires_at, it is a loss at the
+                # deadline even when price is favorable then or later moves
+                # to TP. Later bars belong to a new prediction, not this one.
+                result = "lost"
+                reason = (f"prediction expired unresolved at the "
+                          f"{row.get('minutes')}-minute deadline; "
+                          "deadline expiry is a loss, later recovery ignored")
             if result is None:
                 continue
             row["status"] = {"won": "won", "lost": "lost",
@@ -457,15 +475,13 @@ class PredictionJournal:
             row["settled_at"] = now
             row["settle_price"] = round(p, 8)
             row["settle_reason"] = reason
-            # realised bps at the barrier that decided it, not at whatever
-            # tick happened to be sampled when the touch was noticed
-            # realised bps at the DECIDING price: the barrier that
-            # touched, or the market price for a flip/expiry settle
-            # (a ride exited at 103 must not report the TP at 110)
+            # Barrier touches are booked at the barrier. Expiry without TP
+            # is graded as a loss, but its bps remain the actual deadline
+            # mark — expiry is not evidence that the stop was touched.
             _touch = bool(reason) and any(
                 w in reason for w in ("touch", "before", "same-bar",
                                       "same-window"))
-            _ref = ((tp if result == "won" else sl) if _touch else p)
+            _ref = (tp if result == "won" else sl) if _touch else p
             row["bps"] = (round(d * (_ref / entry - 1.0) * 1e4, 2)
                           if entry and result != "ambiguous" else None)
             row["graded"] = result in ("won", "lost")
@@ -589,9 +605,9 @@ class PredictionJournal:
                 ("id", "symbol", "tf", "minutes", "created_at", "expires_at",
                  "direction", "side", "entry", "target", "tp", "sl",
                  "confidence",
-                 "tp_bps", "sl_bps", "ratio", "kind", "status", "outcome",
-                 "settled_at", "settle_price", "bps", "cycle_id",
-                 "system_mode")}
+                 "tp_bps", "sl_bps", "ratio", "geometry_normalization",
+                 "kind", "status", "outcome",
+                 "settled_at", "settle_price", "bps", "cycle_id")}
 
     def _history(self, record: dict) -> None:
         """Write the lock to the durable day-history (Section 13)."""
@@ -640,9 +656,9 @@ class PredictionJournal:
             "hit_rate": round(wins / n, 4) if n else None,
             "avg_bps": round(sum(bps) / len(bps), 2) if bps else None,
             "by_tf": by_tf,
-            "rule": ("one immutable lock per (asset, timeframe, window); a "
-                     "barrier touch decides, otherwise strict sign at expiry; "
-                     "a push is excluded from the hit-rate"),
+            "rule": ("one immutable lock per (asset, timeframe, window); "
+                     "TP must be reached before the deadline or the call is "
+                     "a loss; expiry bps use the actual deadline mark"),
         }
 
     def payload(self, symbol: str | None = None, tf: str | None = None,

@@ -308,7 +308,7 @@ def seed_trace_rings(history_buffers, *, bars: int = TRACE_SEED_BARS,
         if isinstance(key, tuple) and len(key) == 2:
             items.append((key[0], key[1], tape))
         else:
-            for tf in ("tf1", "tf2", "tf3", "tf4"):
+            for tf in TIMEFRAMES:
                 items.append((str(key), tf, tape))
 
     for symbol, tf, tape in items:

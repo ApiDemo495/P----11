@@ -12,7 +12,7 @@
 <aside id="rail">
   <div id="brand">
     <div class="brand-mark">◈ PREDICT</div>
-    <div class="brand-sub">4-asset · 4-window engine</div>
+    <div class="brand-sub">5 assets · 5 prediction horizons</div>
   </div>
 
   <div id="asset-list"></div>
@@ -31,26 +31,33 @@
     <span id="mode-chip" title="Agents are optional — core is Drosophila+formulas">…</span>
   </div>
 
-  <div id="rail-note">Data: <b id="feed-mode">—</b><br /><span class="dim">Every GRC recomputes every core formula × 4 windows × 4 assets.</span></div>
+  <div id="rail-note">Data: <b id="feed-mode">—</b><br /><span class="dim">Every GRC recomputes the enabled formulas across 5 windows × 5 assets.</span></div>
 </aside>
 
 <!-- ═════════ MAIN ═════════ -->
 <main id="main">
 
-  <!-- global toggle toolbar: assets × 4 main timeframes -->
-  <div id="toolbar">
-    <div class="seg" id="seg-assets"><span class="seg-lbl">ASSET</span></div>
-    <div class="seg" id="seg-tf"><span class="seg-lbl">TIMEFRAME</span></div>
-    <div id="feed-chip" class="feed-chip">…</div>
-    <button id="btn-brain" class="feed-chip" style="cursor:pointer" title="Reconnect the FlyWire brain: re-verify, purge a corrupt cache, restart the build. Also auto-retries on its own.">⟳ BRAIN</button>
-    <div id="brain-chip" class="feed-chip" title="FlyWire v783 connectome — live state from the last analysis pass">🧠 …</div>
-    <div id="sync-chips" class="feed-chip" title="Master scheduler countdowns (exchange-UTC anchored): next tick · window close · brain reweight · committee synthesis · news poll">⏱ …</div>
+  <!-- global toolbar: assets × 5 prediction horizons -->
+  <div id="toolbar" aria-label="Market controls">
+    <div class="toolbar-selectors">
+      <div class="seg" id="seg-assets"><span class="seg-lbl">ASSET</span></div>
+      <div class="seg" id="seg-tf"><span class="seg-lbl">PREDICTION WINDOW</span></div>
+    </div>
+    <div class="toolbar-actions">
+      <button id="btn-analyse" class="btn-analyse" title="Run analysis for the selected asset and its selected prediction window">▶ ANALYSE <span id="analyse-sym">BTC</span></button>
+      <button id="auto-chip" class="btn-analyse btn-auto" title="AUTO-PREDICT is manual by default. Toggle on only if you want scheduled refreshes.">AUTO: OFF</button>
+      <button id="btn-binance" class="btn-analyse" title="Optional Binance integration. Exchange contract availability, legal order filters, keys and explicit arming are required before any order can be routed.">⬢ CONNECT BINANCE</button>
+    </div>
+    <div class="toolbar-status">
+      <div id="feed-chip" class="feed-chip">…</div>
+      <div id="brain-chip" class="feed-chip" title="FlyWire v783 connectome — live state from the last analysis pass">🧠 …</div>
+      <button id="btn-brain" class="feed-chip" title="Reconnect the FlyWire brain: re-verify, purge a corrupt cache, restart the build. Also auto-retries on its own.">⟳ BRAIN</button>
+      <div id="sync-chips" class="feed-chip" title="Scheduler countdowns, current window expiry, brain reweight, committee synthesis, news poll">⏱ …</div>
+    </div>
+    <div class="toolbar-chart">
+      <span class="seg" id="seg-chart"><span class="seg-lbl">CHART</span><button data-chart="binance" class="seg-btn active">BINANCE</button><button data-chart="tv" class="seg-btn">TRADINGVIEW</button><button data-chart="own" class="seg-btn">OWN</button><button id="btn-fan" class="seg-btn hidden" title="Show or hide q25–q75 range bands">FAN</button><button id="btn-lines" class="seg-btn active" title="Show or hide entry, target and stop lines">TP/SL</button></span>
+    </div>
     <div id="status-chips" class="trace-row"></div>
-    <button id="btn-system" class="btn-analyse" title="Prediction model in use: OLD = TP/SL ladder (default). NEW = horizon forecast — the forecast price at the end of the timeframe IS the target (SL kept). Tap to switch; your choice is remembered. This is a model selector, not a version indicator.">MODEL: OLD</button>
-    <button id="auto-chip" class="btn-analyse btn-auto" title="AUTO-PREDICT: MANUAL is the default — analysis runs only on ▶ ANALYSE. Only you can turn AUTO on (it then re-runs by itself every ~45 s).">AUTO: OFF</button>
-    <button id="btn-binance" class="btn-analyse" style="border-style:dashed" title="Binance execution (optional): opens Settings → Binance. Orders need enabled + keys + ARM + a qualifying issued prediction; sub-floor/random never executes.">⬢ CONNECT BINANCE</button>
-    <button id="btn-analyse" class="btn-analyse" title="Run the staged analysis for this asset">▶ ANALYSE <span id="analyse-sym">BTC</span></button>
-    <span class="seg" id="seg-chart"><span class="seg-lbl">CHART</span><button data-chart="binance" class="seg-btn active">BINANCE</button><button data-chart="tv" class="seg-btn">TRADINGVIEW</button><button data-chart="own" class="seg-btn">OWN</button><button id="btn-fan" class="seg-btn hidden" title="show/hide q25–q75 model range bands; the q50 median estimate stays visible">FAN</button><button id="btn-lines" class="seg-btn active" title="show/hide the TP/SL/entry price lines on the Binance-line and OWN charts (TradingView's own widget cannot take our lines — use OWN for the full ladder)">TP/SL</button></span>
   </div>
 
   <!-- alert bar -->
@@ -90,7 +97,7 @@
       <div id="an-stages" class="an-stages"></div>
       <div id="an-result" class="an-result"></div>
     </div>
-    <!-- CERTIFIED HOLD POLICY — 4 assets × 4 timeframes = 16 cells.
+    <!-- HOLD POLICY — 5 assets × 5 timeframes = 25 cells.
          One ▶ ANALYSE click arms THAT cell's tf-minute timer (22/44/
          130/247 min); while it counts down this cell refuses new
          predictions and every other cell stays free.  Each card shows
@@ -98,7 +105,7 @@
          Wilson confidence bound, the held side + era position with
          real friction, and the last sealed lock. -->
     <details id="cells-details" class="cells-details">
-      <summary class="panel-h" style="margin:10px 2px 6px;cursor:pointer">HOLD POLICY CELLS — 4 assets × 4 timeframes · 16 predictions
+      <summary class="panel-h" style="margin:10px 2px 6px;cursor:pointer">HOLD POLICY CELLS — 5 assets × 5 timeframes · 25 predictions
         <span class="dim" id="cells-meta">tap to expand · certified side · every-window WR · Wilson confidence · per-cell ANALYSE timer (click locks one cell only)</span></summary>
       <div class="panel" style="padding:8px 10px">
         <div id="cells-cards" class="cells-grid"><span class="dim">loading hold policy…</span></div>
@@ -114,7 +121,7 @@
           </div>
           <div class="dash-hero-side">
             <div id="hero-badge" class="hero-badge flat">—</div>
-            <button class="btn" id="btn-all-tf" style="padding:3px 10px" title="Show all four timeframe cards">⊞ all timeframes</button>
+            <button class="btn" id="btn-all-tf" style="padding:3px 10px" title="Show all five timeframe cards">⊞ all timeframes</button>
           </div>
         </div>
         <div id="chart-binance" class="main-chart"></div>
@@ -236,7 +243,7 @@
       <div id="ph-mult" class="kv-row"></div>
     </div>
     <div class="panel">
-      <div class="panel-h">Bgn 4×4 coupling matrix (β=1.2)</div>
+      <div class="panel-h">Bgn 5×5 coupling matrix (β=1.2)</div>
       <div id="ph-bgn" class="bgn-grid">—</div>
     </div>
     <div class="panel">
@@ -436,7 +443,7 @@
         <span class="dim" id="pred-meta"></span></div>
       <div id="pred-audit" class="hint"></div>
       <div id="pred-history"><div class="dim pad">loading…</div></div>
-      <div class="hint">A lock is an internal prediction record, not an external demo order. Completed bars grade single TP/SL touches; if one OHLC candle contains both barriers the result is AMBIGUOUS and excluded from accuracy. Flat exits are pushes. Actual Binance fills appear separately below only when a read-only account is linked.</div>
+      <div class="hint">A lock is an internal prediction record, not an external order. A confirmed TP/SL touch on a completed pre-deadline bar settles it; if one candle contains both barriers the result is AMBIGUOUS. If TP is not confirmed by the stated deadline, the prediction is graded a loss even if price later reaches TP. Expiry P&amp;L uses the actual deadline mark; it does not pretend the stop was hit. Flat era exits may be pushes. Actual Binance fills appear separately below only when a read-only account is linked.</div>
       <div class="panel-h" style="margin-top:12px">EXTERNAL ACCOUNT RECONCILIATION</div>
       <div id="demo-sync-ledger" class="hint">APP PREDICTION LOCKS (SIMULATED) — NO TESTNET KEYS LINKED</div>
       <div class="panel-h" style="margin-top:14px">ANALYSIS JOURNAL — every ▶ ANALYSE run, what it decided and what to change
@@ -540,7 +547,7 @@
     </div>
     <div class="panel">
       <div class="panel-h">About</div>
-      <div class="hint">Spec parts 1–4: P1–P21 physics · 35 core formulas (F32–F35 = live order-book layer) · 22 emotions · 4-instance Drosophila brain · Bgn 4×4 sync · news · HF/dark-pool · 5-level weightage · 4-vote double-check · auto-learning. Agents optional; core never blocks.</div>
+      <div class="hint">P1–P21 physics · 35 core formulas · 22 emotion channels · 4-instance Drosophila brain · Bgn 5×5 timeframe sync · news · HF/dark-pool · 5-level weightage · 4-vote double-check · auto-learning. Agents are optional; current asset/timeframe evidence is labelled per cell.</div>
     </div>
   </section>
 

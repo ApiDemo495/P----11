@@ -29,34 +29,28 @@ def _j(tmp_path) -> PredictionJournal:
 
 # ── 1. the wrong-side target on the hero card ──────────────────────────
 def test_hero_target_is_chosen_from_the_calls_own_side():
-    """The card must never use a target on the wrong side of its entry.
-
-    The defect: `cyc.forecast.price` was taken FIRST with no side check, so
-    a forecast computed for the pre-flip BUY was printed on the flipped
-    SELL — a short whose target sat above its own entry, rendered as
-    "TP:SL 0.87:1 (FORECAST TARGET 3,649 vs STOP 3,651 FROM ENTRY 3,632)".
-    """
-    js = APP_JS
-    i = js.index("TP:SL ratio")
-    block = js[i - 4000:i + 4000]
-    # the side test exists and gates the candidate list
-    assert "_ahead" in block, "the hero must test a target against the side"
-    assert "(_side > 0 ? +t > heroEntry : +t < heroEntry)" in block.replace(
-        "\n", " ").replace("  ", " ") or "t > heroEntry" in block
-    # every source is a candidate, in order, and the first on-side one wins
-    assert '"forecast target"' in block and '"cycle target"' in block
+    """The hero's candidate targets must all be from the measured system."""
+    start = APP_JS.index("const _cands = [")
+    end = APP_JS.index("const _pick =", start)
+    candidates = APP_JS[start:end]
+    assert '["cycle target", cyc?.tp]' in candidates
+    assert '["contract TP", res.contract_tp]' in candidates
+    assert '["locked contract TP", (cyc?.level_contract || {}).tp]' in candidates
+    assert "forecast" not in candidates and "NEW" not in candidates
+    block = APP_JS[start:APP_JS.index("// TP ladder", start)]
+    assert "_ahead" in block
     assert "_cands.find(([, v]) => _ahead(v))" in block
-    # when nothing is on-side the card says so instead of claiming a ratio
     assert "NO TARGET ON THE" in block
-    # and a selected sub-1:1 target is labelled, never silently printed
-    assert "target widened to the 1:1 floor" in block
+
 
 
 def test_wrong_side_targets_are_named_when_ignored():
-    """An ignored target must be visible on the card, not silently dropped."""
-    block = APP_JS[APP_JS.index("TP:SL ratio") - 4000:
-                   APP_JS.index("TP:SL ratio") + 4000]
+    """An ignored target is visible on the card, not silently dropped."""
+    start = APP_JS.index("const _cands = [")
+    end = APP_JS.index("// TP ladder", start)
+    block = APP_JS[start:end]
     assert "ignored ${_wrong" in block and "wrong side" in block
+
 
 
 # ── 2. no loss before the market can move ──────────────────────────────
@@ -259,21 +253,12 @@ def test_the_history_page_renders_the_self_audit():
     assert "no wrong-side ladder" in APP_JS
 
 
-def test_sub_one_to_one_is_repaired_by_widening_the_target():
-    """The absolute rule: never below 1:1, and never by narrowing the stop.
-
-    The card may not print a ratio under the floor, and it may not quietly
-    drop the cell either (no demotion). It widens the TARGET to 1.0x the
-    measured risk, leaves the stop exactly as measured, and prints both
-    numbers so the repair is never mistaken for a measurement.
-    """
-    i = APP_JS.index("TP:SL ratio")
-    block = APP_JS[i - 4000:i + 4000]
-    assert "THE FLOOR WIDENS THE TARGET, NEVER NARROWS THE STOP" in block
-    # the widening is entry + side * risk: the stop is not touched
-    assert "heroEntry + _side * risk" in block
-    assert "stop left unchanged at" in block
-    # a repaired cell is still shown (repaired, never silenced)
-    # the printed ratio is recomputed from the repaired target and the
-    # unchanged stop, so it can never describe a different pair
+def test_browser_surfaces_contract_mismatch_without_repairing_levels():
+    """The server owns 2:1 canonicalization; UI must never mutate its pair."""
+    start = APP_JS.index("// This panel is read-only.")
+    end = APP_JS.index("// The displayed ratio is derived", start)
+    block = APP_JS[start:end]
+    assert "const tgt = tgt0;" in block
+    assert "canonical 2:1 expected" in block
     assert "const rr = Math.abs(tgt - heroEntry) / risk;" in block
+    assert "heroEntry + _side * risk" not in block

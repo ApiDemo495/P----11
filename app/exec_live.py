@@ -40,6 +40,8 @@ from typing import Any
 
 log = logging.getLogger("exec_live")
 
+from .config import SYMBOL_ORDER
+
 #: The research grid the certified triggers were measured on.
 BAR_SECONDS = 900
 
@@ -203,7 +205,7 @@ def step_live_book(engine, block: dict, now: float | None = None) -> dict:
     filled: list[dict] = []
     book = engine.portfolio
 
-    for symbol in ("ETH", "BTC", "BNB", "SOL"):
+    for symbol in SYMBOL_ORDER:
         ok, why = tape_provenance(engine.feed, symbol)
         if not ok:
             reasons[symbol] = why

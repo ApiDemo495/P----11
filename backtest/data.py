@@ -25,7 +25,8 @@ class Bar:
 
 
 SYMBOLS = {"BTC": "BTC/USDT", "ETH": "ETH/USDT",
-           "BNB": "BNB/USDT", "SOL": "SOL/USDT"}
+           "BNB": "BNB/USDT", "SOL": "SOL/USDT",
+           "PAXG": "PAXG/USDT"}
 
 # §18.1 per-side friction in bps of entry, charged once per side (era
 # accounting charges 2x this per era = the full round trip).
@@ -65,7 +66,7 @@ DEFAULT_VENUE = "binance_fut"
 # per-side slippage beyond the fee, measured from the tape (bps of entry).
 # SOL 2.0: top-5 CEX perp, deep book — same band as BNB. PAXG's 5.0 row went
 # with PAXG (it was the thinnest book in the set).
-SLIPPAGE_BPS = {"BTC": 1.0, "ETH": 1.0, "BNB": 2.0, "SOL": 2.0}
+SLIPPAGE_BPS = {"BTC": 1.0, "ETH": 1.0, "BNB": 2.0, "SOL": 2.0, "PAXG": 5.0}
 
 
 def venue_rt(symbol: str) -> float:

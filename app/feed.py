@@ -45,8 +45,8 @@ FEED_GRACE_S = 120.0
 REAL_STALE_S = 120.0          # binance silent this long -> demote to sim
 # SOL ~$150 as of the 2026-11-27 swap for PAXG. Reference price only:
 # the sim feed is a fallback, never a quote.
-SIM_BASE_PRICES = {"BTC": 68000.0, "SOL": 150.0, "ETH": 3500.0, "BNB": 600.0}
-SIM_PER_MIN_VOL = {"BTC": 120.0, "SOL": 900.0, "ETH": 1500.0, "BNB": 4200.0}
+SIM_BASE_PRICES = {"BTC": 68000.0, "SOL": 150.0, "ETH": 3500.0, "BNB": 600.0, "PAXG": 3000.0}
+SIM_PER_MIN_VOL = {"BTC": 120.0, "SOL": 900.0, "ETH": 1500.0, "BNB": 4200.0, "PAXG": 250.0}
 # Per-MINUTE return standard deviation of the simulator (matches the
 # backfill's `base_vol`): 7 bps for BTC, 2.1 bps for gold, 9 for ETH, 8 for
 # BNB. The live 1 Hz tick loop MUST divide these by sqrt(60) and every drift
@@ -55,7 +55,7 @@ SIM_PER_MIN_VOL = {"BTC": 120.0, "SOL": 900.0, "ETH": 1500.0, "BNB": 4200.0}
 # indicators into cancellation ("always NO TRADE"), hit TP/SL within
 # seconds ("trades changing mid-window") and outran every chart refresh
 # ("chart price and analysis price don't match").
-SIM_BASE_VOL_MIN = {"BTC": 0.0007, "SOL": 0.0013, "ETH": 0.0009, "BNB": 0.0008}
+SIM_BASE_VOL_MIN = {"BTC": 0.0007, "SOL": 0.0013, "ETH": 0.0009, "BNB": 0.0008, "PAXG": 0.0005}
 SIM_DRIFT_CHOICES = (-0.00045, -0.0002, 0.0, 0.0002, 0.00045)   # per MINUTE
 SIM_REGIME_MIN = (30, 240)          # regime length range, minutes
 

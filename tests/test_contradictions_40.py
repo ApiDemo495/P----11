@@ -97,10 +97,10 @@ def test_mind_panel_shows_the_reason_for_zero_graded_outcomes():
 
 # ─────────────── 8. the TP:SL ratio must match the prices beside it ───────
 def test_ratio_is_recomputed_from_the_entry_and_stop_on_screen():
-    """The panel showed ratio 1.21 next to TP 5.4bp / SL 3.4bp (=1.59) and a
-    forecast target 0.57 above the entry. Three numbers, three ratios."""
+    """The displayed ratio is derived from the visible target and stop;
+    the removed forecast target cannot introduce a competing ratio."""
     assert "const rr = Math.abs(tgt - heroEntry) / risk;" in JS
-    assert "forecast target" in JS and "cycle target" in JS
+    assert "FORECAST IF NEW" not in JS and "forecast target" not in JS
     # the unchecked `cyc.ratio` print is gone
     assert '<div class="kv"><span>TP:SL ratio</span><b>${cyc?.ratio ?' not in JS
 
@@ -123,17 +123,16 @@ def test_summary_separates_infeasible_from_unpayable():
     (b) the geometry cannot pay at any target         -> cannot_pay_at_any_target
     """
     from app.hold_policy import summary
-    # BTC tf2 (44 min) is the shortest CERTIFIED lane. tf1 is a 24-hour
-    # window as of 2026-11-27 and was never in the artifact, so it reports
-    # the "not certified at this duration" state instead of a cost verdict.
-    s = summary("BTC", "tf2")
+    # BTC tf4 (247m) retains an exact-duration artifact row. tf1/tf2 were
+    # retimed and do not inherit the 22m/44m measurements.
+    s = summary("BTC", "tf4")
     assert s["cost_infeasible"] is False
     assert s["cannot_pay_at_any_target"] is True
 
 
 def test_summary_quotes_the_multiple_of_round_trip_needed():
     from app.hold_policy import summary
-    s = summary("BTC", "tf2")
+    s = summary("BTC", "tf4")
     wr, rr = s["win_rate"], s["reward_risk"]
     expect = wr + (1 - wr) / rr
     assert s["tp_multiple_of_rt_needed"] == pytest.approx(expect, abs=1e-3)
@@ -141,12 +140,11 @@ def test_summary_quotes_the_multiple_of_round_trip_needed():
     assert "x the round trip" in s["cost_what_would_pay"]
 
 
-def test_an_uncertified_24h_lane_says_why_instead_of_inventing_a_rate():
-    """The 2:1 lane is new; it must not borrow a 22-minute certification.
+def test_an_uncertified_40m_lane_says_why_instead_of_inventing_a_rate():
+    """Retimed tf1 must not borrow the historical 22-minute certification.
 
-    The hold-policy artifact is keyed by lane DURATION. tf1 is 1440 minutes
-    now, so it deliberately has no row. The honest answer is a reason that
-    names the duration — never a silent None and never a reused number.
+    The hold-policy artifact is keyed by lane DURATION. tf1 is now 40m, so
+    it deliberately has no matching row. The reason must name the duration.
     """
     from app.hold_policy import summary, tier_reason
     s = summary("BTC", "tf1")
@@ -169,7 +167,7 @@ def test_every_graded_cell_gets_an_answer_not_just_an_alarm():
         checked += 1
         assert s.get("target_verdict") or s.get("cost_note"), (symbol, tf)
         assert s.get("tp_multiple_of_rt_needed") is not None, (symbol, tf)
-    assert checked >= 8, checked
+    assert checked >= 7, checked  # seven exact-duration rows remain gradeable
 
 
 def test_hc_cost_text_reports_both_numbers():

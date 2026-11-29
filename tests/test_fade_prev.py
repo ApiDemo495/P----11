@@ -1,12 +1,10 @@
-"""fade_prev — the continuous-cycle direction rule (continuous WR 52–53%).
+"""fade_prev — causal fallback direction for unmeasured live lanes.
 
-−sign(move of the previous COMPLETED epoch-aligned grid window
-[s−W, s)): both reference closes are strictly older than the current
-window's start, so the side is computable at lock time and cannot look
-ahead.  Measured at the live horizons (backtest/continuous.py, 6 years
-of real bars) it beats the old momentum rules (mom44 ≈ 49%) on every
-cell where it was switched in (BTC/ETH/BNB); PAXG keeps mom44 (measured
-tie at its only gradeable cell).
+The side is the inverse sign of movement in the previous completed,
+epoch-aligned configured window. Both reference closes predate the current
+window, so the side is available at lock time without lookahead. Historical
+hold results remain duration-keyed research and are not borrowed to certify
+retimed lanes.
 """
 from __future__ import annotations
 
@@ -19,7 +17,7 @@ from tests.test_engine import DummyFeed
 def _feed_with(symbol: str, prev_move: float, cur_bars: int = 10):
     """Minute tape: one completed window with `prev_move` drift, then
     `cur_bars` minutes of the CURRENT window. Returns (feed, s)."""
-    W = 44 * 60                       # tf2 — BTC/ETH/BNB cells
+    W = 60 * 60                       # tf2 is now a 60-minute fallback lane
     now = int(time.time())
     s = now // W * W                  # current window start
     feed = DummyFeed()
@@ -75,40 +73,28 @@ def test_apply_direction_fade_prev_wired_for_live_cells():
     # did not survive the certified walk), so its fallback direction is the
     # undeclared "base" rather than a rule borrowed from a deleted asset.
     assert mc.cfg("SOL")["direction"] == "base"
-    # direction_rule surfaces the CERTIFIED rule so the engine prints
-    # and routes exactly what was measured
-    assert mc.direction_rule("BTC", "tf2") == "hold:mom525600"
+    # Duration-mismatched legacy hold rows must not be reused as live rules.
+    assert mc.direction_rule("BTC", "tf2") == "fade_prev"
     # v8 §17 sides (the v6-era constant-"down" cell is gone — every
     # certified side on the 9-year tape is a mom* family).
     #
-    # These are the CERTIFIED lanes. ETH tf1 and SOL tf4 used to be listed
-    # here; both are now tf1-shaped (24 h) or belong to an asset with no
-    # walk, so they correctly fall through to the mandate default instead.
-    assert mc.direction_rule("ETH", "tf2") == "hold:mom129600"
+    # The configured lane durations were retimed; legacy hold rows at
+    # different durations are research evidence only, not live rules.
+    assert mc.direction_rule("ETH", "tf2") == "fade_prev"
     assert mc.direction_rule("BNB", "tf4") == "hold:mom43200"
     # tf1 is a 24-HOUR lane as of 2026-11-27 and the hold artifact is keyed
     # by duration, so it is not managed: the rule falls through to the
     # mandate default ("base"), NOT to a 22-minute certification.
     assert mc.direction_rule("SOL", "tf1") == "base"
-    # certified side BEATS the raw vote: on a flat tape the hold rule
-    # answers +1 for both raw directions (never a skip, never stale)
+    # Fallback direction uses the previous completed configured window.
     bnb_feed, _ = _feed_with("BNB", +1.0)
-    assert mc.apply_direction("BNB", "tf2", +1, 0, bnb_feed) == 1
-    assert mc.apply_direction("BNB", "tf2", -1, 0, bnb_feed) == 1
-    # thin tape on a long-momentum cell → certified warmup fallback +1
-    # (hold.py's full-coverage rule — never a skip, never a stale raw)
-    btc_feed, _ = _feed_with("BTC", +1.0)
-    assert mc.apply_direction("BTC", "tf2", -1, 0, btc_feed) == 1
-    # Every CERTIFIED lane is managed by the hold policy. tf1 is deliberately
-    # NOT: it is a 24-hour window the duration-keyed artifact has never
-    # walked. All 16 cells still exist, still compute and still issue — the
-    # difference is only whether a certified side exists to quote.
+    assert mc.apply_direction("BNB", "tf2", +1, 0, bnb_feed) == -1
+    assert mc.apply_direction("BNB", "tf2", -1, 0, bnb_feed) == -1
+    # Historical rows are managed only at exact configured durations;
+    # retimed lanes remain visible as research but do not inherit mandates.
     from app import hold_policy as hp
-    for sym, tf in hp.known_cells():
-        if sym == "SOL":
-            # no walk for SOL yet: NO lane of it is certified
-            assert not hp.managed(sym, tf), (sym, tf)
-        elif tf == "tf1":
-            assert not hp.managed(sym, tf), (sym, tf)
-        else:
-            assert hp.managed(sym, tf), (sym, tf)
+    assert not hp.managed("BTC", "tf2")  # old artifact has no 60m BTC row
+    assert hp.managed("BTC", "tf3")      # exact 130m evidence exists
+    for cell_key in hp.known_cells():
+        if cell_key[0] == "SOL":
+            assert not hp.managed(*cell_key)

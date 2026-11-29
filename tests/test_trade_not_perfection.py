@@ -20,7 +20,7 @@ from app.engine import _recheck_prediction
 GOOD = dict(direction=1, conf=0.42, floor=0.35, feed_age_s=2.0,
             voters={"fused": 1, "emotion": 1, "physics": 1, "news": -1,
                     "hedge": 1},
-            levels_ok=True, ratio=2.0, lock_dir=1, tfs_computed=4)
+            levels_ok=True, ratio=2.0, lock_dir=1, tfs_computed=5)
 
 
 def test_a_split_vote_near_the_floor_still_trades():
@@ -37,18 +37,18 @@ def test_a_split_vote_near_the_floor_still_trades():
     assert "confidence above floor" in r["failed"]
 
 
-def test_no_conviction_is_still_refused():
-    """Half the floor is not an opinion, it is noise."""
+def test_very_weak_confidence_still_issues_side_with_risk_note():
     r = _recheck_prediction(**{**GOOD, "conf": 0.10})
-    assert not r["passed"]
-    assert "conviction within reach of the floor" in r["hard_failed"]
-    assert "NOT" not in r["verdict"] or "NO TRADE" in r["verdict"]
+    assert r["passed"]
+    assert "conviction within reach of the floor" in r["failed"]
+    assert "confidence above floor" in r["failed"]
+    assert "score is not a veto" in r["verdict"]
 
 
 def test_verdict_names_what_would_have_to_change():
     r = _recheck_prediction(**{**GOOD, "conf": 0.30, "ratio": 0.7})
     assert not r["passed"]
-    assert "levels valid + ratio ≥ 1:1" in r["hard_failed"]
+    assert "preview levels valid" in r["hard_failed"]
     assert r["threshold"] and r["score"] is not None
 
 
@@ -99,7 +99,9 @@ def test_tier_never_silently_defaults_to_a_coin_flip():
     src = open("app/engine.py").read()
     seg = src[src.index("def _tier_for"):src.index("def _direction_ladder")]
     assert "persisted |score| ring" in seg          # survives restarts
-    assert "voter-agreement purity" in seg          # measured fallback
+    assert '"tier": "watch-only" if no_side else "full"' in seg
+    # Weak evidence never scales a directional call; only a flat call has no size.
+    assert "full size by directive" in seg
     assert "calib_source" in seg
     assert "tier_rule" in seg
 
@@ -126,13 +128,15 @@ def test_insignificant_negative_expectancy_does_not_veto():
     assert "t=-1.31" in _exp["detail"]
     assert r["passed"], r["verdict"]
 
-    # a significant negative edge still blocks
+    # even significant negative expectancy is exposed as risk rather than
+    # used to silently abstain; the customer chooses whether to accept it.
     r2 = _recheck_prediction(**{**GOOD, "exp_bps": -21.0, "exp_n": 400,
                                 "exp_sd": 100.0})
-    assert "measured expectancy (settled ledger)" in r2["hard_failed"]
-    assert not r2["passed"]
-    assert "measured expectancy" in r2["verdict"]
-    assert "significant" in r2["verdict"]      # the reason, not a bare label
+    assert "measured expectancy (settled ledger)" in r2["failed"]
+    assert "measured expectancy (settled ledger)" not in r2["hard_failed"]
+    assert r2["passed"]
+    assert "significant" in next(c["detail"] for c in r2["checks"]
+                                 if c["name"] == "measured expectancy (settled ledger)")
 
 
 def test_tier_why_is_never_a_bare_label():
@@ -143,11 +147,7 @@ def test_tier_why_is_never_a_bare_label():
 
 
 def test_tier_probability_and_floor_share_one_scale():
-    """P(side) and the noise floor are the same measurement.
-
-    They were not: the floor defaulted to 0.02 while P divided by a tiny
-    median, so one window could read "P 0.97 · watch-only" — a number the
-    user cannot reconcile, and the reason "the board looks rigged".
+    """P(side) and its score floor are shown together; every tier is full.
     """
     from app.engine import PredictionEngine
     eng = PredictionEngine.__new__(PredictionEngine)
@@ -156,27 +156,26 @@ def test_tier_probability_and_floor_share_one_scale():
                               "tf_key": staticmethod(lambda s, t, f: f"{s}|{t}|{f}")})()
     # no history at all: the documented absolute floor (0.02), labelled
     a = eng._tier_for("BTC", "tf2", 0.005, strength=0.98)
-    assert a["tier"] == "watch-only" and a["p_side"] < 0.6
+    assert a["tier"] == "full" and a["p_side"] < 0.6
     assert a["calib_source"].startswith("absolute floor")
     assert "voter agreement 0.98" in a["calib_source"]
     # score at the floor -> quarter band entered only above 1.0x
     b = eng._tier_for("BTC", "tf2", 0.019, strength=0.98)
-    assert b["tier"] == "watch-only" and b["score_floor_ratio"] < 1.0
-    # bands live in floor units: 1.2x quarter, 2x half, 4x full
+    assert b["tier"] == "full" and b["score_floor_ratio"] < 1.0
+    # Score evidence and probability still move monotonically, but never
+    # resize the call.
     q = eng._tier_for("BTC", "tf2", 0.024, strength=0.98)
-    assert q["tier"] == "quarter" and 1.1 < q["score_floor_ratio"] < 1.4
+    assert q["tier"] == "full" and 1.1 < q["score_floor_ratio"] < 1.4
     h = eng._tier_for("BTC", "tf2", 0.04, strength=0.98)
-    assert h["tier"] == "half" and 1.9 < h["score_floor_ratio"] < 2.1
+    assert h["tier"] == "full" and 1.9 < h["score_floor_ratio"] < 2.1
     f = eng._tier_for("BTC", "tf2", 0.08, strength=0.98)
     assert f["tier"] == "full"
     assert f["p_side"] > h["p_side"] > q["p_side"] > b["p_side"]
 
 
 def test_restored_tier_cannot_contradict_the_measured_band():
-    """A lock row written by an older build must not put "P 0.97" and
-    "watch-only" on the same card (that is what made the board look rigged
-    after a restart)."""
+    """Historical tier values are normalized to the full-size contract."""
     src = open("app/engine.py").read()
     seg = src[src.index('if lock_row.get("contract_tier"):'):
               src.index('if lock_row.get("contract_confidence")')]
-    assert "_band" in seg and "cyc.tier = _rt if" in seg
+    assert 'cyc.tier = "full"' in seg

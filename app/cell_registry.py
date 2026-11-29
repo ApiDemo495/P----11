@@ -1,7 +1,7 @@
-"""16 independent (asset × timeframe) parameter spaces (§2).
+"""25 independent (asset × timeframe) parameter spaces (§2).
 
-Every one of the 16 cells — {BTC, ETH, BNB, SOL} × {tf1 24h, tf2 44m,
-tf3 130m, tf4 247m} — is a distinct instrument-horizon pair with its own
+Every one of the 25 cells — {BTC, PAXG, ETH, BNB, SOL} × {tf1 40m,
+tf2 60m, tf3 130m, tf4 247m, tf5 360m} — is a distinct instrument-horizon pair with its own
 microstructure, fee-to-volatility ratio and autocorrelation. This
 registry keeps Θ_{a,τ} fully isolated:
 
@@ -28,13 +28,17 @@ from .config import SYMBOL_ORDER, TF_ORDER, TIMEFRAMES
 # horizon emphasis (§2.4): short horizons live on microstructure, long
 # horizons on vol-persistence / macro alignment
 _HORIZON = {
-    # tf1 is the 24-hour 2:1 lane (it was a 22-minute scalp until
-    # 2026-11-27). It now reads on the same macro/vol-persistence axis as
-    # tf4, because that is what a 24-hour window is.
-    "tf1": {"micro_weight": 0.75, "macro_weight": 1.30, "hold_mult": 5.8},
-    "tf2": {"micro_weight": 1.15, "macro_weight": 0.85, "hold_mult": 1.1},
-    "tf3": {"micro_weight": 0.90, "macro_weight": 1.15, "hold_mult": 1.5},
-    "tf4": {"micro_weight": 0.80, "macro_weight": 1.25, "hold_mult": 2.0},
+    # tf5 is the SIX-HOUR 2:1 lane (user directive 2026-11-28). Its horizon emphasis still
+    # leans macro/vol-persistence — six hours is a session, not a tick.
+    #
+    # `hold_mult` is "how long a position may be held, as a multiple of the
+    # window". It is 1.0 for every lane: a hold that outlives its window is
+    # a different strategy wearing this one's label.
+    "tf1": {"micro_weight": 1.15, "macro_weight": 0.85, "hold_mult": 1.0},
+    "tf2": {"micro_weight": 1.05, "macro_weight": 0.95, "hold_mult": 1.0},
+    "tf3": {"micro_weight": 0.90, "macro_weight": 1.15, "hold_mult": 1.0},
+    "tf4": {"micro_weight": 0.80, "macro_weight": 1.25, "hold_mult": 1.0},
+    "tf5": {"micro_weight": 0.70, "macro_weight": 1.35, "hold_mult": 1.0},
 }
 
 # asset personalities (§2.2)
@@ -48,13 +52,14 @@ _ASSET = {
     "BNB": {"edge_floor_bps": 5.0, "atr_sl": 0.9, "atr_tp": 1.4,
             "trailing_atr": 1.1, "conf_floor": 0.16,
             "notes": "exchange-ecosystem — step breakouts, lower noise"},
-    # SOL replaced PAXG on 2026-11-27. PAXG was removed on evidence (worst
-    # measured asset: 44.0 % WR, -768 bps gross over 209 windows). These
-    # numbers are a PRIOR — no certified walk exists for SOL yet — sized for
-    # a higher-beta asset: a wider stop, a wider target, a higher floor.
+    # SOL's priors are unmeasured: wider risk sizing reflects its higher
+    # volatility profile, not a claimed performance advantage.
     "SOL": {"edge_floor_bps": 9.0, "atr_sl": 1.3, "atr_tp": 1.8,
             "trailing_atr": 1.5, "conf_floor": 0.22,
             "notes": "high-beta L1 — wide ranges, trend legs (PRIOR, unmeasured)"},
+    "PAXG": {"edge_floor_bps": 10.0, "atr_sl": 1.0, "atr_tp": 2.0,
+             "trailing_atr": 1.2, "conf_floor": 0.20,
+             "notes": "gold-linked token; current windows unmeasured"},
 }
 
 
@@ -81,8 +86,10 @@ class CellParams:
 
     @property
     def max_hold_minutes(self) -> int:
-        base = int(TIMEFRAMES.get(self.tf, {}).get("minutes", 22) or 22)
-        return int(base * self.max_hold_mult)
+        # the window is the hold: `max_hold_mult` is a stated multiple of it,
+        # never a second, larger definition of the lane
+        base = int(TIMEFRAMES.get(self.tf, {}).get("minutes", 60) or 60)
+        return int(base * max(0.0, float(self.max_hold_mult or 1.0)))
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -110,7 +117,7 @@ def _build(symbol: str, tf: str) -> CellParams:
 
 
 class CellRegistry:
-    """16 isolated parameter spaces with per-cell mutation."""
+    """isolated parameter spaces with per-cell mutation."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -144,7 +151,7 @@ class CellRegistry:
             return cell
 
     def snapshot(self) -> dict[str, dict]:
-        """All 16 cells as plain dicts (status / API payloads)."""
+        """All 25 cells as plain dicts (status / API payloads)."""
         with self._lock:
             return {f"{s}|{tf}": self._cells[(s, tf)].to_dict()
                     for s in SYMBOL_ORDER for tf in TF_ORDER

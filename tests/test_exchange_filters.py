@@ -85,14 +85,17 @@ def test_effective_floor_exceeds_the_raw_filter_for_btc():
     assert eff == pytest.approx(136.0, abs=1.0)
 
 
-def test_shipped_default_clears_every_symbol_floor():
-    """The default max_order_usdt must be receivable on all four."""
-    floor = ef.cheapest_legal_notional()
-    assert trading.DEFAULTS["max_order_usdt"] >= floor, (
-        f"default {trading.DEFAULTS['max_order_usdt']} sits below the "
-        f"{floor} USDT floor — no order could be placed at all")
+def test_default_budget_clears_four_standard_assets_but_not_unverified_paxg():
+    """Do not silently raise the user budget to fit PAXG's 1-unit step."""
+    budget = trading.DEFAULTS["max_order_usdt"]
+    floor = max(ef.min_order_usdt(sym) for sym in ("BTC", "ETH", "BNB", "SOL"))
+    assert budget >= floor
     for sym in ("BTC", "ETH", "BNB", "SOL"):
-        assert ef.min_order_usdt(sym) <= trading.DEFAULTS["max_order_usdt"]
+        assert ef.min_order_usdt(sym) <= budget
+    # The bundled PAXG contract filter is deliberately conservative and
+    # requires a much larger notional. Keep the default small and refuse it;
+    # never inflate an order budget just to satisfy a bundled filter.
+    assert ef.min_order_usdt("PAXG") > budget
 
 
 def test_the_old_default_of_25_was_unfillable_on_every_symbol():

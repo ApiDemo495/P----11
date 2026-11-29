@@ -107,6 +107,12 @@ class TFCycle:
     # to be set only inside the analyse path, so a GRC-refreshed card drew
     # "▲ BULLISH" beside "📉 impulse bear" with no banner anywhere.
     regime_conflict: dict | None = None
+    #: THE LANE CONTRACT (app/lane_contract.py): this window's measured σ and
+    #: the barriers / friction floor / horizon verdict derived from it.
+    #: Carried on the card so the hero, the chart and the 2:1 panel quote one
+    #: derivation instead of three ("everything is above the surface not in
+    #: sync with anything", 2026-11-28).
+    lane_contract: dict | None = None
     #: the FLIP this window's side took (app/trend_gate.py): {applied, from,
     #: to, why, trend, trend_bps, min_trend_bps, measured}. Empty when the
     #: engine's own side stood. Published so no card can print a side without
@@ -153,7 +159,6 @@ class TFCycle:
     canonical: dict = field(default_factory=dict)
     execution_eligible: bool = False
     contract_tp_hit: bool = False
-    forecast: dict = field(default_factory=dict)  # NEW system: price at horizon end
     strength: float = 0.0            # voter-agreement purity [0,1]
     winrate: float | None = None     # measured hit-rate in this conf bucket
     winrate_n: int = 0
@@ -189,7 +194,6 @@ class TFCycle:
             "confidence": round(self.confidence, 4),
             "confidence_effective": round(eff, 4),
             "cci": round(self.cci, 4),
-            "forecast": self.forecast,
             "strength": round(self.strength, 4),
             "winrate": self.winrate,
             "winrate_n": self.winrate_n,
@@ -200,6 +204,15 @@ class TFCycle:
             "issue_note": self.issue_note,
             "trend_gate": self.trend_gate,
             "regime_conflict": self.regime_conflict,
+            # the lane's own σ + the barriers derived from it, ON the card
+            "lane_contract": self.lane_contract,
+            "window_sigma_bps": (self.lane_contract
+                                 or {}).get("window_sigma_bps"),
+            "window_sigma_source": (self.lane_contract
+                                    or {}).get("window_sigma_source"),
+            "vol_barriers": (self.lane_contract or {}).get("vol_barriers"),
+            "horizon": (self.lane_contract or {}).get("horizon"),
+            "micro": (self.lane_contract or {}).get("micro"),
             "trend_flip": self.trend_flip,
             "levels_repaired": self.levels_repaired,
             "restore_note": self.restore_note,

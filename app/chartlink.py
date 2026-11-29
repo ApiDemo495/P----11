@@ -234,6 +234,7 @@ TF_CHART_SPEC: dict[str, dict[str, int]] = {
     "tf2": {"step": 3, "lookback": 50},
     "tf3": {"step": 10, "lookback": 48},
     "tf4": {"step": 30, "lookback": 48},
+    "tf5": {"step": 60, "lookback": 36},
 }
 
 

@@ -51,10 +51,10 @@ class DummyFeed(MarketFeed):
         from app.config import MIN_BARS_FULL_WINDOW
         _n = max(1010, MIN_BARS_FULL_WINDOW + 40)
         start = now - _n * 60
-        # SOL took PAXG's slot on 2026-11-27 (PAXG removed as the worst
-        # measured asset). The fixture must seed exactly SYMBOL_ORDER.
+        # Test market seeds are representative only, not performance data.
         from app.config import SYMBOL_ORDER
-        _BASE = {"BTC": 68000.0, "SOL": 150.0, "ETH": 3500.0, "BNB": 600.0}
+        _BASE = {"BTC": 68000.0, "SOL": 150.0, "ETH": 3500.0,
+                 "BNB": 600.0, "PAXG": 3000.0}
         for sym in SYMBOL_ORDER:
             base = _BASE[sym]
             st = self.states[sym]
@@ -182,7 +182,7 @@ def test_post_grc_direction_does_not_rewrite_frozen_lock(live_engine):
         return None
 
     engine._apply_groq_synthesis = no_groq
-    engine._apply_tape_veto = lambda symbol, res_pack: None
+    engine._record_adverse_tape_risk = lambda symbol, res_pack: None
     result = {
         "direction": -1, "confidence": 0.75, "base_confidence": 0.5,
         "cci_adjusted": -0.03, "pcv": 0.0, "brain": {"polarity": 0},
@@ -214,7 +214,7 @@ def test_every_asset_timeframe_uses_the_same_valid_frozen_contract(live_engine):
             assert view["entry"] == contract["entry"]
             assert view["tp"] == contract["tp"]
             assert view["sl"] == contract["sl"]
-            assert contract["ratio"] <= 4.0
+            assert contract["ratio"] == pytest.approx(2.0)
             assert view["execution_eligible"] is False  # harness uses simulated tape
             ids.add(contract["id"])
     assert len(ids) == len(SYMBOL_ORDER) * len(TF_ORDER)
@@ -338,7 +338,7 @@ def test_tp3_lock_threshold_is_0_5(live_engine):
 
 
 # ---------------------------------------------------------------- SL protocol
-def test_sl_safe_branch_tightens_sl_and_cuts_confidence(live_engine):
+def test_sl_safe_branch_preserves_frozen_levels_and_cuts_confidence(live_engine):
     engine, emitted = live_engine.engine, live_engine.emitted
     sym, tf = "BNB", "tf1"
     cyc = engine.cycles[(sym, tf)]
@@ -351,10 +351,10 @@ def test_sl_safe_branch_tightens_sl_and_cuts_confidence(live_engine):
     cyc.issued = True
     cyc.confidence = 0.7
     sl_before = cyc.sl
-    tighten_before = cyc.sl_tighten
+    tp_before = cyc.tp
     conf_before = cyc.confidence
-    # This test is about the SAFE-branch arithmetic (SL tightened 15 %,
-    # confidence -0.15), not about what the live model happens to predict.
+    # The SAFE branch reports caution but must preserve the already sealed
+    # level contract; only the live confidence context is updated.
     # Driving cyc.direction from a real _event_result made the assertion
     # depend on the fused score: any honest change to one formula's scale
     # could flip the sign and send the branch to CLOSE instead of SAFE.
@@ -371,7 +371,9 @@ def test_sl_safe_branch_tightens_sl_and_cuts_confidence(live_engine):
         engine._event_result = real
     cyc = engine.cycles[(sym, tf)]
     assert cyc.safe_events == _safe_before + 1
-    assert cyc.sl_tighten == tighten_before * 0.85
+    assert cyc.sl == sl_before
+    assert cyc.tp == tp_before
+    assert cyc.sl_tighten == 1.0
     assert cyc.confidence == pytest.approx(conf_before - 0.15)
     kinds = [m.get("kind") for m in emitted if m.get("type") == "sl_event"]
     assert "safe" in kinds
@@ -483,13 +485,15 @@ def test_grc_is_the_only_scheduled_mutation(live_engine):
 
 
 def test_timeframe_window_constants_match_spec():
-    # tf1 is the 24-hour 2:1 lane (it was 22 minutes until 2026-11-27).
-    # tf1 hosts the 2:1 pair as a SIX-HOUR lane (user directive 2026-11-28)
-    assert TIMEFRAMES["tf1"] == {"minutes": 360,
-                                 "targets": [90, 180, 270, 360]}
-    assert TIMEFRAMES["tf2"] == {"minutes": 44, "targets": [11, 22, 33, 44]}
-    assert TIMEFRAMES["tf3"] == {"minutes": 130, "targets": [30, 40, 90, 130]}
-    assert TIMEFRAMES["tf4"] == {"minutes": 247, "targets": [60, 120, 180, 247]}
+    assert TIMEFRAMES == {
+        "tf1": {"minutes": 40, "targets": [10, 20, 30, 40]},
+        "tf2": {"minutes": 60, "targets": [15, 30, 45, 60]},
+        "tf3": {"minutes": 130, "targets": [30, 60, 90, 130]},
+        "tf4": {"minutes": 247, "targets": [60, 120, 180, 247]},
+        "tf5": {"minutes": 360, "targets": [90, 180, 270, 360]},
+    }
+    from app.config import TWO_TO_ONE_LANE
+    assert TWO_TO_ONE_LANE == "tf5"
 
 
 # ── Part-4 cross-part sync (Part 1–4 wiring) ───────────────────────────
@@ -519,4 +523,4 @@ def test_display_systems_cross_keys_and_agents_readiness(tmp_path, monkeypatch):
     assert "agents" in engine.readiness
     snap = engine.build_snapshot()
     assert "agents" in snap["analysis"]["readiness"]
-    assert snap["bgn"] and len(snap["bgn"]) == 4  # 4×4 cross-tf coupling matrix
+    assert snap["bgn"] and len(snap["bgn"]) == len(TF_ORDER)

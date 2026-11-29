@@ -99,49 +99,41 @@ def test_snapshot_carries_lock_feed_ledger_watchdog():
 
 
 # ── tape veto (8.1) ──
-def test_tape_veto_flattens_low_conviction():
-    """docs11 §5: the side STANDS, conviction is downgraded — and the cut is
-    graded by how adverse the tape really is, in measured noise units.
+def test_adverse_tape_adds_risk_note_without_resizing():
+    """Adverse tape is disclosed; the side and full-size tier remain intact."""
+    from types import SimpleNamespace
+    from app.engine import PredictionEngine
 
-    The old rule cut every call to watch-only on a flat 4 bps move, which on
-    a ~7 bps/minute tape is ordinary noise (the user's "always NO TRADE").
-    A 17.6 bps move at conf 0.40 is a real warning but not a contradiction,
-    so it must reduce size; a move beyond one noise unit must stop the
-    trade; high conviction must pass untouched.
-    """
-    from tests.test_engine import make_engine, _boot, run
-    eng, _f, _e = make_engine(); run(_boot(eng))
-    st = eng.feed.state("BTC")
-    # Anchor on the LIVE price, not a hardcoded one: the veto divides the
-    # move by `feed.prices()[symbol]`, so a 68,000 base on a 263,000 tape
-    # turned a claimed 17.6 bps move into 4.6 bps and the veto correctly
-    # declined to act. The bps figure must be bps of the price in use.
-    base = float(eng.feed.prices()["BTC"])
-    st.closes = [base, base * 1.00095, base * 1.00176]  # 17.6 bps, 3 bars
+    class Ring(list):
+        def mean(self): return 0.0
+    class Feed:
+        def __init__(self): self.closes = []
+        def prices(self): return {"BTC": 100.0}
+        def state(self, _symbol): return SimpleNamespace(closes=self.closes)
+    class Hist:
+        def tf_key(self, *args): return "risk"
+        def ring(self, *args): return Ring()
+    feed = Feed()
+    eng = SimpleNamespace(feed=feed, hist=Hist(), display_systems={})
+    feed.closes = [100.0, 100.095, 100.176]
     res = {"tf1": {"issued": True, "direction": -1, "confidence": 0.40,
-                   "reason": "old"}}
-    eng._apply_tape_veto("BTC", res)
+                   "tier": "full", "issue_note": "weak signal"}}
+    PredictionEngine._record_adverse_tape_risk(eng, "BTC", res)
     row = res["tf1"]
-    assert row["direction"] != 0 and row["issued"] is True   # never flattened
-    assert row["tier"] in ("half", "quarter", "watch-only")  # size reduced
-    assert row["tier"] != "full"
-    assert row["tape_z"] > 0 and "tape_need_bps" in row      # measured, not flat
-    assert row["tape_veto"] is True and "TAPE VETO" in row["reason"]
-    assert "noise" in row["reason"] and "side stands" in row["reason"]
+    assert row["direction"] == -1 and row["issued"] is True
+    assert row["tier"] == "full"
+    assert row["tape_z"] > 0 and "tape_need_bps" in row
+    assert row["tape_risk_alert"] is True
+    assert "full size retained" in row["issue_note"]
 
-    # a genuinely adverse tape (≈176 bps over 3 bars) stops the trade
-    st.closes = [base, base * 1.05, base * 1.0176]
+    feed.closes = [100.0, 105.0, 101.76]
     hard = {"tf1": {"issued": True, "direction": -1, "confidence": 0.40,
-                    "reason": "old"}}
-    eng._apply_tape_veto("BTC", hard)
-    assert hard["tf1"]["tier"] == "watch-only"
-    assert hard["tf1"]["direction"] == -1 and hard["tf1"]["issued"] is True
+                    "tier": "full"}}
+    PredictionEngine._record_adverse_tape_risk(eng, "BTC", hard)
+    assert hard["tf1"]["tier"] == "full"
+    assert hard["tf1"]["direction"] == -1
 
-    # high conviction passes through
-    res2 = {"tf1": {"issued": True, "direction": -1, "confidence": 0.80,
-                    "reason": "ok"}}
-    eng._apply_tape_veto("BTC", res2)
-    assert res2["tf1"]["direction"] == -1 and "tape_veto" not in res2["tf1"]
+
 
 
 # ── feed honesty (D) ──
@@ -244,29 +236,25 @@ def test_history_seed_replays_real_windows():
     eng, feed, _e = make_engine(); run(_boot(eng))
     # A simulator tape is explicitly refused; the replay path accepts only
     # closed Binance-family candles with minute-aligned timestamps.
-    skipped = seed_history(eng, hours=6)
+    skipped = seed_history(eng, hours=8)
     assert skipped["state"] == "skipped-sim"
     feed.mode = "binance"
     for state in feed.states.values():
         state.times = [int(ts) // 60 * 60 for ts in state.times]
         state.sources = ["binance-rest"] * len(state.times)
-    stats = seed_history(eng, hours=6)
+    stats = seed_history(eng, hours=8)
     assert stats["settled"] > 0 and stats["graded"] > 0
     # the ledger file is shared across tests — judge only seeded rows
     rows = [r for v in eng.ledger.rows.values() for r in v
             if r.get("seeded")]
     assert len(rows) >= stats["settled"] - 4  # last window per TF settles too
     assert any(r["result"] in ("win", "loss") for r in rows)
-    # EVERY timeframe must seed — tf1/tf2 feed exactly W+1 bars like
-    # the live path; a 60-bar floor silently dropped them before
+    # Every configured timeframe must seed when the tape covers at least
+    # one complete future window (the test supplies eight verified hours).
     tfs_seeded = {k.split("|")[1] for k, v in eng.ledger.rows.items()
                   if any(r.get("seeded") for r in v)}
-    # Every lane seeds a ledger row EXCEPT tf1, which is now a 24-hour window
-    # the duration-keyed hold artifact has never walked: it settles on the
-    # same rules but has no certified side to record yet. All four lanes
-    # still exist and still issue.
     from app.config import TF_ORDER
-    assert tfs_seeded == set(TF_ORDER) - {"tf1"}, tfs_seeded
+    assert tfs_seeded == set(TF_ORDER), tfs_seeded
     src = (ROOT / "app" / "history_seed.py").read_text()
     assert "formulas-only" in src and "sim" in src.lower()
     js = (ROOT / "static" / "app.js").read_text()

@@ -69,7 +69,7 @@ def test_widening_only_lowers_the_hit_rate_never_raises_it():
 
 
 def test_summary_pairs_win_rate_with_its_cost_context():
-    s = hp.summary("BTC", "tf2")   # tf1 is the 24h lane, uncertified
+    s = hp.summary("BTC", "tf4")   # exact 247m source duration remains measured
     assert s["win_rate"] is not None
     # the headline is labelled gross, never money
     assert s["win_rate_label"].startswith("gross")

@@ -4,7 +4,7 @@ The global clock is divided into 4-minute intervals: 15 Global Recheck Cycles
 (GRC) per hour, firing at minutes :00, :04, :08, ... :56.  At each GRC the
 entire system performs a complete recalculation of every formula, brain state,
 emotion calculation, news impact score, weightage and prediction across all
-four timeframes and all four assets simultaneously.
+all configured timeframes and assets simultaneously.
 
 Between GRCs, live price data keeps streaming and the UI updates visually,
 but no prediction values change until the next GRC fires (event-driven

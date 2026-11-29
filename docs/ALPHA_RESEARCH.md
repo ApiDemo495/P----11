@@ -691,7 +691,7 @@ governance, a clock-watchdog fix, and a cognition trace
 (§`docs/REWRITE-AGENT-EMOTION.md`, §`docs/COGNITION.md`). That audit
 reported the 26-file delta as absorbed and the then-current suite as 733
 passed, 1 skipped. The branch refs currently exist; their latest inspected
-commits and integration caveats are recorded in `INTEGRATION_AUDIT.md`.
+older integration notes are historical; live behavior is pinned by the current tests and runtime contracts.
 
 ---
 

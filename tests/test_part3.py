@@ -104,8 +104,8 @@ def test_news_category_table_exact():
     # 1440; the fast categories keep their original windows.
     expected = {
         "regulatory": (0.25, 1440), "institutional": (0.20, 130),
-        "protocol": (0.15, 44), "macro": (0.15, 1440),
-        "structure": (0.10, 44), "sentiment": (0.08, 22),
+        "protocol": (0.15, 60), "macro": (0.15, 1440),
+        "structure": (0.10, 60), "sentiment": (0.08, 40),
         "geopolitical": (0.07, 1440),
     }
     assert set(NEWS_CATEGORIES) == set(expected)
@@ -126,36 +126,30 @@ def test_impact_score_and_freshness_exact():
 
 
 def test_timeframe_impact_distribution_exact():
-    """impact = score * min(1, W/duration), and 0 when duration < W.
-
-    The LANES are the config's, so this is expressed in durations rather
-    than in the key names: tf1 is a 1440-minute lane now.
-    """
-    from app.config import TIMEFRAMES
+    """A category contributes only to lanes it covers, scaled by W/duration."""
+    from app.config import TIMEFRAMES, TF_ORDER
     W = {tf: TIMEFRAMES[tf]["minutes"] for tf in TIMEFRAMES}
-    assert W == {"tf1": 360, "tf2": 44, "tf3": 130, "tf4": 247}
+    assert W == {"tf1": 40, "tf2": 60, "tf3": 130, "tf4": 247, "tf5": 360}
 
-    # A 1440-minute headline (the slow-burn categories) reaches every lane in
-    # proportion to the lane's own duration, and FULLY reaches tf1.
-    for tf in TIMEFRAMES:
+    # Long-lived events reach every lane, with longer lanes receiving a
+    # proportionate share rather than the headline's full score.
+    for tf in TF_ORDER:
         assert tf_impact(1.0, 1440, tf) == pytest.approx(W[tf] / 1440)
-    # a 1440-minute headline reaches every lane in proportion to its own
-    # duration; only a lane that long would take all of it, and none is
-    longest = max(TIMEFRAMES, key=lambda t: W[t])
-    assert W[longest] == 360
+    longest = max(TF_ORDER, key=lambda t: W[t])
+    assert longest == "tf5" and W[longest] == 360
     assert tf_impact(1.0, 1440, longest) == pytest.approx(360 / 1440)
-    # tf1 is a 360-minute lane, so a 1440-minute headline reaches it in part
-    assert tf_impact(1.0, 1440, "tf1") == pytest.approx(360 / 1440)
 
-    # A 44-minute headline cannot reach a longer lane at all.
-    assert tf_impact(1.0, 44, "tf2") == pytest.approx(1.0)
-    for longer in ("tf3", "tf4", "tf1"):
-        assert tf_impact(1.0, 44, longer) == 0.0
+    # A 60-minute event covers tf1/tf2; it cannot be stretched into longer lanes.
+    assert tf_impact(1.0, 60, "tf1") == pytest.approx(40 / 60)
+    assert tf_impact(1.0, 60, "tf2") == pytest.approx(1.0)
+    for longer in ("tf3", "tf4", "tf5"):
+        assert tf_impact(1.0, 60, longer) == 0.0
 
-    # A 247-minute headline reaches everything up to 247 and nothing above.
-    assert tf_impact(1.0, 247, "tf1") == 0.0          # 1440 > 247: gated off
+    # A 247-minute event reaches tf1 through tf4 and not tf5.
+    for tf in ("tf1", "tf2", "tf3"):
+        assert tf_impact(1.0, 247, tf) == pytest.approx(W[tf] / 247)
     assert tf_impact(1.0, 247, "tf4") == pytest.approx(1.0)
-    assert tf_impact(1.0, 247, "tf3") == pytest.approx(130 / 247)
+    assert tf_impact(1.0, 247, "tf5") == 0.0
 
 
 def test_aggregate_clamped_and_signed():
@@ -179,12 +173,12 @@ def test_aggregate_clamped_and_signed():
     # regulatory reaches 1440 minutes, so every lane gets its share of each
     # headline: weight(0.25) * sentiment(1) * exp(-0.05*0) * reliability(1)
     # = 0.25, and 10 of them sum to 2.5 before the per-lane scaling.
-    #   tf1 (360m): 2.5 * 360/1440  = 0.625   <- not clamped
-    #   tf4 (247m): 2.5 * 247/1440  = 0.4288  <- not clamped
-    # Nobody saturates any more, which is the honest consequence of a
-    # 360-minute 2:1 lane sitting under a 1440-minute headline.
-    assert agg["impacts"]["tf1"] == pytest.approx(2.5 * 360 / 1440, abs=1e-4)
+    #   tf1 (40m): 2.5 * 40/1440   = 0.0694
+    #   tf4 (247m): 2.5 * 247/1440 = 0.4288
+    #   tf5 (360m): 2.5 * 360/1440 = 0.6250
+    assert agg["impacts"]["tf1"] == pytest.approx(2.5 * 40 / 1440, abs=1e-4)
     assert agg["impacts"]["tf4"] == pytest.approx(2.5 * 247 / 1440, abs=1e-4)
+    assert agg["impacts"]["tf5"] == pytest.approx(2.5 * 360 / 1440, abs=1e-4)
     # opposing-magnitude helper
     assert ns.impact_against("BTC", +1) == 0.0
     assert ns.impact_against("BTC", -1) == pytest.approx(1.0)
@@ -210,7 +204,8 @@ def test_news_seeds_and_status():
     agg = ns.aggregate("ETH")
     assert -1.0 <= agg["value"] <= 1.0
     assert agg["count"] >= 1
-    assert set(agg["impacts"]) == {"tf1", "tf2", "tf3", "tf4"}
+    from app.config import TF_ORDER
+    assert set(agg["impacts"]) == set(TF_ORDER)
 
 
 # ===========================================================================

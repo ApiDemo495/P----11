@@ -272,7 +272,8 @@ def classify_tape(closes: list[float],
                 "legacy": "transitional", "reason":
                 f"VR(5) {vr:.2f} — trending variance, weak efficiency",
                 "metrics": metrics, "risk_throttle": False}
-    # FINAL FALLBACK — must NOT hardcode the range state.
+    # FINAL FALLBACK — must NOT hardcode the range state, and must NOT invent
+    # an impulse either.
     #
     # Bug fixed 2026-11-26: this branch used to return MEAN_REVERTING_RANGE
     # unconditionally, which is the *yellow "SIDEWAYS — trade with caution"*
@@ -281,19 +282,28 @@ def classify_tape(closes: list[float],
     # flag. A flag that fires on ordinary conditions is not a warning, it is
     # noise, and users correctly reported it appearing on every open.
     #
-    # The honest answer here is "this tape is unremarkable". Represent that
-    # as the neutral transitional state rather than inventing a range.
-    # A genuine range is only declared by branch 4 above, which requires an
-    # actual variance-ratio collapse (VR <= 0.65) AND dead efficiency on both
-    # horizons. Being unremarkable is not the same thing as mean-reverting.
-    neutral = "IMPULSE_BULL" if drift > 0 else "IMPULSE_BEAR"
-    return {"state": neutral, "confidence": 0.10,
+    # Bug fixed 2026-11-28: the replacement was just as wrong in the other
+    # direction. It returned IMPULSE_BULL/IMPULSE_BEAR from the SIGN OF A
+    # 0.00 DRIFT, and every renderer keys off the state string — so the board
+    # printed "📉 impulse bear · conf 0.10" beside a "▲ BULLISH" call on a
+    # BTC tape whose own metrics read ER 0.55 / drift z −0.26 (i.e. neither
+    # efficient nor drifting). The chip and the call then disagreed on a fact
+    # that did not exist, and the conflict banner fired or did not fire
+    # depending on which path wrote the card.
+    #
+    # The honest answer here is "this tape is unremarkable". That is its own
+    # state, named as one, so no panel has to guess which direction the
+    # absence of a regime points. Consumers that need a side read
+    # `drift_sign` (published, explicitly low-confidence); consumers that ask
+    # "is this an impulse" get NO.
+    return {"state": "NO_CLEAR_REGIME", "confidence": 0.0,
             "legacy": "transitional", "reason":
             f"unremarkable tape — no state extreme (ER {er30:.2f}, "
-            f"VR {vr:.2f}, z {drift_z:+.2f}); direction from sign of drift "
-            f"only, confidence 0.10",
+            f"VR {vr:.2f}, z {drift_z:+.2f}); no impulse, no range",
             "metrics": metrics, "risk_throttle": False,
-            "neutral": True}
+            "neutral": True,
+            "drift_sign": (1 if drift > 0 else (-1 if drift < 0 else 0)),
+            "drift_bps_30": round(drift * 1e4, 2)}
 
 # [removed 2026-11-23] legacy_label — dead code: zero references anywhere
 

@@ -180,10 +180,10 @@ def test_docs_and_requirements_in_sync():
     for token in ("FlyWire", "/api/explain", "AUTO-PREDICT",
                   "CONTRIBUTION TICKS", "CONNECTOME_CACHE"):
         assert token in readme, token
-    # test count must track the real collection (no stale "54 tests")
-    m = re.search(r"#\s*(\d+) tests", readme)
-    assert m, "README must state the test count"
-    assert int(m.group(1)) >= 230, f"stale test count in README: {m.group(1)}"
+    # The README states the current contract instead of a stale test count.
+    for token in ("360 minutes (six hours)", "2:1", "full size",
+                  "no old/new model switch"):
+        assert token in readme, token
     ini = (ROOT / "pytest.ini").read_text()
     assert "asyncio_mode = strict" in ini
     assert "no:cacheprovider" in ini
@@ -421,11 +421,15 @@ def test_dashboard_rewrite_tf_focus_candles_and_tp_first():
     assert "(s?.ladder" not in js and " s?.ladder" not in js
 
 
-def test_reports_exist_and_are_linked():
-    for name in ("NEWS-REPORT.md", "BRAIN-REPORT.md", "UX-ZERO-REPORT.md"):
+def test_maintained_project_notes_exist_and_are_linked():
+    names = ("TWO_TO_ONE.md", "BOARD_INTEGRITY.md", "ALPHA_RESEARCH.md",
+             "EXECUTABLE_ORDERS.md", "BRAIN-REPORT.md")
+    for name in names:
         assert (ROOT / "docs" / name).exists(), name
     readme = (ROOT / "README.md").read_text()
-    for name in ("NEWS-REPORT", "BRAIN-REPORT", "UX-ZERO-REPORT"):
+    for name in names:
         assert name in readme, name
+    for stale in ("NEWS-REPORT", "UX-ZERO-REPORT", "INTEGRATION_AUDIT"):
+        assert stale not in readme
 
 

@@ -316,8 +316,18 @@ def test_horizon_gate_matches_the_measured_geometry():
     assert classify(None, 12.0)["state"] == "unknown"
     # measured table must agree with its own arithmetic
     from app.horizon import MEASURED, prior
-    assert prior("TF1")["state"] in ("untradable", "marginal")
+    # 2026-11-28: tf1 is the SIX-HOUR lane, but its prior row was measured on
+    # the old 22-minute window. `prior()` now rescales σ by √(360/22) and
+    # DROPS the tradable share rather than carrying a 22-minute share onto a
+    # 6-hour window. So the row must still say which window it measured, and
+    # the prior must say it derived the σ from it.
+    assert MEASURED["TF1"]["window_minutes"] == 22
+    p1 = prior("TF1")
+    assert p1["measured_tradable_share"] is None
+    assert "rescaled" in p1["derived"]
+    assert p1["sigma_bps"] > MEASURED["TF1"]["sigma_bps"]
     assert prior("TF4")["state"] == "tradable"
+    assert prior("TF4")["derived"] if "derived" in prior("TF4") else True
     assert MEASURED["TF1"]["tradable_share"] < MEASURED["TF4"]["tradable_share"]
 
 

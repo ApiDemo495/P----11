@@ -193,7 +193,7 @@ class Calibrator:
                 f = self._fit(self._lanes[key])
                 if f:
                     self._fits[key] = f
-            for tf in ("TF1", "TF2", "TF3", "TF4"):
+            for tf in ("TF1", "TF2", "TF3", "TF4", "TF5"):
                 rows = self._pooled(tf)
                 f = self._fit(rows)
                 if f:

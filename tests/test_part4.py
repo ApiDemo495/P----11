@@ -27,7 +27,7 @@ def test_config_part4_constants():
     assert config.ETA_EMOTION_COLD == 0.08 and config.ETA_PHYSICS_COLD == 0.08
     assert config.COLD_HALFLIFE == 150
     assert config.MACRO_PERIOD_GRC == 15
-    assert config.DEEP_PERIOD_MINUTES == 247
+    assert config.DEEP_PERIOD_MINUTES == 360
     assert config.ACCURACY_TARGET == 0.90
     assert config.HIGH_ALERT_LOW == 0.85 and config.HIGH_ALERT_HIGH == 0.92
 
@@ -577,7 +577,7 @@ def test_candle_history_revision_detects_same_shape_feed_replacement():
 
 
 def test_candles_endpoint_aggregates_timeframes():
-    """tf=tf2/3/4 return W-minute buckets, not raw minutes."""
+    """Non-tf1 candle views return configured W-minute buckets."""
     from fastapi.testclient import TestClient
     from app.main import app
     c = TestClient(app)
@@ -586,11 +586,11 @@ def test_candles_endpoint_aggregates_timeframes():
     r1 = response.json()
     r2 = c.get("/api/candles?symbol=BTC&tf=tf2").json()
     assert r1["revision"] and set(r1["feed"]) == {"mode", "source", "switches"}
-    assert r1["bucket_minutes"] == 1 and r2["bucket_minutes"] == 44
+    assert r1["bucket_minutes"] == 1 and r2["bucket_minutes"] == 60
     if len(r2["bars"]) > 1:
         gaps = {r2["bars"][i + 1]["t"] - r2["bars"][i]["t"] for i in
                 range(len(r2["bars"]) - 1)}
-        assert all(g % (44 * 60) == 0 for g in gaps)
+        assert all(g % (60 * 60) == 0 for g in gaps)
 
 
 def test_news_feed_never_empty():

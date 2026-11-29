@@ -196,13 +196,10 @@ NIV_DECAY_PER_MIN = 0.0115
 NIV_IMPULSE_WINDOW_MIN = 15.0
 NIV_RING_STEP_S = 90.0
 NIV_RING_MAX = 240
-# How far a headline's impact is allowed to reach, per lane. These are
-# ordered by LANE DURATION, and they were wrong the moment tf1 stopped being
-# a 22-minute lane: a 24-hour window is the FURTHEST horizon in the set, so
-# it carries the largest weight, while the 44-minute lane (tf2) is now the
-# shortest. Keeping the old numbers would have said news barely matters to a
-# 24-hour call and matters 60x to a 247-minute one.
-_TF_HORIZON_WEIGHT = {"tf1": 60.0, "tf2": 1.0, "tf3": 15.0, "tf4": 60.0}
+# Blend per-lane impacts in proportion to the configured window duration;
+# deriving weights from the canonical registry keeps added/retimed lanes in sync.
+_TF_HORIZON_WEIGHT = {tf: float(TIMEFRAMES[tf]["minutes"])
+                      for tf in TF_ORDER}
 
 
 def enrich_item(item: dict) -> dict:
@@ -439,12 +436,19 @@ class NewsSystem:
             for it in self.items:
                 for sym in it.get("symbols", []):
                     by_sym[sym] = by_sym.get(sym, 0) + 1
-            for _ in range(24):
-                if all(by_sym.get(s, 0) >= 3 for s in SYMBOL_ORDER):
+            # Fill each configured asset's minimum independently. A random
+            # asset draw could leave one symbol under-covered after 24 tries,
+            # and counting `items[-1]` after a dedupe could count a stale row.
+            for _ in range(max(100, 20 * len(SYMBOL_ORDER))):
+                missing = [s for s in SYMBOL_ORDER if by_sym.get(s, 0) < 3]
+                if not missing:
                     break
-                self._sim_tick(now, force=True)
-                for sym in (self.items[-1].get("symbols", []) if self.items else []):
-                    by_sym[sym] = by_sym.get(sym, 0) + 1
+                target = min(missing, key=lambda s: by_sym.get(s, 0))
+                before = len(self.items)
+                self._sim_tick(now, force=True, symbol=target)
+                if len(self.items) > before:
+                    for sym in self.items[-1].get("symbols", []):
+                        by_sym[sym] = by_sym.get(sym, 0) + 1
             # CONTINUOUS STREAM (user request): drip one fresh headline
             # roughly every 8 s while the ticker calls us every 4 s — the
             # News tab keeps receiving items without anyone pressing
@@ -615,7 +619,8 @@ class NewsSystem:
             self.source = self.source or "sim"
 
     # -- backup source: deterministic simulator -----------------------------
-    def _sim_tick(self, now: float, force: bool = False) -> None:
+    def _sim_tick(self, now: float, force: bool = False,
+                  symbol: str | None = None) -> None:
         # roughly one new headline every 1.5 minutes on average (forced when
         # the feed runs thin so the News tab is never empty)
         if not force and self._rng.random() > 0.12:
@@ -630,7 +635,7 @@ class NewsSystem:
             ["Reuters", "CoinDesk", "CryptoBlog", "forum-post", "X feed",
              "Bloomberg", "The Block"]
         )
-        sym = self._rng.choice(SYMBOL_ORDER)
+        sym = symbol if symbol in SYMBOL_ORDER else self._rng.choice(SYMBOL_ORDER)
         headline = _SIM_TEMPLATES[cat][self._rng.randrange(
             len(_SIM_TEMPLATES[cat])
         )].format(s=sym)

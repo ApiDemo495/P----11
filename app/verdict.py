@@ -24,12 +24,9 @@ This module is now the only place that decides what a badge says:
   the levels and the lock are untouched and stay on the record for grading
   (docs11-doublecheck §3).
 
-Semantics, unchanged: the side is always issued for grading; ``ISSUE`` means
-the side cleared the asset's own issue floor (``config.asset_issue_floor``)
-and the tier is not watch-only. ``WATCH`` is the same side at watch-only size.
-
-The trend-interaction gate (:mod:`app.trend_gate`) is consulted here, and it
-too can only withhold.
+Semantics: every resolved side is issued at full size. Confidence floors,
+filters and unmeasured certification are explanatory risk notes only. The
+trend interaction may flip a chasing side, but never withholds it.
 """
 from __future__ import annotations
 
@@ -55,8 +52,9 @@ def _num(value: Any) -> float:
 
 #: the exact shapes this module generates; anything else is an engine
 #: explanation and is never rewritten
-_GENERATED_PREFIXES = ("below floor (", "cleared the ", "chases the ",
-                       "opposes the ", "trend-interaction gate withheld")
+_GENERATED_PREFIXES = ("below floor (", "cleared the ", "weak confidence ",
+                       "confidence ", "chases the ", "opposes the ",
+                       "trend-interaction gate withheld")
 
 
 def _is_generated(note: str | None) -> bool:
@@ -103,8 +101,9 @@ def resolve(symbol: str, tf: str, direction: int, confidence: float,
     conf = _num(confidence)
     want = int(_num(direction))
     side_out = want
-    gate_ok = bool(want != 0 and conf > floor)
-    tier_s = str(tier or "watch-only")
+    # Confidence is evidence, not an abstention switch: any resolved side is
+    # issued at full size, with its uncertainty carried in the note.
+    gate_ok = bool(want in (-1, 1))
 
     trend: dict[str, Any] = {}
     try:
@@ -129,36 +128,27 @@ def resolve(symbol: str, tf: str, direction: int, confidence: float,
             side_out = _flipped
         elif want in (-1, 1):
             side_out = -want
-        gate_ok = bool(side_out != 0 and conf > floor)
+        gate_ok = bool(side_out in (-1, 1))
     if trend.get("flipped"):
         # a flipped side is a NEW side: keep it only if it is a real side.
         _flipped = int(trend.get("side_out") or 0)
         if _flipped in (-1, 1) and _flipped != want:
             side_out = _flipped
 
-    if gate_ok and tier_s != "watch-only":
-        verdict = "ISSUE"
-    elif gate_ok:
-        verdict = "WATCH"
-    else:
-        verdict = "NO CALL"
+    verdict = "ISSUE" if gate_ok else "NO CALL"
 
-    # THREE decimals — exactly how the card prints confidence
-    # (`fx(res.confidence, 3)`). Any other precision reads as a different
-    # number beside it: "conf 0.235" next to "below floor (0.24 …)".
-    floor_note = (f"cleared the {floor:.3f} floor" if conf > floor
-                  else f"below floor ({conf:.3f} <= {floor:.3f})")
+    # The floor is shown as a risk reference, never as a trade veto.
+    floor_note = (f"confidence {conf:.3f} clears reference floor {floor:.3f}"
+                  if conf > floor else
+                  f"weak confidence {conf:.3f} below reference floor "
+                  f"{floor:.3f}; side issued at full size, risk accepted")
     if trend.get("blocked"):
         note = str(trend.get("why") or "trend-interaction rule withheld")
-        if conf <= floor:
-            # say BOTH reasons — a card that is withheld for one reason while
-            # it also fails the floor must not read as if only one applied
-            note += f"; also {floor_note}"
+        note += f"; {floor_note}; side issued at full size"
     elif trend.get("flipped"):
         # the flip IS the headline: it changed the call, so it must be said
         note = str(trend.get("why") or "trend rule flipped this side")
-        if conf <= floor:
-            note += f"; also {floor_note}"
+        note += f"; {floor_note}"
     elif issue_note and not _is_generated(issue_note):
         # an ENGINE explanation (double-check conflict, degraded evidence…)
         # is kept — it says something this rule cannot know
@@ -183,26 +173,10 @@ def reconcile(symbol: str, tf: str, direction: int, confidence: float,
     engine may have declined a call for reasons the rule cannot see, e.g. a
     double-check conflict, and that must never be overridden here).
     """
-    ok_rule, verdict_rule, note_rule = public_verdict(
-        symbol, tf, direction, confidence, tier, issue_note)
-    cur = str(verdict or "NO CALL")
-    cur_ok = bool(gate_ok) and not (cur == "NO CALL")
-    # a stored ISSUE/WATCH whose own confidence no longer clears the floor
-    if cur_ok and not ok_rule:
-        return ok_rule, verdict_rule, note_rule
-    if _ORDER.get(cur, 0) > _ORDER.get(verdict_rule, 0):
-        # stored verdict claims more than the rule allows for this confidence
-        return False, verdict_rule, note_rule
-    # The stored note was formatted next to an OLDER confidence. Even when the
-    # badge is still right, a note naming a different number is a printed
-    # contradiction ("conf 0.135" beside "below floor (0.08 …)" — a live
-    # defect), so any note in one of this module's own generated formats is
-    # regenerated from the numbers shipping now.
-    if cur_ok or _is_generated(issue_note):
-        return cur_ok, cur, note_rule
-    # else the engine declined this call for a reason the rule cannot see (a
-    # double-check conflict, a degraded-evidence cap) — keep its own words
-    return cur_ok, cur, str(issue_note or note_rule)
+    # Re-derive from the current side every time. A stale NO CALL from a
+    # prior confidence-gate pass must not suppress a weak-but-valid side.
+    return public_verdict(symbol, tf, direction, confidence, tier, issue_note)
+
 
 
 def describe(symbol: str, tf: str, direction: int, confidence: float,

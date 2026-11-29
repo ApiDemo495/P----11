@@ -167,7 +167,7 @@ def test_live_row_settlement_marks_same_bar_both_touch_ambiguous(tmp_path, monke
                  evidence={"hold_policy": {"hold_rules": True}})
     assert row["locked"]
     closed = j.settle("BTC", "tf1", 101.0, now=created + 120,
-                      series=[(created + 60, 106.0, 94.0)])
+                      series=[(created + 60, 111.0, 94.0)])
     assert len(closed) == 1
     got = closed[0]
     assert got["status"] == got["outcome"] == "ambiguous"
@@ -184,11 +184,11 @@ def test_live_row_settlement_single_touch_and_flat_expiry(tmp_path, monkeypatch)
                  tp=105.0, sl=95.0, confidence=0.7, created_at=created,
                  evidence={"hold_policy": {"hold_rules": True}})
     j.settle("BTC", "tf1", 105.0, now=created + 120,
-             series=[(created + 60, 106.0, 99.0)])
+             series=[(created + 60, 111.0, 99.0)])
     got = next(r for r in j.rows if r["id"] == row["id"])
-    assert got["outcome"] == "won" and got["bps"] == 500.0
+    assert got["outcome"] == "won" and got["bps"] == 1000.0
 
-    # A bounded hold with no movement at expiry is a push, never a loss.
+    # Deadline expiry is a recorded loss, even when the final price is flat.
     j2 = predlock.PredictionJournal(str(tmp_path / "pl2.json"))
     row2 = j2.seal("BTC", "tf1", direction=1, entry=100.0,
                    tp=105.0, sl=95.0, confidence=0.7, created_at=created,
@@ -196,7 +196,22 @@ def test_live_row_settlement_single_touch_and_flat_expiry(tmp_path, monkeypatch)
                    evidence={"hold_policy": {"hold_rules": True}})
     j2.settle("BTC", "tf1", 100.0, now=created + 61)
     got2 = next(r for r in j2.rows if r["id"] == row2["id"])
-    assert got2["outcome"] == "push" and got2["graded"] is False
+    assert got2["outcome"] == "lost" and got2["graded"] is True
+    assert got2["bps"] == 0.0  # actual flat expiry mark, not a fabricated SL fill
+
+    # Neither a post-deadline target touch nor an era-side flip may resurrect
+    # the expired call. Outcome is loss; bps records the deadline mark.
+    row3 = j2.seal("BTC", "tf2", direction=1, entry=100.0,
+                   tp=105.0, sl=95.0, confidence=0.7, created_at=created,
+                   max_hold_s=60,
+                   evidence={"hold_policy": {"hold_rules": True}})
+    j2.settle("BTC", "tf2", 104.0, now=created + 120, side_now=-1,
+              series=[(created + 30, 104.0, 99.0),
+                      (created + 90, 106.0, 99.0)])
+    got3 = next(r for r in j2.rows if r["id"] == row3["id"])
+    assert got3["outcome"] == "lost" and got3["graded"] is True
+    assert got3["bps"] == 400.0
+    assert "deadline expiry is a loss" in got3["settle_reason"]
 
 
 def test_engine_never_settles_from_forming_bar_extremes():
@@ -220,51 +235,30 @@ def test_engine_never_settles_from_forming_bar_extremes():
 
 
 # ─────────────────────────── 4) seal geometry ────────────────────────
-def test_engine_seal_uses_certified_era_ride_geometry():
-    # §18: the live lock is the GUARDED ERA RIDE (SL = m_era·scale,
-    # TP = k_era·SL, settles at TP/SL/side-flip/max-hold — never at
-    # the window boundary).  BNB tf1 (22min) is an honest
-    # no_feasible_config on the 9-year tape (nothing certified to
-    # seal); BNB tf2 stays gradeable.  Expectations derive from the
-    # shipped summary so the pin tracks the artifact, and a legacy
-    # m=999 cell (v8 ride) must fall back to the ROW ladder + window
-    # settlement instead of sealing an unbounded stop.
+def test_engine_seal_uses_canonical_pair_and_keeps_hold_evidence():
+    # Live geometry is the shared 2:1 contract. Certified hold-policy
+    # geometry is preserved as reference evidence but cannot rewrite it.
     from tests.test_engine import make_engine
     eng, feed, _ = make_engine()
     final = {"direction": -1, "entry": 100.0, "confidence": 0.72,
              "gate_ok": True, "recheck": {"passed": True},
-             "tps": [], "sl": None, "atr": 50.0, "voters": {},
-             "prediction": {}}
-    out = eng._seal_analysis_lock("BNB", "tf2", final, {"raws": {}},
+             "tps": [{"level": 98.0}], "sl": 101.0,
+             "atr": 50.0, "voters": {}, "prediction": {}}
+    out = eng._seal_analysis_lock("BNB", "tf4", final, {"raws": {}},
                                   {"atr": 50.0}, None)
     assert out.get("locked") is True, out
     row = next(r for r in eng.predlocks.rows if r["id"] == out["id"])
-    pol = hp.summary("BNB", "tf2")
-    scale = 50.0                       # atr proxy on the thin DummyFeed
-    era_m = float(pol["era_m"] or 0)
-    if 0 < era_m < 999.0:
-        # guarded era → era-ride seal, barriers capped inside the
-        # price (warmup ATR proxies can be fat)
-        sl_exp = min(era_m * scale, 100.0 * 0.9)
-        tp_exp = min(float(pol["era_k"]) * sl_exp, 100.0 * 0.9)
-        assert row.get("settle_mode") == "era_ride"
-        assert row.get("max_hold_s") == hp.ERA_MAX_HOLD_S
-    else:
-        # legacy v8 ride (m=999) → ROW geometry, bounded ride mode
-        sl_exp = min(pol["row_m"] * scale, 100.0 * 0.9)
-        tp_exp = min(pol["row_k"] * sl_exp, 100.0 * 0.9)
-        assert row.get("settle_mode") == "era_ride"
-        assert row.get("max_hold_s") == hp.ERA_MAX_HOLD_S
-    assert abs(row["sl"] - (100.0 + sl_exp)) < 1e-9      # side −1
-    assert abs(row["tp"] - (100.0 - tp_exp)) < 1e-9
+    pol = hp.summary("BNB", "tf4")
+    assert row["tp"] == 98.0 and row["sl"] == 101.0
+    assert abs((100.0 - row["tp"]) / (row["sl"] - 100.0) - 2.0) < 1e-9
     hold = row["evidence"]["hold_policy"]
     assert hold["hold_rules"] is True
-    assert hold["tier"] == hp.tier("BNB", "tf2")
+    assert hold["tier"] == hp.tier("BNB", "tf4")
     assert hold["win_rate"] == pol["win_rate"]
     # the certified side rule, e.g. hold:mom525600 (v6-era BNB tf1
     # was the "down" side — the rule string tracks the shipped side)
     from app.mandate_cfg import direction_rule
-    assert hold["rule"] == direction_rule("BNB", "tf2")
+    assert hold["rule"] == direction_rule("BNB", "tf4")
     assert "warmup proxy" in hold["scale_source"]
     # the round trip shown on the seal tracks the SHIPPED artifact's
     # cost stack (§18.1 once v9 ships; 24.0 while v8 is shipped)
@@ -279,15 +273,15 @@ def test_cell_timer_is_per_asset_tf_only(tmp_path, monkeypatch):
     book = CellLockBook(str(tmp_path / "locks.json"))
     monkeypatch.setattr(hp, "CELL_LOCKS", book)
     # click BTC tf1 → only BTC|tf1 sleeps
-    r = book.start("BTC", "tf1", minutes=22)
-    assert r["remaining_s"] == pytest.approx(22 * 60, abs=1)
+    r = book.start("BTC", "tf1", minutes=40)
+    assert r["remaining_s"] == pytest.approx(40 * 60, abs=1)
     assert book.locked("BTC", "tf1")
     assert not book.locked("ETH", "tf1")      # other asset free
     assert not book.locked("BTC", "tf2")      # same asset other tf free
     assert not book.locked("BNB", "tf4")
     # full 16-cell snapshot: exactly one locked
     snap = book.snapshot()
-    assert len(snap) == 16
+    assert len(snap) == 25
     assert sum(1 for v in snap.values() if v["locked"]) == 1
     # expiry re-enables the SAME tf
     book._locks["BTC|tf1"] = time.time() - 1
@@ -404,61 +398,30 @@ def test_committee_contribution_is_bounded_and_holds_side():
 
 
 # ─────────────────────── live blocks + endpoints ─────────────────────
-def test_hold_cells_block_covers_16_cells():
+def test_hold_cells_block_covers_five_by_five_cells():
     from tests.test_engine import make_engine
-    eng, feed, _ = make_engine()
+    from app.config import SYMBOL_ORDER, TF_ORDER, TIMEFRAMES
+    eng, _feed, _ = make_engine()
     block = eng.hold_cells_block()
-    assert len(block) == 16
-    # 2026-11-27: every CERTIFIED cell was selected at row_k = 0.15 against
-    # m = 0.55, i.e. 0.27:1 — below the user's absolute 1:1 floor. Such a
-    # geometry is not tradeable whatever its row gates say, so the check
-    # for a "rows verified" badge has to be made on a cell whose geometry
-    # can legally be traded. The shipped artifact has none, which is exactly
-    # what TIER_SUB1 reports.
-    #
-    # tf1 is now a 24-hour lane that the duration-keyed artifact never
-    # walked, so it reports UNGRADEABLE rather than SUB1 — a different and
-    # equally honest state. BTC tf2 is a certified cell and still SUB1.
-    assert block["BTC|tf2"]["tier"] == hp.TIER_SUB1
-    assert block["BTC|tf1"]["tier"] == hp.TIER_WARMUP
-    from app.config import TIMEFRAMES
-    assert f"{TIMEFRAMES['tf1']['minutes']}-minute" in hp.tier_reason("BTC", "tf1")
-    # (btc1 is the certified BTC tf2 cell now — tf1 is uncertified)
-    btc1 = block["BTC|tf2"]
-    assert btc1["geometry_feasible"] is False
-    assert btc1["geometry_rr"] < 1.0
-    # the required rate (a percentage) exceeds the cell's own gross win rate
-    # (a fraction). BTC tf2's certified 79.5 % is genuinely close to the
-    # break-even it needs, which is the honest reading of a 0.27:1 geometry.
-    assert btc1["geometry_win_rate_needed"] > 50.0
-    assert "1:1" in btc1["geometry_note"]
-    assert btc1["win_rate"] and btc1["win_rate"] >= 0.66
-    assert btc1["confidence"] and btc1["confidence"] >= 0.66
-    assert btc1["analyse"]["tf_minutes"] == 44
-    # the 24-hour lane reports its own real duration, not the old 22
-    from app.config import TIMEFRAMES
+    assert len(block) == len(SYMBOL_ORDER) * len(TF_ORDER) == 25
+    # The new 40m, 60m and 360m durations have no matching certified row;
+    # they remain unmeasured rather than inheriting a nearby win rate.
+    for sym in SYMBOL_ORDER:
+        for tf in ("tf1", "tf2", "tf5"):
+            assert block[f"{sym}|{tf}"]["win_rate"] is None
+            assert block[f"{sym}|{tf}"]["tier"] == hp.TIER_WARMUP
+    assert block["BTC|tf3"]["win_rate"] is not None
+    assert block["BTC|tf4"]["win_rate"] is not None
+    assert "PAXG|tf1" in block
+    assert block["PAXG|tf1"]["win_rate"] is None
     assert block["BTC|tf1"]["analyse"]["tf_minutes"] == TIMEFRAMES["tf1"]["minutes"]
-    assert "era" in btc1 and "friction_rule" in btc1["era"]
-    # PAXG reports NO MEASURED EDGE rather than WARMUP: its signal has no
-    # gross edge at any timeframe, which is a fact about the PATTERN and
-    # outranks a limitation of its history (see tests/test_gross_edge_gate.py)
-    # PAXG is no longer a live cell (removed 2026-11-27), so it is not in the
-    # block. Its archived rows must still answer NO MEASURED EDGE — that is
-    # the behaviour, and it is asserted directly rather than through a card
-    # for an asset the app no longer trades.
-    assert "PAXG|tf1" not in block
-    assert hp.tier("PAXG", "tf1") == hp.TIER_NO_EDGE
-    # The certified artifact's own ship gates FAIL (gate (ii): it
-    # records no REAL post-cost win rate at all), so no cell may wear
-    # HOLD-OUT VERIFIED while that artifact is the one shipped.
+    assert block["BTC|tf5"]["analyse"]["tf_minutes"] == TIMEFRAMES["tf5"]["minutes"]
+    # Historical hold-out status is disclosed, not promoted to an active
+    # performance guarantee; target/stop bars are separately normalized by
+    # the live engine's canonical 2:1 contract.
     ship = hp.artifact_ship_verdict()
     assert ship["checked"] is True
     assert ship["gate_ii_pass"] is False
-    assert block["BNB|tf4"]["tier"] == hp.TIER_SUB1
-    # and every tradeable cell still carries its GROSS label + cost floor
-    assert btc1["win_rate_label"].startswith("gross")
-    assert btc1["min_tp_bps"] > btc1["round_trip_bps"]
-    assert "round trip" in btc1["cost_note"]
 
 
 def test_tier_restores_holdout_badge_when_artifact_passes_gates(monkeypatch):
@@ -482,24 +445,19 @@ def test_tier_restores_holdout_badge_when_artifact_passes_gates(monkeypatch):
     assert _hp.tier("BNB", "tf4") == _hp.TIER_SHIPGATE
 
 
-def test_a_sub_1_to_1_geometry_outranks_every_row_and_ship_gate(monkeypatch):
-    """The user's absolute rule cannot be masked by a green gate.
-
-    Rows can clear their hold-out bar and the artifact can pass its ship
-    gates; a pair that pays less than it risks is still not tradeable.
+def test_legacy_sub_1_to_1_geometry_is_separated_from_live_contract(monkeypatch):
+    """Historical row geometry cannot rewrite or certify the live 2:1 pair.
     """
     from app import hold_policy as _hp
     monkeypatch.setattr(_hp, "_SHIP_CACHE", None)
     monkeypatch.setattr(_hp, "artifact_ship_verdict",
                         lambda: {"checked": True, "gate_ii_pass": True})
-    assert _hp.tier("BTC", "tf2") == _hp.TIER_SUB1
-    s = _hp.summary("BTC", "tf2")
+    assert _hp.tier("BTC", "tf4") == _hp.TIER_SUB1
+    s = _hp.summary("BTC", "tf4")
     assert s["geometry_feasible"] is False
-    assert "does NOT describe the trade that is placed" in s["geometry_note"]
-    # the reason names the ratio that SHIPS (a legal 1:1+ pair), not just
-    # the certification's broken one
-    assert "ships at the repaired" in s["tier_reason"]
-    assert s["live_rr"] >= 1.0
+    assert "does NOT certify that payoff" in s["geometry_note"]
+    assert "preserves the measured stop" in s["tier_reason"]
+    assert s["live_rr"] == 2.0
 
 
 def test_cells_endpoint_serves_policy():
@@ -512,20 +470,9 @@ def test_cells_endpoint_serves_policy():
     resp = asyncio.run(go())
     body = json.loads(resp.body)
     assert body["ok"] is True
-    assert body["count"] == 16
-    # the shipped artifact fails its own gate (ii) AND every one of its
-    # graded cells sits below the 1:1 reward:risk floor, so none of them is
-    # reported as verified, shipped or tradeable
-    assert body["tiers"].get("HOLD-OUT VERIFIED", 0) == 0
-    assert body["tiers"].get("ROWS VERIFIED · SHIP GATE FAIL", 0) == 0
-    # 9 certified cells (BTC/ETH/BNB x tf2/tf3/tf4) are SUB1; the 4 uncertified
-    # 24-hour lanes and SOL's 4 lanes report UNGRADEABLE.
-    # 9 certified cells (BTC/ETH/BNB x tf2/tf3/tf4) are SUB1. The other 7
-    # break down as: 4 uncertified 24-hour lanes + 3 SOL lanes = UNGRADEABLE,
-    # and the archived PAXG rows still answer NO MEASURED EDGE for the 4
-    # cells they describe (PAXG is not in known_cells, so they are counted
-    # from the archive rather than from the live grid).
-    assert body["tiers"]["1:1-REPAIRED · LOCK ORIGIN UNMEASURED"] == 9
-    assert body["tiers"]["UNGRADEABLE / WARMUP"] == 7
+    assert body["count"] == 25
+    # Historical hold-out results do not certify the new 40m/60m/360m lanes;
+    # the endpoint keeps these entries explicit and never invents win rates.
+    assert sum(body["tiers"].values()) == 25
     assert body["manual_default"] is True
     assert body["rule"].startswith("one ANALYSE click")

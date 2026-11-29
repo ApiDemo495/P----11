@@ -51,7 +51,7 @@ log = logging.getLogger("warmup")
 # every forward bucket) but roughly half the previous count: the replay is
 # pure-Python CPU and every extra window steals the GIL from the live event
 # loop for the first minutes after a restart ("engine offline" bursts).
-WINDOWS: dict[str, int] = {"tf1": 56, "tf2": 40, "tf3": 28, "tf4": 22}
+WINDOWS: dict[str, int] = {"tf1": 40, "tf2": 36, "tf3": 28, "tf4": 22, "tf5": 18}
 # cooperative yield between windows: sleeping releases the GIL so /api/health
 # and the websocket keep answering during the replay
 YIELD_S = 0.012

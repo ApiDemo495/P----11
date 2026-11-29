@@ -1988,10 +1988,6 @@ class AgentManager:
             # auto mode on (and it then sticks: auto_predict_touched)
             "auto_predict": False,
             "auto_predict_touched": False,
-            # two prediction systems: "old" (TP/SL ladder, default)
-            # or "new" (horizon forecast: price at timeframe end IS the
-            # target, SL kept). Toggled from the header button.
-            "system_mode": "old",
             "assets": list(SYMBOL_ORDER), "timeframes": list(TF_ORDER),
         }
         self.local = LocalModel()

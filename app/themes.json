@@ -1,5 +1,5 @@
 {
-  "_note": "Theme -> signed impact PRIORS (advice docs11 \u00a74.4). Adapted for this app: traded assets are BTC/PAXG(gold)/ETH/BNB, so the equity-index and USD columns of the source table map onto PAXG (safe-haven mirror) and are folded into explicit per-asset values; ETH tracks BTC at ~0.9x, BNB gets its own exchange-linked values. Whole-word keywords, most specific first. These are PRIORS \u2014 the learned layer (theme record) fades them.",
+  "_note": "Theme -> signed impact priors, not measured returns. Five active assets: BTC, PAXG (gold safe-haven prior), ETH, BNB, and SOL. PAXG priors were restored from the prior four-asset map; SOL retains its separately supplied qualitative values. The learned theme layer fades these priors.",
   "themes": [
     {
       "name": "war",
@@ -16,6 +16,7 @@
       ],
       "impacts": {
         "BTC": -0.6,
+        "PAXG": 0.8,
         "ETH": -0.55,
         "BNB": -0.5,
         "SOL": -0.75
@@ -33,6 +34,7 @@
       ],
       "impacts": {
         "BTC": -0.5,
+        "PAXG": 0.5,
         "ETH": -0.45,
         "BNB": -0.4,
         "SOL": -0.625
@@ -50,6 +52,7 @@
       ],
       "impacts": {
         "BTC": -0.7,
+        "PAXG": 0.1,
         "ETH": -0.65,
         "BNB": -0.75,
         "SOL": -0.875
@@ -68,6 +71,7 @@
       ],
       "impacts": {
         "BTC": -0.8,
+        "PAXG": 0.4,
         "ETH": -0.7,
         "BNB": -0.8,
         "SOL": -1.0
@@ -87,6 +91,7 @@
       ],
       "impacts": {
         "BTC": -0.35,
+        "PAXG": 0.5,
         "ETH": -0.3,
         "BNB": -0.3,
         "SOL": -0.4375
@@ -105,6 +110,7 @@
       ],
       "impacts": {
         "BTC": -0.5,
+        "PAXG": -0.4,
         "ETH": -0.45,
         "BNB": -0.45,
         "SOL": -0.6
@@ -124,6 +130,7 @@
       ],
       "impacts": {
         "BTC": 0.5,
+        "PAXG": 0.4,
         "ETH": 0.45,
         "BNB": 0.45,
         "SOL": 0.65
@@ -139,6 +146,7 @@
       ],
       "impacts": {
         "BTC": -0.25,
+        "PAXG": -0.45,
         "ETH": -0.2,
         "BNB": -0.2,
         "SOL": -0.54
@@ -156,6 +164,7 @@
       ],
       "impacts": {
         "BTC": -0.4,
+        "PAXG": 0.5,
         "ETH": -0.45,
         "BNB": -0.4,
         "SOL": -0.5
@@ -173,6 +182,7 @@
       ],
       "impacts": {
         "BTC": -0.45,
+        "PAXG": 0.0,
         "ETH": -0.4,
         "BNB": -0.5,
         "SOL": -0.585
@@ -191,6 +201,7 @@
       ],
       "impacts": {
         "BTC": 0.6,
+        "PAXG": 0.0,
         "ETH": 0.5,
         "BNB": 0.4,
         "SOL": 0.78
@@ -208,6 +219,7 @@
       ],
       "impacts": {
         "BTC": 0.1,
+        "PAXG": 0.05,
         "ETH": 0.1,
         "BNB": 0.15,
         "SOL": 0.13
@@ -224,6 +236,7 @@
       ],
       "impacts": {
         "BTC": -0.1,
+        "PAXG": 0.35,
         "ETH": -0.1,
         "BNB": -0.1,
         "SOL": -0.125
@@ -239,6 +252,7 @@
       ],
       "impacts": {
         "BTC": 0.0,
+        "PAXG": 0.15,
         "ETH": 0.0,
         "BNB": 0.0,
         "SOL": 0.0
