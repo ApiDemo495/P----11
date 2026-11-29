@@ -114,11 +114,13 @@ def test_public_cfg_masks_keys():
     assert "s" not in pub["api_secret"] and pub["has_keys"]
 
 
-def test_asset_profiles_differ_by_nature():
-    assert asset_profile("SOL")["sl_mult"] > 1.2       # high beta: wider
-    assert asset_profile("ETH")["floor_mult"] > 1.1    # ETH: higher bar
-    assert asset_profile("BNB")["sl_mult"] < 1.0       # BNB: tighter
-    assert asset_profile("BTC")["sl_mult"] == 1.0
+def test_asset_profiles_are_metadata_until_measured_factors_exist():
+    from app.config import SYMBOL_ORDER, asset_issue_floor
+    assert all(asset_profile(s) for s in SYMBOL_ORDER)
+    assert all("live realized-volatility factor" in asset_profile(s)["nature"]
+               for s in SYMBOL_ORDER)
+    # No hard-coded volatility stereotypes move thresholds or levels.
+    assert len({asset_issue_floor(s) for s in SYMBOL_ORDER}) == 1
 
 
 def test_crowd_reads_are_signed_and_labelled():

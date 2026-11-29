@@ -71,6 +71,19 @@ def test_regime_five_states_no_dead_band():
     assert "CHAOTIC_LIQUIDATION_SHOCK" in RISK_THROTTLE_STATES
 
 
+def test_weak_directional_drift_is_not_mislabeled_as_impulse():
+    from app.regime import classify_tape
+    px, tape = 100.0, []
+    for i in range(240):
+        px *= 1.0015 if i % 2 else 0.9995
+        tape.append(px)
+    result = classify_tape(tape)
+    assert result["state"] == "NO_CLEAR_REGIME", result
+    assert result["confidence"] == 0.0
+    assert result["drift_sign"] in (-1, 1)
+    assert "below the impulse evidence gate" in result["reason"]
+
+
 # ── §3 emotion: every channel moves ──────────────────────────────────
 def _tape(n=600, seed=7):
     rng = random.Random(seed)

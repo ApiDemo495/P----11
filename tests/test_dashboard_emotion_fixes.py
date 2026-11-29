@@ -99,5 +99,14 @@ def test_dashboard_rewrite_contracts():
     assert ".main-chart { height: 420px" in css
     assert "#chart-own { height: 420px; }" in css
     assert "#chart-own { height: 320px; }" in css
-    # emotion UI consumes the server dominant
+    # emotion UI consumes the server dominant and refuses to crown neutral
+    # fallback channels when price data is unavailable; stale readings are
+    # explicitly named rather than looking live.
     assert "em.dominant" in js
+    assert "em.available === false" in js
+    assert "emotionCurrent" in js
+    assert "STALE · last measured" in js
+    assert "No stale emotion is presented as current" in js
+    assert '"measured_at": em.get("measured_at")' in (ROOT / "app" / "engine.py").read_text()
+    # target ladder visibly names its sub-timeframes
+    assert "sub-frame" in js and "TP1–TP3 are its sub-timeframes" in html

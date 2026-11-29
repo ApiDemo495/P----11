@@ -97,11 +97,31 @@ def test_shadow_sleeves_carry_a_live_trigger_and_the_gate_they_failed():
     assert '"trigger": trigger,' in SLEEVES_PY
 
 
-def test_untested_assets_are_not_reported_as_failures():
-    """PAXG was never in the edge scan's search space. 'none' implied it
-    had been tested and failed."""
+def test_assets_without_candidates_are_not_reported_as_failures():
+    """An asset absent from the scan is not evidence of a failed test."""
     assert '"untested": True' in ENGINE_PY
     assert "never produced a candidate for" in ENGINE_PY
+
+
+def test_scan_coverage_distinguishes_shadow_candidates_from_closed_losses():
+    """Do not loosen the gate or mislabel the recorded results as missing.
+
+    ADA/BASKET/XRP have promising but insufficiently significant shadow
+    candidates; SOL/PAXG candidates were closed on negative measured results.
+    """
+    import json
+    scan = json.loads((ROOT / "backtest" / "results" / "EDGE_SCAN.json")
+                      .read_text())
+    rows = {s["asset"]: s for s in scan["sleeves"]}
+    assert rows["ADA"]["status"] == "shadow"
+    assert rows["BASKET"]["status"] == "shadow"
+    assert rows["XRP"]["status"] == "shadow"
+    assert rows["SOL"]["status"] == "closed"
+    assert rows["PAXG"]["status"] == "closed"
+    for asset in ("ADA", "BASKET", "XRP"):
+        assert any("< 2.0" in reason for reason in rows[asset]["reasons"])
+    for asset in ("SOL", "PAXG"):
+        assert rows[asset]["net_ev_bps"] <= 0
 
 
 def test_asset_tiles_distinguish_the_three_labels():

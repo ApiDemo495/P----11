@@ -1690,6 +1690,7 @@ function renderHero() {
       ${(res.levels_trusted === false || cyc?.levels_trusted === false) ? `<div class="kv"><span>levels vs tape</span><b class="acc-warn">${esc(res.levels_trust_note || cyc?.levels_trust_note || "")}</b></div>` : ""}
       <div class="kv"><span>cci adj</span><b class="${dir && (res.cci_adjusted ?? 0) && Math.sign(dir) !== Math.sign(res.cci_adjusted) ? "acc-warn" : ""}">${num(res.cci_adjusted, 4)}${dir && res.cci_adjusted && Math.sign(dir) !== Math.sign(res.cci_adjusted)
         ? ` <span class="dim" style="font-size:11px">· opposite sign to the ${esc(res.direction_source || "rule")} side — the side was set by a mandate/hold rule, the CCI is the raw formula vote</span>` : ""}</b></div>
+      ${(cyc?.direction_fallback || res.direction_fallback) ? `<div class="kv"><span>direction evidence</span><b class="acc-warn">unverified fallback · ${esc(cyc?.direction_fallback || res.direction_fallback)} · paper routing disabled</b></div>` : ""}
       <div class="kv"><span>countdown</span><b>${cyc?.countdown_s != null ? `${Math.floor(cyc.countdown_s / 60)}m ${cyc.countdown_s % 60}s` : "—"}</b></div>
       <div class="kv"><span>${prov ? "entry (preview)" : "entry (locked contract)"}</span><b>${heroEntry ? px(heroEntry) : "—"}</b></div>
       <div class="kv"><span>price now</span><b>${a.price ? px(a.price) : "—"}</b></div>
@@ -1782,13 +1783,23 @@ function renderHero() {
       // the price of every rung from the moment the window locks, so a
       // not-yet-tracked TP2/TP3 shows its frozen level instead of "— OPEN".
       const _canon = cyc?.canonical || {};
-      const _lvl = (t.level != null) ? t.level : (_canon[`tp${i + 1}`] ?? null);
+      const _entry = Number(cyc?.entry || res.lock?.price || a.price || 0);
+      const _candidate = (t.level != null) ? Number(t.level)
+        : Number(_canon[`tp${i + 1}`] ?? NaN);
+      const _side = Number(t.direction || cyc?.direction || res.direction || 0);
+      const _onSide = Number.isFinite(_candidate) && _entry > 0
+        && (_side === 1 ? _candidate > _entry
+          : _side === -1 ? _candidate < _entry : false);
+      const _lvl = _onSide ? _candidate : null;
       const _frozen = t.level == null && _lvl != null;
       const st = t.status === "hit" ? "HIT ✓"
         : t.status === "locked" ? "LOCK 🔒"
+        : t.status === "unavailable" || (_candidate && !_onSide)
+          ? "UNAVAILABLE · side check failed"
         : _frozen ? "FROZEN ❄" : "open";
-      const cls = t.status === "hit" ? "acc-up" : (t.status === "locked" || _frozen) ? "acc-warn" : "dim";
-      const _entry = cyc?.entry || res.lock?.price || a.price || 0;
+      const cls = t.status === "hit" ? "acc-up"
+        : (t.status === "locked" || _frozen) ? "acc-warn"
+          : st.startsWith("UNAVAILABLE") ? "acc-warn" : "dim";
       const _rel = (_lvl && _entry) ? ` <span class="dim">${((_lvl / _entry - 1) * 100).toFixed(2)}% from entry</span>` : "";
       return `<div class="kv"><span>${isTf ? `TF ${t.minutes}m — this window` : `TP${i + 1} · ${t.minutes}m sub-frame`}</span><b class="${cls}">${_lvl ? px(_lvl) : "—"} <span class="dim">${st}</span>${_rel}</b></div>`;
     }).join("") || `<div class="dim pad">waiting for the first lock…</div>`;
@@ -1865,6 +1876,7 @@ function renderHero() {
       ? `TP/SL from measured moves — ${rk.note}${rk.provisional ? " · levels provisional" : ""} · frozen at the lock; an emergency re-lock re-anchors the same bps at the new entry`
       : "TP/SL: measured-moves block pending (needs a locked cycle)")
       + (res.asset_nature ? ` · ${S.symbol} profile: ${res.asset_nature} · issue floor ${fmt(res.asset_floor, 3)}` : "")
+      + (res.behavior?.factor_name ? ` · ${res.behavior.factor_name} ${fmt(res.behavior.factor, 3)}×` : "")
       + (res.behavior?.action ? ` · behaviour: ${res.behavior.action}` : "");
   }
   // Frozen contract pair is explicit; measured TP rungs remain separate.
@@ -1881,13 +1893,24 @@ function renderHero() {
     .map(Number).find(v => Number.isFinite(v) && v > 0) ?? null;
   const _slL = [cyc?.sl, _contract.sl].map(Number)
     .find(v => Number.isFinite(v) && v > 0) ?? null;
-  if (_entryL) lines.push({ price: _entryL, color: "#c9d1d9", title: "ENTRY", contract: true });
-  if (_tpMain) lines.push({ price: _tpMain, color: "#26a69a", title: "TP", contract: true });
-  if (_slL) lines.push({ price: _slL, color: "#f0385a", title: "SL", contract: true });
+  const _contractSide = Number(cyc?.direction || res.direction || 0);
+  const _contractPairOk = Boolean(_entryL && _tpMain && _slL
+    && (_contractSide === 1 ? _tpMain > _entryL && _entryL > _slL
+      : _contractSide === -1 ? _tpMain < _entryL && _entryL < _slL : false));
+  // A chart is another publication surface: draw the triplet only when the
+  // whole TP/entry/SL contract matches its stated side.
+  if (_contractPairOk) {
+    lines.push({ price: _entryL, color: "#c9d1d9", title: "ENTRY", contract: true });
+    lines.push({ price: _tpMain, color: "#26a69a", title: "TP", contract: true });
+    lines.push({ price: _slL, color: "#f0385a", title: "SL", contract: true });
+  }
   // the intermediate rungs stay annotations (they must not squash candles)
   [1, 2, 3].forEach(k => {
     const lv = Number((cyc?.targets?.[k - 1]?.level) ?? _canonL[`tp${k}`]);
-    if (Number.isFinite(lv) && lv > 0 && (!_tpMain || Math.abs(lv - _tpMain) > 1e-9))
+    const rungOk = _entryL && (_contractSide === 1 ? lv > _entryL
+      : _contractSide === -1 ? lv < _entryL : false);
+    if (Number.isFinite(lv) && lv > 0 && rungOk
+        && (!_tpMain || Math.abs(lv - _tpMain) > 1e-9))
       lines.push({ price: lv, color: "rgba(38,166,154,.70)", title: `TP${k}`, dash: true });
   });
   const mgi = res.micro;
@@ -3744,6 +3767,11 @@ async function loadEmotion() {
   try {
     const sys = await api(`/api/systems?symbol=${S.symbol}`);
     const em = sys.systems?.[`${S.symbol}|${S.focusTf}`]?.emotion || {};
+    const measuredAt = Number(em.measured_at || 0);
+    const ageS = measuredAt > 0
+      ? Math.max(0, Math.round(Date.now() / 1000 - measuredAt)) : Infinity;
+    const emotionCurrent = em.available !== false
+      && em.timeframe === S.focusTf && measuredAt > 0 && ageS <= 600;
     // DOMINANT NOW — server-ranked by deviation-from-neutral (the old
     // max(raw value) crowned the first sig()-saturated channel — E2 —
     // on every tie, so "Greed" won forever). Server also tracks the
@@ -3753,13 +3781,13 @@ async function loadEmotion() {
       const dom = $("#em-dominant");
       const ev = em.emotions || {};
       let bi = 0, best = -1, ri = 0, second = -1, heldS = 0;
-      if (em.dominant && em.dominant.id) {
+      if (emotionCurrent && em.dominant && em.dominant.id) {
         bi = em.dominant.id;
         best = em.dominant.intensity;
         ri = (em.dominant.runner_up || {}).id || 0;
         second = (em.dominant.runner_up || {}).intensity ?? -1;
         heldS = Math.round(em.dominant.held_s || 0);
-      } else {
+      } else if (emotionCurrent) {
         for (let i = 1; i <= 21; i++) {
           const dev = Math.abs(Number(ev[i] ?? 0.5) - 0.5) * 2;
           if (dev > best) { second = best; ri = bi; best = dev; bi = i; }
@@ -3774,16 +3802,27 @@ async function loadEmotion() {
       // old is fine, but it must not *look* like it just changed.
       const ageEl = $("#em-age");
       if (ageEl) {
-        const at = Number(em.measured_at || 0);
-        if (at > 0) {
-          const ageS = Math.max(0, Math.round(Date.now() / 1000 - at));
-          ageEl.textContent = ageS < 90
-            ? `measured ${ageS}s ago · recomputed once per GRC pass`
-            : `measured ${Math.round(ageS / 60)}m ago · recomputed once per GRC pass `
-              + "(the tape moved since — these channels have not been re-read)";
+        if (em.available === false) {
+          ageEl.textContent = `unavailable · no valid price tape for ${em.timeframe || S.focusTf}`;
+        } else if (!measuredAt) {
+          ageEl.textContent = "unavailable · no measurement timestamp";
+        } else if (em.timeframe !== S.focusTf) {
+          ageEl.textContent = `unavailable · reading belongs to ${em.timeframe || "unknown timeframe"}`;
+        } else if (ageS > 600) {
+          ageEl.textContent = `STALE · last measured ${Math.round(ageS / 60)}m ago for ${em.timeframe}`;
         } else {
-          ageEl.textContent = "";
+          ageEl.textContent = ageS < 90
+            ? `measured ${ageS}s ago · ${em.timeframe} · recomputed once per GRC pass`
+            : `measured ${Math.round(ageS / 60)}m ago · ${em.timeframe} · recomputed once per GRC pass`;
         }
+      }
+      if (dom && !emotionCurrent) {
+        const why = em.available === false
+          ? `no valid price tape for ${em.timeframe || S.focusTf}`
+          : !measuredAt ? "no measurement timestamp"
+            : em.timeframe !== S.focusTf ? `reading belongs to ${em.timeframe || "unknown timeframe"}`
+              : `last measured ${Math.round(ageS / 60)}m ago; beyond the freshness limit`;
+        dom.innerHTML = `<div class="acc-warn">Emotion unavailable for ${esc(S.focusTf)}: ${esc(why)}. No stale emotion is presented as current.</div>`;
       }
       if (dom && bi) {
         const pct = Math.round(best * 100);

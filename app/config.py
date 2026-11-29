@@ -69,23 +69,19 @@ LEARNING_RATE_ETA = 0.02
 WEIGHT_MIN = 0.005
 WEIGHT_MAX = 0.15
 CONFIDENCE_FLOOR = 0.35           # below -> NO TRADE
-# §18.2.5: the ISSUE bar tightens the global floor by this factor on
-# the asset-adjusted side — issued calls must clear
-# CONFIDENCE_FLOOR × clamp(floor_mult, 0.95, 1.05) × ISSUE_BAR
-# (floors land in [0.366, 0.404]: fewer, higher-conviction issues).
+# §18.2.5: one shared evidence floor. Asset-specific adjustments remain
+# neutral until measured outcomes support them.
 ISSUE_BAR = 1.10
 
 
 def asset_issue_floor(symbol: str) -> float:
-    """The confidence an asset's call must CLEAR to be issued (§18.2.5).
+    """Return the shared measured-evidence floor (§18.2.5).
 
-    clamp keeps an aggressive profile multiplier from starving the
-    distribution (ETH 1.20 → 1.05), ISSUE_BAR raises every bar
-    uniformly.  Pure function — the engine only displays it.
+    Asset-specific threshold multipliers remain neutral until outcome data
+    justifies them; volatility factors are applied separately and measured
+    live from each asset's tape. Pure function — the engine only displays it.
     """
-    prof = ASSET_PROFILES.get(symbol, ASSET_PROFILES["BTC"])
-    fm = min(1.05, max(0.95, float(prof.get("floor_mult") or 1.0)))
-    return round(CONFIDENCE_FLOOR * fm * float(ISSUE_BAR), 4)
+    return round(CONFIDENCE_FLOOR * float(ISSUE_BAR), 4)
 # Analysis recheck: the weighted opinion score a call must clear. Opinion
 # checks are weighted (consensus .30, ratio .20, confidence .30,
 # expectancy .15, lock agreement .05); data correctness is hard and
@@ -95,25 +91,16 @@ RECHECK_PASS_SCORE = 0.55
 # (0.6 = "within 40 % of the floor counts, half of it does not")
 RECHECK_CONF_REACH = 0.60
 
-# Per-asset behaviour profiles: the app must NOT treat gold like BTC.
-# floor_mult scales the issue floor (asset gate can only tighten the
-# final decision vs the global floor family), sl/tp_mult scale the
-# measured-moves block distances for that asset's nature. The tape
-# still measures the base numbers — the profile is a stated prior.
+# Per-asset descriptions are metadata only. Until enough measured outcomes
+# justify a different threshold or level scale, all hard-coded multipliers
+# stay neutral. The live, bounded asset factors are computed from realized
+# volatility in app/asset_behavior.py and disclose their sample coverage.
 ASSET_PROFILES = {
-    "BTC": {"nature": "benchmark — deepest book, reference volatility",
-            "floor_mult": 1.00, "sl_mult": 1.00, "tp_mult": 1.00, "noise_mult": 1.0},
-    # SOL: PRIOR, not a measurement — no certified walk exists for it yet
-    # (the same state BTC/ETH/BNB were in before theirs ran). Higher beta
-    # than the majors, so a wider stop and a higher issue bar.
-    "SOL": {"nature": "high-beta L1 — wide ranges, fast trend legs, sharp reversals",
-            "floor_mult": 1.25, "sl_mult": 1.30, "tp_mult": 1.20, "noise_mult": 1.6},
-    "ETH": {"nature": "unpredictable — violent wicks, higher issue bar",
-            "floor_mult": 1.20, "sl_mult": 1.20, "tp_mult": 1.10, "noise_mult": 1.6},
-    "BNB": {"nature": "steady — tighter ranges, mean-reverting",
-            "floor_mult": 0.95, "sl_mult": 0.90, "tp_mult": 0.95, "noise_mult": 0.9},
-    "PAXG": {"nature": "gold-linked token — distinct venue and volatility; prior only",
-             "floor_mult": 1.0, "sl_mult": 1.0, "tp_mult": 1.0, "noise_mult": 1.0},
+    "BTC": {"nature": "BTC tape — live realized-volatility factor"},
+    "ETH": {"nature": "ETH tape — live realized-volatility factor"},
+    "PAXG": {"nature": "PAXG tape — live realized-volatility factor"},
+    "BNB": {"nature": "BNB tape — live realized-volatility factor"},
+    "SOL": {"nature": "SOL tape — live realized-volatility factor"},
 }
 
 

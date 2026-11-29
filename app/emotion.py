@@ -558,11 +558,17 @@ class EmotionSystem:
         # a slice with no prices at all must not raise: report an empty,
         # fully-abstained state instead (the engine treats it as "warmup")
         if not mc:
-            return self._empty_state(ctx, prev_cerc)
+            state = self._empty_state(ctx, prev_cerc)
+            state.update({"available": False, "measured_at": time.time(),
+                          "timeframe": ctx.tf, "sample_n": 0})
+            return state
         open_ = market.get("session_open") or mc[0]
         live = market.get("live") or (cl[-1] if cl else mc[-1])
         if not _finite(open_, live) or open_ <= 0 or live <= 0:
-            return self._empty_state(ctx, prev_cerc)
+            state = self._empty_state(ctx, prev_cerc)
+            state.update({"available": False, "measured_at": time.time(),
+                          "timeframe": ctx.tf, "sample_n": 0})
+            return state
 
         # ---- measured tape features (never the signal — G-3) -----------
         rets = [(mc[i] - mc[i - 1]) / mc[i - 1] for i in range(1, len(mc))
@@ -1185,6 +1191,10 @@ class EmotionSystem:
                     f"{CHANNELS[eid][3]:.2f} — no deviation this window")
 
         return {
+            "available": True,
+            "measured_at": time.time(),
+            "timeframe": ctx.tf,
+            "sample_n": len(mc),
             "model": dict(MODEL),
             "dominant": dominant,
             "emotions": emos,
@@ -1282,6 +1292,10 @@ class EmotionSystem:
         zr = {str(eid): "no price tape yet — affect cannot be measured"
               for eid in EMO_IDS}
         return {
+            "available": False,
+            "measured_at": time.time(),
+            "timeframe": ctx.tf,
+            "sample_n": 0,
             "model": dict(MODEL),
             "dominant": None,
             "emotions": neutral,

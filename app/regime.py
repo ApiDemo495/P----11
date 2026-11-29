@@ -155,10 +155,11 @@ def classify_tape(closes: list[float],
     """
     c = [float(x) for x in (closes or []) if x > 0][-lookback:]
     if len(c) < 60:
-        return {"state": "MEAN_REVERTING_RANGE",
-                "confidence": 0.0, "legacy": "calm_ranging",
-                "reason": f"only {len(c)} bars — cold tape, low confidence",
-                "metrics": {"n": len(c)}, "risk_throttle": False}
+        return {"state": "NO_CLEAR_REGIME",
+                "confidence": 0.0, "legacy": "transitional",
+                "reason": f"only {len(c)} bars — insufficient history; no regime inferred",
+                "metrics": {"n": len(c)}, "risk_throttle": False,
+                "neutral": True, "drift_sign": 0}
     h = list(highs or c)[-len(c):]
     l = list(lows or c)[-len(c):]
     v = list(volumes or [])[-len(c):]
@@ -257,21 +258,26 @@ def classify_tape(closes: list[float],
                           "decays, price oscillates around the mean",
                 "metrics": metrics, "risk_throttle": False}
 
-    # 5) fallbacks — never a dead band: every branch names a state and
-    #    declares its own (low) confidence
+    # 5) Weak drift/variance by itself is NOT an impulse. Keep the lean as
+    #    a low-confidence diagnostic, but reserve directional regime labels
+    #    for the stronger efficiency + drift + semi-variance gate above.
+    drift_sign = 1 if drift > 0 else (-1 if drift < 0 else 0)
     if er30 >= 0.25 or abs(drift_z) >= 0.5:
-        state = "IMPULSE_BULL" if drift >= 0 else "IMPULSE_BEAR"
-        return {"state": state, "confidence": 0.2,
+        return {"state": "NO_CLEAR_REGIME", "confidence": 0.0,
                 "legacy": "transitional", "reason":
-                f"weak tendency (ER {er30:.2f}, z {drift_z:+.2f}) — "
-                "low-confidence impulse, not a range",
-                "metrics": metrics, "risk_throttle": False}
+                f"weak tendency only (ER {er30:.2f}, z {drift_z:+.2f}) — "
+                "below the impulse evidence gate; no directional regime called",
+                "metrics": metrics, "risk_throttle": False,
+                "neutral": True, "drift_sign": drift_sign,
+                "drift_bps_30": round(drift * 30 * 1e4, 2)}
     if vr >= 1.30:
-        state = "IMPULSE_BULL" if drift >= 0 else "IMPULSE_BEAR"
-        return {"state": state, "confidence": 0.2,
+        return {"state": "NO_CLEAR_REGIME", "confidence": 0.0,
                 "legacy": "transitional", "reason":
-                f"VR(5) {vr:.2f} — trending variance, weak efficiency",
-                "metrics": metrics, "risk_throttle": False}
+                f"VR(5) {vr:.2f} but directional efficiency is weak — "
+                "volatility alone is not an impulse",
+                "metrics": metrics, "risk_throttle": False,
+                "neutral": True, "drift_sign": drift_sign,
+                "drift_bps_30": round(drift * 30 * 1e4, 2)}
     # FINAL FALLBACK — must NOT hardcode the range state, and must NOT invent
     # an impulse either.
     #

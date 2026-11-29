@@ -9,6 +9,7 @@ an "ISSUED" card at 2.3 % of the asset's issue floor.
 from __future__ import annotations
 
 import inspect
+from pathlib import Path
 
 import pytest
 
@@ -85,6 +86,53 @@ def test_preview_card_uses_the_same_rule_as_a_locked_card():
     src = inspect.getsource(eng_mod.PredictionEngine._provisional_cycle_dict)
     assert "from .verdict import describe as vd_describe" in src
     assert '"WATCH" if res.get("gate_ok") else "NO CALL"' not in src
+
+
+def _preview_engine(res):
+    engine = eng_mod.PredictionEngine.__new__(eng_mod.PredictionEngine)
+    engine.last_result = {("BTC", "tf1"): res}
+    engine.display_systems = {}
+    return engine
+
+
+def test_preview_never_publishes_buy_side_levels_on_a_sell():
+    engine = _preview_engine({
+        "direction": -1, "confidence": 0.5, "issued": True,
+        "entry": 100.0, "sl": 99.0,
+        "tps": [{"k": 1, "level": 101.0}, {"k": 2, "level": 102.0},
+                {"k": 3, "level": 103.0}, {"k": 4, "level": 104.0}],
+    })
+    card = engine._provisional_cycle_dict("BTC", "tf1", 1_800_000_000, 100.0)
+    assert card["tp"] is None and card["sl"] is None
+    assert card["levels_ok"] is False
+    assert all(t["level"] is None and t["status"] == "unavailable"
+               for t in card["targets"])
+
+
+def test_preview_keeps_only_side_valid_short_rungs():
+    engine = _preview_engine({
+        "direction": -1, "confidence": 0.5, "issued": True,
+        "entry": 100.0, "sl": 102.0,
+        "tps": [{"k": 1, "level": 99.5}, {"k": 2, "level": 99.0},
+                {"k": 3, "level": 98.5}, {"k": 4, "level": 98.0}],
+    })
+    card = engine._provisional_cycle_dict("BTC", "tf1", 1_800_000_000, 100.0)
+    assert card["levels_ok"] is True
+    assert card["tp"] == 98.0 and card["sl"] == 102.0
+    assert all(t["level"] < 100.0 for t in card["targets"])
+
+
+def test_noise_gate_fallback_is_disclosed_and_never_routed():
+    from app.models import TFCycle
+    source = inspect.getsource(eng_mod.PredictionEngine._install_cycle_contract)
+    cycle = TFCycle(symbol="BTC", tf="tf1", W=40, direction=-1,
+                    direction_source="noise-gate fallback",
+                    direction_fallback="last bar only — uninformative")
+    assert cycle.to_dict()["direction_source"] == "noise-gate fallback"
+    js = (Path(__file__).resolve().parent.parent / "static" / "app.js").read_text()
+    assert "unverified fallback" in js
+    assert source.count("not cyc.direction_fallback") >= 2
+    assert "contract_direction_fallback" in source
 
 
 # ------------------------------------------------------- refresh consistency

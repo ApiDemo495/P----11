@@ -1605,18 +1605,11 @@ class PredictionEngine:
             except Exception:
                 pass
 
-            # PER-ASSET GATE: gold is not BTC — the asset's nature sets
-            # its own issue bar (can only tighten the decision here;
-            # BNB's steadiness is expressed via the RL bandit learning
-            # on top of a slightly lower stated prior). Carried in the
-            # payload so every panel can show which bar applied.
+            # One shared confidence floor: asset-specific multipliers
+            # stay neutral until measured outcomes support differences.
+            # The separately published volatility factor is dynamic and
+            # evidence-based; descriptive profiles cannot alter the gate.
             _prof = asset_profile(symbol)
-            # The asset may nudge the design floor, not replace it: an
-            # uncapped 1.20 multiplier put ETH's bar at 0.42 while the
-            # calibrated confidence distribution lives in 0.15–0.45, so
-            # nothing could ever issue (the "always NO TRADE" report).
-            # §18.2.5: clamp keeps the asset prior from starving a
-            # high-bar profile; ISSUE_BAR raises every bar uniformly
             from .config import asset_issue_floor as _issue_floor
             fin["asset_floor"] = _issue_floor(symbol)
             fin["asset_nature"] = _prof["nature"]
@@ -1624,11 +1617,10 @@ class PredictionEngine:
                 fin["issued"] = False
 
             # PER-ASSET PREDICTION BEHAVIOUR (asset_behavior.py): the
-            # asset's nature tempers the SIGNAL ITSELF — gold amplified
-            # in trends / damped in chop, ETH damped in vol blow-offs,
-            # BNB pulled toward reversion when stretched. Direction
-            # speaks only above the asset's noise gate; tempering can
-            # veto an issue, never create one the RL gate refused.
+            # named factor is measured from this asset's realized volatility
+            # against its own rolling baseline. It can only damp score and
+            # confidence during a measured volatility expansion; short tape
+            # stays explicitly unmeasured and no asset gets an assumed edge.
             from .asset_behavior import temper as _temper
             # CONFIDENCE OWNERSHIP (live defect 2026-11-27)
             # ------------------------------------------------
@@ -1804,7 +1796,8 @@ class PredictionEngine:
             except Exception:
                 _chase_z = 0.0
             fin["mom_chase_z"] = round(float(_chase_z), 3)
-            fin["exec_ok"] = bool(_dir_final in (-1, 1))
+            fin["exec_ok"] = bool(_dir_final in (-1, 1)
+                                  and not fin.get("direction_fallback"))
             if _chase_z > 1.0:
                 fin["issue_note"] = (str(fin.get("issue_note") or "")
                                      + f"; momentum chase z={_chase_z:.2f}; risk accepted")
@@ -2111,6 +2104,10 @@ class PredictionEngine:
                 "tedr": em["tedr"],
                 # rebuilt model (see app/emotion.py): every block carries its
                 # own citation so the panel can print what it is showing
+                "available": bool(em.get("available", True)),
+                "measured_at": em.get("measured_at"),
+                "timeframe": tf,
+                "sample_n": int(em.get("sample_n") or 0),
                 "model": em.get("model"),
                 "core_affect": em.get("core_affect"),
                 "pad": em.get("pad"),
@@ -2169,6 +2166,10 @@ class PredictionEngine:
                 )
             ) + (f" Trauma index RTP {em['rtp']:.2f} > 0.6 — confidence suppressed."
                  if em["rtp"] > 0.6 else "")
+            if not em.get("available", True):
+                emotion_agg["narrative"] = (
+                    f"Emotion unavailable for {tf}: no valid price tape; "
+                    "no affect estimate is published.")
 
             # §18.2.5 CERTAINTY: what the user sees next to the stated
             # confidence is the certified cell's Wilson lower bound on
@@ -2356,7 +2357,8 @@ class PredictionEngine:
                 # the side the CCI arithmetic itself produced, preserved
                 # before any mandate rule overwrites `direction`
                 "direction_cci": pack.get("direction"),
-                "direction_source": pack.get("direction_source", "cci"),
+                "direction_source": fin.get("direction_source")
+                                    or pack.get("direction_source", "cci"),
                 "issued": fin["issued"],
                 "gate_ok": fin.get("gate_ok"),
                 "p_correct": fin.get("p_correct"),
@@ -2734,6 +2736,10 @@ class PredictionEngine:
                     "learners": dict(results[tf].get("learners") or {}),
                     "brain": brain_consensus,
                     "emotion": {
+                        "available": bool(em.get("available", True)),
+                        "measured_at": em.get("measured_at"),
+                        "timeframe": tf,
+                        "sample_n": int(em.get("sample_n") or 0),
                         "aggregate": round(cerc_sync[tf], 5),
                         "cerc": em["cerc"],
                         "net_emotion": em.get("net_emotion", 0.0),
@@ -6022,6 +6028,10 @@ class PredictionEngine:
                     target.locked_cci = saved_target.get("locked_cci")
             if isinstance(lock_row.get("contract_risk"), dict):
                 cyc.risk = dict(lock_row["contract_risk"])
+            if lock_row.get("contract_direction_source"):
+                cyc.direction_source = str(lock_row["contract_direction_source"])
+            if lock_row.get("contract_direction_fallback"):
+                cyc.direction_fallback = str(lock_row["contract_direction_fallback"])
             # ── A RESTORED CONTRACT MAY NOT RE-ARM ITSELF (2026-11-28) ──
             # `saved` is this window's frozen pair and it is adopted whole —
             # INCLUDING when the stored row was written for a side the tape
@@ -6054,6 +6064,7 @@ class PredictionEngine:
                 cyc.target(len(cyc.targets)).level = cyc.tp
             cyc.execution_eligible = bool(
                 cyc.issued and cyc.tier != "watch-only"
+                and not cyc.direction_fallback
                 and not saved.get("below_floor") and not cyc.contract_tp_hit
                 and not cyc.sl_observed and not cyc.pending_reset
                 and not _dir_mismatch
@@ -6146,6 +6157,7 @@ class PredictionEngine:
                 cyc.target(len(cyc.targets)).level = cyc.tp
         cyc.execution_eligible = bool(
             contract and cyc.issued and cyc.tier != "watch-only"
+            and not cyc.direction_fallback
             and not contract.get("below_floor") and not cyc.contract_tp_hit
             and not cyc.sl_observed and not cyc.pending_reset
             and getattr(self.feed, "mode", None) == "binance")
@@ -6166,6 +6178,8 @@ class PredictionEngine:
             "sl_observed": bool(cyc.sl_observed),
             "contract_pending_reset": bool(cyc.pending_reset),
             "contract_issued": bool(cyc.issued),
+            "contract_direction_source": cyc.direction_source,
+            "contract_direction_fallback": cyc.direction_fallback,
             "level_revision": revision,
         })
         self._save_locks()
@@ -8001,11 +8015,43 @@ class PredictionEngine:
         tps = res.get("tps") or []
         lv_by_k = {int(t.get("k") or i + 1): t.get("level")
                    for i, t in enumerate(tps) if isinstance(t, dict)}
-        targets = [{"k": i + 1, "minutes": m, "level": lv_by_k.get(i + 1),
-                    "status": "preview" if lv_by_k.get(i + 1) else "open",
-                    "direction": direction, "locked_at": None,
-                    "hit_ts": None, "locked_cci": None}
-                   for i, m in enumerate(mins)]
+        _pv_entry = (res.get("entry")
+                     or (res.get("lock") or {}).get("price") or (price or None))
+        try:
+            _pv_entry = float(_pv_entry) if _pv_entry is not None else None
+        except (TypeError, ValueError, OverflowError):
+            _pv_entry = None
+        try:
+            _pv_sl = float(res.get("sl")) if res.get("sl") is not None else None
+        except (TypeError, ValueError, OverflowError):
+            _pv_sl = None
+        _pv_tp = lv_by_k.get(len(mins))
+        try:
+            _pv_tp = float(_pv_tp) if _pv_tp is not None else None
+        except (TypeError, ValueError, OverflowError):
+            _pv_tp = None
+        _pv_pair = {"entry": _pv_entry, "tp": _pv_tp,
+                    "sl": _pv_sl, "direction": direction}
+        try:
+            from .levels import valid as _preview_pair_valid
+            _pv_pair_ok = bool(_preview_pair_valid(_pv_pair))
+        except Exception:
+            _pv_pair_ok = False
+        targets = []
+        for i, m in enumerate(mins):
+            raw_level = lv_by_k.get(i + 1)
+            try:
+                raw_level = float(raw_level) if raw_level is not None else None
+            except (TypeError, ValueError, OverflowError):
+                raw_level = None
+            rung_ok = bool(_pv_entry and raw_level and direction in (-1, 1)
+                           and ((raw_level > _pv_entry) if direction > 0
+                                else (raw_level < _pv_entry)))
+            targets.append({"k": i + 1, "minutes": m,
+                            "level": raw_level if rung_ok else None,
+                            "status": "preview" if rung_ok else "unavailable",
+                            "direction": direction, "locked_at": None,
+                            "hit_ts": None, "locked_cci": None})
         end = next_grc_ts(now)
         # ONE call to the shared rule, so the four published fields describe
         # the same decision (they were three separate calls before).
@@ -8026,11 +8072,9 @@ class PredictionEngine:
             "prediction_lock": {},
             "tier": res.get("tier") or "watch-only",
             "p_side": res.get("p_side"),
-            "entry": (res.get("entry")
-                      or (res.get("lock") or {}).get("price")
-                      or (price or None)),
-            "tp": (targets[-1]["level"] if targets else None),
-            "sl": res.get("sl"),
+            "entry": _pv_entry,
+            "tp": (_pv_tp if _pv_pair_ok else None),
+            "sl": (_pv_sl if _pv_pair_ok else None),
             "sl_provisional": True,
             "ratio": res.get("ratio"),
             "targets": targets,
@@ -8040,7 +8084,7 @@ class PredictionEngine:
                               or "preview only — no locked contract yet"),
                      "provisional": True},
             "canonical": None, "level_contract": None, "contract_id": None,
-            "contract_state": "preview", "levels_ok": True,
+            "contract_state": "preview", "levels_ok": _pv_pair_ok,
             "winrate": None, "winrate_n": 0,
             "execution_eligible": False, "issued_at": None,
             "levels_source": res.get("levels_source"),
@@ -8315,6 +8359,11 @@ class PredictionEngine:
             tf=tf,
             W=W,
             direction=(_side_rule or res["direction"]),
+            direction_source=str(res.get("direction_source") or "cci"),
+            direction_fallback=(str(res.get("direction_fallback") or "")
+                                if not _side_rule and
+                                str(res.get("direction_source") or "")
+                                == "noise-gate fallback" else ""),
             confidence=res["confidence"],
             cci=res["cci_adjusted"],
             drhe=res["drhe"],
