@@ -224,8 +224,20 @@ def evaluate_sleeves(
     get a hero-card row whether or not they carry an open sleeve.
     """
     reg = registry if registry is not None else load_registry()
-    open_sleeves = [s for s in reg.get("sleeves", []) if s.get("status") == "open"]
-    shadow_sleeves = [s for s in reg.get("sleeves", []) if s.get("status") == "shadow"]
+    # ── THE TRIGGER PANEL SHOWS ONLY MEASURABLE ASSETS (2026-11-29) ──────
+    # User directive: "why their is Ada, basket, xrp and paxg rejected, fix
+    # and remove". The registry's search space includes synthetic baskets
+    # and out-of-universe tickers whose every candidate the gate closed;
+    # their cards were walls of "GATE REJECTED" text with no live reading.
+    # The panel universe is TRIGGER_PANEL_ASSETS — SOL is FIXED (kept with a
+    # live trigger reading) and the rest are removed from the panel; the
+    # registry data itself is untouched evidence.
+    from .config import TRIGGER_PANEL_ASSETS
+    _panel = set(TRIGGER_PANEL_ASSETS)
+    open_sleeves = [s for s in reg.get("sleeves", [])
+                    if s.get("status") == "open" and s.get("asset") in _panel]
+    shadow_sleeves = [s for s in reg.get("sleeves", [])
+                      if s.get("status") == "shadow" and s.get("asset") in _panel]
     now = int(now or time.time())
 
     signals: list[SleeveSignal] = []
@@ -354,10 +366,11 @@ def evaluate_sleeves(
     # The scan's own full payload carries every candidate including the
     # closed ones, so coverage comes from there when it is present, and
     # each closed asset is reported WITH its measurement.
-    tested = _scan_tested_assets()
+    tested = {a: v for a, v in _scan_tested_assets().items() if a in _panel}
     summary = dict(reg.get("summary") or {})
-    covered = set(summary.get("covered_assets") or [])
-    covered |= {s.get("asset", "") for s in (reg.get("sleeves") or [])}
+    covered = set(summary.get("covered_assets") or []) & _panel
+    covered |= {s.get("asset", "") for s in (reg.get("sleeves") or [])
+                if s.get("asset") in _panel}
     covered |= set(tested)
     summary["covered_assets"] = sorted(a for a in covered if a)
     summary["closed_by_asset"] = {a: tested[a] for a in sorted(tested)

@@ -1408,22 +1408,28 @@ function renderBook() {
       const _st = String(a.state || "none");
       const _shadow = a.status === "shadow" || _st.startsWith("shadow:");
       // a shadow sleeve's `state` is contractually "unproven"; its live
-      // reading arrives separately in `trigger`
+      // reading arrives separately in `trigger`. A CLOSED asset (the SOL
+      // fix, 2026-11-29) carries the same live reading — the gate rejected
+      // the candidate, not the measurement.
       const _trig = String(a.trigger || _st.replace("shadow:", "") || "unproven");
-      const state = (_shadow ? _trig : _st).toUpperCase();
+      const state = ((_shadow || a.status === "closed") ? _trig : _st).toUpperCase();
       const c = state === "LONG" ? "acc-up" : state === "SHORT" ? "acc-dn"
         : state === "FLAT" ? "dim" : "acc-warn";
-      const z = a.z == null ? ""
-        : ` · live z ${Number(a.z).toFixed(2)} / ${Number(a.threshold || 2.5)}`;
+      const z = a.z == null ? "no live reading yet"
+        : `live z ${Number(a.z).toFixed(2)} / ${Number(a.threshold || 2.5)}`;
       const kind = a.untested ? "UNTESTED — not in the scan"
+        : a.status === "closed" ? `scan closed ${a.n_sleeves ?? "?"} candidate(s)`
         : _shadow ? "SHADOW — gate rejected, watched only"
         : a.status === "warming_up" ? "WARMING UP — needs real tape"
         : String(a.status || "none").toUpperCase();
-      return `<div class="kv"><span>${sym}</span>`
+      // COMPACT CARDS (2026-11-29: "reduce the size of asset triggers …
+      // they are taking whole page"): one row per asset, the full honest
+      // note + gate reason preserved on hover instead of paragraphs.
+      const _why = `${a.note || ""}${a.gate_note ? ` — failed: ${a.gate_note}` : ""}`;
+      return `<div class="kv trig-row" title="${esc(_why)}"><span>${sym}</span>`
         + `<b class="${c}">${state}</b>`
-        + `<span class="dim">${esc(kind)}${z}</span>`
-        + `<span class="dim" style="text-transform:none">${esc(a.note || "")}`
-        + `${a.gate_note ? ` · <b>failed:</b> ${esc(a.gate_note)}` : ""}</span></div>`;
+        + `<span class="dim">${esc(kind)} · ${esc(z)}</span>`
+        + `</div>`;
     }).join("");
     assetWrap.innerHTML = rowsA || `<div class="dim pad">no assets evaluated</div>`;
   }
@@ -1650,8 +1656,15 @@ function renderHero() {
     // the certified side first (it is the call, and it is graded) and the
     // regime read second — instead of two numbers that fight.
     const _sideTxt = dir > 0 ? "▲ BULLISH" : dir < 0 ? "▼ BEARISH" : "● NO CALL";
+    // A CONTRADICTION AND A DELIBERATE FADE ARE NOT THE SAME THING
+    // (2026-11-29). A trend flip makes the impulse chip the chase the call
+    // fades on purpose (measured: fade wins 56.2% vs 46.0%); a real
+    // disagreement between two measured readings is still said as one.
+    const _flip = cyc?.trend_flip && cyc.trend_flip.applied ? cyc.trend_flip : null;
     const _clash = conflict
-      ? `<span class="chip-err" title="the 5-state regime on this timeframe's tape is ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) while the certified side is ${dir > 0 ? "BUY" : "SELL"}. The call stands and is graded; only ORDER ROUTING is held back until the tape agrees with itself. A withheld call is not a safer call — it is an ungraded one">⚠ ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) OPPOSES THIS ${dir > 0 ? "BUY" : "SELL"} · call stands and is graded, routing held</span>`
+      ? (_flip
+        ? `<span class="chip-err" title="the 5-state regime reads ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) and this ${dir > 0 ? "BUY" : "SELL"} deliberately FADES that chase — measured fade wins 56.2% vs 46.0% for the chase on 861 windows. The call stands and is graded; only ORDER ROUTING is held">⚠ ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) is the chase this ${dir > 0 ? "BUY" : "SELL"} deliberately fades (measured 56.2% fade) · call stands and is graded</span>`
+        : `<span class="chip-err" title="the 5-state regime reads ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) while the certified side is ${dir > 0 ? "BUY" : "SELL"}. A weak fused call under a measured impulse state is resolved by the impulse rescue. The call stands and is graded; only ORDER ROUTING is held back. A withheld call is not a safer call — it is an ungraded one">⚠ ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) OPPOSES THIS ${dir > 0 ? "BUY" : "SELL"} — weak calls are rescued to the impulse side automatically · call stands and is graded, routing held</span>`)
       : "";
     badge.innerHTML = `${_sideTxt}${weak && dir ? "*" : ""}<small>${S.symbol} · ${tf.toUpperCase()} ${m.mins}m · conf ${fx(res.confidence ?? 0, 3)} · ${verdict}${cyc?.tier ? ` · ${cyc.tier}` : ""}${_pTag(cyc, res)}${lockedId ? ` · lock ${lockedId.slice(-6)}` : ""}</small>${conflict ? "" : chopChip(tf)}${_clash}`;
   }
@@ -1790,8 +1803,12 @@ function renderHero() {
       const _canon = cyc?.canonical || {};
       const _entry = Number(cyc?.entry || res.lock?.price || a.price || 0);
       const _candidate = (t.level != null) ? Number(t.level)
-        : Number(_canon[`tp${i + 1}`] ?? NaN);
-      const _side = Number(t.direction || cyc?.direction || res.direction || 0);
+        : Number(_canon[`tp${i + 1}`] ?? (isTf ? _canon.horizon_tp : NaN));
+      // THE CALL'S SIDE DECIDES (2026-11-29): a stale rung direction must
+      // never veto the side the card actually publishes — that is how a
+      // SELL card kept showing targets above its entry. The rung's own
+      // direction is a hint; the certified call is the truth.
+      const _side = Number(cyc?.direction || res.direction || t.direction || 0);
       const _onSide = Number.isFinite(_candidate) && _entry > 0
         && (_side === 1 ? _candidate > _entry
           : _side === -1 ? _candidate < _entry : false);
@@ -1882,6 +1899,9 @@ function renderHero() {
       : "TP/SL: measured-moves block pending (needs a locked cycle)")
       + (res.asset_nature ? ` · ${S.symbol} profile: ${res.asset_nature} · issue floor ${fmt(res.asset_floor, 3)}` : "")
       + (res.behavior?.factor_name ? ` · ${res.behavior.factor_name} ${fmt(res.behavior.factor, 3)}×` : "")
+      + (res.behavior?.nature
+        ? ` · nature ${esc(res.behavior.nature.factor_name || "")} ${fmt(res.behavior.nature.factor, 3)}×${res.behavior.nature.character ? ` (${esc(res.behavior.nature.character)} tape)` : ""}`
+        : "")
       + (res.behavior?.action ? ` · behaviour: ${res.behavior.action}` : "");
   }
   // Frozen contract pair is explicit; measured TP rungs remain separate.
@@ -1935,11 +1955,20 @@ function renderHero() {
   order.forEach(i => {
     const t = tg[i];
     if (!t) return;
-    // frozen rung from the canonical contract when the target itself has
-    // no level yet (pending TP2/TP3) — one ladder, drawn everywhere
-    const lvl = (t.level != null) ? t.level : (_canon[`tp${i + 1}`] ?? null);
-    if (lvl == null) return;
     const isTf = i === tg.length - 1;
+    // frozen rung from the canonical contract when the target itself has
+    // no level yet (pending TP2/TP3) — one ladder, drawn everywhere, so
+    // the sub-timeframe rungs (TP1–TP3) are ALWAYS on the chart
+    let lvl = (t.level != null) ? Number(t.level)
+      : Number(_canon[`tp${i + 1}`] ?? NaN);
+    if (!Number.isFinite(lvl) && isTf) lvl = Number(_canon.horizon_tp ?? NaN);
+    if (!Number.isFinite(lvl) || lvl <= 0) return;
+    // SIDE CHECK ON THE CALL'S OWN SIDE (2026-11-29): the chart is a
+    // publication surface — a target on the wrong side of the entry is not
+    // a target (the "TP above entry in a sell" report). A stale rung
+    // direction can no longer smuggle one onto the screen.
+    if (_entryL && _contractSide
+        && (_contractSide > 0 ? lvl <= _entryL : lvl >= _entryL)) return;
     const frozen = t.level == null;
     lines.push({
       price: lvl,
@@ -2555,15 +2584,21 @@ function renderCells() {
     const lock = c.last_lock && c.last_lock.outcome
       ? `last: ${c.last_lock.outcome} ${c.last_lock.bps != null ? (c.last_lock.bps >= 0 ? "+" : "") + c.last_lock.bps + "bp" : ""}`
       : "no sealed lock yet";
-    return `<div class="hcell ${active ? "active" : ""}" data-cell="${key}" title="${esc(key)} — ${esc(c.rule || c.tier || "")}">
+    // COMPACT CARDS (2026-11-29: "reduce the size of hold policy cells —
+    // they taking up whole ui"). Long explanations (tier reason, geometry
+    // note, why) are clamped to two lines and preserved in full on hover;
+    // the era and lock rows merge into one meta line. Every fact stays on
+    // the card or its tooltip — nothing is deleted, only tidied.
+    return `<div class="hcell ${active ? "active" : ""}" data-cell="${key}" title="${esc(key)} — ${esc(c.rule || c.tier || "")}${c.tier_reason ? " · " + esc(c.tier_reason) : ""}${c.why ? " · " + esc(c.why) : ""}${c.geometry_note ? " · " + esc(c.geometry_note) : ""}">
       <div class="hc-top"><span class="hc-sym">${sym} ${tf.toUpperCase()} · ${(a.tf_minutes || c.minutes)}m</span>
         <span class="hc-tier ${_tierCls(c.tier)}" title="${esc(c.tier_reason || "why this tier: not recorded")}">${esc(c.tier)}</span></div>
-      ${c.tier_reason ? `<div class="hc-why dim" style="font-size:10px;line-height:1.3">${esc(c.tier_reason)}</div>` : ""}
-      ${c.geometry_note ? `<div class="hc-rr" style="font-size:10px;line-height:1.3">${rrTxt
-        ? `<b>${rrTxt}</b> ` : ""}${esc(c.geometry_note)}</div>` : ""}
-      ${c.live_rr != null && c.geometry_rr != null && Math.abs(c.live_rr - c.geometry_rr) > 0.01
-        ? `<div class="hc-rr" style="font-size:10px;line-height:1.3">ships at <b>${Number(c.live_rr).toFixed(2)}:1</b> <span class="dim">(certified ${Number(c.geometry_rr).toFixed(2)}:1)</span></div>` : ""}
-      ${c.why ? `<div class="hc-why dim" style="font-size:10px;line-height:1.3">${esc(c.why)}</div>` : ""}
+      ${c.tier_reason || c.geometry_note || c.why ? `<div class="hc-why dim">${[
+          c.tier_reason ? esc(c.tier_reason) : "",
+          c.geometry_note ? `${rrTxt ? `<b>${rrTxt}</b> ` : ""}${esc(c.geometry_note)}` : "",
+          c.live_rr != null && c.geometry_rr != null && Math.abs(c.live_rr - c.geometry_rr) > 0.01
+            ? `ships at <b>${Number(c.live_rr).toFixed(2)}:1</b> (certified ${Number(c.geometry_rr).toFixed(2)}:1)` : "",
+          c.why ? esc(c.why) : "",
+        ].filter(Boolean).join(" · ")}</div>` : ""}
       <div class="hc-wr">${wr}${wrLabel} <span class="hc-conf">WR${conf ? " · " + conf : ""}${c.cost_infeasible
           ? ` · <span class="acc-dn">round trip ${num(c.round_trip_bps, 1)}bp &gt; the whole target</span>`
           : c.cannot_pay_at_any_target
@@ -2575,8 +2610,7 @@ function renderCells() {
               : c.round_trip_bps != null
                 ? ` · <span class="hc-cost">round trip ${num(c.round_trip_bps, 1)}bp` + `${c.cost_note ? ` — ${esc(String(c.cost_note).slice(0, 80))}` : ""}</span>` : ""}</span></div>
       <div class="hc-side">${dir} · ${esc(c.rule || (c.certified ? "" : "no rule"))}</div>
-      <div class="hc-era">${esc(eraTxt)}</div>
-      <div class="hc-lock">${esc(lock)}</div>
+      <div class="hc-meta dim">${esc(eraTxt)} · ${esc(lock)}</div>
       <div class="hc-timer">${locked
         ? `<span>⏱ ANALYSE locked</span><span class="cd" data-until="${untilMs}">⏳ ${_cdText(left) || "0:00"}</span>`
         : `<span>▶ ready</span><span class="free">free — click ANALYSE</span>`}</div>
@@ -3862,7 +3896,7 @@ async function loadEmotion() {
         dom.innerHTML = `
           <div style="display:flex;align-items:baseline;gap:14px;flex-wrap:wrap">
             <div style="font:700 26px/1 var(--mono);color:var(--gold)">${esc((pe?.name || nm(bi)).replace(/^./, c => c.toUpperCase()))}</div>
-            <div class="dim">${pe ? `${Math.round((pe.intensity || 0) * 100)}% prototype match (Ekman 1992) · runner-up ${esc((pe.runner_up || {}).name || "—")} ${Math.round((pe.runner_up?.intensity || 0) * 100)}%` : `channel ${esc(nm(bi))} · ${pct}% ${domSideTxt(em.dominant)} neutral`} · held ${heldS}s${em.dominant && em.dominant.directional === false ? ' · <span class="acc-warn">no channel carries a direction this window — this is amplitude, not a state</span>' : ""}${em.dominant?.tied ? ` · <span class="acc-warn">+${em.dominant.tied} channel${em.dominant.tied > 1 ? "s" : ""} tied at this extreme (saturated tape — no single winner)</span>` : ""}</div>
+            <div class="dim">${pe ? `${Math.round((pe.intensity || 0) * 100)}% prototype match (Ekman 1992) · runner-up ${esc((pe.runner_up || {}).name || "—")} ${Math.round((pe.runner_up?.intensity || 0) * 100)}%` : `channel ${esc(nm(bi))} · ${pct}% ${domSideTxt(em.dominant)} neutral`} · biggest channel: <b>${esc(nm(bi))}</b> · held ${heldS}s${pe?.basis === "mood-shift" ? ` · <span class="acc-warn">label re-ranked to the mood's MOVEMENT (the level label '${esc(pe.level_name || "—")}' sat still for ${Math.round((pe.sticky_s || 0) / 60)} min while the movement matched '${esc(pe.name)}')</span>` : ""}${pe?.shift && pe.shift.name && pe.shift.name !== pe.name ? ` · mood shift: ${esc(pe.shift.name)} ${Math.round((pe.shift.intensity || 0) * 100)}%` : ""}${em.dominant && em.dominant.directional === false ? ' · <span class="acc-warn">no channel carries a direction this window — this is amplitude, not a state</span>' : ""}${em.dominant?.tied ? ` · <span class="acc-warn">+${em.dominant.tied} channel${em.dominant.tied > 1 ? "s" : ""} tied at this extreme (saturated tape — no single winner)</span>` : ""}</div>
           </div>
           <div class="bar" style="margin-top:8px;max-width:420px"><i class="pos" style="width:${clamp(pe ? (pe.intensity || 0) * 100 : pct, 2, 100)}%"></i></div>
           <div class="kv-row" style="margin-top:8px">

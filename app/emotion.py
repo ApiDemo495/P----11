@@ -53,6 +53,12 @@ CERC_WEIGHT_ID = 22
 # ── literature constants ────────────────────────────────────────────────
 LOSS_LAMBDA = 2.25        # Tversky & Kahneman (1992) median λ
 EKMAN_SIGMA = 0.55        # prototype kernel width in (v,a,d) ∈ [-1,1]³
+#: mood-movement re-ranking of a stuck prototype label (2026-11-29):
+#: EMA baseline speed, how long a label may sit before it is re-ranked,
+#: and the minimum movement-match intensity required to replace it.
+PRIM_BASELINE_ALPHA = 0.02
+PRIM_STICKY_S = 1800.0
+PRIM_SHIFT_MIN = 0.20
 FG_WEIGHTS = {"volatility": 0.25, "momentum_volume": 0.25,
               "social": 0.15, "surveys": 0.15, "dominance": 0.10,
               "trends": 0.10}                     # alternative.me weights
@@ -512,6 +518,17 @@ class EmotionSystem:
         self._dom: dict = {}       # (sym, tf) -> (channel id, since ts)
         # somatic marker (Damasio): learned from this system's own outcomes
         self._soma: dict = {}
+        # STICKY-PRIMARY tracking (2026-11-29): the Ekman nearest-prototype
+        # label used to sit on "sadness" for DAYS because the smoothed
+        # (valence, arousal, dominance) point rarely crosses a prototype
+        # Voronoi boundary — the label described where the affect LEVEL
+        # lives, not what the mood is DOING. Two rings fix it honestly:
+        # a slow EMA baseline of the affect axes (so the prototype match can
+        # be re-run on the mood's MOVEMENT, not its resting place), and the
+        # since-when of the current prototype label (so a label frozen for
+        # hours while the channels move is re-ranked from the movement).
+        self._affect_base: dict = {}   # (sym, tf) -> [v, a, d] EMA baseline
+        self._prim_hold: dict = {}     # (sym, tf) -> (label, since ts)
 
     @property
     def ready(self) -> bool:
@@ -1075,6 +1092,42 @@ class EmotionSystem:
         prim = max(ek, key=lambda k: ek[k]["intensity"])
         runner = max((k for k in ek if k != prim),
                      key=lambda k: ek[k]["intensity"])
+        # ── THE MOOD'S MOVEMENT, NOT ITS RESTING PLACE (2026-11-29) ──────
+        # The nearest prototype of the LEVEL affect barely moves: a tape
+        # that has sat in low-arousal/low-dominance space prints "sadness"
+        # for days (the reported "always sadness" defect) even while the
+        # channels swing. Prototype matching is therefore also run on the
+        # mood's DELTA against a slow EMA baseline, and a level label frozen
+        # past PRIM_STICKY_S while the movement matches a different
+        # prototype is re-ranked to the movement — with the basis printed,
+        # so a re-ranked label can never look like a raw level match.
+        _aff_key = (ctx.symbol, ctx.tf)
+        _base = self._affect_base.get(_aff_key)
+        if _base is None:
+            _base = [float(v_aff), float(a_aff), float(d_aff)]
+        else:
+            for _i, _v in enumerate((v_aff, a_aff, d_aff)):
+                _base[_i] += PRIM_BASELINE_ALPHA * (float(_v) - _base[_i])
+        self._affect_base[_aff_key] = _base
+        _dv = _clamp(0.5 + (float(v_aff) - _base[0]), 0.0, 1.0)
+        _da = _clamp(0.5 + (float(a_aff) - _base[1]), 0.0, 1.0)
+        _dd = _clamp(0.5 + (float(d_aff) - _base[2]), 0.0, 1.0)
+        ek_shift = ekman_scores(_dv, _da, _dd)
+        shift_name = max(ek_shift, key=lambda k: ek_shift[k]["intensity"])
+        shift_runner = max((k for k in ek_shift if k != shift_name),
+                           key=lambda k: ek_shift[k]["intensity"])
+        _hold = self._prim_hold.get(_aff_key)
+        if _hold is None or _hold[0] != prim:
+            self._prim_hold[_aff_key] = (prim, time.time())
+            prim_sticky_s = 0.0
+        else:
+            prim_sticky_s = max(0.0, time.time() - _hold[1])
+        prim_final, prim_basis = prim, "prototype-level"
+        if (prim_sticky_s >= PRIM_STICKY_S and shift_name != prim
+                and ek_shift[shift_name]["intensity"] >= PRIM_SHIFT_MIN):
+            # the level label is stuck but the mood has MOVED somewhere the
+            # prototypes can see — publish the movement, labelled as such
+            prim_final, prim_basis = shift_name, "mood-shift"
         fg = fear_greed_index(vol_stress=vol_stress, momentum=momentum_fg,
                               herding=emos[11])
         # herd reading is its own internal reading (peer cross-section),
@@ -1227,11 +1280,28 @@ class EmotionSystem:
                                "deviation), not complements")},
             "ekman": ek,
             "primary_emotion": {
-                "name": prim, "intensity": ek[prim]["intensity"],
+                "name": prim_final,
+                "intensity": ek[prim_final]["intensity"],
                 "runner_up": {"name": runner,
                               "intensity": ek[runner]["intensity"]},
+                "basis": prim_basis,
+                "level_name": prim,
+                "sticky_s": round(prim_sticky_s, 1),
+                "shift": {
+                    "name": shift_name,
+                    "intensity": ek_shift[shift_name]["intensity"],
+                    "runner_up": {"name": shift_runner,
+                                  "intensity": ek_shift[shift_runner]["intensity"]},
+                    "note": ("prototype nearest the mood's MOVEMENT against "
+                             "its own slow baseline — this is what changes "
+                             "when the level affect sits still"),
+                },
                 "note": ("Ekman (1992) prototype nearest the measured "
-                         "(valence, arousal, dominance)"),
+                         "(valence, arousal, dominance)"
+                         + (" — label re-ranked to the mood's movement: the "
+                            f"level label '{prim}' held {prim_sticky_s / 60:.0f} "
+                            f"min while the movement matched '{shift_name}'"
+                            if prim_basis == "mood-shift" else "")),
             },
             "fear_greed": fg,
             "action_tendency": act,

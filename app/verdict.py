@@ -214,6 +214,14 @@ def reconcile_card(symbol: str, tf: str, card: dict) -> dict:
     _desc = describe(symbol, tf, _dir_in,
                      _num(card.get("confidence")), card.get("tier"))
     side = int(_desc.get("side") or _dir_in)
+    # An IMPULSE-RESCUE side is the measured trend's own direction (the
+    # weak fused call was replaced by the stronger regime evidence). The
+    # fade-a-chase rule must not flip it at print time — that would
+    # re-create the impulse-vs-call contradiction the rescue removed
+    # (2026-11-29).
+    if (str(card.get("direction_source") or "") == "impulse-rescue"
+            or (card.get("impulse_rescue") or {}).get("applied")):
+        side = _dir_in
     if side != _dir_in and side in (-1, 1):
         # PUBLISH THE SIDE THE RULE ACTUALLY TOOK. A flip that leaves the
         # card printing the original side while every note says "flipped"

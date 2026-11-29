@@ -1,14 +1,20 @@
 """Measured, bounded asset behaviour adjustments.
 
 Each asset gets an explicitly named factor (``btc_factor`` through
-``sol_factor``). The factor is derived from that asset's recent realized
-volatility relative to its own rolling baseline. A volatility expansion may
-reduce the score and confidence; it never boosts them or changes a side. This
-keeps the adjustment observable and avoids hard-coded asset stereotypes.
+``sol_factor``). Two measurements ride under that name:
 
-With insufficient history the factor is neutral and marked unmeasured. The
-asset name identifies which tape was measured, not a claim that one asset is
-inherently calmer or more volatile than another.
+* the DYNAMIC factor — the asset's recent realized volatility against its
+  own rolling baseline. A volatility expansion may reduce the score and
+  confidence; it never boosts them or changes a side.
+* the NATURE factor (``nature()``) — the asset's persistent character:
+  long-run realized volatility against one shared reference scale, so a
+  wild tape (PAXG-like) gets wider barriers and a damped confidence while
+  a calm tape (BNB-like) gets reachable targets and a modest lift. It is
+  bounded, measured (never hand-labelled) and disclosed beside every call.
+
+With insufficient history both are neutral and marked unmeasured. The
+asset name identifies which tape was measured, not a claim that one asset
+is inherently calmer or more volatile than another.
 """
 from __future__ import annotations
 
@@ -22,6 +28,20 @@ _FACTOR_NAMES = {
     "SOL": "sol_factor",
 }
 _MIN_FACTOR = 0.75
+
+#: ── ASSET NATURE (2026-11-29, user directive) ──────────────────────────
+#: Each asset gets a persistent, NAMED nature factor — ``btc_factor`` …
+#: ``sol_factor`` — that manipulates predictions on the basis of the asset's
+#: own character (a wild tape like PAXG gets wider barriers and a damped
+#: confidence; a calm tape like BNB gets reachable targets and a modest
+#: confidence lift). The character is MEASURED, not hand-labelled: the
+#: asset's long-run realized volatility per bar is compared against one
+#: shared reference scale, so "volatile" and "calm" are relative to a
+#: declared yardstick rather than a hard-coded stereotype. The factor is
+#: bounded and disclosed; it can never flip a side.
+NATURE_REF_VOL_BPS = 25.0     # reference realized vol per 1-min bar (bps)
+NATURE_MIN, NATURE_MAX = 0.85, 1.15
+_NATURE_MIN_BARS = 60
 
 
 def _std(vals: list[float]) -> float:
@@ -62,6 +82,59 @@ def regime(closes: list[float]) -> dict:
     }
 
 
+def nature(symbol: str, closes: list[float]) -> dict:
+    """The asset's persistent NATURE factor, named per asset.
+
+    ``factor = clamp(sqrt(ref_vol / asset_long_vol), 0.85, 1.15)`` — a calm
+    tape scores above 1.0 (predictions tightened and confidence lifted a
+    little), a wild tape below 1.0 (barriers widened, confidence damped).
+    Short tape is explicitly unmeasured and the factor stays neutral: no
+    asset gets an assumed character.
+    """
+    symbol = str(symbol or "").upper()
+    name = _FACTOR_NAMES.get(symbol, "asset_factor")
+    clean = []
+    for value in closes:
+        try:
+            x = float(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(x) and x > 0:
+            clean.append(x)
+    if len(clean) < _NATURE_MIN_BARS:
+        return {"factor": 1.0, "factor_name": name, "measured": False,
+                "n": len(clean), "long_vol_bps": None,
+                "ref_vol_bps": NATURE_REF_VOL_BPS,
+                "character": "unmeasured",
+                "note": (f"{name} neutral — needs ≥{_NATURE_MIN_BARS} bars "
+                         f"to measure this asset's character (have {len(clean)})")}
+    returns = [(clean[i] - clean[i - 1]) / clean[i - 1]
+               for i in range(1, len(clean)) if clean[i - 1] > 0]
+    long_vol = _std(returns) * 10_000.0     # bps per bar
+    if long_vol <= 1e-9:
+        factor = NATURE_MAX
+    else:
+        factor = math.sqrt(NATURE_REF_VOL_BPS / long_vol)
+    factor = max(NATURE_MIN, min(NATURE_MAX, factor))
+    character = ("calm" if factor > 1.02
+                 else "wild" if factor < 0.98 else "typical")
+    return {
+        "factor": round(factor, 5),
+        "factor_name": name,
+        "measured": True,
+        "n": len(clean),
+        "long_vol_bps": round(long_vol, 3),
+        "ref_vol_bps": NATURE_REF_VOL_BPS,
+        "character": character,
+        "note": (f"{name} {factor:.3f}× — {character} tape "
+                 f"({long_vol:.1f} bp/bar vs {NATURE_REF_VOL_BPS:g} reference); "
+                 + ("barriers widened and confidence damped"
+                    if factor < 0.98 else
+                    "barriers tightened and confidence lifted modestly"
+                    if factor > 1.02 else "no nature adjustment")),
+    }
+
+
 def temper(symbol: str, score: float, confidence: float,
            closes: list[float]) -> dict:
     """Apply a conservative volatility-expansion factor to score/confidence.
@@ -94,6 +167,7 @@ def temper(symbol: str, score: float, confidence: float,
     else:
         action = (f"{factor_name} 1.000× — no measured volatility expansion "
                   "to damp")
+    _nat = nature(symbol, closes)
     return {
         "score": round(s * factor, 5),
         "confidence": round(conf * factor, 5),
@@ -101,4 +175,12 @@ def temper(symbol: str, score: float, confidence: float,
         "factor_name": factor_name,
         "action": action,
         "regime": r,
+        # The asset's persistent NATURE factor travels with the dynamic one:
+        # `factor`/`score`/`confidence` above keep their exact
+        # measured-volatility-expansion semantics (tests rely on it), while
+        # `nature_factor` carries the named per-asset character adjustment
+        # (btc_factor … sol_factor). The engine multiplies the published
+        # chain by factor × nature_factor and discloses both on the card.
+        "nature_factor": _nat["factor"],
+        "nature": _nat,
     }

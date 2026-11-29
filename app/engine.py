@@ -46,6 +46,8 @@ from .config import (
     HIST_COMPOSITE_EMOTION,
     HIST_EMOTION_LAG,
     HIST_STD_R,
+    IMPULSE_RESCUE_CONF,
+    IMPULSE_RESCUE_MIN_CONF,
     INITIAL_ANALYSIS_MAX_SECONDS,
     LOCK_SHIFT_ADJUST,
     MIN_BARS_COMPUTE,
@@ -60,6 +62,7 @@ from .config import (
     TARGET_SCALE,
     TF_ORDER,
     TIMEFRAMES,
+    TRIGGER_PANEL_ASSETS,
     TWO_TO_ONE_LANE,
     WEIGHT_IDS,
 )
@@ -433,6 +436,156 @@ def _trend_evidence(symbol: str, tf: str, side: int) -> dict:
         return trend_gate.check(symbol, tf, side)
     except Exception:
         return {}
+
+
+def _reside_published_geometry(card: dict, side: int) -> dict:
+    """Mirror a card's frozen geometry onto the side it is ABOUT to print.
+
+    THE LAST LINK IN THE WRONG-SIDE TP CHAIN (2026-11-29). ``reconcile_card``
+    can FLIP the published side at print time (the trend rule fades a chase),
+    and the old contract said the flipped card keeps the ORIGINAL side's
+    levels with ``flip_pending_levels = True`` — which nothing ever resolved.
+    The live board then printed ``▼ BEARISH`` above a TARGET LADDER whose
+    every rung sat ABOVE the entry: "why is TP above entry in a sell?".
+
+    A flip is a NEW call on the SAME frozen measurement: reflect the pair
+    about the entry (distances preserved — app/levels.mirror), rebuild the
+    canonical ladder on the new side, and re-side every tracked rung. The
+    stored cycle itself is never mutated: this is the published VIEW, and
+    the sealed record stays as it was graded. The repair is disclosed in
+    ``levels_note`` — a silent correction can never look like a measurement.
+    """
+    try:
+        side = int(side)
+    except (TypeError, ValueError):
+        side = 0
+    if not isinstance(card, dict) or side not in (-1, 1):
+        return card
+    entry = None
+    for cand in (card.get("entry"), (card.get("level_contract") or {}).get("entry"),
+                 (card.get("canonical") or {}).get("entry")):
+        try:
+            f = float(cand)
+        except (TypeError, ValueError):
+            continue
+        if f > 0:
+            entry = f
+            break
+    if entry is None:
+        return card
+    from .levels import mirror as _mirror
+
+    def _fix_pair(tp, sl, src_side):
+        if not tp or not sl:
+            return tp, sl
+        tp, sl = float(tp), float(sl)
+        # read the pair's OWN side off its geometry — never trust a label
+        pair_side = 1 if tp > entry else -1
+        if pair_side == side:
+            return tp, sl
+        fixed = _mirror({"entry": entry, "tp": tp, "sl": sl,
+                         "direction": pair_side}, side)
+        if fixed:
+            return float(fixed["tp"]), float(fixed["sl"])
+        tp_d, sl_d = abs(tp - entry), abs(entry - sl)
+        return entry + side * tp_d, entry - side * sl_d
+
+    notes = []
+    src_side = -side   # a pending flip means the stored pair is the other side
+    # 1) the plain pair fields
+    ntp, nsl = _fix_pair(card.get("tp"), card.get("sl"), src_side)
+    if ntp and nsl:
+        if (float(card.get("tp") or 0) != ntp
+                or float(card.get("sl") or 0) != nsl):
+            notes.append("entry/TP/SL mirrored onto the published side "
+                         "(frozen distances preserved)")
+        card["tp"], card["sl"] = round(ntp, 8), round(nsl, 8)
+        card["tp_dist"] = round(abs(ntp - entry), 8)
+        card["sl_dist"] = round(abs(entry - nsl), 8)
+        if card.get("sl_dist"):
+            card["ratio"] = round(card["tp_dist"] / card["sl_dist"], 6)
+    # 2) the locked contract (the "LOCKED CONTRACT TP … (WRONG SIDE)" line)
+    lc = card.get("level_contract")
+    if isinstance(lc, dict) and lc.get("tp"):
+        lct, lcs = _fix_pair(lc.get("tp"), lc.get("sl"), lc.get("side") or src_side)
+        if lct and lcs and (float(lc.get("tp") or 0) != lct
+                            or float(lc.get("sl") or 0) != lcs):
+            lc = dict(lc)
+            lc["tp"], lc["sl"] = round(lct, 8), round(lcs, 8)
+            lc["side"] = side
+            lc["direction"] = side
+            lc["tp_dist"] = round(abs(lct - entry), 8)
+            lc["sl_dist"] = round(abs(entry - lcs), 8)
+            if lc["sl_dist"]:
+                lc["ratio"] = round(lc["tp_dist"] / lc["sl_dist"], 6)
+            lc["display_mirrored"] = True
+            lc["display_mirror_of"] = lc.get("id")
+            card["level_contract"] = lc
+            notes.append("locked-contract TP/SL mirrored onto the published side")
+        elif lct and lcs:
+            # the pair is already on the published side — but a stale
+            # side/direction LABEL ("side: LONG" over a sell contract) is
+            # the same report in words. Re-label it to match the geometry.
+            _want_lbl = "LONG" if side > 0 else "SHORT"
+            if (str(lc.get("side") or "").upper() not in (_want_lbl,)
+                    or int(lc.get("direction") or 0) != side):
+                lc = dict(lc)
+                lc["side"] = _want_lbl
+                lc["direction"] = side
+                card["level_contract"] = lc
+                notes.append("locked-contract side label re-sided onto the "
+                             "published side")
+    # 3) the canonical ladder (TARGET LADDER / chart rungs)
+    can = card.get("canonical")
+    if isinstance(can, dict) and can.get("horizon_tp"):
+        from .contracts import build_contract as _build_canon
+        cntp, cnsl = _fix_pair(can.get("horizon_tp"), can.get("sl"),
+                               can.get("direction") or src_side)
+        mins = [int(r.get("minutes") or 0)
+                for r in (can.get("rungs") or []) if r.get("minutes")]
+        fresh = _build_canon(
+            symbol=str(can.get("symbol") or card.get("symbol") or ""),
+            timeframe=str(can.get("timeframe") or card.get("tf") or ""),
+            direction=side, entry=entry,
+            horizon_tp=float(cntp), sl=float(cnsl),
+            minutes=mins or [1], atr=float(can.get("atr") or 0.0),
+            base_confidence=float(can.get("base_confidence") or 0.0),
+            final_confidence=float(can.get("final_confidence") or 0.0),
+            cci_adjusted=float(can.get("cci_adjusted") or 0.0),
+            cycle_id=can.get("cycle_id"),
+            source=str(can.get("source") or "measured-moves")
+            + "+display-mirror",
+        )
+        if fresh:
+            fresh["display_mirrored"] = True
+            if (float(can.get("horizon_tp") or 0) != float(cntp or 0)
+                    or float(can.get("sl") or 0) != float(cnsl or 0)
+                    or int(can.get("direction") or 0) != side):
+                notes.append("target ladder re-sided onto the published side")
+            card["canonical"] = fresh
+    # 4) the tracked rungs (TP1..TP4 rows incl. sub-timeframes)
+    fixed_targets = []
+    for t in (card.get("targets") or []):
+        t = dict(t) if isinstance(t, dict) else dict(t)
+        lvl = t.get("level")
+        if lvl:
+            try:
+                lvf = float(lvl)
+                if lvf > 0 and entry > 0:
+                    t["level"] = round(entry + side * abs(lvf - entry), 8)
+            except (TypeError, ValueError):
+                pass
+        t["direction"] = side
+        fixed_targets.append(t)
+    if fixed_targets:
+        card["targets"] = fixed_targets
+    # disclosed only when something actually moved — a silent correction can
+    # never look like a measurement, and a no-op must never look like one
+    card["levels_mirrored"] = bool(notes)
+    if notes:
+        card["levels_note"] = "; ".join(notes)
+    card["flip_pending_levels"] = False
+    return card
 
 
 class PredictionEngine:
@@ -1673,6 +1826,30 @@ class PredictionEngine:
                                  + _sp_w * float(_sp["score"]))
                 _beh["spillover_weight"] = round(_sp_w, 3)
                 fin["behavior"] = _beh
+            # ── THE ASSET'S NATURE FACTOR (user directive 2026-11-29) ────
+            # btc_factor / eth_factor / paxg_factor / bnb_factor / sol_factor:
+            # the named, measured character of THIS asset manipulates the
+            # prediction. A wild tape (PAXG-like: long-run realized vol far
+            # above the reference) damps score and confidence and widens the
+            # measured barriers downstream; a calm tape (BNB-like) lifts both
+            # modestly and tightens the barriers to reachable sizes. Bounded
+            # [0.85, 1.15], measured from the asset's own tape against one
+            # shared reference — never a hand-set stereotype — and disclosed
+            # on the card beside the dynamic volatility factor.
+            _nf = float(_beh.get("nature_factor") or 1.0)
+            _nrec = _beh.get("nature") or {}
+            if _nrec.get("measured") and abs(_nf - 1.0) > 1e-3:
+                _beh = dict(_beh)
+                _beh["score"] = round(float(_beh["score"]) * _nf, 5)
+                _beh["confidence"] = round(
+                    float(_beh["confidence"]) * _nf, 5)
+                _beh["nature_applied"] = {
+                    "factor": _nf,
+                    "factor_name": _nrec.get("factor_name"),
+                    "character": _nrec.get("character"),
+                    "note": _nrec.get("note"),
+                }
+                fin["behavior"] = _beh
             _gate = 0.02 * float(_prof.get("noise_mult") or 1.0)
             _dir_final = (1 if _beh["score"] > 0 else -1) \
                 if abs(_beh["score"]) >= _gate else 0
@@ -1742,6 +1919,52 @@ class PredictionEngine:
                     "fresh score opposes the lock but only by "
                     f"{abs(float(_beh['score'])):.4f} < {1.5 * _gate:.4f} "
                     "— locked side held for this window")
+            # ── IMPULSE RESCUE — NO IMPULSE-vs-CALL CONTRADICTIONS ───────
+            # (user report 2026-11-29: "why their is also impulse problem
+            # can't you make formulas more strong so they know the direction
+            # rather than contradictions"). The board printed
+            # "IMPULSE_BULL (conf 0.20) OPPOSES THIS SELL" over a call whose
+            # own confidence was 0.019 — a ten-times-stronger measured
+            # regime state contradicted by noise. When the fused call is
+            # WEAK (its score sits under 1.5× the noise gate or its
+            # confidence is below IMPULSE_RESCUE_CONF) and the 5-state
+            # classifier holds a measured impulse state, the impulse side is
+            # the better-evidenced direction and it BECOMES the call — still
+            # a side, never an abstention, and graded as usual. It runs
+            # after lock hysteresis because a measured state outranks window
+            # continuity when the window itself carries no evidence.
+            try:
+                _imp_reg = self.current_market_regime(symbol)
+            except Exception:
+                _imp_reg = None
+            _imp_state = str((_imp_reg or {}).get("state") or "")
+            _imp_side = {"IMPULSE_BULL": 1, "IMPULSE_BEAR": -1}.get(_imp_state, 0)
+            _imp_conf = float((_imp_reg or {}).get("confidence") or 0.0)
+            if (_imp_side in (-1, 1) and _imp_conf >= IMPULSE_RESCUE_MIN_CONF
+                    and _dir_final in (-1, 1) and _imp_side != _dir_final):
+                _weak_call = (abs(float(_beh["score"])) < 1.5 * _gate
+                              or float(_beh.get("confidence") or 0.0)
+                              < IMPULSE_RESCUE_CONF)
+                if _weak_call:
+                    fin["impulse_rescue"] = {
+                        "applied": True,
+                        "from": int(_dir_final), "to": _imp_side,
+                        "state": _imp_state,
+                        "regime_conf": round(_imp_conf, 4),
+                        "call_conf": round(float(_beh.get("confidence") or 0.0),
+                                           4),
+                        "why": ("fused call was weak (score under 1.5× the "
+                                "noise gate or confidence below "
+                                f"{IMPULSE_RESCUE_CONF:.2f}) while the 5-state "
+                                f"classifier measured {_imp_state} at "
+                                f"{_imp_conf:.2f} — the stronger measured "
+                                "evidence takes the side instead of "
+                                "publishing two panels that contradict "
+                                "each other"),
+                    }
+                    _dir_final = _imp_side
+                    fin["direction_source"] = "impulse-rescue"
+                    fin["direction_fallback"] = ""
             fin["direction_conflict"] = bool(
                 _locked_dir and _dir_final and _dir_final != _locked_dir)
             self._last_dirs[(symbol, tf)] = (time.time(),
@@ -2228,6 +2451,12 @@ class PredictionEngine:
                     )
                     _bfac_f = float((fin.get("behavior") or {})
                                     .get("factor") or 1.0)
+                    # the asset's NATURE factor (btc_factor … sol_factor)
+                    # manipulates the published number exactly like the
+                    # dynamic factor does — both are measured, bounded and
+                    # named on the card
+                    _bfac_f *= float((fin.get("behavior") or {})
+                                     .get("nature_factor") or 1.0)
                     if _bfac_f != 1.0:
                         _fcal_f = dict(_fcal_f)
                         _fcal_f["confidence"] = (
@@ -2349,6 +2578,11 @@ class PredictionEngine:
                 "calibration_factor": fin.get("calibration_factor"),
                 "direction_hold": fin.get("direction_hold"),
                 "direction_fallback": fin.get("direction_fallback"),
+                # the impulse-rescue disclosure (2026-11-29): when a weak
+                # fused call contradicted a measured impulse state and the
+                # impulse side became the call, the deciding evidence
+                # travels on the payload — same rule as the trend flip
+                "impulse_rescue": fin.get("impulse_rescue"),
                 "strength": fin.get("strength", 0.0),
                 "winrate": fin.get("winrate"),
                 "winrate_n": fin.get("winrate_n", 0),
@@ -3798,7 +4032,9 @@ class PredictionEngine:
                 _ok_r, _vd_r, _nt_r, _side_r = _v_resolve(
                     symbol, tf, direction, conf, res.get("tier"),
                     res.get("issue_note"))
-                if int(_side_r or 0) in (-1, 1) and int(_side_r) != direction:
+                if (int(_side_r or 0) in (-1, 1) and int(_side_r) != direction
+                        and not (res.get("impulse_rescue") or {})
+                        .get("applied")):
                     _side_resolved = int(_side_r)
                     res["direction_resolved_from"] = direction
                     res["trend_flip"] = {
@@ -3868,17 +4104,47 @@ class PredictionEngine:
             cyc = self.cycles.get((symbol, tf))
             from .levels import from_cycle as _lv_from_cycle, freeze as _lv_freeze
             _lv = _lv_from_cycle(cyc) if cyc is not None else None
+            # ── THE PUBLISHED SIDE OWNS THE PUBLISHED LEVELS (2026-11-29) ─
+            # verdict.resolve may FLIP this call (the trend rule fades a
+            # chase) and `_lv` is the frozen contract of the ORIGINAL side.
+            # The card then printed "LOCKED CONTRACT TP" from `_lv`
+            # unchanged — a target ABOVE the entry of a SELL (the user's
+            # screenshot), while only the ratio line re-derived its own
+            # target. Mirror the frozen pair onto the resolved side at its
+            # own measured distances (app/levels.mirror) and disclose it;
+            # a wrong-side level is not a level at all.
+            if (_lv and int(direction or 0) in (-1, 1)
+                    and int(_lv.get("direction") or 0) != int(direction)):
+                try:
+                    from .levels import mirror as _lv_mirror
+                    _m_lv = _lv_mirror(dict(_lv), int(direction))
+                except Exception:
+                    _m_lv = None
+                if _m_lv:
+                    _lv = {**_lv, **_m_lv, "mirrored": True,
+                           "side": ("LONG" if int(direction) > 0
+                                    else "SHORT")}
+                    log.info("analyse levels %s/%s mirrored onto the "
+                             "published side %+d", symbol, tf, int(direction))
+                else:
+                    # a pair that cannot even be mirrored is not publishable
+                    # under this side — fall through to the preview ladder
+                    _lv = None
             if _lv:
                 entry_used = float(_lv["entry"])
                 tps = [{"k": t.k, "minutes": t.minutes,
-                        "level": round(float(t.level), 6)}
+                        "level": round(
+                            float(entry_used + int(direction or _lv.get("direction") or 1)
+                                  * abs(float(t.level) - entry_used)), 6)}
                        for t in (cyc.targets or []) if t.level]
                 if not tps:
                     tps = [{"k": 1, "minutes": minutes[-1],
                             "level": round(float(_lv["tp"]), 6)}]
                 sl = float(_lv["sl"])
                 ratio_used = _lv.get("ratio")
-                levels_source = "locked contract — frozen entry/TP/SL"
+                levels_source = ("locked contract — frozen entry/TP/SL"
+                                 + (" · mirrored onto the published side"
+                                    if _lv.get("mirrored") else ""))
             else:
                 entry_used = price
                 tps, sl, ratio_used = [], None, None
@@ -8205,50 +8471,50 @@ class PredictionEngine:
         # own horizon TP (LAST target) is calculated FIRST.
         from .moves_risk import risk_block as _risk_block
         # ── TREND INTERACTION: FLIP, NEVER WITHHOLD (2026-11-26) ────────
-        # The user directive is "raise the win rate WITHOUT abstention". The
-        # measured interaction in app/trend_gate.py says a call that chases
-        # the recent 2-decision trend wins 46.0 % while its fade wins 56.2 %
-        # on 861 real windows. This is the ONE place the side of a new lock
-        # is written, so it is the one place the flip is applied: the side
-        # changes, the entry does not, and every level below is re-measured
-        # for the new side from the same locked anchor. Grading stays
-        # continuous (every window still gets exactly one sealed side), and
-        # the deciding evidence travels on the cycle.
+        # A call chasing the recent 2-decision trend wins 46.0 % while its
+        # fade wins 56.2 % on 861 real windows (app/trend_gate.py). The side
+        # flips, the entry does not; the deciding evidence travels on the
+        # cycle.
         _dir_raw = res["direction"] or 1
         _dir = int(_dir_raw)
         _trend_flip: dict | None = None
-        try:
-            from .trend_gate import check as _tg_check
-            _tdec = _tg_check(symbol, tf, int(_dir))
-            if _tdec.get("flipped") and int(_tdec.get("side_out") or 0) in (-1, 1):
-                _dir = int(_tdec["side_out"])
-                _trend_flip = {
-                    "applied": True, "from": int(_dir_raw), "to": _dir,
-                    "why": str(_tdec.get("why") or ""),
-                    "trend": _tdec.get("trend"),
-                    "trend_bps": _tdec.get("trend_bps"),
-                    "min_trend_bps": _tdec.get("min_trend_bps"),
-                    "measured": _tdec.get("measured"),
-                }
-                res = dict(res)
-                res["direction_before_flip"] = int(_dir_raw)
-                res["direction"] = _dir
-                res["trend_flip"] = _trend_flip
-                log.info("trend flip %s/%s %+d -> %+d (%.1f bps vs %.1f bps "
-                         "min)", symbol, tf, int(_dir_raw), _dir,
-                         float(_tdec.get("trend_bps") or 0.0),
-                         float(_tdec.get("min_trend_bps") or 0.0))
-            elif _tdec.get("blocked"):
-                # legacy TREND_GATE=abstain mode: the withhold semantic is
-                # kept for A/B, and it is still visible on the cycle.
-                _trend_flip = {"applied": False, "withheld": True,
-                               "why": str(_tdec.get("why") or "")}
-                res = dict(res)
-                res["trend_withheld"] = _trend_flip
-        except Exception:
-            log.exception("trend rule failed for %s/%s", symbol, tf)
-            _dir = int(_dir_raw)
-            _trend_flip = None
+        # impulse-rescue side = the trend's own side; the fade skips it
+        _rsc = (int(res.get("direction") or 0) if (res.get("impulse_rescue")
+                or {}).get("applied") else 0)
+        if _rsc in (-1, 1):
+            _trend_flip = {"applied": False, "skipped": "impulse-rescue"}
+        else:
+            try:
+                from .trend_gate import check as _tg_check
+                _tdec = _tg_check(symbol, tf, int(_dir))
+                if _tdec.get("flipped") and int(_tdec.get("side_out") or 0) in (-1, 1):
+                    _dir = int(_tdec["side_out"])
+                    _trend_flip = {
+                        "applied": True, "from": int(_dir_raw), "to": _dir,
+                        "why": str(_tdec.get("why") or ""),
+                        "trend": _tdec.get("trend"),
+                        "trend_bps": _tdec.get("trend_bps"),
+                        "min_trend_bps": _tdec.get("min_trend_bps"),
+                        "measured": _tdec.get("measured"),
+                    }
+                    res = dict(res)
+                    res["direction_before_flip"] = int(_dir_raw)
+                    res["direction"] = _dir
+                    res["trend_flip"] = _trend_flip
+                    log.info("trend flip %s/%s %+d -> %+d (%.1f bps vs %.1f bps "
+                             "min)", symbol, tf, int(_dir_raw), _dir,
+                             float(_tdec.get("trend_bps") or 0.0),
+                             float(_tdec.get("min_trend_bps") or 0.0))
+                elif _tdec.get("blocked"):
+                    # legacy TREND_GATE=abstain mode kept for A/B
+                    _trend_flip = {"applied": False, "withheld": True,
+                                   "why": str(_tdec.get("why") or "")}
+                    res = dict(res)
+                    res["trend_withheld"] = _trend_flip
+            except Exception:
+                log.exception("trend rule failed for %s/%s", symbol, tf)
+                _dir = int(_dir_raw)
+                _trend_flip = None
         res["_trend_flip"] = _trend_flip
         _edge = min(1.0, abs(float(res.get("confidence") or 0.0)) / 0.35)
         _st = self.feed.state(symbol)
@@ -8288,12 +8554,37 @@ class PredictionEngine:
         # Keep the measured stop monotone across the lane set, then derive
         # every target from that same stop at the 2:1 contract. This avoids
         # the old per-asset/per-cell overrides that produced different ratios.
+        #
+        # ── NATURE-SCALED BARRIERS (user directive 2026-11-29) ──────────
+        # The asset's named nature factor (btc_factor … sol_factor) also
+        # manipulates the GEOMETRY: a wild tape gets barriers widened by
+        # 1/√factor so its targets/stop are not repeatedly tripped by its
+        # own noise; a calm tape gets them tightened so its targets are
+        # actually reachable inside the window. Measured, bounded, and
+        # disclosed in the risk note beside the factor itself.
+        _nat = None
+        try:
+            from .asset_behavior import nature as _nature_fn
+            _nat = _nature_fn(symbol, _closes)
+        except Exception:
+            _nat = None
+        _nat_f = (float(_nat.get("factor") or 1.0)
+                  if (_nat or {}).get("measured") else 1.0)
+        _nat_mult = (1.0 / math.sqrt(_nat_f)) if _nat_f > 0 else 1.0
         _prev_sl = 0.0
         for _m in sorted(_blocks):
             _b = _blocks[_m]
             _b["measured_sl_bps"] = _b.get("sl_bps")
             _b["measured_tp_bps"] = _b.get("tp_bps")
             _sl = float(_b.get("sl_bps") or 0.0)
+            if abs(_nat_mult - 1.0) > 1e-3:
+                _sl = _sl * _nat_mult
+                _b["nature_mult"] = round(_nat_mult, 4)
+                _b["note"] = ((_b.get("note") or "")
+                              + f" · {(_nat or {}).get('factor_name', 'asset_factor')}"
+                              f" {(_nat or {}).get('factor', 1.0):.3f}×"
+                              f" ({(_nat or {}).get('character', '')}) scaled"
+                              f" barriers ×{_nat_mult:.3f}").strip(" ·")
             if _prev_sl > 0 and _sl < _prev_sl * 1.03:
                 _sl = _prev_sl * 1.03
                 _b["envelope"] = "stop widened to preserve timeframe ordering"
@@ -8354,6 +8645,11 @@ class PredictionEngine:
             symbol, tf, int(res.get("direction") or 0),
             float(res.get("confidence") or 0.0), res.get("tier"),
             res.get("issue_note"))
+        # the fade never inverts an impulse-rescue side (2026-11-29)
+        if _rsc in (-1, 1) and _side_rule in (-1, 1) and _side_rule != _rsc:
+            _side_rule = _rsc
+            _issue_note = str(_issue_note or "") + (
+                "; trend-fade not applied to an impulse-rescue side")
         cyc = TFCycle(
             symbol=symbol,
             tf=tf,
@@ -9456,7 +9752,7 @@ class PredictionEngine:
         _tested = int(_summary.get("total") or 0)
         _scanned = set(_summary.get("covered_assets") or []) | _covered
         _closed = block.get("closed") or {}
-        for symbol in SYMBOL_ORDER:
+        for symbol in TRIGGER_PANEL_ASSETS:
             if symbol in _covered:
                 continue
             if symbol in _scanned:
@@ -9470,6 +9766,21 @@ class PredictionEngine:
                 # the card, with the numbers that produced the no.
                 _c = (_closed or {}).get(symbol) or {}
                 _best = _c.get("best") or {}
+                # ── SOL FIX (2026-11-29): "why solona rejected" ──────────
+                # A closed-by-the-gate asset used to render a wall of gate
+                # text with NO live reading — "REJECTED" with nothing
+                # current on it. Every measurable asset gets the same live
+                # trigger reading the shadow cards carry (the gate rejected
+                # the CANDIDATE, not the measurement), and the note is one
+                # compact sentence with the numbers behind the no.
+                _z, _zstate, _zthr = None, "unproven", None
+                try:
+                    from .sleeves import (impulse_z_for as _izf,
+                                          Z_THRESHOLD as _ZTHR)
+                    _z, _zstate = _izf(self.feed, symbol, lead="BTC")
+                    _zthr = _ZTHR
+                except Exception:
+                    _z, _zstate = None, "unproven"
                 block["assets"][symbol] = {
                     "sleeve_id": str(_best.get("sleeve_id") or ""),
                     "asset": symbol,
@@ -9481,13 +9792,21 @@ class PredictionEngine:
                     "net_ev_bps": _best.get("net_ev_bps"),
                     "profit_factor": _best.get("profit_factor"),
                     "win_rate": _best.get("win_rate"),
-                    "note": (f"the edge scan DID test {symbol}: "
+                    # live trigger reading — the same measurement the open
+                    # and shadow sleeves publish (lead BTC impulse z)
+                    "z": (round(float(_z), 3) if _z is not None else None),
+                    "trigger": (str(_zstate)
+                                if _zstate in ("long", "short", "flat")
+                                else "warming_up"),
+                    "threshold": _zthr,
+                    "note": (f"edge scan tested {symbol}: "
                              f"{int(_c.get('n_sleeves') or 0)} candidate(s), "
-                             f"every one of them closed by the gate. Best "
-                             f"reading {str(_best.get('sleeve_id') or '—')}: "
-                             f"net {float(_best.get('net_ev_bps') or 0):+.1f}bp "
-                             f"over n={int(_best.get('n') or 0)}, PF "
-                             f"{float(_best.get('profit_factor') or 0):.2f}"),
+                             f"all closed by the gate (best "
+                             f"{str(_best.get('sleeve_id') or '—')}: net "
+                             f"{float(_best.get('net_ev_bps') or 0):+.1f}bp, "
+                             f"n={int(_best.get('n') or 0)}, PF "
+                             f"{float(_best.get('profit_factor') or 0):.2f})"
+                             " — live trigger reading shown separately"),
                     "gate_note": ("; ".join(_best.get("reasons") or [])
                                   or "closed by the sleeve gate"),
                 }
@@ -9673,6 +9992,20 @@ class PredictionEngine:
                     except Exception:
                         log.exception("verdict reconcile failed for %s|%s",
                                       symbol, tf)
+                    # FLIP_PENDING_LEVELS IS RESOLVED HERE, NOT LEFT OPEN
+                    # (2026-11-29). A card whose side was flipped at print
+                    # time used to keep the ORIGINAL side's contract, ladder
+                    # and rungs with a dangling `flip_pending_levels` flag —
+                    # the live "TP above entry on a SELL" defect. Mirror the
+                    # whole frozen geometry onto the side this card prints.
+                    if d.get("flip_pending_levels"):
+                        try:
+                            _reside_published_geometry(
+                                d, int(d.get("direction") or 0))
+                        except Exception:
+                            log.exception(
+                                "flip-level resolution failed for %s|%s",
+                                symbol, tf)
                 # LEVELS GATE (rewrite): the snapshot NEVER invents a
                 # level from the current price. Levels come only from
                 # the cycle's frozen block anchored at the LOCKED entry

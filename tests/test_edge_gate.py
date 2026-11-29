@@ -296,7 +296,11 @@ def test_missing_registry_is_silent_not_fatal(tmp_path):
 
 
 def test_engine_sleeve_block_covers_every_ui_asset():
-    """All four UI assets must render a sleeve row, even with nothing certified.
+    """Every TRIGGER-PANEL asset must render a sleeve row, even with nothing
+    certified. The panel is BTC/ETH/BNB/SOL since 2026-11-29, when the user
+    said "fix and remove": ADA/BASKET/XRP/PAXG trigger cards are removed
+    (PAXG keeps its predictions and paxg_factor — only its card is gone),
+    and SOL is fixed rather than dropped.
 
     2026-11-28: a fourth status joined the set. `closed` means the scan DID
     test the asset and every candidate failed the gate — the row carries the
@@ -307,12 +311,12 @@ def test_engine_sleeve_block_covers_every_ui_asset():
     and scanned-and-rejected are opposite facts and only one of them is a
     measurement.
     """
-    from app.config import SYMBOL_ORDER
+    from app.config import TRIGGER_PANEL_ASSETS
 
     eng = _engine()
     block = eng.sleeve_block(now=1_700_000_000.0)
-    assert set(SYMBOL_ORDER).issubset(set(block["assets"]))
-    for symbol in SYMBOL_ORDER:
+    assert set(TRIGGER_PANEL_ASSETS).issubset(set(block["assets"]))
+    for symbol in TRIGGER_PANEL_ASSETS:
         assert block["assets"][symbol]["status"] in ("open", "shadow", "none",
                                                      "closed")
     # nothing certified for an asset must not be dressed up as a signal

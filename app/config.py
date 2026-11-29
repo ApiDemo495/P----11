@@ -86,6 +86,14 @@ def asset_issue_floor(symbol: str) -> float:
 # checks are weighted (consensus .30, ratio .20, confidence .30,
 # expectancy .15, lock agreement .05); data correctness is hard and
 # separate. 1.0 would demand a unanimous market, which never happens.
+# ── IMPULSE RESCUE (2026-11-29, user: "make formulas more strong so they
+# know the direction rather than contradictions") ──────────────────────────
+# A weak fused call (confidence below IMPULSE_RESCUE_CONF) that CONTRADICTS
+# a measured impulse regime state (classifier confidence at or above
+# IMPULSE_RESCUE_MIN_CONF) adopts the impulse side: the stronger measured
+# evidence takes the direction instead of publishing two panels that fight.
+IMPULSE_RESCUE_MIN_CONF = 0.15
+IMPULSE_RESCUE_CONF = 0.10
 RECHECK_PASS_SCORE = 0.55
 # conviction must be at least this fraction of the floor to be called at all
 # (0.6 = "within 40 % of the floor counts, half of it does not")
@@ -96,16 +104,27 @@ RECHECK_CONF_REACH = 0.60
 # stay neutral. The live, bounded asset factors are computed from realized
 # volatility in app/asset_behavior.py and disclose their sample coverage.
 ASSET_PROFILES = {
-    "BTC": {"nature": "BTC tape — live realized-volatility factor"},
-    "ETH": {"nature": "ETH tape — live realized-volatility factor"},
-    "PAXG": {"nature": "PAXG tape — live realized-volatility factor"},
-    "BNB": {"nature": "BNB tape — live realized-volatility factor"},
-    "SOL": {"nature": "SOL tape — live realized-volatility factor"},
+    "BTC": {"nature": "btc_factor — BTC tape: live realized-volatility factor + measured nature factor"},
+    "ETH": {"nature": "eth_factor — ETH tape: live realized-volatility factor + measured nature factor"},
+    "PAXG": {"nature": "paxg_factor — PAXG tape: live realized-volatility factor + measured nature factor"},
+    "BNB": {"nature": "bnb_factor — BNB tape: live realized-volatility factor + measured nature factor"},
+    "SOL": {"nature": "sol_factor — SOL tape: live realized-volatility factor + measured nature factor"},
 }
 
 
 def asset_profile(symbol: str) -> dict:
     return ASSET_PROFILES.get(symbol, ASSET_PROFILES["BTC"])
+
+
+#: ASSET TRIGGERS panel universe (2026-11-29, user directive: "why their is
+#: Ada, basket, xrp and paxg rejected, fix and remove"). The sleeve-edge
+#: coverage panel shows only the assets it can actually measure live
+#: triggers for; ADA / BASKET / XRP / GOLD / PAXG cards are removed from the
+#: panel (PAXG stays a full prediction asset everywhere else). SOL is FIXED,
+#: not removed: a closed-by-the-gate asset still carries a live trigger
+#: reading, so the card says what the trigger does NOW instead of a bare
+#: "rejected".
+TRIGGER_PANEL_ASSETS: tuple[str, ...] = ("BTC", "ETH", "BNB", "SOL")
 DOUBLE_CHECK_RATIO = 0.6
 DOUBLE_CHECK_PENALTY = 0.5
 
