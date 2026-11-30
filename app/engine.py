@@ -1973,6 +1973,8 @@ class PredictionEngine:
                 "score": round(float(_beh["score"]), 5),
                 "trace": _chain_t,
             }
+            fin["tape_regime"] = dict(
+                getattr(self, "_tape_regime_last", {}) or {})
             fin["direction_source"] = (
                 (getattr(self, "_side_chain_last", {}) or {}).get("source")
                 or _lad_src_e)
@@ -2796,6 +2798,7 @@ class PredictionEngine:
                 "score": float(_lad_pub.get("score") or 0.0),
                 "trace": _lad_pub.get("trace") or [],
             }
+            results[tf]["tape_regime"] = dict(fin.get("tape_regime") or {})
             # when the policy mask moved the side, the payload names
             # the writer — a side flipped twice must not print the
             # chain's evidence as if the chain had said this
@@ -3635,6 +3638,28 @@ class PredictionEngine:
                 if len(_cl_l) >= 2 else 1
         except Exception:
             _last_l = 1
+        # ── THE TAPE READ (app/tape_regime.py) ─────────────────────
+        # Is the tape TRENDING (and who owns it) or FLUCTUATING? The
+        # chain's coherence tier and its regime-conditional fades read
+        # this; it is also published so the chart card can say in plain
+        # words what the tape is doing (user 2026-11-29: "it doesn't
+        # know about fluctuations ... it give buy signal on a clear
+        # sell side").
+        try:
+            from . import tape_regime as _tr_mod
+            from .config import TIMEFRAMES as _TFS
+            _st_tr = self.feed.state(symbol)
+            # lookback = THIS cell's window in bars: the chart horizon
+            # the user means by "a clear sell side" (identical read in
+            # the mandate guard — they may never disagree again)
+            _tape = _tr_mod.read(
+                list(_st_tr.closes or []),
+                list(_st_tr.highs or _st_tr.closes or []),
+                list(_st_tr.lows or _st_tr.closes or []),
+                n=int(_TFS.get(tf, {}).get("minutes") or _tr_mod.N))
+        except Exception:
+            log.exception("tape regime read failed %s/%s", symbol, tf)
+            _tape = {}
         # NO MORE FLAT CARDS — the chain always returns a side. When it
         # bottoms out at the last bar it is labelled UNINFORMATIVE below
         # (the record says fade it when the streak is a chase — that
@@ -3643,6 +3668,7 @@ class PredictionEngine:
         # never skipped, and it never pretends to be more).
         _side, _src, _trace = _chain_resolve({
             "cell": (symbol, tf),
+            "tape_regime": _tape,
             "score": float(score), "gate": float(floor),
             "conf": float(conf or 0.0),
             "lock": int(prev_side or 0),
@@ -3663,6 +3689,7 @@ class PredictionEngine:
             "last_side": _last_l,
         })
         self._side_chain_last = {"trace": _trace, "source": _src}
+        self._tape_regime_last = dict(_tape or {})
         return (_side,
                 f"{_src} — chain decided {'UP' if _side > 0 else 'DOWN'} "
                 f"(noise floor {floor:.4f}; tiers: "
@@ -4242,6 +4269,8 @@ class PredictionEngine:
                             else getattr(_cyc_pre, "gate_ok", None)),
                 "atr": _fresh.get("atr"),
                 "ladder": _fresh.get("ladder") or _disp.get("ladder"),
+                "tape_regime": (_fresh.get("tape_regime")
+                                or _disp.get("tape_regime")),
             }
             for _src in (_fill, _cached):
                 for _k, _v in _src.items():

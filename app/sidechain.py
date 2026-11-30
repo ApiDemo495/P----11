@@ -68,8 +68,13 @@ from __future__ import annotations
 # weight stays inside the fused z where it was fitted). meta stays first
 # as a data-freshness policy, not a bet. Per-cell variants were NOT
 # wired (n=41 test points/cell overfits); this global measured order is.
+#: v3 (2026-11-29, user: "it give buy signal on a clear sell side ...
+#: it doesn't know about fluctuations"): "tape" is the COHERENCE tier —
+#: a CLEAR tape (app/tape_regime.py) owns the call and no tier below it
+#: may publish the opposite side. The measured fades below are now
+#: fluctuation plays: they fire where they were measured to win.
 ORDER: tuple[str, ...] = (
-    "meta", "score", "impulse", "forward", "brain", "trend_fade",
+    "tape", "meta", "score", "impulse", "forward", "brain", "trend_fade",
     "score_weak", "lock", "last",
 )
 
@@ -93,18 +98,20 @@ ORDER: tuple[str, ...] = (
 #     the sub-threshold score sign;
 #   * forward is demoted below brain (its settled record earns less than
 #     the consensus it used to pre-empt).
+# v3: "tape" leads every order — a clear tape is followed, never faded
+# (see ORDER above). The rest is v2's measured ordering.
 CHAIN_ORDERS: dict[str, tuple[str, ...]] = {
-    "current": ("meta", "edge", "score", "lean", "brain", "forward",
+    "current": ("tape", "meta", "edge", "score", "lean", "brain", "forward",
                 "trend_fade", "score_weak", "lock", "last"),
-    "rescue_first": ("meta", "score", "impulse", "brain", "forward",
+    "rescue_first": ("tape", "meta", "score", "impulse", "brain", "forward",
                      "trend_fade", "score_weak", "lock", "last"),
-    "record_first": ("meta", "score", "edge", "impulse", "brain", "forward",
-                     "trend_fade", "score_weak", "lock", "last"),
-    "edge_first": ("meta", "edge", "score", "impulse", "brain", "forward",
-                   "trend_fade", "score_weak", "lock", "last"),
-    "fade_first": ("meta", "score", "trend_fade", "impulse", "brain",
+    "record_first": ("tape", "meta", "score", "edge", "impulse", "brain",
+                     "forward", "trend_fade", "score_weak", "lock", "last"),
+    "edge_first": ("tape", "meta", "edge", "score", "impulse", "brain",
+                   "forward", "trend_fade", "score_weak", "lock", "last"),
+    "fade_first": ("tape", "meta", "score", "trend_fade", "impulse", "brain",
                    "forward", "score_weak", "lock", "last"),
-    "lean_up": ("meta", "score", "lean", "impulse", "brain", "forward",
+    "lean_up": ("tape", "meta", "score", "lean", "impulse", "brain", "forward",
                 "trend_fade", "score_weak", "lock", "last"),
 }
 DEFAULT_CHAIN = "rescue_first"
@@ -129,6 +136,7 @@ CELL_CHAIN: dict[tuple[str, str], str] = {
 }
 
 SOURCE: dict[str, str] = {
+    "tape": "tape-coherence",
     "meta": "meta-takeover",
     "edge": "edge-model",
     "score": "fused-score",
@@ -191,6 +199,10 @@ def resolve(e: dict) -> tuple[int, str, list]:
         gate       the measured noise floor for the score
         conf       the call's confidence
         lock       the sealed window's side (continuity)
+        tape_regime  app/tape_regime.read() output — its ``side`` is
+                     nonzero ONLY on a clear tape, where coherence
+                     rules: the call follows the tape (user 2026-11-29:
+                     "it give buy signal on a clear sell side")
         meta_side / edge_side / fwd_side, fwd_edge / imp_side, imp_conf
         brain_side, brain_str / lean / last_side
         conf_thr, fwd_thr, imp_thr, brain_thr   (threshold overrides)
@@ -217,7 +229,12 @@ def resolve(e: dict) -> tuple[int, str, list]:
 
     for name in order:
         side = 0
-        if name == "meta":
+        if name == "tape":
+            tr = e.get("tape_regime") or {}
+            _ts = int(tr.get("side") or 0)
+            if _ts in (1, -1):
+                side = _ts   # a clear tape owns the call — coherence
+        elif name == "meta":
             side = int(e.get("meta_side") or 0)
         elif name == "edge":
             side = int(e.get("edge_side") or 0)
@@ -245,7 +262,18 @@ def resolve(e: dict) -> tuple[int, str, list]:
         elif name == "trend_fade":
             ts = int(e.get("trend_sign") or 0)
             if ts:
-                side = -ts   # the record says fade it (56.2% vs 46.0%)
+                tr = e.get("tape_regime") or {}
+                reg = str(tr.get("regime") or "")
+                if reg in ("trend_up", "trend_down"):
+                    # a clear tape was already followed by the coherence
+                    # tier; the fade is a FLUCTUATION play (58.3% in
+                    # fluctuating tapes, backtest/tape_regime_audit.md)
+                    # and must never print the opposite of the tape
+                    side = 0
+                else:
+                    # fluctuating / quiet / unknown (offline replay):
+                    # the measured fade of the chase stands
+                    side = -ts
         elif name == "lean":
             ln = float(e.get("lean") or 0.0)
             side = 1 if ln > 1e-6 else (-1 if ln < -1e-6 else 0)

@@ -212,6 +212,22 @@ def test_impulse_rescue_adopts_the_stronger_measured_side(plain_engine,
         plain_engine.engine, "current_market_regime",
         lambda symbol: {"state": "IMPULSE_BEAR", "confidence": 0.42,
                         "label": "impulse sell", "regime_wants": "SELL"})
+    # COHERENCE RULE (2026-11-29): a CLEAR tape now leads the chain —
+    # neutralise the fixture's seeded uptrend with a whipsaw tail so the
+    # IMPULSE tier is the measured evidence under test here. (On a clear
+    # tape the tape-coherence tier leads and the rescue never needs to
+    # fire — that is tests/test_tape_regime.py.)
+    import random as _rnd
+    _st = plain_engine.feed.states["BTC"]
+    _rng2 = _rnd.Random(11)
+    for _i in range(len(_st.closes) - 400, len(_st.closes)):
+        _w = 68000.0 * (1.0 + (0.002 if _i % 2 == 0 else -0.002)) \
+            * (1.0 + _rng2.gauss(0, 0.0003))
+        _st.closes[_i] = _w
+        _st.highs[_i] = _w * 1.0006
+        _st.lows[_i] = _w * 0.9994
+        _st.opens[_i] = _w
+    _st.live_price = _st.closes[-1]
     res = plain_engine.engine.compute_asset("BTC", False)["tf1"]
     # the +1 fused side (score 0.50) contradicts IMPULSE_BEAR and the call
     # is weak (conf 0.019) — the rescue MUST fire and publish -1

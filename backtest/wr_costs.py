@@ -57,16 +57,27 @@ SCENARIOS: dict[str, dict[str, float]] = {
 ORDER = ("as-charged", "fut_full_rt", "spot_rt", "1m_stress")
 
 
-def price(trades: list[dict], cost: dict[str, float]) -> list[dict]:
+#: what the run that produced the stored trades charged per trade.
+#: Runs before 2026-11-29 charged FRICTION_BPS (half a round trip);
+#: since then wr_continuous/wr_matrix charge ROUND_TRIP_BPS and the
+#: json meta says so ("friction_charged").
+def charged_per_trade(meta: dict) -> dict[str, float]:
+    if str((meta or {}).get("friction_charged") or "") == "full_round_trip":
+        return {s: ROUND_TRIP_BPS[s] for s in SLIPPAGE_BPS}
+    return {s: FRICTION_BPS[s] for s in SLIPPAGE_BPS}
+
+
+def price(trades: list[dict], cost: dict[str, float],
+          charged: dict[str, float]) -> list[dict]:
     """Return the trades re-priced at `cost` (exact additive adjustment).
 
-    Stored bps already had FRICTION_BPS (half a round trip) deducted;
-    add it back and deduct the scenario's full cost instead.
+    Stored bps already had `charged` deducted; add it back and deduct
+    the scenario's cost instead.
     """
     out = []
     for t in trades:
         sym = t["sym"]
-        bps = t["bps"] + FRICTION_BPS[sym] - cost[sym]
+        bps = t["bps"] + charged[sym] - cost[sym]
         out.append({**t, "bps": bps,
                     "win": t["win"]})          # win is cost-independent
     return out
@@ -105,6 +116,8 @@ def cells(trades: list[dict], R: float) -> dict:
 def main() -> None:
     raw = json.load(open(SRC))
     trades = raw["trades"] if isinstance(raw, dict) else raw
+    meta = (raw.get("meta") or {}) if isinstance(raw, dict) else {}
+    charged = charged_per_trade(meta)
     lines = ["# Cost audit — continuous trading (backtest/wr_costs)",
              "",
              "Re-prices every trade in `wr_continuous.json` under four "
@@ -132,7 +145,7 @@ def main() -> None:
               "| scenario | model | scope | R | trades | WR | cum bps | equity x |",
               "|---|---|---|---|---|---|---|---|"]
     for name in ORDER:
-        t2 = price(trades, SCENARIOS[name])
+        t2 = price(trades, SCENARIOS[name], charged)
         for model in ("chain", "slot"):
             for scope in ("all", "test"):
                 for R in (1.0, 1.5, 2.0):
@@ -147,8 +160,8 @@ def main() -> None:
               "",
               "| cell | n | WR 2:1 | eq fut_full_rt | eq 1m_stress |",
               "|---|---|---|---|---|"]
-    tfut = price(trades, SCENARIOS["fut_full_rt"])
-    tstr = price(trades, SCENARIOS["1m_stress"])
+    tfut = price(trades, SCENARIOS["fut_full_rt"], charged)
+    tstr = price(trades, SCENARIOS["1m_stress"], charged)
     cf = cells(tfut, 2.0)
     cs = cells(tstr, 2.0)
     for key in sorted(cf):

@@ -1737,6 +1737,7 @@ function renderHero() {
   if (stats) {
     stats.innerHTML = `
       ${S.heroReconciled ? `<div class="kv"><span>fresh analysis</span><b class="acc-warn">the just-finished ▶ ANALYSIS moved this call from ${S.heroReconciled.from > 0 ? "▲ BULL" : S.heroReconciled.from < 0 ? "▼ BEAR" : "—"} to ${dir > 0 ? "▲ BULL" : "▼ BEAR"} (${esc(S.heroReconciled.why)}) — the card follows the fresh side; the old call is superseded, not hidden</b></div>` : ""}
+      ${(S.lastAnalyse && S.lastAnalyse.tape && S.lastAnalyse.tape.label && (Date.now() - S.lastAnalyse.at < 30 * 60 * 1000)) ? `<div class="kv"><span>tape</span><b>${esc(S.lastAnalyse.tape.label)}</b></div>` : ""}
       ${worthBoxHtml(res.worth)}
       <div class="kv"><span>call</span><b class="${dir > 0 ? (weak ? "flat" : "up") : dir < 0 ? (weak ? "flat" : "down") : "flat"}">${dir > 0 ? "▲ BULL" : dir < 0 ? "▼ BEAR" : "● FLAT"}${weak && dir ? "*" : ""}${conflict ? ' <span class="acc-warn" style="font-size:11px">· ungraded-free: no order routed</span>' : ""}</b></div>
       ${flatMarket ? `<div class="flat-market-notice" role="status"><b>FLAT / RANGE MARKET</b><span>Market may keep ranging. Avoid trading this ${dir > 0 ? "BUY" : dir < 0 ? "SELL" : "signal"}; direction is shown for tracking only.</span></div>` : ""}
@@ -2442,11 +2443,17 @@ function startAnalyseTicker() {
     const bar = $("#an-prog");
     if (bar && rows.length) bar.style.width = Math.round(100 * done / rows.length) + "%";
   };
-  S.analyseTicker = setInterval(upd, 500);
-  upd();
+  // one setInterval in the whole app (advice H-2, test_ui_honesty_guards):
+  // the ticker reschedules itself with setTimeout and stops cleanly.
+  const _tick = () => {
+    if (!S.analyseT0) return;
+    upd();
+    S.analyseTicker = setTimeout(_tick, 500);
+  };
+  _tick();
 }
 function stopAnalyseTicker() {
-  if (S.analyseTicker) clearInterval(S.analyseTicker);
+  if (S.analyseTicker) clearTimeout(S.analyseTicker);
   S.analyseTicker = null;
   const bar = $("#an-prog");
   if (bar) bar.style.width = "100%";
@@ -2971,6 +2978,7 @@ function onAnalyseDone(msg) {
       ${r.contract_tp ? `<div class="an-cell"><div class="k">TP (LOCKED)</div><div class="v" style="color:#26a69a">${px(r.contract_tp)}</div></div>` : ""}
       <div class="an-cell"><div class="k">SL (LOCKED)</div><div class="v" style="color:#f0385a">${r.contract_sl ? px(r.contract_sl) : r.sl ? px(r.sl) : "—"}</div></div>
       <div class="an-cell"><div class="k">TP : SL</div><div class="v">${r.ratio ? Number(r.ratio).toFixed(2) + ":1" : (r.prediction_lock && r.prediction_lock.ratio ? Number(r.prediction_lock.ratio).toFixed(2) + ":1" : "—")}</div></div>
+      ${r.tape_regime && r.tape_regime.regime ? `<div class="an-cell an-plain"><div class="k">TAPE — what the market is doing</div><div style="margin-top:3px"><b>${esc(r.tape_regime.label || r.tape_regime.regime)}</b><br/><span class="dim">efficiency ${r.tape_regime.er ?? "—"} · trend strength ${r.tape_regime.strength ?? "—"} · bar pressure ${r.tape_regime.pressure ?? "—"} · fluctuation ${r.tape_regime.vol_ratio ?? "—"}× — ${r.tape_regime.side ? "a clear tape: <b>the call follows it</b>, no fade or rule may print the opposite side" : "no clear owner here — the measured fades apply on this kind of tape"}</span></div></div>` : ""}
       ${(r.tps || []).length ? `<div class="an-w" style="margin:2px 0"><b>measured rungs</b> — ${r.tps.map(t => `${t.minutes}m <b>${px(t.level)}</b>`).join(" · ")}</div>` : ""}
       ${(() => { const flip = (r.trend_flip && r.trend_flip.applied) ? r.trend_flip : (r.mandate_flip || null);
         const src = r.ladder?.source || r.direction_source || "—";
@@ -3001,6 +3009,7 @@ function onAnalyseDone(msg) {
   S.lastAnalyse = {
     cell: `${msg.symbol || S.symbol}|${msg.tf || S.focusTf}`,
     at: Date.now(),
+    tape: r.tape_regime || null,
     direction: r.signal === "BUY" ? 1 : r.signal === "SELL" ? -1 : 0,
     why: (r.trend_flip && r.trend_flip.applied)
       ? "the measured fade of the chase" : (r.mandate_flip

@@ -1,0 +1,210 @@
+"""tape_regime.py — is the tape TRENDING or FLUCTUATING, and who owns it?
+
+User report (2026-11-29): "it doesn't know about fluctuations ... it
+doesn't see price action it give buy signal on a clear sell side." The
+root cause was regime blindness: the chain's ``trend_fade`` tier, the
+``fade_prev`` mandate rule and the RSI-oversold flips are all MEAN-
+REVERSION plays. Measured over a mostly-choppy record the fade wins
+(56.2% vs 46.0%, n=861 — ``backtest/trend_gate_audit.py``), but on a
+CLEAR trend the same rules print the exact opposite of the tape, every
+window. The fix is not to delete the fades — it is to let them fire
+only where they were measured to win: fluctuating tapes.
+
+This module is the tape reader both the chain and the mandate mask
+consult. Three causal inputs over the last ``N`` CLOSED bars:
+
+* **Efficiency ratio** (Kaufman): ``ER = |c[-1] - c[-1-N]| / Σ|Δc|``
+  in [0, 1]. A whipsaw tape cancels itself (ER → 0); a one-way tape
+  moves efficiently (ER → 1).
+* **Body pressure**: share of the last N bars closing with the net
+  direction — a trend is a majority of cooperating bars, not one spike.
+* **Structure**: swing-pivot sequence (higher highs/lows vs the
+  opposite), when highs/lows are supplied.
+* **Fluctuation intensity**: fast σ (5 bars) vs slow σ (20 bars) — the
+  "fluctuations" the user says the app ignores.
+
+``read()`` returns a plain dict: ``regime`` is one of ``trend_up``,
+``trend_down``, ``fluctuating``, ``quiet``; ``side`` is the owning side
+when the tape is clear (else 0); ``strength`` is a 0..1 confidence in
+that ownership. The decision policy around it is simple and is the
+user's rule made mechanical:
+
+    a CLEAR tape (strength >= CLEAR_MIN) is followed — no fade, no
+    oversold flip, no mandate rule may publish the opposite side;
+    a FLUCTUATING tape is where the measured fades apply.
+
+Nothing here looks ahead: every metric reads bars that were already
+closed when the call is made.
+"""
+
+from __future__ import annotations
+
+import math
+
+#: efficiency-ratio lookback (bars)
+N = 24
+#: fast/slow volatility windows for the fluctuation intensity
+VOL_FAST, VOL_SLOW = 5, 20
+#: a tape is CLEAR when strength reaches this (see ``read``)
+CLEAR_MIN = 0.60
+#: ER above this is trend-like cooperation; below it the tape cancels
+ER_TREND = 0.30
+#: net move over the lookback must cover this many ATRs to call a side
+NET_ATR_MIN = 1.0
+#: fast/slow σ above this means the tape is fluctuating (whipsaw/vol
+#: expansion) even when ER momentarily flickers up
+VOL_SPIKE = 1.25
+
+
+def _f(values) -> list[float]:
+    out: list[float] = []
+    for v in values or []:
+        try:
+            x = float(v)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(x):
+            out.append(x)
+    return out
+
+
+def _atr(highs: list[float], lows: list[float], closes: list[float],
+         n: int = 14) -> float:
+    m = min(n, len(closes) - 1)
+    if m < 1:
+        return 0.0
+    total = 0.0
+    for i in range(len(closes) - m, len(closes)):
+        pc = closes[i - 1]
+        total += max(highs[i] - lows[i], abs(highs[i] - pc),
+                     abs(lows[i] - pc))
+    return total / m
+
+
+def _sigma(rets: list[float]) -> float:
+    n = len(rets)
+    if n < 2:
+        return 0.0
+    mu = sum(rets) / n
+    return math.sqrt(sum((r - mu) ** 2 for r in rets) / (n - 1))
+
+
+def _structure_side(highs: list[float], lows: list[float],
+                    pivots: int = 4) -> int:
+    """Sign of the swing sequence: +1 higher-highs/higher-lows, −1 the
+    opposite, 0 mixed or not enough pivots."""
+    ph: list[int] = []
+    pl: list[int] = []
+    for i in range(2, len(highs) - 2):
+        if highs[i] >= max(highs[i - 2:i]) and highs[i] >= max(
+                highs[i + 1:i + 3]):
+            ph.append(i)
+        if lows[i] <= min(lows[i - 2:i]) and lows[i] <= min(
+                lows[i + 1:i + 3]):
+            pl.append(i)
+    if len(ph) < 2 or len(pl) < 2:
+        return 0
+    hh = sum(1 for a, b in zip(ph[-pivots:], ph[-pivots + 1:])
+             if highs[b] > highs[a])
+    lh = sum(1 for a, b in zip(ph[-pivots:], ph[-pivots + 1:])
+             if highs[b] < highs[a])
+    hl = sum(1 for a, b in zip(pl[-pivots:], pl[-pivots + 1:])
+             if lows[b] > lows[a])
+    ll = sum(1 for a, b in zip(pl[-pivots:], pl[-pivots + 1:])
+             if lows[b] < lows[a])
+    up = hh + hl
+    dn = lh + ll
+    if up == dn:
+        return 0
+    return 1 if up > dn else -1
+
+
+def read(closes, highs=None, lows=None, n: int = N) -> dict:
+    """Classify the tape from CLOSED bars only.
+
+    ``n`` is the lookback in BARS and should be the cell's window
+    length (``TIMEFRAMES[tf]["minutes"]`` bars of the native feed): the
+    horizon whose chart the user reads when they say "a clear sell
+    side". The default N=24 is for standalone callers only — the
+    engine and the mandate guard both pass the cell window so every
+    writer reads the SAME tape (a mismatch here let the mandate mask
+    print BUY over a clear downtrend on 2026-11-29).
+
+    Returns ``{"regime", "side", "strength", "er", "pressure",
+    "structure", "net_atr", "vol_ratio", "label"}``. ``side`` is 0
+    whenever the tape is not clear; callers must still publish a call
+    (the app never abstains) — this only says whether the tape has an
+    owner.
+    """
+    c = _f(closes)
+    h = _f(highs) if highs is not None else list(c)
+    lo = _f(lows) if lows is not None else list(c)
+    m = min(len(c), len(h), len(lo))
+    c, h, lo = c[-m:], h[-m:], lo[-m:]
+    out = {"regime": "quiet", "side": 0, "strength": 0.0, "er": 0.0,
+           "pressure": 0.0, "structure": 0, "net_atr": 0.0,
+           "vol_ratio": 1.0, "label": "quiet tape — no clear owner"}
+    if m < n + 1:
+        return out
+
+    look = c[-(n + 1):]
+    moves = [abs(look[i] - look[i - 1]) for i in range(1, len(look))]
+    gross = sum(moves)
+    net = look[-1] - look[0]
+    er = abs(net) / gross if gross > 0 else 0.0
+
+    ups = sum(1 for i in range(len(c) - n, len(c)) if c[i] > c[i - 1])
+    downs = n - ups
+    pressure = (ups - downs) / n          # +1 all up, −1 all down
+
+    atr = _atr(h, lo, c) or (gross / n if n else 0.0)
+    net_atr = abs(net) / atr if atr > 0 else 0.0
+
+    rets = [(c[i] / c[i - 1] - 1.0) for i in range(len(c) - VOL_SLOW - 1,
+                                                  len(c)) if c[i - 1] > 0]
+    rets = rets[-(VOL_SLOW + 1):]
+    sig_f = _sigma(rets[-VOL_FAST:])
+    sig_s = _sigma(rets)
+    vol_ratio = (sig_f / sig_s) if sig_s > 0 else 1.0
+
+    struct = _structure_side(h, lo) if (highs is not None
+                                        and lows is not None) else 0
+
+    direction = 1 if net > 0 else (-1 if net < 0 else 0)
+    agree_p = 1.0 if (direction and pressure * direction > 0) else 0.0
+    agree_s = 1.0 if (struct == direction) else 0.0
+    if direction == 0:
+        strength = 0.0
+    else:
+        strength = min(1.0, 0.55 * min(1.0, er / ER_TREND * 0.6)
+                       + 0.25 * agree_p + 0.20 * agree_s
+                       + 0.15 * min(1.0, net_atr / (NET_ATR_MIN * 2)))
+
+    clear = (direction != 0 and er >= ER_TREND and net_atr >= NET_ATR_MIN
+             and agree_p > 0 and strength >= CLEAR_MIN
+             and vol_ratio < VOL_SPIKE)
+    if clear:
+        out.update({
+            "regime": "trend_up" if direction > 0 else "trend_down",
+            "side": direction, "strength": round(strength, 3),
+            "label": ("clear uptrend — the call follows the tape"
+                      if direction > 0 else
+                      "clear downtrend — the call follows the tape"),
+        })
+    elif vol_ratio >= VOL_SPIKE or er < ER_TREND * 0.8:
+        out.update({
+            "regime": "fluctuating", "side": 0,
+            "strength": round(strength, 3),
+            "label": ("fluctuating tape — whipsaw regime, measured "
+                      "fades apply"),
+        })
+    else:
+        out.update({
+            "regime": "quiet", "side": 0,
+            "strength": round(strength, 3),
+            "label": "quiet tape — no clear owner",
+        })
+    out.update({"er": round(er, 3), "pressure": round(pressure, 3),
+                "structure": struct, "net_atr": round(net_atr, 2),
+                "vol_ratio": round(vol_ratio, 2)})
+    return out

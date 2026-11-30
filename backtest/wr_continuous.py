@@ -372,6 +372,9 @@ def main() -> None:
     out = agg(all_trades)
     out["meta"] = {
         "trades": len(all_trades),
+        "friction_charged": "full_round_trip",
+        "friction_note": ("ROUND_TRIP_BPS per trade = taker fee + "
+                          "slippage both legs (backtest/data.py §18.1)"),
         "engine_calls_note": ("each trade's side is the shipped engine's "
                               "published call at that bar (mandate mask "
                               "included) — no re-derivation"),

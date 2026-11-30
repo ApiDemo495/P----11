@@ -375,11 +375,33 @@ def apply_direction(symbol: str, tf: str, raw: int, long_tf_raw: int,
     ``raw`` is the ladder output for THIS tf, ``long_tf_raw`` the longest
     lane's raw side (inv4g). Tape rules read the hourly resample.
 
-    HOLD POLICY first: when hold_wr.json manages the cell the TRADE
+    TAPE COHERENCE first (user 2026-11-29: "it give buy signal on a
+    clear sell side"): when app/tape_regime.py reads a CLEAR trend the
+    published side IS the tape's side. Every rule below this guard —
+    hold policy, fade, fade_prev, RSI-oversold, antimom — is a MEAN-
+    REVERSION play; measured on fluctuating tapes they win, printed
+    against a clear trend they are exactly the contradiction the user
+    flagged. They apply only on non-clear tapes (and on tapes too thin
+    to classify, where the legacy measured behaviour stands).
+
+    HOLD POLICY next: when hold_wr.json manages the cell the TRADE
     side is the certified rule's value (mom grid / down / …) — the
     ladder raw side is kept for display but never traded.  Warmup
     cells (PAXG tf1–tf3: no certified measurement) fall through to the
     legacy rule below."""
+    try:
+        from . import tape_regime as _tr
+        from .config import TIMEFRAMES as _TFS
+        _st = feed.state(symbol)
+        _regime = _tr.read(
+            list(_st.closes or []),
+            list(_st.highs or _st.closes or []),
+            list(_st.lows or _st.closes or []),
+            n=int(_TFS.get(tf, {}).get("minutes") or _tr.N))
+        if _regime.get("side") in (1, -1):
+            return int(_regime["side"])
+    except Exception:
+        pass
     try:
         from .hold_policy import managed as _hp_m, side_at_feed as _hp_side
         if _hp_m(symbol, tf):
