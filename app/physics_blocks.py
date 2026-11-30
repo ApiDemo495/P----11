@@ -465,6 +465,9 @@ def vote(closes: list[float], highs=None, lows=None,
     only act on the side when |margin| >= the artifact's margin gate —
     and with no artifact the consensus is (0, 0.0): UNTESTED, silent.
     """
+    if os.environ.get("PHYSICS_OFF"):
+        return {"side": 0, "margin": 0.0, "blocks": {},
+                "note": "PHYSICS_OFF ablation run"}
     art = artifact if artifact is not None else load_artifact()
     weights = (art or {}).get("weights") or {}
     if not weights:

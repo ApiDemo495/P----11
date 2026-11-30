@@ -32,7 +32,7 @@ PAIRS = {"BTC": "BTCUSDT", "ETH": "ETHUSDT", "BNB": "BNBUSDT",
 WINDOWS = (40, 60, 130, 247, 360)
 STRIDE = 5
 MIN_TRAIN = 500            # per-block minimum settled train votes
-ROOT = "/tmp/cryptomirror"
+ROOT = os.environ.get("CRYPTO_DATA") or "/tmp/cryptomirror"
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                    "results", "physics_search.json")
 OUT_MD = OUT.replace(".json", ".md")

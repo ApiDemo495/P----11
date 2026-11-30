@@ -69,3 +69,12 @@ def test_physics_sits_between_trend_fade_and_score():
     assert ORDER.index("physics") > ORDER.index("trend_fade")
     assert ORDER.index("score") > ORDER.index("physics")
     assert ORDER.index("score") > ORDER.index("brain")
+
+
+def test_physics_off_ablation_silences_the_consensus(monkeypatch):
+    monkeypatch.setenv("PHYSICS_OFF", "1")
+    out = PH.vote(_series(), W=60,
+                  artifact={"weights": {"diffusion": 1.0},
+                            "margin_gate": 0.1})
+    assert out["side"] == 0
+    assert out["note"] == "PHYSICS_OFF ablation run"
