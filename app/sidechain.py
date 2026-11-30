@@ -149,6 +149,7 @@ CELL_CHAIN: dict[tuple[str, str], str] = {
 
 SOURCE: dict[str, str] = {
     "tape": "tape-coherence",
+    "tape-drift-fade": "tape-drift-fade",
     "meta": "meta-takeover",
     "edge": "edge-model",
     "score": "fused-score",
@@ -267,7 +268,19 @@ def resolve(e: dict) -> tuple[int, str, list]:
             tr = e.get("tape_regime") or {}
             _ts = int(tr.get("side") or 0)
             if _ts in (1, -1):
-                side = _ts   # a clear tape owns the call — coherence
+                # DRIFT-CONDITIONAL (measured 2024-26 real tape, 5
+                # assets x 5 windows, n=2,421-7,703 per cell): in a
+                # 7-day DOWN drift the visible move is FADED (fades
+                # 54.7%/51.9% vs chase 45.3%/48.1%); in an UP drift
+                # the tape is FOLLOWED (53.0%/52.1% vs fade
+                # 47.0%/47.9%). Same cross at 336h and 720h.
+                _fade = int(tr.get("drift") or 0) == -1
+                side = -_ts if _fade else _ts
+                if side in (1, -1):
+                    trace.append({"tier": name, "side": int(side)})
+                    return (int(side),
+                            "tape-drift-fade" if _fade else "tape-coherence",
+                            trace)
         elif name == "meta":
             side = int(e.get("meta_side") or 0)
         elif name == "edge":

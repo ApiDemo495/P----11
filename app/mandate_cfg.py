@@ -397,8 +397,14 @@ def apply_direction(symbol: str, tf: str, raw: int, long_tf_raw: int,
             list(_st.closes or []),
             list(_st.highs or _st.closes or []),
             list(_st.lows or _st.closes or []),
-            n=int(_TFS.get(tf, {}).get("minutes") or _tr.N))
+            n=int(_TFS.get(tf, {}).get("minutes") or _tr.N),
+            times=list(_st.times or []) or None)
         if _regime.get("side") in (1, -1):
+            # the SAME drift-conditional rule as the chain's tape tier:
+            # follow the tape in 7-day UP drift, fade the move in DOWN
+            # drift (the guard and the chain may never disagree again)
+            if int(_regime.get("drift") or 0) == -1:
+                return -int(_regime["side"])
             return int(_regime["side"])
     except Exception:
         pass

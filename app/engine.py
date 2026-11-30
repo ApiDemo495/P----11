@@ -3656,7 +3656,8 @@ class PredictionEngine:
                 list(_st_tr.closes or []),
                 list(_st_tr.highs or _st_tr.closes or []),
                 list(_st_tr.lows or _st_tr.closes or []),
-                n=int(_TFS.get(tf, {}).get("minutes") or _tr_mod.N))
+                n=int(_TFS.get(tf, {}).get("minutes") or _tr_mod.N),
+                times=list(_st_tr.times or []) or None)
         except Exception:
             log.exception("tape regime read failed %s/%s", symbol, tf)
             _tape = {}

@@ -119,7 +119,41 @@ def _structure_side(highs: list[float], lows: list[float],
     return 1 if up > dn else -1
 
 
-def read(closes, highs=None, lows=None, n: int = N) -> dict:
+#: slow DRIFT window in HOURS (7 days — the live feed backfills 7 days
+#: of 1m bars = 168 hourly buckets; 336h/720h measure the same cross).
+#: The drift decides WHETHER the visible move is followed or faded:
+#: 2024-2026 real tape, five assets x five windows (n=2,400-7,700 per
+#: cell, backtest/tape_regime_audit.py addendum 2026-11-30):
+#:     drift UP   + trend_up   -> follow  53.0% vs fade 47.0%
+#:     drift UP   + trend_down -> follow  52.1% vs fade 47.9%
+#:     drift DOWN + trend_up   -> fade    54.7% vs follow 45.3%
+#:     drift DOWN + trend_down -> fade    51.9% vs follow 48.1%
+DRIFT_HOURS = 168
+
+
+def drift_side(closes, times=None, hours: int = DRIFT_HOURS) -> int:
+    """Sign of the slow drift over ``hours`` of HOURLY closes.
+
+    ``times`` (unix seconds) triggers an hourly resample so a live 1m
+    feed and the 1h backtest measure the same window. 0 = not enough
+    history (the rule then falls back to following the visible tape).
+    """
+    c = _f(closes)
+    if times:
+        buckets: dict[int, float] = {}
+        for t, v in zip(times, c):
+            try:
+                buckets[int(float(t)) // 3600] = float(v)
+            except (TypeError, ValueError):
+                continue
+        c = [buckets[k] for k in sorted(buckets)]
+    if len(c) < hours + 1:
+        return 0
+    net = c[-1] - c[-1 - hours]
+    return 1 if net > 0 else (-1 if net < 0 else 0)
+
+
+def read(closes, highs=None, lows=None, n: int = N, times=None) -> dict:
     """Classify the tape from CLOSED bars only.
 
     ``n`` is the lookback in BARS and should be the cell's window
@@ -128,7 +162,8 @@ def read(closes, highs=None, lows=None, n: int = N) -> dict:
     side". The default N=24 is for standalone callers only — the
     engine and the mandate guard both pass the cell window so every
     writer reads the SAME tape (a mismatch here let the mandate mask
-    print BUY over a clear downtrend on 2026-11-29).
+    print BUY over a clear downtrend on 2026-11-29). ``times`` feeds
+    the slow DRIFT read (hourly resample).
 
     Returns ``{"regime", "side", "strength", "er", "pressure",
     "structure", "net_atr", "vol_ratio", "label"}``. ``side`` is 0
@@ -143,7 +178,8 @@ def read(closes, highs=None, lows=None, n: int = N) -> dict:
     c, h, lo = c[-m:], h[-m:], lo[-m:]
     out = {"regime": "quiet", "side": 0, "strength": 0.0, "er": 0.0,
            "pressure": 0.0, "structure": 0, "net_atr": 0.0,
-           "vol_ratio": 1.0, "label": "quiet tape — no clear owner"}
+           "vol_ratio": 1.0, "drift": drift_side(closes, times),
+           "label": "quiet tape — no clear owner"}
     if m < n + 1:
         return out
 
@@ -184,12 +220,23 @@ def read(closes, highs=None, lows=None, n: int = N) -> dict:
              and agree_p > 0 and strength >= CLEAR_MIN
              and vol_ratio < VOL_SPIKE)
     if clear:
+        _dr = out["drift"]
+        _fade = (_dr == -1)      # drift-down regimes: fade the move
         out.update({
             "regime": "trend_up" if direction > 0 else "trend_down",
             "side": direction, "strength": round(strength, 3),
-            "label": ("clear uptrend — the call follows the tape"
-                      if direction > 0 else
-                      "clear downtrend — the call follows the tape"),
+            "label": (
+                ("clear uptrend in a 7-day DOWN drift — the measured "
+                 "FADE of the move (fades win 54.7% vs 45.3% in this "
+                 "regime)" if _fade else
+                 "clear uptrend in a 7-day UP drift — the call follows "
+                 "the tape (follows win 53.0% vs 47.0%)")
+                if direction > 0 else
+                ("clear downtrend in a 7-day DOWN drift — the measured "
+                 "FADE of the slide, a bounce trade (fades win 51.9% "
+                 "vs 48.1% in this regime)" if _fade else
+                 "clear downtrend in a 7-day UP drift — the call "
+                 "follows the tape (follows win 52.1% vs 47.9%)")),
         })
     elif vol_ratio >= VOL_SPIKE or er < ER_TREND * 0.8:
         out.update({

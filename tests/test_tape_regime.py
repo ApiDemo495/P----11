@@ -235,3 +235,69 @@ def test_mandate_fade_prev_still_applies_on_fluctuating_tape():
         "fluctuating", "quiet"), tape
     got = mc.apply_direction("BNB", "tf2", -1, 0, feed)
     assert got == 1      # fade_prev's BUY after the falling hour — kept
+
+
+# ── THE DRIFT CROSS (measured 2024-26, five assets, five windows) ──
+# In a 7-day DOWN drift the visible move is FADED (54.7%/51.9% wins);
+# in an UP drift the tape is FOLLOWED (53.0%/52.1%). Same cross at
+# 336h/720h. These pins freeze the wiring in chain AND guard.
+
+def test_drift_side_hourly_resample():
+    from app.tape_regime import drift_side
+    # 200 hourly buckets, falling -> drift -1 even if the raw feed is 1m
+    times = [i * 3600 for i in range(200)]
+    closes = [100.0 - i * 0.1 for i in range(200)]
+    assert drift_side(closes, times) == -1
+    closes_up = [100.0 + i * 0.1 for i in range(200)]
+    assert drift_side(closes_up, times) == 1
+    # too little history -> 0 (the rule then follows the tape)
+    assert drift_side(closes[:50], times[:50]) == 0
+
+
+def test_read_carries_drift_field():
+    from app import tape_regime
+    times = [i * 3600 for i in range(400)]
+    closes = [100.0 - i * 0.05 for i in range(400)]
+    hs = [c + 0.4 for c in closes]
+    ls = [c - 0.4 for c in closes]
+    reg = tape_regime.read(closes, hs, ls, n=60, times=times)
+    assert reg["drift"] == -1
+    assert "DOWN drift" in reg["label"]
+
+
+def test_chain_drift_fade_wins_in_down_drift():
+    from app import sidechain
+    tr = {"regime": "trend_down", "side": -1, "er": 0.6, "pressure": -0.7,
+          "structure": -2, "net_atr": -3.0, "strength": 0.3, "drift": -1}
+    ev = {"tape_regime": tr, "score": 0.0, "gate": 0.02, "conf": 0.0}
+    side, src, tr_out = sidechain.resolve(ev)
+    assert side == 1                     # FADE the visible slide
+    assert src == "tape-drift-fade"
+
+
+def test_chain_follows_tape_in_up_drift():
+    from app import sidechain
+    tr = {"regime": "trend_down", "side": -1, "er": 0.6, "pressure": -0.7,
+          "structure": -2, "net_atr": -3.0, "strength": 0.3, "drift": 1}
+    ev = {"tape_regime": tr, "score": 0.0, "gate": 0.02, "conf": 0.0}
+    side, src, tr_out = sidechain.resolve(ev)
+    assert side == -1
+    assert src == "tape-coherence"
+
+
+def test_guard_shares_the_drift_cross():
+    from app.mandate_cfg import apply_direction
+
+    class _St:
+        def __init__(self):
+            self.times = [i * 3600 for i in range(400)]
+            self.closes = [100.0 - i * 0.05 for i in range(400)]
+            self.highs = [c + 0.4 for c in self.closes]
+            self.lows = [c - 0.4 for c in self.closes]
+
+    class _Feed:
+        def state(self, sym):
+            return _St()
+
+    # clear downtrend + 7-day DOWN drift -> guard publishes the FADE (BUY)
+    assert apply_direction("BTCUSDT", "1h", -1, -1, _Feed()) == 1
