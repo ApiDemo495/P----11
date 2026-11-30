@@ -66,7 +66,7 @@ def test_badge_prints_the_side_and_the_opposing_regime_together():
     assert "call stands and is graded, routing held" in block
     # the chip is suppressed when the explicit clash line is shown, so the
     # header can never print both "impulse bear" and a bare bullish word
-    assert '${conflict ? "" : chopChip(tf)}' in block
+    assert '${conflict ? "" : chopChip(tf, dir)}' in block
 
 
 def test_the_undefined_rawDir_variable_is_gone():

@@ -38,6 +38,8 @@ Precedence (the measured strength of the evidence, strongest first):
   forward    — the settled forward-bucket record (MIN_N_USE-gated
                empirical P(up))
   impulse    — the measured 5-state regime (the old impulse rescue)
+  physics    — the measured physics consensus (app/physics.py:
+               artifact-gated by backtest/physics_search.json)
   brain      — the 4-brain consensus at >= 0.25 strength
   lean       — the window-formula lean (the score family's fallback)
   lock       — window continuity: the sealed window's side
@@ -85,7 +87,7 @@ import os
 #: must clear SELL_EVIDENCE_MULT x the noise floor.
 ORDER: tuple[str, ...] = (
     "tape", "meta", "impulse", "forward", "brain", "trend_fade",
-    "score", "score_weak", "lock", "last",
+    "physics", "score", "score_weak", "lock", "last",
 )
 
 # ── per-cell precedence (the user asked for the MAX win rate per asset
@@ -114,17 +116,17 @@ ORDER: tuple[str, ...] = (
 # the lean tier never decides in between).
 CHAIN_ORDERS: dict[str, tuple[str, ...]] = {
     "current": ("tape", "meta", "edge", "lean", "brain", "forward",
-                "trend_fade", "score", "score_weak", "lock", "last"),
+                "trend_fade", "physics", "score", "score_weak", "lock", "last"),
     "rescue_first": ("tape", "meta", "impulse", "brain", "forward",
-                     "trend_fade", "score", "score_weak", "lock", "last"),
+                     "trend_fade", "physics", "score", "score_weak", "lock", "last"),
     "record_first": ("tape", "meta", "edge", "impulse", "brain", "forward",
-                     "trend_fade", "score", "score_weak", "lock", "last"),
+                     "trend_fade", "physics", "score", "score_weak", "lock", "last"),
     "edge_first": ("tape", "meta", "edge", "impulse", "brain", "forward",
-                   "trend_fade", "score", "score_weak", "lock", "last"),
+                   "trend_fade", "physics", "score", "score_weak", "lock", "last"),
     "fade_first": ("tape", "meta", "trend_fade", "impulse", "brain",
-                   "forward", "score", "score_weak", "lock", "last"),
+                   "forward", "physics", "score", "score_weak", "lock", "last"),
     "lean_up": ("tape", "meta", "lean", "impulse", "brain", "forward",
-                "trend_fade", "score", "score_weak", "lock", "last"),
+                "trend_fade", "physics", "score", "score_weak", "lock", "last"),
 }
 DEFAULT_CHAIN = "rescue_first"
 
@@ -150,6 +152,7 @@ CELL_CHAIN: dict[tuple[str, str], str] = {
 SOURCE: dict[str, str] = {
     "tape": "tape-coherence",
     "tape-drift-fade": "tape-drift-fade",
+    "physics": "physics-consensus",
     "meta": "meta-takeover",
     "edge": "edge-model",
     "score": "fused-score",
@@ -285,6 +288,11 @@ def resolve(e: dict) -> tuple[int, str, list]:
             side = int(e.get("meta_side") or 0)
         elif name == "edge":
             side = int(e.get("edge_side") or 0)
+        elif name == "physics":
+            # measured physics consensus (app/physics.py): artifact-
+            # gated by backtest/physics_search.json — margin past the
+            # train-fitted gate (OOS 52.6%), silent without the scan.
+            side = int(e.get("phys_side") or 0)
         elif name == "score":
             _need = gate * (SELL_EVIDENCE_MULT if sc < 0 else 1.0)
             if abs(sc) >= _need and conf >= conf_thr:
