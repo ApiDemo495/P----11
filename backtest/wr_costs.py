@@ -47,14 +47,17 @@ SRC = os.path.join(os.path.dirname(__file__), "results",
                    "wr_continuous.json")
 OUT = os.path.join(os.path.dirname(__file__), "results", "wr_costs.md")
 
-#: round-trip cost in bps of entry per scenario and symbol
+#: round-trip cost in bps of entry per scenario and symbol.
+#: "as-charged" is an IDENTITY: whatever the run already deducted
+#: (filled from the json meta at runtime) — so its table row reproduces
+#: the run's own numbers exactly.
 SCENARIOS: dict[str, dict[str, float]] = {
-    "as-charged": {s: FRICTION_BPS[s] for s in SLIPPAGE_BPS},
     "fut_full_rt": {s: ROUND_TRIP_BPS[s] for s in SLIPPAGE_BPS},
     "spot_rt": {s: 20.0 + 2.0 * SLIPPAGE_BPS[s] for s in SLIPPAGE_BPS},
     "1m_stress": {s: 20.0 + 4.0 * SLIPPAGE_BPS[s] for s in SLIPPAGE_BPS},
 }
 ORDER = ("as-charged", "fut_full_rt", "spot_rt", "1m_stress")
+
 
 
 #: what the run that produced the stored trades charged per trade.
@@ -118,6 +121,7 @@ def main() -> None:
     trades = raw["trades"] if isinstance(raw, dict) else raw
     meta = (raw.get("meta") or {}) if isinstance(raw, dict) else {}
     charged = charged_per_trade(meta)
+    SCENARIOS["as-charged"] = dict(charged)
     lines = ["# Cost audit — continuous trading (backtest/wr_costs)",
              "",
              "Re-prices every trade in `wr_continuous.json` under four "
