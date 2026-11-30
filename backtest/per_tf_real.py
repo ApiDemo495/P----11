@@ -67,10 +67,24 @@ def bars_for(minutes: int, bar_seconds: int = 3600) -> int:
     return max(1, int(round(minutes * 60 / max(1, bar_seconds))))
 
 
-def load_bars(root: str, pair: str) -> list[Bar]:
+def interval_seconds(interval: str) -> int:
+    """``"1m"`` -> 60, ``"15m"`` -> 900, ``"1h"`` -> 3600, ..."""
+    unit = interval[-1]
+    n = int(interval[:-1])
+    return n * (60 if unit == "m" else 3600 if unit == "h" else 86400)
+
+
+def load_bars(root: str, pair: str, interval: str = "1h") -> list[Bar]:
+    """Load the GitHub-mirrored Binance Vision klines for ``pair``.
+
+    ``interval`` names the kline files (``{pair}-{interval}-*``). The
+    mirror is 1h-only; pass ``"1m"`` if 1m files are ever added — the
+    whole harness is 1m-ready via ``WR_INTERVAL=1m``.
+    """
+    step = interval_seconds(interval)
     bars: list[Bar] = []
     for path in sorted(glob.glob(os.path.join(
-            root, "marketData", "unzipped", pair, f"{pair}-1h-*",
+            root, "marketData", "unzipped", pair, f"{pair}-{interval}-*",
             "*.csv"))):
         with open(path) as fh:
             rd = csv.reader(fh)
@@ -82,9 +96,9 @@ def load_bars(root: str, pair: str) -> list[Bar]:
                                 h=float(row[2]), l=float(row[3]),
                                 c=float(row[4]), v=float(row[5])))
     bars.sort(key=lambda b: b.t)
-    # validation: strictly hourly, no gaps, no duplicates
+    # validation: strict cadence, no gaps, no duplicates
     for a, b in zip(bars, bars[1:]):
-        assert b.t - a.t == 3600, f"gap/dup at {a.t}->{b.t}"
+        assert b.t - a.t == step, f"gap/dup at {a.t}->{b.t}"
     return bars
 
 

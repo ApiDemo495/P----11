@@ -1,5 +1,20 @@
 # Continuous trading — trade after trade after trade
 
+> **⚠ COST & DATA AUDIT (2026-11-29, post-run — read first).**
+> (1) **Candles**: this run traded real Binance Vision **1h** klines — an
+> hourly stand-in, **not** the app's native **1m** candles
+> (`app/feed.py` polls `interval=1m` / `@kline_1m`). One bar = one hour
+> here, so TF windows are 40–360 **hours** on this tape vs 40–360
+> **minutes** live; WRs and trade counts describe the hourly cadence.
+> (2) **Friction**: the tables below charged **half a round trip** per
+> completed trade. Re-priced exactly by `backtest/wr_costs.py`
+> (`backtest/results/wr_costs.md`): chain test 2:1 equity is
+> **5.74x** at the app's real order-path cost (Binance USDⓈ-M taker,
+> 12–20 bps round trip) and **3.67x** under a 1m-execution stress
+> (spot taker + doubled slippage) — vs the 7.18x printed below. WR is
+> cost-independent; the win rates stand. The generator now charges the
+> full round trip and prints this provenance itself.
+
 4658 trades over the real tape — **no abstention**: every window that ends is followed by another trade.
 
 * **chain** = strict continuous: a trade runs until TP/SL or its window close, and the next trade enters the very next bar — never out of the market.

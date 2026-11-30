@@ -54,7 +54,7 @@ import os
 import time
 from collections.abc import Callable
 
-from .data import Bar, FRICTION_BPS
+from .data import Bar, ROUND_TRIP_BPS
 from .per_tf_real import load_bars
 
 SYMS = {"BTC": "BTCUSDT", "ETH": "ETHUSDT", "BNB": "BNBUSDT",
@@ -396,7 +396,7 @@ def evaluate(rows: list[dict]) -> dict:
                     is_train = i < cut
                     for R in RATIOS:
                         win, bps = settle(r["entry"], side, sl_dist, R, path)
-                        bps -= FRICTION_BPS[r["sym"]]
+                        bps -= ROUND_TRIP_BPS[r["sym"]]  # full round trip
                         slot = "tr" if is_train else "te"
                         agg[R][f"{slot}_win"] += win
                         agg[R][f"{slot}_n"] += 1

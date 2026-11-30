@@ -39,6 +39,8 @@ import os
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
+from .data import ROUND_TRIP_BPS
+
 SYMS = {"BTC": "BTCUSDT", "ETH": "ETHUSDT", "BNB": "BNBUSDT",
         "SOL": "SOLUSDT", "PAXG": "PAXGUSDT"}
 TF_W = {"tf1": 40, "tf2": 60, "tf3": 130, "tf4": 247, "tf5": 360}
@@ -50,6 +52,13 @@ TRAIN_FRAC = 0.6
 FALLBACK_SL_FRAC = 0.005   # only when the risk block returns no stop
 
 OUT_DIR = os.path.join(os.path.dirname(__file__), "results")
+# Kline interval of the tape. The mirror ships 1h; the app itself is a
+# 1m-candle system (app/feed.py: REST interval=1m + @kline_1m), so 1h is
+# a STAND-IN: each app-bar here is one hour and the TF windows below
+# stretch from 40-360 minutes (live) to 40-360 hours (this tape).
+# WR_INTERVAL=1m re-runs the same harness on real 1m files when they
+# exist. Provenance is printed into the report either way.
+INTERVAL = os.environ.get("WR_INTERVAL", "1h")
 
 
 # ─────────────────────────── settlement ───────────────────────────────
@@ -82,7 +91,7 @@ def run_asset(sym: str, data_root: str) -> list[dict]:
 
     series = {}
     for s2, pair in SYMS.items():
-        series[s2] = load_bars(data_root, pair)[-KEEP_BARS:]
+        series[s2] = load_bars(data_root, pair, INTERVAL)[-KEEP_BARS:]
     bars = series[sym]
     t0 = len(bars) - EVAL_BARS
     ds = DataSlice(bars)
@@ -165,9 +174,11 @@ def run_asset(sym: str, data_root: str) -> list[dict]:
             sl_d = FALLBACK_SL_FRAC * entry
         path = [(b.h, b.l, b.c) for b in bars[t + 1:t + W + 1]]
         win, bps, exit_i = settle(entry, side, sl_d, R, path)
-        bps -= float(__import__("backtest.data",
-                                fromlist=["FRICTION_BPS"]
-                                ).FRICTION_BPS[sym])
+        # FULL round trip (fee + slippage both legs). Until 2026-11-29
+        # this charged FRICTION_BPS once — half a round trip per
+        # completed trade — flattering every equity number (see
+        # backtest/wr_costs.py for the re-priced audit).
+        bps -= ROUND_TRIP_BPS[sym]
         exit_bar = t + 1 + exit_i
         trades.append({
             "sym": sym, "tf": tf, "model": model, "R": R,
@@ -270,7 +281,27 @@ def write_report(out: dict, trades: list[dict]) -> None:
         "Sides are the app's PUBLISHED calls (`res[\"direction\"]`, "
         "mandate mask included) at each entry bar. First-touch TP/SL, "
         "SL wins same-bar ties, unresolved -> sign at window close "
-        "(tie = loss). Friction per trade.",
+        "(tie = loss).",
+        "",
+        "## Data & cost model — read before quoting an equity number",
+        "",
+        f"* **Bars**: real Binance Vision **{INTERVAL}** klines (the "
+        "KevinSherry2016/Crypto mirror) — an HOURLY stand-in for the "
+        "app's native **1m** candles (`app/feed.py`: REST interval=1m "
+        "+ `@kline_1m`). One bar = one hour, so the TF windows below "
+        "are W bars = 40/60/130/247/360 HOURS here vs 40-360 MINUTES "
+        "live. Not yet verified on 1m candles: set `WR_INTERVAL=1m` "
+        "once 1m klines are in the mirror to run the same harness at "
+        "live cadence.",
+        "* **Settlement**: first-touch inside each bar's high/low; if "
+        "both TP and SL fit inside the same bar the SL is assumed "
+        "first (conservative).",
+        "* **Friction**: FULL round trip per trade (taker fee + "
+        "measured slippage, both legs) = 12/12/14/14/20 bps of entry "
+        "for BTC/ETH/BNB/SOL/PAXG on the app's real order path "
+        "(Binance USDⓈ-M MARKET, `/fapi/v1/order`). Runs before "
+        "2026-11-29 charged half a round trip; `backtest/wr_costs.py` "
+        "re-prices those under honest 1m-execution costs.",
         "",
         "## Pooled win rate (break-even: 50% at 1:1, 40% at 1.5:1, "
         "33.3% at 2:1)",
