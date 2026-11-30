@@ -44,13 +44,21 @@ def _ev(**kw):
 
 def test_chain_is_a_strict_total_order():
     """The deciding tier's side IS the outcome; later tiers never move it."""
+    # v4 (2026-11-29): "score" sits BELOW the measured tiers — silent
+    # higher tiers here, so the confident score decides and the tiers
+    # below it (all disagreeing) must not move it
     e = _ev(score=0.5, fwd_side=-1, fwd_edge=-0.4, imp_side=-1, imp_conf=0.9,
-            brain_side=-1, brain_str=0.9, lean=-1.0, last_side=-1)
+            brain_side=-1, brain_str=0.9, lean=-1.0, last_side=-1,
+            order=("tape", "meta", "score", "score_weak", "lock", "last"))
     side, src, trace = resolve(e)
     assert side == 1 and src == SOURCE["score"]
     # the trace is the full precedence walk, in order
     tiers = [t["tier"] for t in trace]
     assert tiers[: len(tiers)] == [t for t in ORDER if t in tiers]
+    # and the shipped order really does put score below the measured
+    # tiers (the v4 sweep demotion — backtest/wr_sweep.md)
+    assert ORDER.index("score") > ORDER.index("brain")
+    assert ORDER.index("score") > ORDER.index("trend_fade")
 
 
 def test_weak_score_passes_to_measured_tiers():
@@ -69,14 +77,58 @@ def test_weak_score_passes_to_measured_tiers():
 
 def test_rescue_labels_are_stable_api():
     """impulse-rescue / forward-rescue strings survive the cleanup."""
+    # v4: the impulse tier is ABOVE the score tier — a confident score
+    # contradicted by a measured impulse state is the rescue case, and
+    # the impulse side wins (the engine prints the contradiction
+    # disclosure: "a RESCUE means the measured state MOVED the side")
     side, src, _ = resolve(_ev(score=-0.5, imp_side=1, imp_conf=0.4))
-    # score is confident but the impulse tier only fires when the score
-    # passes... so this case is the SCORE's (it was decisive)
-    assert src == SOURCE["score"]
+    assert side == 1 and src == "impulse-rescue"
     side, src, _ = resolve(_ev(score=0.001, imp_side=1, imp_conf=0.4))
     assert src == "impulse-rescue"
     side, src, _ = resolve(_ev(score=0.001, fwd_side=1, fwd_edge=0.3))
     assert src == "forward-rescue"
+    # with every measured tier silent, a confident score still decides
+    side, src, _ = resolve(_ev(score=-0.5, conf=0.9))
+    assert side == -1 and src == "fused-score"
+
+
+def test_sell_on_the_bare_score_sign_needs_more_evidence():
+    """v4 asymmetry (user 2026-11-29: "i am on loosing streak"): the
+    score family's shorts won 38-43% while its longs won 53-57% on the
+    continuous tape — a SELL resting on the score sign alone must clear
+    SELL_EVIDENCE_MULT x the noise floor. A clear downtrend still sells
+    (tape-coherence, tests/test_tape_regime.py)."""
+    from app.sidechain import SELL_EVIDENCE_MULT
+    assert SELL_EVIDENCE_MULT >= 1.5
+    # 1.25x gate of negative score: not enough for a SELL anywhere in
+    # the score family — it falls through to the measured tail
+    e = _ev(score=-0.025, conf=0.9)     # gate 0.02 -> 1.25x
+    side, src, trace = resolve(e)
+    assert src not in ("fused-score", "weak-fused-score")
+    assert side == 1                    # last_side fallback, never flat
+    # the SAME asymmetry in the weak tail: a below-gate positive still
+    # absorbs as BUY, a below-gate negative must not publish SELL
+    e = _ev(score=0.015, conf=0.9)
+    side, src, _ = resolve(e)
+    assert side == 1 and src == "weak-fused-score"
+    e = _ev(score=-0.015, conf=0.9)
+    side, src, _ = resolve(e)
+    assert side == 1 and src == "noise-gate fallback"
+    # and 1.5x+ of negative score still publishes SELL
+    e = _ev(score=-0.031, conf=0.9)
+    side, src, _ = resolve(e)
+    assert side == -1 and src == "fused-score"
+
+
+def test_measured_tiers_decide_before_the_fused_score():
+    """v4 demotion (backtest/wr_sweep.md: score-below-trend_fade was the
+    best variant on train AND test at 2:1): even a CONFIDENT fused
+    score does not pre-empt the measured fade of the chase."""
+    e = _ev(score=0.5, conf=0.9, trend_sign=-1,
+            tape_regime={"regime": "fluctuating", "side": 0,
+                         "strength": 0.2})
+    side, src, _ = resolve(e)
+    assert side == 1 and src == "trend-fade"
 
 
 def test_coin_flip_is_the_last_resort_and_never_flat():

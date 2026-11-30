@@ -67,6 +67,7 @@ def replay(rows: list[dict]) -> list[dict]:
             "brain_str": float(r["brain_str"] or 0.0),
             "lean": float(r["lean_side"] or 0),
             "trend_sign": int(r["trend_sign"] or 0),
+            "tape_regime": r.get("tape_regime") or {},
             "last_side": int(r["last_side"] or 0),
         }
         side, source, _trace = resolve(e)

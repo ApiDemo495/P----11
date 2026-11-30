@@ -335,6 +335,7 @@ def capture(data_root: str) -> list[dict]:
                     "imp_side": imp_side, "imp_conf": imp_conf,
                     "brain_side": brain_side, "brain_str": brain_str,
                     "trend_sign": trend_sign,
+                    "tape_regime": res.get("tape_regime") or {},
                     "prev_side": prev_side, "last_side": last_side,
                     "conf": float(res.get("confidence") or 0.0),
                     "sl_d": {str(k): v for k, v in sl_d.items()},

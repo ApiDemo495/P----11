@@ -51,7 +51,10 @@ Direction-source labels are stable API (tests and the UI read them):
 decide (the same situations the old rescues covered — now without a
 later writer undoing them).
 """
+
 from __future__ import annotations
+
+import os
 
 # ORDER — measured, not asserted. backtest/wr_matrix.py settled 2,550
 # REAL decision points (five tracked assets x five tf, Binance 1h tape
@@ -73,9 +76,16 @@ from __future__ import annotations
 #: a CLEAR tape (app/tape_regime.py) owns the call and no tier below it
 #: may publish the opposite side. The measured fades below are now
 #: fluctuation plays: they fire where they were measured to win.
+#: v4 (same day, user: "try to increase more i am on loosing streak"):
+#: "score" DEMOTED below the measured tiers — the sweep on the
+#: captured decision points showed the fused-score tier deciding too
+#: early and too often (46.2% WR over 117 continuous trades,
+#: −6,171 bps; its SHORTS were the bleed). It now fires only when the
+#: measured tiers above it all pass, and a SELL on the bare score sign
+#: must clear SELL_EVIDENCE_MULT x the noise floor.
 ORDER: tuple[str, ...] = (
-    "tape", "meta", "score", "impulse", "forward", "brain", "trend_fade",
-    "score_weak", "lock", "last",
+    "tape", "meta", "impulse", "forward", "brain", "trend_fade",
+    "score", "score_weak", "lock", "last",
 )
 
 # ── per-cell precedence (the user asked for the MAX win rate per asset
@@ -98,21 +108,23 @@ ORDER: tuple[str, ...] = (
 #     the sub-threshold score sign;
 #   * forward is demoted below brain (its settled record earns less than
 #     the consensus it used to pre-empt).
-# v3: "tape" leads every order — a clear tape is followed, never faded
-# (see ORDER above). The rest is v2's measured ordering.
+# v4: "tape" leads every order and "score" sits BELOW the measured
+# tiers everywhere (wr_sweep: score-below-trend_fade was the best
+# variant on train AND test at 2:1; score-below-lean was a no-op —
+# the lean tier never decides in between).
 CHAIN_ORDERS: dict[str, tuple[str, ...]] = {
-    "current": ("tape", "meta", "edge", "score", "lean", "brain", "forward",
-                "trend_fade", "score_weak", "lock", "last"),
-    "rescue_first": ("tape", "meta", "score", "impulse", "brain", "forward",
-                     "trend_fade", "score_weak", "lock", "last"),
-    "record_first": ("tape", "meta", "score", "edge", "impulse", "brain",
-                     "forward", "trend_fade", "score_weak", "lock", "last"),
-    "edge_first": ("tape", "meta", "edge", "score", "impulse", "brain",
-                   "forward", "trend_fade", "score_weak", "lock", "last"),
-    "fade_first": ("tape", "meta", "score", "trend_fade", "impulse", "brain",
-                   "forward", "score_weak", "lock", "last"),
-    "lean_up": ("tape", "meta", "score", "lean", "impulse", "brain", "forward",
-                "trend_fade", "score_weak", "lock", "last"),
+    "current": ("tape", "meta", "edge", "lean", "brain", "forward",
+                "trend_fade", "score", "score_weak", "lock", "last"),
+    "rescue_first": ("tape", "meta", "impulse", "brain", "forward",
+                     "trend_fade", "score", "score_weak", "lock", "last"),
+    "record_first": ("tape", "meta", "edge", "impulse", "brain", "forward",
+                     "trend_fade", "score", "score_weak", "lock", "last"),
+    "edge_first": ("tape", "meta", "edge", "impulse", "brain", "forward",
+                   "trend_fade", "score", "score_weak", "lock", "last"),
+    "fade_first": ("tape", "meta", "trend_fade", "impulse", "brain",
+                   "forward", "score", "score_weak", "lock", "last"),
+    "lean_up": ("tape", "meta", "lean", "impulse", "brain", "forward",
+                "trend_fade", "score", "score_weak", "lock", "last"),
 }
 DEFAULT_CHAIN = "rescue_first"
 
@@ -154,6 +166,28 @@ SOURCE: dict[str, str] = {
 #: (the old IMPULSE_RESCUE_CONF semantics — a whispered score is not a
 #: decision, it is an input to the measured tiers below it)
 CONF_THR = 0.15
+
+#: ASYMMETRIC EVIDENCE BAR for the score sign (user 2026-11-29: "i am
+#: on loosing streak"). Measured on the continuous tape (4,662 trades,
+#: backtest/results/wr_continuous.json): the score family's LONGS won
+#: 53-57% and earned +26k bps while its SHORTS won only 38-43% and
+#: bled -12k bps — and that held at EVERY slow-tape sign (longs won
+#: 50-63% in both directions; shorts lost in both). The five tracked
+#: assets drifted up through the whole record; a SELL resting on the
+#: symmetric score sign alone is a bet against that drift and must
+#: clear a higher bar than a BUY. A clear downtrend still publishes
+#: SELL — the tape-coherence tier is untouched — this only raises what
+#: a bare formula whisper must prove. SCORE_SELL_MULT tunes the bar
+#: (1.0 = the old symmetric rule); the value in use is the one the
+#: wr_matrix capture's TRAIN slice selected (backtest/wr_sweep.py).
+#: v4 selection (backtest/wr_sweep.py on the 2,550-point capture):
+#: demoting "score" below the measured tiers (trend_fade/brain family)
+#: gained +1.2pp train / +1.5pp test at 2:1 over the v3 order, and the
+#: 1.5 bar is a train-noise tie with 1.0 that the INDEPENDENT
+#: continuous-tape short-bleed evidence (different dataset) breaks in
+#: its favour. SCORE_SELL_MULT overrides; 1.0 restores the symmetric
+#: rule.
+SELL_EVIDENCE_MULT = float(os.environ.get("SCORE_SELL_MULT", "1.5"))
 
 
 def regime_side(state: dict | None) -> int:
@@ -239,7 +273,8 @@ def resolve(e: dict) -> tuple[int, str, list]:
         elif name == "edge":
             side = int(e.get("edge_side") or 0)
         elif name == "score":
-            if abs(sc) >= gate and conf >= conf_thr:
+            _need = gate * (SELL_EVIDENCE_MULT if sc < 0 else 1.0)
+            if abs(sc) >= _need and conf >= conf_thr:
                 cand = 1 if sc > 0 else -1
                 # hysteresis folded in: a merely-weak flip of the lock
                 # is not a decision
@@ -284,6 +319,11 @@ def resolve(e: dict) -> tuple[int, str, list]:
             # flip-flops the sealed window's side (hysteresis stays
             # whole: weak fresh noise against the lock passes to it)
             cand = (1 if sc > 0 else -1) if sc else 0
+            # the SELL bar applies wherever the score sign is the only
+            # evidence — the weak tail may not smuggle in what the
+            # score tier refused to publish
+            if cand < 0 and abs(sc) < gate * SELL_EVIDENCE_MULT:
+                cand = 0
             if cand and lock in (1, -1) and cand != lock:
                 side = 0
             else:
