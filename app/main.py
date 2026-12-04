@@ -1316,6 +1316,47 @@ async def systems(symbol: str = "BTC") -> JSONResponse:
     return JSONResponse({"ok": True, "symbol": symbol, "systems": data})
 
 
+@app.get("/api/measured")
+async def measured() -> JSONResponse:
+    """The measured layers behind the display (2026-12-04).
+
+    Three artifacts, read-only and cached by mtime in their own modules:
+
+    * ``lanes``      — per (asset, lane): the execution-horizon multiple
+                       (1..8x of the lane's own window), the stop multiple and
+                       the payoff the lane's real tape supports, with the
+                       held-out win rate and interval. This is what answers
+                       "why 60 minutes?" (a 60-minute window x a measured
+                       multiple) and "is tf1/tf2 weaker?" (yes, on held-out
+                       tape, with the numbers).
+    * ``trust``      — which direction era decides each lane, the measured
+                       brain-strength band, the tape's efficiency bar, and the
+                       per-lane reliability weights the CCI shares use.
+    * ``statistics`` — the null tests the advanced layer runs: is this tape a
+                       random walk, does its drift survive sign-flipping, how
+                       many independent observations a window really holds.
+
+    Nothing here can abstain and nothing is invented: an absent artifact
+    reports its fallback and says so.
+    """
+    from . import adv_stats, tf_policy, trust_model
+    out: dict = {"ok": True}
+    try:
+        out["lanes"] = tf_policy.summary()
+    except Exception as exc:                    # pragma: no cover
+        out["lanes"] = {"error": str(exc)}
+    try:
+        out["trust"] = trust_model.summary()
+    except Exception as exc:                    # pragma: no cover
+        out["trust"] = {"error": str(exc)}
+    try:
+        out["statistics"] = {"tests": sorted(
+            n for n in dir(adv_stats) if not n.startswith("_"))}
+    except Exception as exc:                    # pragma: no cover
+        out["statistics"] = {"error": str(exc)}
+    return JSONResponse(out)
+
+
 @app.post("/api/override/{symbol}/{tf}")
 async def override(symbol: str, tf: str) -> JSONResponse:
     """Manual override: forces an immediate fresh cycle for one timeframe,

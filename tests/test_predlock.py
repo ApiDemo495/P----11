@@ -81,9 +81,13 @@ def test_settle_uses_barriers_and_deadline_loss(tmp_path):
     assert row["outcome"] == "lost"
 
     # An unresolved call expires as a loss even at a favorable mark.
+    # The deadline is the measured EXECUTION HORIZON (window x 1..8x, see
+    # app/tf_policy.py and tests/test_horizon_rule.py), so the settle time
+    # is read from the sealed row instead of assumed to be one window.
     expired = j.seal("BNB", "tf1", direction=1, entry=100, tp=110, sl=90,
                      confidence=0.4, minutes=40, created_at=20_000)
-    assert j.settle("BNB", "tf1", 105.0, now=22_400)
+    _dead = float(expired["expires_at"]) + 40 * 60
+    assert j.settle("BNB", "tf1", 105.0, now=_dead)
     row = next(r for r in j.rows if r["id"] == expired["id"])
     assert row["outcome"] == "lost"
     assert "deadline expiry is a loss" in row["settle_reason"]
@@ -94,8 +98,10 @@ def test_post_expiry_target_touch_cannot_resurrect_call(tmp_path):
     j = _j(tmp_path)
     sealed = j.seal("BTC", "tf2", direction=1, entry=100, tp=102, sl=99,
                     confidence=0.4, minutes=60, created_at=10_000)
-    # Price only reaches target after the 60-minute prediction deadline.
-    out = j.settle("BTC", "tf2", 103, now=13_601)
+    # Price only reaches target AFTER the prediction's deadline — the 60-minute
+    # window times the measured execution multiple, not the window alone.
+    out = j.settle("BTC", "tf2", 103,
+                   now=float(sealed["expires_at"]) + 1)
     row = next(r for r in j.rows if r["id"] == sealed["id"])
     assert out and row["outcome"] == "lost"
     assert "later recovery ignored" in row["settle_reason"]
@@ -133,9 +139,10 @@ def test_settled_lock_is_appended_to_history(tmp_path, monkeypatch):
 def test_stats_are_scoped_and_persist_across_reload(tmp_path):
     path = tmp_path / "locks.json"
     j = PredictionJournal(str(path))
-    j.seal("BTC", "tf1", direction=1, entry=100, tp=101, sl=99,
-           confidence=0.4, minutes=22, created_at=0)
-    j.settle("BTC", "tf1", 100.5, now=1_400)
+    _btc = j.seal("BTC", "tf1", direction=1, entry=100, tp=101, sl=99,
+                  confidence=0.4, minutes=22, created_at=0)
+    j.settle("BTC", "tf1", 100.5,
+             now=float(_btc["expires_at"]) + 40 * 60)
     j.seal("ETH", "tf3", direction=-1, entry=100, tp=95, sl=105,
            confidence=0.4, minutes=130, created_at=10_000)
     j2 = PredictionJournal(str(path))

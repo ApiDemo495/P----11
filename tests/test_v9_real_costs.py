@@ -83,8 +83,11 @@ def test_era_ride_is_capped_to_the_configured_window_and_flips(tmp_path):
     assert out["locked"] is True and not out["already"]
     row = pl.rows[-1]
     assert row["settle_mode"] == "era_ride"
-    assert row["expires_at"] == now + 60 * 60.0
-    assert row["max_hold_s"] == 60 * 60.0
+    # a requested week is capped to the lane's EXECUTION HORIZON (its 60-min
+    # window x the measured multiple, app/tf_policy.py) — never to 60 min flat
+    assert row["max_hold_s"] == row["horizon_minutes"] * 60.0
+    assert row["expires_at"] == now + row["max_hold_s"]
+    assert 60 * 60.0 <= row["max_hold_s"] <= 8 * 60 * 60.0
 
     # Before the configured deadline, with no barrier touch and the
     # certified side unchanged, the prediction remains open.
@@ -125,7 +128,11 @@ def test_only_one_open_era_ride_per_symbol_tf(tmp_path):
                     sl=95.0, confidence=0.5, created_at=now,
                     max_hold_s=7 * 24 * 3600.0, gate_ok=True)
     assert first["locked"] and not first["already"]
-    assert first["expires_at"] == now + 60 * 60  # capped at tf2's duration
+    # capped at the lane's EXECUTION HORIZON — its 60-minute window times the
+    # measured multiple (app/tf_policy.py), never a fixed 60 minutes
+    assert first["expires_at"] == now + first["horizon_minutes"] * 60
+    assert first["horizon_minutes"] >= 60
+    assert first["window_minutes"] == 60
     second = pl.seal("BTC", "tf2", direction=1, entry=101.0, tp=111.0,
                      sl=96.0, confidence=0.5, created_at=now + 60,
                      max_hold_s=7 * 24 * 3600.0, gate_ok=True)
@@ -150,12 +157,19 @@ def test_window_locks_are_losses_at_their_configured_deadline(tmp_path):
             sl=95.0, confidence=0.5, created_at=now, gate_ok=True)
     row = pl.rows[-1]
     assert row["settle_mode"] == "window"
-    # the lock expires after the configured tf1=40m window.
+    # the lock lives for the lane's 40-minute window TIMES the measured
+    # execution multiple (1..8x); the window itself never changes
     from app.config import TIMEFRAMES
     W = TIMEFRAMES["tf1"]["minutes"] * 60
-    assert row["expires_at"] == now + W
-    settled = pl.settle("BTC", "tf1", 101.0, now=now + W + 60,
-                        side_now=-1)     # flip must NOT close a window lock
+    assert row["window_minutes"] * 60 == W
+    assert row["expires_at"] == now + row["horizon_minutes"] * 60
+    assert row["horizon_minutes"] % row["window_minutes"] == 0 or \
+        row["horizon_mult"] == 1
+    # settle PAST the horizon (W x the measured multiple): a window lock runs
+    # for its whole execution horizon, and a flip never closes one early
+    settled = pl.settle("BTC", "tf1", 101.0,
+                        now=now + row["horizon_minutes"] * 60 + 60,
+                        side_now=-1)
     assert len(settled) == 1
     assert settled[0]["status"] == "lost"    # unresolved expiry is a loss
 

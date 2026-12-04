@@ -1354,6 +1354,67 @@ def p21_qdpc(sc: Scene) -> tuple[float, float]:
 # ===========================================================================
 # PhysicsSystem — P1..P21 evaluation + P22 UFP (alpha weights, coupling)
 # ===========================================================================
+# ══════════════════════════════════════════════════════════════════════════
+# MEASURED DIAGNOSTICS (2026-12-04)
+# ══════════════════════════════════════════════════════════════════════════
+# The UFP is a weighted average of 21 mechanism readings. Averaging cannot
+# tell you whether the tape is a random walk with the weather described, so
+# three measurements are printed BESIDE the UFP (never folded into it, so no
+# existing weight, gate or test changes):
+#
+#   variance_ratio  Lo–MacKinlay VR(q) with its robust z — is the window
+#                   trending (VR > 1), a random walk (VR = 1) or reverting?
+#                   The Ising/Kramers-Moyal estimators describe the tape's
+#                   own autocorrelation; VR states the tradable consequence.
+#   hurst           long memory, corrected rescaled range. A 21-term physics
+#                   average on a H ≈ 0.5 tape has no directional content by
+#                   construction — this is the number that says so.
+#   entropy         conditional sign entropy: `coherence_ceiling` is 1 − rate
+#                   and is the ceiling on any pattern rule's win rate above a
+#                   coin flip. When it is ~0, the UFP's magnitude is noise.
+#
+# Every block returns ``ok=False`` with a reason on thin tape.
+
+def measured_diagnostics(sc: "Scene") -> dict:
+    """VR + Hurst + sign entropy of THIS window, with the honest n."""
+    try:
+        from . import adv_stats as _st
+    except Exception:                                   # pragma: no cover
+        return {"ok": False, "reason": "adv_stats unavailable"}
+    P = list(getattr(sc, "P", []) or [])
+    # 33 prices = 32 returns, the corrected-R/S minimum. A tf1 window (41
+    # bars) clears that, so the shortest lane is measured rather than refused;
+    # the variance ratio then uses the shortest q that its sample supports.
+    out: dict = {"source": ("adv_stats: Lo-MacKinlay VR(z), corrected-R/S "
+                            "Hurst, conditional sign entropy"),
+                 "ok": bool(len(P) >= 33)}
+    if len(P) < 33:
+        out["reason"] = f"needs >= 33 bars, had {len(P)}"
+        return out
+    vr = _st.variance_ratio(P, 2 if len(P) < 80 else 4)
+    h = _st.hurst(P)
+    signs = []
+    for i in range(1, len(P)):
+        if P[i - 1] > 0:
+            signs.append(1.0 if P[i] > P[i - 1] else
+                         (-1.0 if P[i] < P[i - 1] else 0.0))
+    ent = _st.entropy_rate(signs, order=2)
+    eff = _st.effective_n([(P[i] / P[i - 1] - 1.0) for i in range(1, len(P))
+                           if P[i - 1] > 0])
+    out["variance_ratio"] = vr
+    out["hurst"] = h
+    out["entropy"] = ent
+    out["effective_n"] = eff
+    # the composite verdict the panel prints in one line
+    if vr.get("ok") and h.get("ok"):
+        mode = str(h.get("verdict") or "")
+        out["regime"] = ("trending" if (mode == "persistent"
+                                        and float(vr.get("vr") or 1.0) > 1.0)
+                         else "reverting" if mode == "mean-reverting"
+                         else "random walk")
+    return out
+
+
 class PhysicsSystem:
     """Owns the physics layer: alpha weights (eta rule, persisted), the
     coupling/correlation rings, TPTI/T baselines and the UFP aggregate."""
@@ -1523,6 +1584,9 @@ class PhysicsSystem:
             "details": details,
             "h_eff": sc.h_eff,
             "t_market": sc.t_market,
+            # printed BESIDE the UFP, never folded into it: the tape's own
+            # random-walk test, long memory and sign entropy
+            "measured": measured_diagnostics(sc),
         }
 
         if record:

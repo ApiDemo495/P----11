@@ -59,37 +59,10 @@ EKMAN_SIGMA = 0.55        # prototype kernel width in (v,a,d) ∈ [-1,1]³
 PRIM_BASELINE_ALPHA = 0.02
 PRIM_STICKY_S = 1800.0
 PRIM_SHIFT_MIN = 0.20
-FG_WEIGHTS = {"volatility": 0.25, "momentum_volume": 0.25,
-              "social": 0.15, "surveys": 0.15, "dominance": 0.10,
-              "trends": 0.10}                     # alternative.me weights
-# alternative.me's "dominance" is BTC *market-cap share*, which needs cap
-# data this app does not have; our breadth channel is a different statistic
-# and is therefore reported as its own reading, never substituted into the
-# dominance slot. Only these two components are actually measured.
-FG_MEASURED = ("volatility", "momentum_volume")
-FG_MISSING = {
-    "dominance": ("BTC market-cap share needs a cap feed this app does not "
-                  "have — our breadth channel is a different statistic and "
-                  "is reported separately, not substituted"),
-    "social": "no social-media firehose connected — not estimated",
-    "surveys": "no investor survey feed connected — not estimated",
-    "trends": "no search-trends feed connected — not estimated",
-}
-
-# Ekman (1992) prototypes in (valence, arousal, dominance) ∈ [-1,1]³.
-# Positions follow Russell (1980) octants (excitement 45°, distress 135°,
-# displeasure 180°, depression 225°) plus Mehrabian & Russell (1974) for the
-# dominance axis (anger dominates, fear submits).
-PROTOTYPES = {
-    "fear":      (-0.70, 0.80, -0.60),
-    "anger":     (-0.50, 0.70, 0.70),
-    "disgust":   (-0.60, 0.20, 0.40),
-    "sadness":   (-0.70, -0.50, -0.60),
-    "surprise":  (0.00, 0.90, 0.00),
-    "enjoyment": (0.80, 0.30, 0.50),
-}
-
 #: alternative.me Crypto Fear & Greed published component weights.
+#: (2026-12-04: FG_WEIGHTS / FG_MISSING / PROTOTYPES were each declared twice
+#: in this module — the first copies silently shadowed the second, so an edit
+#: to either one could change nothing at runtime. Single source now.)
 FG_WEIGHTS = {"volatility": 0.25, "momentum_volume": 0.25,
               "social": 0.15, "surveys": 0.15, "dominance": 0.10,
               "trends": 0.10}
@@ -612,6 +585,10 @@ class EmotionSystem:
         zero_reasons: dict[str, str] = {}
         emos: dict[int, float] = {}
         dirs: dict[int, int] = {}
+        # §E3 measured affect: computed ONCE here, folded into the state at
+        # the end. Thin tape reports ok=False with its reason; it never
+        # changes the call's side and never blocks it.
+        _mkt_closes = list(market.get("closes") or cl or [])
 
         # drift t-stat of the window: the single most defensible "how strong
         # is the current move" measure (return / its own standard error)
@@ -1351,6 +1328,12 @@ class EmotionSystem:
             # E22 — the CERC behavioral composite, decomposed: three
             # telemetry vectors the panel prints beside the agreement sum
             "cerc_vectors": _cerc_vectors(emos, dirs, w),
+            # §E3 MEASURED AFFECT — what the tape's own statistics say about
+            # how believable this reading is. Independent of the channels:
+            # `regime_memory` says follow-or-fade, `credibility` says whether
+            # the drift survived sign-flipping, `information` says whether
+            # any sign structure exists at all.
+            "measured": _measured_affect(_mkt_closes),
         }
 
     # ------------------------------------------------------------------
@@ -1395,6 +1378,10 @@ class EmotionSystem:
             "retail": {"score": 0.0, "label": "retail quiet",
                        "channels": []},
             "hedge": {"score": 0.0, "label": "hedges quiet", "channels": []},
+            "measured": {"regime_memory": {"ok": False, "reason": "no tape"},
+                         "credibility": {"ok": False, "reason": "no tape"},
+                         "information": {"ok": False, "reason": "no tape"},
+                         "source": "no tape"},
         }
 
     # ------------------------------------------------------------------
@@ -1478,6 +1465,107 @@ class EmotionSystem:
         for (sym, tf), a in self.acc.items():
             out[f"{sym}:{tf}"] = [round(x, 4) for x in a]
         return out
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# §E3 — MEASURED AFFECT (2026-12-04)
+# ═══════════════════════════════════════════════════════════════════════
+# The four discipline channels above answer "is the TRADER about to do
+# something expensive?". They do not answer "is the TAPE in a state where
+# any call is likely to be right?". `app/adv_stats.py` can, and these three
+# readings are what the affect layer was missing:
+#
+#   regime_memory   Hurst + variance-ratio tells the affect layer whether the
+#                   window is PERSISTENT (follow) or MEAN-REVERTING (fade).
+#                   A "fear" reading on a persistent tape and the same reading
+#                   on a reverting tape are different trades; the affect layer
+#                   used to publish them as one number.
+#   move_credibility  the permutation p-value of the window's drift: a move
+#                   that survives sign-flipping is real evidence, a move that
+#                   does not is noise wearing a direction. `z_drift` alone
+#                   cannot tell those apart.
+#   information_content  sign entropy rate: 1 bit = a coin flip, and then no
+#                   emotional reading is allowed to claim conviction.
+#
+# All three are pure functions of the closes, return ``ok=False`` with a
+# reason on thin tape (never a plausible zero), and NEVER abstain the call —
+# they only re-scale how much the affect layer is believed.
+
+def regime_memory(closes: list[float]) -> dict:
+    """Persistence vs reversion of the tape, in one dict (adv_stats)."""
+    try:
+        from . import adv_stats as _st
+    except Exception:                                   # pragma: no cover
+        return {"ok": False, "reason": "adv_stats unavailable"}
+    c = [float(x) for x in (closes or []) if x and float(x) > 0]
+    if len(c) < 33:
+        return {"ok": False, "reason": f"needs >= 33 closes, had {len(c)}"}
+    h = _st.hurst(c)
+    vr = _st.variance_ratio(c, 2 if len(c) < 80 else 4)
+    if not h.get("ok"):
+        return {"ok": False, "reason": h.get("reason") or "hurst unavailable"}
+    H = float(h.get("H") or 0.5)
+    mode = h.get("verdict") or "random"
+    # how much the affect layer should be believed in each regime: a fade
+    # is the right response to reversion, a follow to persistence, and
+    # NOTHING is more informative on a random tape.
+    follow = _clamp((H - 0.45) / 0.20, -1.0, 1.0)
+    return {"ok": True, "hurst": round(H, 4), "mode": mode,
+            "vr": (vr.get("vr") if vr.get("ok") else None),
+            "follow_vs_fade": round(follow, 3),
+            "reading": ("persistent tape — follow the move" if follow > 0.25
+                        else "reverting tape — fade the move" if follow < -0.25
+                        else "random walk — neither follow nor fade has an edge")}
+
+
+def move_credibility(closes: list[float], *, n_perm: int = 200) -> dict:
+    """Does this window's drift survive a permutation test?"""
+    try:
+        from . import adv_stats as _st
+    except Exception:                                   # pragma: no cover
+        return {"ok": False, "reason": "adv_stats unavailable"}
+    c = [float(x) for x in (closes or []) if x and float(x) > 0]
+    if len(c) < 20:
+        return {"ok": False, "reason": f"needs >= 20 closes, had {len(c)}"}
+    p = _st.permutation_drift(c, n_perm=n_perm)
+    if not p.get("ok"):
+        return {"ok": False, "reason": p.get("reason") or "test unavailable"}
+    pv = float(p.get("p_perm") or 1.0)
+    return {"ok": True, "p_perm": round(pv, 4), "t": p.get("t"),
+            # 1.0 = fully believable, 0.0 = indistinguishable from noise
+            "credibility": round(_clamp(1.0 - pv / 0.20, 0.0, 1.0), 3),
+            "reading": p.get("verdict") or ""}
+
+
+def information_content(signs: list[float]) -> dict:
+    """How much directional structure the sign series holds (bits)."""
+    try:
+        from . import adv_stats as _st
+    except Exception:                                   # pragma: no cover
+        return {"ok": False, "reason": "adv_stats unavailable"}
+    er = _st.entropy_rate(signs, order=2)
+    if not er.get("ok"):
+        return {"ok": False, "reason": er.get("reason") or "unavailable"}
+    bits = float(er.get("predictable_bits") or 0.0)
+    return {"ok": True, "entropy_rate_bits": er.get("entropy_rate_bits"),
+            "predictable_bits": round(bits, 4),
+            "conviction_allowed": round(_clamp(bits / 0.05, 0.0, 1.0), 3),
+            "reading": er.get("verdict") or ""}
+
+
+def _measured_affect(closes: list[float]) -> dict:
+    """The three readings above in one block, for ``compute`` to fold in."""
+    signs = []
+    c = [float(x) for x in (closes or []) if x]
+    for i in range(1, len(c)):
+        if c[i - 1] > 0:
+            signs.append(1.0 if c[i] > c[i - 1] else
+                         (-1.0 if c[i] < c[i - 1] else 0.0))
+    return {"regime_memory": regime_memory(c),
+            "credibility": move_credibility(c),
+            "information": information_content(signs),
+            "source": ("adv_stats: corrected-R/S Hurst + Lo-MacKinlay VR + "
+                       "sign-permutation drift test + conditional sign entropy")}
 
 
 def _crowd(emos, dirs, ids, labels):

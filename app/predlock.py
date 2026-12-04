@@ -14,6 +14,17 @@ A lock is a sealed, immutable record:
 
 Rules
 -----
+* **The expiry is the EXECUTION HORIZON, not the label.**  A lane's window is
+  the time the call is *about*; the time it may take to get paid is a
+  multiple of that window (the user's rule: "maximum time a prediction can
+  run is 3x / 4x / 8x of its own tf, depending on the situation"). The
+  multiplier is measured per lane on real tape (``app/tf_policy.py``,
+  artifact ``backtest/results/tf_policy.json``): every 1x-window point is
+  tested first and only a window that measurably wins and earns more with
+  more time is extended — and never past 8x.  ``minutes`` stays the lane's
+  own window; ``expires_at - created_at`` is the horizon in force, and the
+  record carries ``window_minutes`` / ``horizon_mult`` / ``horizon_why`` so
+  no reader has to infer which one a row means.
 * **One lock per (asset, timeframe, window).**  A second ANALYSE inside the
   same window returns the existing lock with ``already=True``.  That is what
   "locked" means; it is not a to-do list that moves every 45 s.
@@ -65,6 +76,55 @@ MIN_CONF = 0.0
 # (named, with the distance), never a silent repair and never an invented
 # grade: the seal path re-anchors on the live price and seals again.
 ANCHOR_TOL_BPS = 2.0     # anchor vs live market tolerance at seal time
+
+#: The hardest cap on how far past its own window a call may run. The user's
+#: rule ("3x, or 4x, or 8x depending on the situation") is a CEILING; the
+#: measured per-lane choice lives in app/tf_policy.py and is never allowed
+#: past it.
+HORIZON_MULT_CAP = 8
+
+
+def horizon_for(symbol: str, tf: str, minutes: int | None = None) -> dict:
+    """The EXECUTION HORIZON this (asset, lane) may use, and why.
+
+    Returns ``{window_minutes, mult, horizon_minutes, source, why}``. The
+    window is the lane's own length (40/60/130/247/360); the horizon is what
+    the measured policy allows the trade to run to (1x .. 8x).
+
+    The measurement comes from ``backtest/results/tf_policy.json``
+    (walk-forward on real tape), and it is then snapped into the user's rule
+    (``app/tf_policy.rule_horizon``): the allowed lives are 3x, 4x or 8x of
+    the lane's own window — never 1x/2x, never a fixed number of minutes —
+    with 8x for the very short lanes (tf1, tf2), 4x for tf3, and 3x/4x for
+    the long lanes (tf4, tf5). When the artifact is absent the RULE still
+    applies, and ``source`` says the number came from the rule.
+    """
+    W = int(minutes or (TIMEFRAMES.get(tf) or {}).get("minutes")
+            or 0) or 0
+    # The fallback is the USER'S RULE, not one window: a 40/60-minute lane
+    # may run 8x, a 130-minute lane 4x, a 247/360-minute lane 3x. One window
+    # is not a legal life any more, so the no-policy answer is the rule.
+    _rule_mult = {"tf1": 8, "tf2": 8, "tf3": 4, "tf4": 3, "tf5": 3}
+    _fb = int(_rule_mult.get(str(tf).lower()) or 3)
+    out = {"window_minutes": W, "mult": _fb, "measured_mult": None,
+           "horizon_minutes": W * _fb, "rule_verdict": "rule (no policy read)",
+           "source": "the user's 3x/4x/8x rule (no measured policy)",
+           "why": (f"no measured policy for this lane — the rule sets the "
+                   f"life: {W}-minute window x {_fb}x = {W * _fb} minutes")}
+    try:
+        from . import tf_policy
+        pol = tf_policy.horizon(symbol, tf)
+    except Exception:                                  # pragma: no cover
+        pol = None
+    if pol and pol.get("mult"):
+        m = int(pol["mult"])
+        m = max(1, min(HORIZON_MULT_CAP, m))
+        out.update({"mult": m, "horizon_minutes": W * m,
+                    "measured_mult": pol.get("measured_mult"),
+                    "rule_verdict": pol.get("rule_verdict"),
+                    "source": str(pol.get("source") or "measured policy"),
+                    "why": str(pol.get("why") or "")})
+    return out
 
 
 def _barrier_behind_market(direction: int, entry: float, tp: float,
@@ -188,14 +248,20 @@ class PredictionJournal:
         if tf not in TF_ORDER:
             return self._refuse(["unknown timeframe " + str(tf)])
         W = int(minutes or TIMEFRAMES[tf]["minutes"])
+        # THE EXECUTION HORIZON (user rule 2026-12-04): a lane's window is
+        # what the call is ABOUT; the time it may take to pay is a measured
+        # multiple of that window, capped at 8x. The window key (and the
+        # one-lock-per-window rule) stays the lane's own window.
+        _hz = horizon_for(symbol, tf, W)
+        _hz_s = _hz["horizon_minutes"] * 60.0
         effective_max_hold_s = None
         if max_hold_s is not None:
             requested_hold = _finite(max_hold_s)
             if requested_hold is None or requested_hold <= 0:
                 return self._refuse(["max_hold_s must be positive and finite"])
-            # The stated prediction window is an absolute ceiling; research
+            # The stated execution horizon is an absolute ceiling; research
             # era rides may not extend a sealed prediction beyond it.
-            effective_max_hold_s = min(requested_hold, W * 60.0)
+            effective_max_hold_s = min(requested_hold, _hz_s)
         entry_f, tp_f, sl_f = _finite(entry), _finite(tp), _finite(sl)
         conf = _finite(confidence)
         checks: list[str] = []
@@ -286,13 +352,24 @@ class PredictionJournal:
             "symbol": symbol,
             "tf": tf,
             "window": window,
+            # `minutes` is the lane's OWN window (what the call is about);
+            # `horizon_minutes` is how long it may take to pay. They differ
+            # whenever the measured policy extends the lane, and the record
+            # says which is which so a 3-hour row on a 60-minute lane reads
+            # as "60-minute call, 3x horizon" and never as a 3-hour call.
             "minutes": W,
+            "window_minutes": W,
+            "horizon_mult": int(_hz["mult"]),
+            "horizon_minutes": int(_hz["horizon_minutes"]),
+            "horizon_source": str(_hz["source"]),
+            "horizon_why": str(_hz["why"])[:300],
             "created_at": now,
             # §18 era ride: expires_at becomes the MAXIMUM HOLD (the
             # ride exits earlier at TP, SL or the certified side
-            # flipping); a plain window lock keeps the window horizon.
+            # flipping); a plain lock expires at the measured EXECUTION
+            # HORIZON (window x measured multiple, capped at 8x).
             "expires_at": (now + effective_max_hold_s
-                           if effective_max_hold_s else now + W * 60.0),
+                           if effective_max_hold_s else now + _hz_s),
             "settle_mode": ("era_ride" if effective_max_hold_s else "window"),
             "max_hold_s": effective_max_hold_s,
             "direction": int(direction),
@@ -460,9 +537,15 @@ class PredictionJournal:
                 # deadline even when price is favorable then or later moves
                 # to TP. Later bars belong to a new prediction, not this one.
                 result = "lost"
-                reason = (f"prediction expired unresolved at the "
-                          f"{row.get('minutes')}-minute deadline; "
-                          "deadline expiry is a loss, later recovery ignored")
+                _hm = int(row.get("horizon_minutes") or row.get("minutes") or 0)
+                _wm = int(row.get("window_minutes") or row.get("minutes") or 0)
+                reason = (f"prediction expired unresolved at its "
+                          f"{_hm}-minute execution horizon"
+                          + (f" ({_wm}-minute window x"
+                             f" {row.get('horizon_mult')}x)"
+                             if _hm != _wm else "")
+                          + "; deadline expiry is a loss, later recovery "
+                          "ignored")
             if result is None:
                 continue
             row["status"] = {"won": "won", "lost": "lost",

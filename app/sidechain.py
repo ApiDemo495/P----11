@@ -52,6 +52,20 @@ Direction-source labels are stable API (tests and the UI read them):
 "impulse-rescue" and "forward-rescue" are produced when those tiers
 decide (the same situations the old rescues covered — now without a
 later writer undoing them).
+
+v5 (2026-12-04, user: "tf1 and tf2 are getting me into losing streak —
+analyse each tf") — the tiers now carry MEASURED evidence bars from
+``app/trust_model.py`` (artifact ``backtest/results/trust_model.json``,
+2,550 real decision points x 5 lanes):
+
+* ``brain`` accepts only 0.25 <= strength < 0.55. Above 0.55 the same tier
+  won 40.4 % (n=136) — a very confident brain consensus is the weakest one.
+* ``tape`` (coherence) needs an efficiency ratio >= 0.40 and never issues a
+  bare SELL: below 0.4 it won 41.1 %, its SELLs 16-24 %.
+* the precedence list is chosen PER LANE from the same measurement
+  (``trust_model.chain_for``): tf1/tf2 run v4 (brain above tape), most
+  tf3-tf5 cells keep v3. A cell measured onto the accuracy-weighted VOTE
+  resolves through ``trust_model.vote`` instead of a precedence list.
 """
 
 from __future__ import annotations
@@ -260,16 +274,57 @@ def resolve(e: dict) -> tuple[int, str, list]:
     trace: list[dict] = []
     cell = e.get("cell")
     _chain_name = None
+    _policy = ""
     if not e.get("order") and isinstance(cell, tuple):
         _chain_name = CELL_CHAIN.get((str(cell[0]), str(cell[1])))
+        # v5: the lane's own measured precedence (app/trust_model.py) wins
+        # over the hand-written table; the table stays as the fallback.
+        try:
+            from . import trust_model as _tm
+            _tc = _tm.chain_for(str(cell[0]), str(cell[1]))
+            _policy = str(_tc.get("policy") or "")
+            if _policy == "vote" and not e.get("no_vote"):
+                _v = _tm.vote(str(cell[0]), str(cell[1]), e)
+                if int(_v.get("side") or 0) in (1, -1):
+                    trace.append({"tier": "vote", "side": int(_v["side"])})
+                    return (int(_v["side"]),
+                            "measured-era-vote", trace)
+            if _tc.get("order"):
+                order = tuple(_tc["order"])
+        except Exception:                       # pragma: no cover
+            pass
     order = tuple(e.get("order")
-                  or CHAIN_ORDERS.get(_chain_name or DEFAULT_CHAIN, ORDER))
+                  or (order if _policy else
+                      CHAIN_ORDERS.get(_chain_name or DEFAULT_CHAIN, ORDER)))
+    # A one-way tape (efficiency >= TAPE_OWN_ER) still OWNS the call: the
+    # coherence tier is moved to the front whatever the lane's measured
+    # precedence says. Weak/mediocre tapes do not get that authority — they
+    # merely stay in the list at their measured position.
+    if not e.get("order"):
+        try:
+            from . import trust_model as _tm4
+            _tr = e.get("tape_regime") or {}
+            if _tm4.tape_gain(_tr, int(_tr.get("side") or 0)).get("owns"):
+                order = ("tape",) + tuple(t for t in order if t != "tape")
+        except Exception:                           # pragma: no cover
+            pass
 
     for name in order:
         side = 0
         if name == "tape":
             tr = e.get("tape_regime") or {}
             _ts = int(tr.get("side") or 0)
+            # v5 EVIDENCE BAR (app/trust_model.py): the coherence tier keeps
+            # its place only where it measured an edge — efficiency >= 0.40,
+            # and never a bare SELL (its measured SELL win rate is 16-24 %).
+            # Below the bar the tier PASSES and the eras below it decide.
+            if _ts in (1, -1) and not e.get("tape_bar_off"):
+                try:
+                    from . import trust_model as _tm2
+                    if not _tm2.tape_gain(tr, _ts)["accept"]:
+                        _ts = 0
+                except Exception:                   # pragma: no cover
+                    pass
             if _ts in (1, -1):
                 # DRIFT-CONDITIONAL (measured 2024-26 real tape, 5
                 # assets x 5 windows, n=2,421-7,703 per cell): in a
@@ -315,6 +370,18 @@ def resolve(e: dict) -> tuple[int, str, list]:
             if (int(e.get("brain_side") or 0) in (1, -1)
                     and float(e.get("brain_str") or 0.0) >= brain_thr):
                 side = int(e["brain_side"])
+                # v5 MEASURED BAND (app/trust_model.brain_gain): the brain
+                # era won 56-57 % inside 0.25-0.55 strength and 40.4 % above
+                # it. Past the band the tier PASSES rather than publish its
+                # weakest calls.
+                if side in (1, -1) and not e.get("brain_bar_off"):
+                    try:
+                        from . import trust_model as _tm3
+                        if not _tm3.brain_gain(
+                                float(e.get("brain_str") or 0.0))["accept"]:
+                            side = 0
+                    except Exception:               # pragma: no cover
+                        pass
         elif name == "trend_fade":
             ts = int(e.get("trend_sign") or 0)
             if ts:

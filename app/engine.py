@@ -1621,6 +1621,19 @@ class PredictionEngine:
                 "tracer": round(tracer_raw.get(tf, 0.0), 6),
                 "tracer_detail": tracer_detail,
             }
+            # HF4-HF6 (2026-12-04): is the footprint IMPACTFUL, statistically
+            # distinguishable from noise, and concentrated in a few prints?
+            # Published beside `combined` — `combined_measured` is the same
+            # signal scaled by its own credibility, and nothing here can flip
+            # the CCI's sign. A failure keeps the block's reason.
+            try:
+                phys_raw[tf]["hedge"]["measured"] = hedgefund.measured_block(
+                    ifr["value"], dpad["value"], smdi, hedge_raw[tf],
+                    list(getattr(ctxs[tf], "P", []) or []),
+                    list(getattr(ctxs[tf], "V", []) or []))
+            except Exception:
+                log.debug("hedge measured block failed for %s|%s",
+                          symbol, tf, exc_info=True)
 
         # 7b) Bgn synchronization of the part-3 signals across timeframes
         physics_sync = BgnSynchronizer.adjust(
@@ -3057,6 +3070,13 @@ class PredictionEngine:
                     "tier_rule": results[tf].get("tier_rule"),
                     "calib_provisional": results[tf].get("calib_provisional"),
                     "lock": dict(self.locks.get((symbol, tf)) or {}),
+                    # THE LANE'S MEASURED CONTRACT (2026-12-04, user rule:
+                    # "maximum time a prediction can live = 3x / 4x / 8x of
+                    # its own tf"): its window, its execution multiple, and
+                    # the stop multiple / payoff its own tape supports. A
+                    # missing artifact returns 1x and says so — never an
+                    # invented horizon.
+                    "lane": self._lane_block(symbol, tf),
                     "asset_floor": results[tf].get("asset_floor"),
                     "asset_nature": results[tf].get("asset_nature"),
                     "behavior": results[tf].get("behavior"),
@@ -3119,6 +3139,10 @@ class PredictionEngine:
                         "risk": em.get("risk"),
                         "retail": em.get("retail"),
                         "hedge": em.get("hedge"),
+                        # §E3 measured affect (Hurst/VR, permutation p, sign
+                        # entropy) — what the TAPE says about how believable
+                        # this reading is; never a change to the side
+                        "measured": em.get("measured"),
                         "features": em.get("features") or {},
                         "zero_reasons": em.get("zero_reasons") or {},
                         "zero_causes": em.get("zero_causes") or {},
@@ -3153,6 +3177,8 @@ class PredictionEngine:
                             k: v for k, v in phys["details"].items()
                             if str(k).startswith("p")
                         },
+                        # printed BESIDE the UFP, never folded into it
+                        "measured": phys.get("measured"),
                     },
                     "news": {
                         "value": news_sync[tf],
@@ -6962,6 +6988,27 @@ class PredictionEngine:
             series = None
         cache[symbol] = series
         return series
+
+    @staticmethod
+    def _lane_block(symbol: str, tf: str) -> dict:
+        """The measured per-lane contract for the display (never raises).
+
+        Reads ``app/tf_policy`` (artifact: backtest/results/tf_policy.json),
+        which is mtime-cached, so this is a dict build per pass, not I/O.
+        """
+        try:
+            from . import tf_policy as _tp
+            out = _tp.block(symbol, tf)
+            return {k: out.get(k) for k in (
+                "window_minutes", "horizon_minutes", "horizon_mult",
+                "horizon_why", "stop_multiple", "payoff", "measured",
+                "admissible", "held_out", "rule", "source", "why",
+                "measured_mult", "rule_verdict")}
+        except Exception:
+            return {"window_minutes": int(TIMEFRAMES[tf]["minutes"]),
+                    "horizon_minutes": int(TIMEFRAMES[tf]["minutes"]),
+                    "horizon_mult": 1, "measured": False,
+                    "why": "lane policy unavailable — shipped window"}
 
     @staticmethod
     def _grid_window(tf: str, now: float) -> tuple[float, float]:

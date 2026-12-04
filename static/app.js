@@ -1851,6 +1851,31 @@ function renderHero() {
         return `<div class="kv"><span>TP:SL ratio</span><b>${rr.toFixed(2)}:1 <span class="dim" style="font-size:11px">(${src} ${px(tgt)} vs stop ${px(heroSl)} from entry ${px(heroEntry)})</span>${_warn}${_contractNote}</b></div>`;
       })()}`;
   }
+  // ── THE LANE'S MEASURED LIFE (user rule 2026-12-04) ──────────────────
+  // "maximum time a prediction can live = 3x / 4x / 8x of its original tf".
+  // The window is what the call is ABOUT; the horizon is how long it may
+  // take to pay, and it is a measured multiple of that window (app/
+  // tf_policy.py). The row states both, never the product alone, so a
+  // 60-minute lane with a 3x horizon reads "60-min call · 180-min life" and
+  // not "3-hour prediction". A missing artifact prints its fallback reason.
+  {
+    const ln = res.lane || cyc?.lane || null;
+    // one host element in the hero markup (data-hero-lane); the renderer only
+    // fills it, so switching tf can never leave a stale horizon on screen
+    const host = document.querySelector("[data-hero-lane]");
+    if (ln && ln.window_minutes) {
+      const mult = ln.horizon_mult || 1;
+      const held = ln.held_out || {};
+      host.innerHTML = `<div class="kv"><span>lane window → prediction life</span>
+        <b class="${mult > 1 ? "acc-up" : ""}">${ln.window_minutes} min × ${mult}× = <b>${ln.horizon_minutes} min</b>
+        <span class="dim" style="font-size:11px">(${ln.window_minutes}-minute call, ${ln.horizon_minutes}-minute life)</span></b></div>
+        <div class="kv"><span>the rule (8× very short · 4× medium · 3× long)</span><b class="dim">${esc(ln.rule_verdict || "—")}${ln.measured_mult != null && ln.measured_mult !== mult ? ` · measured asked for ${ln.measured_mult}×` : ""}</b></div>
+        <div class="kv"><span>measured on this lane's tape</span><b class="dim">${ln.measured
+          ? `${esc(ln.rule || "—")} · stop ${fmt(ln.stop_multiple, 1)}σ · payoff ${fmt(ln.payoff, 2)}:1 · held-out ${held.wr == null ? "—" : Math.round(held.wr * 100) + "%"} (n${held.n ?? "—"})${ln.admissible ? "" : " · no positive-EV point"}`
+          : esc(ln.why || "unmeasured — shipped 1× window")}</b></div>
+        ${ln.horizon_why ? `<div class="hint">${esc(ln.horizon_why)}</div>` : ""}`;
+    } else if (host) { host.innerHTML = ""; }
+  }
   // TP ladder — the TF's own horizon ALWAYS first (user rule)
   // provisional card / missing cycles: fall back to the measured preview
   // rungs the analysis already published, so the ladder is never empty
@@ -4062,7 +4087,23 @@ async function loadEmotion() {
         <div class="kv"><span>RETAIL emotion (herd/crowd/news channels)</span><b>${em.retail ? `${em.retail.score >= 0 ? "+" : ""}${fmt(em.retail.score, 3)} · ${esc(em.retail.label)}` : "—"}</b></div>
         <div class="kv"><span>HEDGE / smart-money emotion (absorption/divergence)</span><b>${em.hedge ? `${em.hedge.score >= 0 ? "+" : ""}${fmt(em.hedge.score, 3)} · ${esc(em.hedge.label)}` : "—"}</b></div>
         <div class="kv"><span>crowd split (retail − hedge)</span><b>${em.retail && em.hedge ? fmt(em.retail.score - em.hedge.score, 3) + (Math.abs(em.retail.score - em.hedge.score) > 0.3 ? " · crowds DISAGREE" : " · crowds aligned") : "—"}</b></div>
-      </div>`;
+      </div>
+      ${(em.measured ? (() => {
+        // §E3 MEASURED AFFECT: what the TAPE's own statistics say about how
+        // believable the affect reading is. These are null tests, not
+        // sentiment: a random walk here means no affect reading has an edge,
+        // and the panel says exactly that instead of colouring the cells.
+        const m = em.measured || {};
+        const rm = m.regime_memory || {}, cr = m.credibility || {},
+              inf = m.information || {};
+        const ok = (o) => o && o.ok;
+        return `<div class="kv-row" style="margin-top:6px">
+          <div class="kv"><span>regime memory (Hurst, corrected R/S)</span><b class="${ok(rm) ? (rm.follow_vs_fade > 0.25 ? "acc-up" : rm.follow_vs_fade < -0.25 ? "acc-dn" : "") : "dim"}">${ok(rm) ? `H ${fmt(rm.hurst, 3)} · ${esc(rm.mode)}${rm.vr == null ? "" : ` · VR ${fmt(rm.vr, 2)}`}` : esc(rm.reason || "—")}</b></div>
+          <div class="kv"><span>move credibility (sign-permutation p)</span><b class="${ok(cr) ? (cr.credibility > 0.5 ? "acc-up" : "dim") : "dim"}">${ok(cr) ? `p ${fmt(cr.p_perm, 3)} · credibility ${fmt(cr.credibility, 2)}` : esc(cr.reason || "—")}</b></div>
+          <div class="kv"><span>information content (sign entropy)</span><b class="${ok(inf) ? (inf.predictable_bits > 0.05 ? "acc-up" : "dim") : "dim"}">${ok(inf) ? `${fmt(inf.entropy_rate_bits, 3)} bits/step · ${fmt(inf.predictable_bits, 3)} predictable` : esc(inf.reason || "—")}</b></div>
+        </div>
+        <div class="hint">Measured affect: the Hurst/VR pair says whether this tape follows or fades, the permutation p says whether the window's drift survives sign-flipping, and the entropy rate says how much directional structure exists at all (1 bit = a coin flip). None of these can change the side — they say how much the emotion reading should be believed.</div>`;
+      })() : "")}`;
     const grid = $("#em-grid");
     if (!grid.children.length) {
       for (let i = 1; i <= 22; i++) {
@@ -4138,7 +4179,15 @@ async function loadPhysics() {
       <div class="kv"><span>DRPT ×(1−x)</span><b>${fmt(ph.drpt, 4)}</b></div>
       <div class="kv"><span>GSPI ×(1−x)</span><b>${fmt(ph.gspi, 4)}</b></div>
       <div class="kv"><span>TME → CCI id 99</span><b>${fmt(ph.tme, 4)}</b></div>
-      <div class="kv"><span>alpha mixing</span><b>${fmt(Object.values(ph.alpha || {})[0], 4)}</b></div>`;
+      <div class="kv"><span>alpha mixing</span><b>${fmt(Object.values(ph.alpha || {})[0], 4)}</b></div>
+      ${(ph.measured && ph.measured.ok ? (() => {
+        // printed BESIDE the UFP, never folded into it: the tape's own
+        // random-walk test, long memory and sign entropy (2026-12-04)
+        const m = ph.measured, vr = m.variance_ratio || {}, h = m.hurst || {},
+              e = m.entropy || {}, eff = m.effective_n || {};
+        return `<div class="kv"><span>tape regime (VR z / Hurst)</span><b class="${m.regime === "random walk" || !m.regime ? "dim" : m.regime === "trending" ? "acc-up" : "acc-dn"}">${esc(m.regime || "—")} · VR ${fmt(vr.vr, 2)} (z ${fmt(vr.z, 2)}) · H ${fmt(h.H, 3)}</b></div>
+        <div class="kv"><span>signal structure</span><b class="${(e.predictable_bits || 0) > 0.05 ? "acc-up" : "dim"}">${fmt(e.entropy_rate_bits, 3)} bits/step · ${fmt(e.predictable_bits, 3)} predictable · n_eff ${fmt(eff.effective_n, 0)} of ${eff.n ?? "—"}</b></div>`;
+      })() : "")}`;
     const bgn = (S.snap?.bgn || {})[S.symbol] || {};   // selected asset — no asset is hard-coded
     $("#ph-bgn").innerHTML = `<div class="cell h">β</div>` +
       TF.map(t => `<div class="cell h">${t.toUpperCase()}</div>`).join("") +
@@ -4706,6 +4755,17 @@ async function loadBrains() {
       <div class="kv"><span>TEDR → P6 DRPT</span><b>${fmt(em.tedr, 4)} → ${fmt(ph.drpt, 2)}</b></div>
       <div class="kv"><span>HF flags IFR/DPAD/SMDI</span><b>${hf.ifr ? "IFR " : ""}${hf.dpad ? "DPAD " : ""}${hf.smdi ? "SMDI " : ""}${!hf.ifr && !hf.dpad && !hf.smdi ? "—" : ""}</b></div>
       <div class="kv"><span>hedge combined</span><b>${fmt(hf.combined, 4)}</b></div>
+      ${(hf.measured ? (() => {
+        // HF4-HF6 (2026-12-04): is the footprint impactful, credible, and
+        // concentrated? `combined_measured` is the same signal scaled by its
+        // own permutation credibility — it can shrink a footprint, never
+        // flip the call.
+        const m = hf.measured, k = m.kyle || {}, c = m.credibility || {},
+              cf = m.concentration || {};
+        return `<div class="kv"><span>impact (Kyle λ bps / Amihud)</span><b class="${k.ok && (k.lambda_bps_per_1pct_vol || 0) > 1 ? "acc-up" : "dim"}">${k.ok ? `${fmt(k.lambda_bps_per_1pct_vol, 3)} bp per 1% vol · R² ${fmt(k.r2, 2)}` : esc(k.reason || "—")}</b></div>
+        <div class="kv"><span>footprint credibility → combined</span><b class="${c.ok && c.credibility > 0.5 ? "acc-up" : "dim"}">${c.ok ? `p ${fmt(c.p_perm, 3)} · ${fmt(hf.combined, 3)} → ${fmt(m.combined_measured, 3)}` : esc(c.reason || "—")}</b></div>
+        <div class="kv"><span>volume concentration (Herfindahl)</span><b class="dim">${cf.ok ? `${fmt(cf.herfindahl, 3)} · top ${Math.round((cf.top_share || 0) * 100)}% · ${fmt(cf.effective_bars, 1)} effective bars` : esc(cf.reason || "—")}</b></div>`;
+      })() : "")}
       <div class="kv"><span>double-check</span><b>${s.double_check ? s.double_check.label + (s.double_check.agree ? " ✓" : " ✗") : "—"}</b></div>
       <div class="hint">Seams update every GRC; corel edges accumulate over the 50-GRC window.</div>`;
   } catch (e) { toast("brains: " + e.message, "err"); }
