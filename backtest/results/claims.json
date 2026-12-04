@@ -1,0 +1,2242 @@
+{
+ "claim1_orthogonal": {
+  "pairs_tested": 100,
+  "best_train_hit": null,
+  "pairs_clearing_train": 0,
+  "pairs_surviving_heldout": 0,
+  "top": [],
+  "survivors": [],
+  "by_chance_expected": "with 100 pair/lag tests at a 53 % train bar, ~0-3 survivors are expected from chance alone on held-out rows of this size",
+  "note": "cross-asset lead-lag is the orthogonal axis this tape can test. Funding rate, open interest and order-book imbalance are NOT in the repository's data (no funding/OI/book feed exists in the tree), so their contribution is unmeasured \u2014 not zero, unmeasured."
+ },
+ "claim1_fields": {
+  "rows": [
+   {
+    "asset": "BTC",
+    "field": "aggressor_imbalance_6",
+    "geometry": "1:1",
+    "train_hit": 0.4909,
+    "train_n": 7859,
+    "test_hit": 0.5018,
+    "test_n": 6190
+   },
+   {
+    "asset": "BTC",
+    "field": "aggressor_imbalance_6",
+    "geometry": "2:1",
+    "train_hit": 0.4597,
+    "train_n": 7859,
+    "test_hit": 0.4795,
+    "test_n": 6190
+   },
+   {
+    "asset": "BTC",
+    "field": "trade_intensity_vs_10d",
+    "geometry": "1:1",
+    "train_hit": 0.4971,
+    "train_n": 7692,
+    "test_hit": 0.4712,
+    "test_n": 5611
+   },
+   {
+    "asset": "BTC",
+    "field": "trade_intensity_vs_10d",
+    "geometry": "2:1",
+    "train_hit": 0.4727,
+    "train_n": 7692,
+    "test_hit": 0.4523,
+    "test_n": 5611
+   },
+   {
+    "asset": "ETH",
+    "field": "aggressor_imbalance_6",
+    "geometry": "1:1",
+    "train_hit": 0.4907,
+    "train_n": 8591,
+    "test_hit": 0.4824,
+    "test_n": 5999
+   },
+   {
+    "asset": "ETH",
+    "field": "aggressor_imbalance_6",
+    "geometry": "2:1",
+    "train_hit": 0.4649,
+    "train_n": 8591,
+    "test_hit": 0.4636,
+    "test_n": 5999
+   },
+   {
+    "asset": "ETH",
+    "field": "trade_intensity_vs_10d",
+    "geometry": "1:1",
+    "train_hit": 0.4918,
+    "train_n": 7663,
+    "test_hit": 0.4657,
+    "test_n": 5675
+   },
+   {
+    "asset": "ETH",
+    "field": "trade_intensity_vs_10d",
+    "geometry": "2:1",
+    "train_hit": 0.4677,
+    "train_n": 7663,
+    "test_hit": 0.4453,
+    "test_n": 5675
+   },
+   {
+    "asset": "BNB",
+    "field": "aggressor_imbalance_6",
+    "geometry": "1:1",
+    "train_hit": 0.4854,
+    "train_n": 8710,
+    "test_hit": 0.4986,
+    "test_n": 6228
+   },
+   {
+    "asset": "BNB",
+    "field": "aggressor_imbalance_6",
+    "geometry": "2:1",
+    "train_hit": 0.4599,
+    "train_n": 8710,
+    "test_hit": 0.4801,
+    "test_n": 6228
+   },
+   {
+    "asset": "BNB",
+    "field": "trade_intensity_vs_10d",
+    "geometry": "1:1",
+    "train_hit": 0.4906,
+    "train_n": 8797,
+    "test_hit": 0.4751,
+    "test_n": 5414
+   },
+   {
+    "asset": "BNB",
+    "field": "trade_intensity_vs_10d",
+    "geometry": "2:1",
+    "train_hit": 0.4658,
+    "train_n": 8797,
+    "test_hit": 0.4553,
+    "test_n": 5414
+   },
+   {
+    "asset": "SOL",
+    "field": "aggressor_imbalance_6",
+    "geometry": "1:1",
+    "train_hit": 0.4986,
+    "train_n": 8608,
+    "test_hit": 0.5016,
+    "test_n": 6316
+   },
+   {
+    "asset": "SOL",
+    "field": "aggressor_imbalance_6",
+    "geometry": "2:1",
+    "train_hit": 0.4707,
+    "train_n": 8608,
+    "test_hit": 0.4884,
+    "test_n": 6316
+   },
+   {
+    "asset": "SOL",
+    "field": "trade_intensity_vs_10d",
+    "geometry": "1:1",
+    "train_hit": 0.4969,
+    "train_n": 8429,
+    "test_hit": 0.5023,
+    "test_n": 5250
+   },
+   {
+    "asset": "SOL",
+    "field": "trade_intensity_vs_10d",
+    "geometry": "2:1",
+    "train_hit": 0.4661,
+    "train_n": 8429,
+    "test_hit": 0.4846,
+    "test_n": 5250
+   },
+   {
+    "asset": "PAXG",
+    "field": "aggressor_imbalance_6",
+    "geometry": "1:1",
+    "train_hit": 0.4654,
+    "train_n": 4175,
+    "test_hit": 0.5052,
+    "test_n": 3254
+   },
+   {
+    "asset": "PAXG",
+    "field": "aggressor_imbalance_6",
+    "geometry": "2:1",
+    "train_hit": 0.4527,
+    "train_n": 4175,
+    "test_hit": 0.4846,
+    "test_n": 3254
+   },
+   {
+    "asset": "PAXG",
+    "field": "trade_intensity_vs_10d",
+    "geometry": "1:1",
+    "train_hit": 0.4909,
+    "train_n": 4225,
+    "test_hit": 0.5221,
+    "test_n": 3503
+   },
+   {
+    "asset": "PAXG",
+    "field": "trade_intensity_vs_10d",
+    "geometry": "2:1",
+    "train_hit": 0.4727,
+    "train_n": 4225,
+    "test_hit": 0.5021,
+    "test_n": 3503
+   }
+  ],
+  "note": "these are the only two NON-PRICE fields in the mirror. They are already live in the app (app/hedgefund.py HF1/HF4). The numbers above say whether they add a directional edge at first-touch geometry."
+ },
+ "claim2_wall": {
+  "per_lane": [
+   {
+    "asset": "BTC",
+    "lane": "tf1",
+    "horizon_min": 320,
+    "q_bars": 5,
+    "vr": 0.9596,
+    "n": 14271
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf2",
+    "horizon_min": 480,
+    "q_bars": 8,
+    "vr": 0.9533,
+    "n": 14271
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf3",
+    "horizon_min": 520,
+    "q_bars": 9,
+    "vr": 0.9539,
+    "n": 14271
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf4",
+    "horizon_min": 741,
+    "q_bars": 12,
+    "vr": 0.9553,
+    "n": 14271
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf5",
+    "horizon_min": 1080,
+    "q_bars": 18,
+    "vr": 0.9426,
+    "n": 14271
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf1",
+    "horizon_min": 320,
+    "q_bars": 5,
+    "vr": 0.9998,
+    "n": 14271
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf2",
+    "horizon_min": 480,
+    "q_bars": 8,
+    "vr": 1.0178,
+    "n": 14271
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf3",
+    "horizon_min": 520,
+    "q_bars": 9,
+    "vr": 1.0226,
+    "n": 14271
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf4",
+    "horizon_min": 741,
+    "q_bars": 12,
+    "vr": 1.0327,
+    "n": 14271
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf5",
+    "horizon_min": 1080,
+    "q_bars": 18,
+    "vr": 1.0465,
+    "n": 14271
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf1",
+    "horizon_min": 320,
+    "q_bars": 5,
+    "vr": 0.9423,
+    "n": 14271
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf2",
+    "horizon_min": 480,
+    "q_bars": 8,
+    "vr": 0.931,
+    "n": 14271
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf3",
+    "horizon_min": 520,
+    "q_bars": 9,
+    "vr": 0.9273,
+    "n": 14271
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf4",
+    "horizon_min": 741,
+    "q_bars": 12,
+    "vr": 0.9157,
+    "n": 14271
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf5",
+    "horizon_min": 1080,
+    "q_bars": 18,
+    "vr": 0.9003,
+    "n": 14271
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf1",
+    "horizon_min": 320,
+    "q_bars": 5,
+    "vr": 0.9187,
+    "n": 14271
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf2",
+    "horizon_min": 480,
+    "q_bars": 8,
+    "vr": 0.9016,
+    "n": 14271
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf3",
+    "horizon_min": 520,
+    "q_bars": 9,
+    "vr": 0.9011,
+    "n": 14271
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf4",
+    "horizon_min": 741,
+    "q_bars": 12,
+    "vr": 0.8949,
+    "n": 14271
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf5",
+    "horizon_min": 1080,
+    "q_bars": 18,
+    "vr": 0.8897,
+    "n": 14271
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf1",
+    "horizon_min": 320,
+    "q_bars": 5,
+    "vr": 0.9405,
+    "n": 7771
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf2",
+    "horizon_min": 480,
+    "q_bars": 8,
+    "vr": 0.9392,
+    "n": 7771
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf3",
+    "horizon_min": 520,
+    "q_bars": 9,
+    "vr": 0.9418,
+    "n": 7771
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf4",
+    "horizon_min": 741,
+    "q_bars": 12,
+    "vr": 0.9607,
+    "n": 7771
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf5",
+    "horizon_min": 1080,
+    "q_bars": 18,
+    "vr": 1.0007,
+    "n": 7771
+   }
+  ],
+  "pooled_vr": 0.9516,
+  "verdict": "the tape is indistinguishable from a random walk at these horizons: price-derived rules cannot lift the raw win rate on the window itself",
+  "fair_rate_arithmetic": {
+   "1.0": {
+    "fair_wr": 0.5,
+    "breakeven_incl_friction": {
+     "BTC": 0.5009,
+     "ETH": 0.5009,
+     "BNB": 0.501,
+     "SOL": 0.501,
+     "PAXG": 0.5015
+    }
+   },
+   "1.5": {
+    "fair_wr": 0.4,
+    "breakeven_incl_friction": {
+     "BTC": 0.4007,
+     "ETH": 0.4007,
+     "BNB": 0.4008,
+     "SOL": 0.4008,
+     "PAXG": 0.4011
+    }
+   },
+   "2.0": {
+    "fair_wr": 0.3333,
+    "breakeven_incl_friction": {
+     "BTC": 0.3339,
+     "ETH": 0.3339,
+     "BNB": 0.334,
+     "SOL": 0.334,
+     "PAXG": 0.3342
+    }
+   }
+  },
+  "note": "a 2:1 pair with a 33 % fair rate needs NO edge to print 66 % \u2014 which is why raw win rate alone is not evidence of forecasting skill"
+ },
+ "claim3_abstention": {
+  "n": 2550,
+  "train_n": 1530,
+  "test_n": 1020,
+  "conf_rank_corr_train": -0.0869,
+  "conf_rank_corr_test": -0.0468,
+  "channel_rank_corr_test": {
+   "conf": -0.0468,
+   "score": -0.0518,
+   "edge": -0.2992,
+   "imp": -0.1508
+  },
+  "channel_rank_corr_train": {
+   "conf": -0.0869,
+   "score": -0.0953,
+   "edge": 0.2218,
+   "imp": -0.0208
+  },
+  "all_test": {
+   "n": 1020,
+   "wr": 0.5765,
+   "mean_R": 0.3549,
+   "conf_lo": 0.0122,
+   "conf_hi": null
+  },
+  "keep_top": {
+   "0.8": {
+    "n": 817,
+    "wr": 0.5728,
+    "mean_R": 0.3518,
+    "conf_lo": 0.0168,
+    "conf_hi": null
+   },
+   "0.6": {
+    "n": 612,
+    "wr": 0.5719,
+    "mean_R": 0.3533,
+    "conf_lo": 0.2708,
+    "conf_hi": null
+   },
+   "0.5": {
+    "n": 510,
+    "wr": 0.5627,
+    "mean_R": 0.3389,
+    "conf_lo": 0.5031,
+    "conf_hi": null
+   }
+  },
+  "quintiles_test": [
+   {
+    "q": 1,
+    "n": 203,
+    "wr": 0.5911,
+    "mean_R": 0.3676
+   },
+   {
+    "q": 2,
+    "n": 205,
+    "wr": 0.5756,
+    "mean_R": 0.3473
+   },
+   {
+    "q": 3,
+    "n": 204,
+    "wr": 0.6275,
+    "mean_R": 0.428
+   },
+   {
+    "q": 4,
+    "n": 204,
+    "wr": 0.5784,
+    "mean_R": 0.36
+   },
+   {
+    "q": 5,
+    "n": 204,
+    "wr": 0.5098,
+    "mean_R": 0.2719
+   }
+  ],
+  "per_lane_test": {
+   "tf1": {
+    "all": {
+     "n": 204,
+     "wr": 0.4804,
+     "mean_R": 0.0866,
+     "conf_lo": 0.0122,
+     "conf_hi": null
+    },
+    "top_half": {
+     "n": 102,
+     "wr": 0.4804,
+     "mean_R": 0.0479,
+     "conf_lo": 0.4979,
+     "conf_hi": null
+    }
+   },
+   "tf2": {
+    "all": {
+     "n": 204,
+     "wr": 0.4804,
+     "mean_R": 0.1058,
+     "conf_lo": 0.0122,
+     "conf_hi": null
+    },
+    "top_half": {
+     "n": 102,
+     "wr": 0.451,
+     "mean_R": 0.1105,
+     "conf_lo": 0.5125,
+     "conf_hi": null
+    }
+   },
+   "tf3": {
+    "all": {
+     "n": 204,
+     "wr": 0.5196,
+     "mean_R": 0.2707,
+     "conf_lo": 0.0122,
+     "conf_hi": null
+    },
+    "top_half": {
+     "n": 102,
+     "wr": 0.5392,
+     "mean_R": 0.2876,
+     "conf_lo": 0.4159,
+     "conf_hi": null
+    }
+   },
+   "tf4": {
+    "all": {
+     "n": 204,
+     "wr": 0.6618,
+     "mean_R": 0.6313,
+     "conf_lo": 0.0126,
+     "conf_hi": null
+    },
+    "top_half": {
+     "n": 102,
+     "wr": 0.6275,
+     "mean_R": 0.5921,
+     "conf_lo": 0.5764,
+     "conf_hi": null
+    }
+   },
+   "tf5": {
+    "all": {
+     "n": 204,
+     "wr": 0.7402,
+     "mean_R": 0.6802,
+     "conf_lo": 0.0122,
+     "conf_hi": null
+    },
+    "top_half": {
+     "n": 102,
+     "wr": 0.7059,
+     "mean_R": 0.6239,
+     "conf_lo": 0.5024,
+     "conf_hi": null
+    }
+   }
+  },
+  "conf_quartiles_test": [
+   0.0171,
+   0.5031,
+   0.6895
+  ],
+  "note": "this is what abstention would BUY, measured on the app's own calls: not the direction of a new rule, just the book if the lowest-confidence rows were dropped. The app does not ship this \u2014 the user forbade abstention \u2014 so it is reported as the price of that rule, not as a change."
+ },
+ "claim3_ladders": {
+  "per_cell": [
+   {
+    "asset": "BTC",
+    "lane": "tf1",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.0093,
+    "half_at_1R_trail_0.5R": 0.0285,
+    "half_at_1R_half_at_2R": -0.0023,
+    "third_at_1R_third_at_1.5R": 0.0188
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf1",
+    "slice": "train",
+    "n": 688,
+    "flat_2:1": -0.1182,
+    "half_at_1R_trail_0.5R": -0.137,
+    "half_at_1R_half_at_2R": -0.1389,
+    "third_at_1R_third_at_1.5R": -0.1404
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf1",
+    "slice": "test",
+    "n": 909,
+    "flat_2:1": -0.1067,
+    "half_at_1R_trail_0.5R": -0.1133,
+    "half_at_1R_half_at_2R": -0.1226,
+    "third_at_1R_third_at_1.5R": -0.1132
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf2",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.0427,
+    "half_at_1R_trail_0.5R": 0.0851,
+    "half_at_1R_half_at_2R": 0.0476,
+    "third_at_1R_third_at_1.5R": 0.0689
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf2",
+    "slice": "train",
+    "n": 688,
+    "flat_2:1": -0.0849,
+    "half_at_1R_trail_0.5R": -0.1036,
+    "half_at_1R_half_at_2R": -0.1007,
+    "third_at_1R_third_at_1.5R": -0.1049
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf2",
+    "slice": "test",
+    "n": 909,
+    "flat_2:1": -0.0931,
+    "half_at_1R_trail_0.5R": -0.0889,
+    "half_at_1R_half_at_2R": -0.1007,
+    "third_at_1R_third_at_1.5R": -0.0906
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf3",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.0871,
+    "half_at_1R_trail_0.5R": 0.1381,
+    "half_at_1R_half_at_2R": 0.0704,
+    "third_at_1R_third_at_1.5R": 0.1122
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf3",
+    "slice": "train",
+    "n": 688,
+    "flat_2:1": -0.089,
+    "half_at_1R_trail_0.5R": -0.1042,
+    "half_at_1R_half_at_2R": -0.1002,
+    "third_at_1R_third_at_1.5R": -0.1018
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf3",
+    "slice": "test",
+    "n": 909,
+    "flat_2:1": -0.0821,
+    "half_at_1R_trail_0.5R": -0.0838,
+    "half_at_1R_half_at_2R": -0.0919,
+    "third_at_1R_third_at_1.5R": -0.0865
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf4",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.2865,
+    "half_at_1R_trail_0.5R": 0.2584,
+    "half_at_1R_half_at_2R": 0.2158,
+    "third_at_1R_third_at_1.5R": 0.236
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf4",
+    "slice": "train",
+    "n": 688,
+    "flat_2:1": -0.0438,
+    "half_at_1R_trail_0.5R": -0.0729,
+    "half_at_1R_half_at_2R": -0.0613,
+    "third_at_1R_third_at_1.5R": -0.0716
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf4",
+    "slice": "test",
+    "n": 909,
+    "flat_2:1": -0.0701,
+    "half_at_1R_trail_0.5R": -0.069,
+    "half_at_1R_half_at_2R": -0.0825,
+    "third_at_1R_third_at_1.5R": -0.0709
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf5",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.419,
+    "half_at_1R_trail_0.5R": 0.3608,
+    "half_at_1R_half_at_2R": 0.3469,
+    "third_at_1R_third_at_1.5R": 0.3554
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf5",
+    "slice": "train",
+    "n": 688,
+    "flat_2:1": 0.0095,
+    "half_at_1R_trail_0.5R": -0.0322,
+    "half_at_1R_half_at_2R": -0.012,
+    "third_at_1R_third_at_1.5R": -0.0297
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf5",
+    "slice": "test",
+    "n": 909,
+    "flat_2:1": -0.0426,
+    "half_at_1R_trail_0.5R": -0.0426,
+    "half_at_1R_half_at_2R": -0.0586,
+    "third_at_1R_third_at_1.5R": -0.0541
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf1",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.0406,
+    "half_at_1R_trail_0.5R": 0.0641,
+    "half_at_1R_half_at_2R": 0.032,
+    "third_at_1R_third_at_1.5R": 0.0595
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf1",
+    "slice": "train",
+    "n": 629,
+    "flat_2:1": -0.1008,
+    "half_at_1R_trail_0.5R": -0.0931,
+    "half_at_1R_half_at_2R": -0.1207,
+    "third_at_1R_third_at_1.5R": -0.1107
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf1",
+    "slice": "test",
+    "n": 383,
+    "flat_2:1": -0.1203,
+    "half_at_1R_trail_0.5R": -0.1267,
+    "half_at_1R_half_at_2R": -0.1347,
+    "third_at_1R_third_at_1.5R": -0.1242
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf2",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.1147,
+    "half_at_1R_trail_0.5R": 0.1444,
+    "half_at_1R_half_at_2R": 0.106,
+    "third_at_1R_third_at_1.5R": 0.1396
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf2",
+    "slice": "train",
+    "n": 629,
+    "flat_2:1": -0.0858,
+    "half_at_1R_trail_0.5R": -0.0812,
+    "half_at_1R_half_at_2R": -0.0995,
+    "third_at_1R_third_at_1.5R": -0.0963
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf2",
+    "slice": "test",
+    "n": 381,
+    "flat_2:1": -0.1091,
+    "half_at_1R_trail_0.5R": -0.0964,
+    "half_at_1R_half_at_2R": -0.1103,
+    "third_at_1R_third_at_1.5R": -0.0985
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf3",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.1629,
+    "half_at_1R_trail_0.5R": 0.2375,
+    "half_at_1R_half_at_2R": 0.164,
+    "third_at_1R_third_at_1.5R": 0.2164
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf3",
+    "slice": "train",
+    "n": 629,
+    "flat_2:1": -0.0813,
+    "half_at_1R_trail_0.5R": -0.0872,
+    "half_at_1R_half_at_2R": -0.1032,
+    "third_at_1R_third_at_1.5R": -0.1073
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf3",
+    "slice": "test",
+    "n": 381,
+    "flat_2:1": -0.1004,
+    "half_at_1R_trail_0.5R": -0.0791,
+    "half_at_1R_half_at_2R": -0.0977,
+    "third_at_1R_third_at_1.5R": -0.084
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf4",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.3674,
+    "half_at_1R_trail_0.5R": 0.3465,
+    "half_at_1R_half_at_2R": 0.3167,
+    "third_at_1R_third_at_1.5R": 0.3314
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf4",
+    "slice": "train",
+    "n": 629,
+    "flat_2:1": -0.0357,
+    "half_at_1R_trail_0.5R": -0.0691,
+    "half_at_1R_half_at_2R": -0.0652,
+    "third_at_1R_third_at_1.5R": -0.0749
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf4",
+    "slice": "test",
+    "n": 381,
+    "flat_2:1": -0.1163,
+    "half_at_1R_trail_0.5R": -0.102,
+    "half_at_1R_half_at_2R": -0.114,
+    "third_at_1R_third_at_1.5R": -0.1031
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf5",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.5083,
+    "half_at_1R_trail_0.5R": 0.4495,
+    "half_at_1R_half_at_2R": 0.4414,
+    "third_at_1R_third_at_1.5R": 0.4415
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf5",
+    "slice": "train",
+    "n": 629,
+    "flat_2:1": 0.0031,
+    "half_at_1R_trail_0.5R": -0.076,
+    "half_at_1R_half_at_2R": -0.0546,
+    "third_at_1R_third_at_1.5R": -0.079
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf5",
+    "slice": "test",
+    "n": 381,
+    "flat_2:1": -0.0375,
+    "half_at_1R_trail_0.5R": -0.0459,
+    "half_at_1R_half_at_2R": -0.0483,
+    "third_at_1R_third_at_1.5R": -0.0451
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf1",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.0315,
+    "half_at_1R_trail_0.5R": 0.0087,
+    "half_at_1R_half_at_2R": 0.0013,
+    "third_at_1R_third_at_1.5R": -0.0016
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf1",
+    "slice": "train",
+    "n": 2083,
+    "flat_2:1": -0.1307,
+    "half_at_1R_trail_0.5R": -0.1358,
+    "half_at_1R_half_at_2R": -0.1495,
+    "third_at_1R_third_at_1.5R": -0.1406
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf1",
+    "slice": "test",
+    "n": 1770,
+    "flat_2:1": -0.0808,
+    "half_at_1R_trail_0.5R": -0.0926,
+    "half_at_1R_half_at_2R": -0.1032,
+    "third_at_1R_third_at_1.5R": -0.0969
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf2",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.0453,
+    "half_at_1R_trail_0.5R": 0.024,
+    "half_at_1R_half_at_2R": 0.019,
+    "third_at_1R_third_at_1.5R": 0.0094
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf2",
+    "slice": "train",
+    "n": 2083,
+    "flat_2:1": -0.1209,
+    "half_at_1R_trail_0.5R": -0.1051,
+    "half_at_1R_half_at_2R": -0.1249,
+    "third_at_1R_third_at_1.5R": -0.108
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf2",
+    "slice": "test",
+    "n": 1770,
+    "flat_2:1": -0.0749,
+    "half_at_1R_trail_0.5R": -0.0666,
+    "half_at_1R_half_at_2R": -0.0815,
+    "third_at_1R_third_at_1.5R": -0.0682
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf3",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.0687,
+    "half_at_1R_trail_0.5R": 0.0832,
+    "half_at_1R_half_at_2R": 0.0524,
+    "third_at_1R_third_at_1.5R": 0.0792
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf3",
+    "slice": "train",
+    "n": 2083,
+    "flat_2:1": -0.1283,
+    "half_at_1R_trail_0.5R": -0.1031,
+    "half_at_1R_half_at_2R": -0.1247,
+    "third_at_1R_third_at_1.5R": -0.1075
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf3",
+    "slice": "test",
+    "n": 1770,
+    "flat_2:1": -0.0711,
+    "half_at_1R_trail_0.5R": -0.0638,
+    "half_at_1R_half_at_2R": -0.0771,
+    "third_at_1R_third_at_1.5R": -0.064
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf4",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.4725,
+    "half_at_1R_trail_0.5R": 0.3476,
+    "half_at_1R_half_at_2R": 0.3724,
+    "third_at_1R_third_at_1.5R": 0.354
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf4",
+    "slice": "train",
+    "n": 2083,
+    "flat_2:1": -0.1181,
+    "half_at_1R_trail_0.5R": -0.0928,
+    "half_at_1R_half_at_2R": -0.115,
+    "third_at_1R_third_at_1.5R": -0.1046
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf4",
+    "slice": "test",
+    "n": 1770,
+    "flat_2:1": -0.0636,
+    "half_at_1R_trail_0.5R": -0.0575,
+    "half_at_1R_half_at_2R": -0.0691,
+    "third_at_1R_third_at_1.5R": -0.0583
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf5",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.5161,
+    "half_at_1R_trail_0.5R": 0.4439,
+    "half_at_1R_half_at_2R": 0.4719,
+    "third_at_1R_third_at_1.5R": 0.47
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf5",
+    "slice": "train",
+    "n": 2083,
+    "flat_2:1": -0.1171,
+    "half_at_1R_trail_0.5R": -0.1059,
+    "half_at_1R_half_at_2R": -0.1186,
+    "third_at_1R_third_at_1.5R": -0.1101
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf5",
+    "slice": "test",
+    "n": 1770,
+    "flat_2:1": -0.0483,
+    "half_at_1R_trail_0.5R": -0.0486,
+    "half_at_1R_half_at_2R": -0.0579,
+    "third_at_1R_third_at_1.5R": -0.0517
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf1",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.0607,
+    "half_at_1R_trail_0.5R": 0.0036,
+    "half_at_1R_half_at_2R": 0.0195,
+    "third_at_1R_third_at_1.5R": -0.0031
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf1",
+    "slice": "train",
+    "n": 994,
+    "flat_2:1": -0.0037,
+    "half_at_1R_trail_0.5R": -0.0331,
+    "half_at_1R_half_at_2R": -0.0288,
+    "third_at_1R_third_at_1.5R": -0.028
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf1",
+    "slice": "test",
+    "n": 776,
+    "flat_2:1": -0.0006,
+    "half_at_1R_trail_0.5R": -0.0082,
+    "half_at_1R_half_at_2R": -0.0169,
+    "third_at_1R_third_at_1.5R": -0.008
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf2",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.0943,
+    "half_at_1R_trail_0.5R": 0.0697,
+    "half_at_1R_half_at_2R": 0.0682,
+    "third_at_1R_third_at_1.5R": 0.0829
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf2",
+    "slice": "train",
+    "n": 994,
+    "flat_2:1": 0.0233,
+    "half_at_1R_trail_0.5R": 0.0036,
+    "half_at_1R_half_at_2R": 0.0122,
+    "third_at_1R_third_at_1.5R": 0.0068
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf2",
+    "slice": "test",
+    "n": 776,
+    "flat_2:1": 0.006,
+    "half_at_1R_trail_0.5R": -0.011,
+    "half_at_1R_half_at_2R": -0.0125,
+    "third_at_1R_third_at_1.5R": -0.0105
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf3",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.2251,
+    "half_at_1R_trail_0.5R": 0.1333,
+    "half_at_1R_half_at_2R": 0.1549,
+    "third_at_1R_third_at_1.5R": 0.1334
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf3",
+    "slice": "train",
+    "n": 994,
+    "flat_2:1": 0.0205,
+    "half_at_1R_trail_0.5R": 0.0077,
+    "half_at_1R_half_at_2R": 0.0138,
+    "third_at_1R_third_at_1.5R": 0.0158
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf3",
+    "slice": "test",
+    "n": 776,
+    "flat_2:1": 0.0215,
+    "half_at_1R_trail_0.5R": -0.0005,
+    "half_at_1R_half_at_2R": 0.0013,
+    "third_at_1R_third_at_1.5R": -0.002
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf4",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.2515,
+    "half_at_1R_trail_0.5R": 0.2025,
+    "half_at_1R_half_at_2R": 0.1925,
+    "third_at_1R_third_at_1.5R": 0.1878
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf4",
+    "slice": "train",
+    "n": 994,
+    "flat_2:1": 0.0607,
+    "half_at_1R_trail_0.5R": 0.0286,
+    "half_at_1R_half_at_2R": 0.0444,
+    "third_at_1R_third_at_1.5R": 0.0426
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf4",
+    "slice": "test",
+    "n": 776,
+    "flat_2:1": 0.0515,
+    "half_at_1R_trail_0.5R": 0.0259,
+    "half_at_1R_half_at_2R": 0.0322,
+    "third_at_1R_third_at_1.5R": 0.0253
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf5",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.4984,
+    "half_at_1R_trail_0.5R": 0.4077,
+    "half_at_1R_half_at_2R": 0.4045,
+    "third_at_1R_third_at_1.5R": 0.3801
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf5",
+    "slice": "train",
+    "n": 994,
+    "flat_2:1": 0.0597,
+    "half_at_1R_trail_0.5R": 0.0339,
+    "half_at_1R_half_at_2R": 0.05,
+    "third_at_1R_third_at_1.5R": 0.0431
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf5",
+    "slice": "test",
+    "n": 776,
+    "flat_2:1": 0.0748,
+    "half_at_1R_trail_0.5R": 0.0386,
+    "half_at_1R_half_at_2R": 0.0507,
+    "third_at_1R_third_at_1.5R": 0.0368
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf1",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": -0.1102,
+    "half_at_1R_trail_0.5R": -0.1324,
+    "half_at_1R_half_at_2R": -0.135,
+    "third_at_1R_third_at_1.5R": -0.1352
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf1",
+    "slice": "train",
+    "n": 2065,
+    "flat_2:1": -0.3402,
+    "half_at_1R_trail_0.5R": -0.3769,
+    "half_at_1R_half_at_2R": -0.3949,
+    "third_at_1R_third_at_1.5R": -0.3925
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf1",
+    "slice": "test",
+    "n": 2049,
+    "flat_2:1": -0.2981,
+    "half_at_1R_trail_0.5R": -0.3338,
+    "half_at_1R_half_at_2R": -0.3681,
+    "third_at_1R_third_at_1.5R": -0.3596
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf2",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": -0.1538,
+    "half_at_1R_trail_0.5R": -0.1635,
+    "half_at_1R_half_at_2R": -0.1664,
+    "third_at_1R_third_at_1.5R": -0.1649
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf2",
+    "slice": "train",
+    "n": 2065,
+    "flat_2:1": -0.2687,
+    "half_at_1R_trail_0.5R": -0.2982,
+    "half_at_1R_half_at_2R": -0.3162,
+    "third_at_1R_third_at_1.5R": -0.3128
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf2",
+    "slice": "test",
+    "n": 2046,
+    "flat_2:1": -0.21,
+    "half_at_1R_trail_0.5R": -0.2444,
+    "half_at_1R_half_at_2R": -0.2729,
+    "third_at_1R_third_at_1.5R": -0.2677
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf3",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": -0.033,
+    "half_at_1R_trail_0.5R": -0.0211,
+    "half_at_1R_half_at_2R": -0.0358,
+    "third_at_1R_third_at_1.5R": -0.0234
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf3",
+    "slice": "train",
+    "n": 2065,
+    "flat_2:1": -0.2512,
+    "half_at_1R_trail_0.5R": -0.2791,
+    "half_at_1R_half_at_2R": -0.2968,
+    "third_at_1R_third_at_1.5R": -0.293
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf3",
+    "slice": "test",
+    "n": 2045,
+    "flat_2:1": -0.1879,
+    "half_at_1R_trail_0.5R": -0.2295,
+    "half_at_1R_half_at_2R": -0.2515,
+    "third_at_1R_third_at_1.5R": -0.2505
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf4",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": -0.0017,
+    "half_at_1R_trail_0.5R": -0.03,
+    "half_at_1R_half_at_2R": -0.0281,
+    "third_at_1R_third_at_1.5R": -0.0223
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf4",
+    "slice": "train",
+    "n": 2065,
+    "flat_2:1": -0.2172,
+    "half_at_1R_trail_0.5R": -0.249,
+    "half_at_1R_half_at_2R": -0.2614,
+    "third_at_1R_third_at_1.5R": -0.2596
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf4",
+    "slice": "test",
+    "n": 2042,
+    "flat_2:1": -0.1411,
+    "half_at_1R_trail_0.5R": -0.1834,
+    "half_at_1R_half_at_2R": -0.2014,
+    "third_at_1R_third_at_1.5R": -0.2021
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf5",
+    "slice": "live",
+    "n": 102,
+    "flat_2:1": 0.0208,
+    "half_at_1R_trail_0.5R": 0.0237,
+    "half_at_1R_half_at_2R": 0.0166,
+    "third_at_1R_third_at_1.5R": 0.0237
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf5",
+    "slice": "train",
+    "n": 2065,
+    "flat_2:1": -0.1991,
+    "half_at_1R_trail_0.5R": -0.2234,
+    "half_at_1R_half_at_2R": -0.2358,
+    "third_at_1R_third_at_1.5R": -0.2326
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf5",
+    "slice": "test",
+    "n": 2036,
+    "flat_2:1": -0.0814,
+    "half_at_1R_trail_0.5R": -0.1293,
+    "half_at_1R_half_at_2R": -0.1395,
+    "third_at_1R_third_at_1.5R": -0.1432
+   }
+  ],
+  "pooled_mean_R": {
+   "live": {
+    "flat_2:1": 0.161,
+    "half_at_1R_trail_0.5R": 0.1406,
+    "half_at_1R_half_at_2R": 0.1259,
+    "third_at_1R_third_at_1.5R": 0.134,
+    "n_cells": 25,
+    "flat_2:1_reference_settle": null
+   },
+   "train": {
+    "flat_2:1": -0.0943,
+    "half_at_1R_trail_0.5R": -0.1114,
+    "half_at_1R_half_at_2R": -0.1161,
+    "third_at_1R_third_at_1.5R": -0.1159,
+    "n_cells": 25,
+    "flat_2:1_reference_settle": -0.0943
+   },
+   "test": {
+    "flat_2:1": -0.0793,
+    "half_at_1R_trail_0.5R": -0.0901,
+    "half_at_1R_half_at_2R": -0.1011,
+    "third_at_1R_third_at_1.5R": -0.0956,
+    "n_cells": 25,
+    "flat_2:1_reference_settle": -0.0793
+   }
+  },
+  "note": "flat_2:1 is the shipped pair (first-touch). The ladders take partial profit and trail; every exit is settled bar by bar with SL-first ties, and friction is applied per leg in the app's own cost model, so a ladder that only looks better gross is not reported as better."
+ },
+ "claim3_payoffs": {
+  "per_cell": [
+   {
+    "asset": "BTC",
+    "lane": "tf1",
+    "slice": "live",
+    "n": 102,
+    "R1": -0.0005,
+    "R1.5": 0.0071,
+    "R2": 0.0093,
+    "R2.5": 0.0216,
+    "R3": 0.0363
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf2",
+    "slice": "live",
+    "n": 102,
+    "R1": 0.0664,
+    "R1.5": 0.0387,
+    "R2": 0.0427,
+    "R2.5": 0.0535,
+    "R3": 0.0731
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf3",
+    "slice": "live",
+    "n": 102,
+    "R1": 0.0646,
+    "R1.5": 0.0602,
+    "R2": 0.0871,
+    "R2.5": 0.1215,
+    "R3": 0.1465
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf4",
+    "slice": "live",
+    "n": 102,
+    "R1": 0.1514,
+    "R1.5": 0.2247,
+    "R2": 0.2865,
+    "R2.5": 0.3232,
+    "R3": 0.3623
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf5",
+    "slice": "live",
+    "n": 102,
+    "R1": 0.2814,
+    "R1.5": 0.3524,
+    "R2": 0.419,
+    "R2.5": 0.4673,
+    "R3": 0.4469
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf1",
+    "slice": "live",
+    "n": 102,
+    "R1": 0.0335,
+    "R1.5": 0.0371,
+    "R2": 0.0406,
+    "R2.5": 0.0468,
+    "R3": 0.056
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf2",
+    "slice": "live",
+    "n": 102,
+    "R1": 0.108,
+    "R1.5": 0.1083,
+    "R2": 0.1147,
+    "R2.5": 0.1166,
+    "R3": 0.1193
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf3",
+    "slice": "live",
+    "n": 102,
+    "R1": 0.1756,
+    "R1.5": 0.1537,
+    "R2": 0.1629,
+    "R2.5": 0.1923,
+    "R3": 0.2217
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf4",
+    "slice": "live",
+    "n": 102,
+    "R1": 0.2718,
+    "R1.5": 0.3116,
+    "R2": 0.3674,
+    "R2.5": 0.4077,
+    "R3": 0.4478
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf5",
+    "slice": "live",
+    "n": 102,
+    "R1": 0.3786,
+    "R1.5": 0.4396,
+    "R2": 0.5083,
+    "R2.5": 0.5557,
+    "R3": 0.5278
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf1",
+    "slice": "live",
+    "n": 102,
+    "R1": -0.0137,
+    "R1.5": 0.0011,
+    "R2": 0.0315,
+    "R2.5": 0.0361,
+    "R3": 0.0342
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf2",
+    "slice": "live",
+    "n": 102,
+    "R1": 0.0076,
+    "R1.5": 0.009,
+    "R2": 0.0453,
+    "R2.5": 0.0662,
+    "R3": 0.0566
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf3",
+    "slice": "live",
+    "n": 102,
+    "R1": 0.0501,
+    "R1.5": 0.0712,
+    "R2": 0.0687,
+    "R2.5": 0.1031,
+    "R3": 0.1069
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf4",
+    "slice": "live",
+    "n": 102,
+    "R1": 0.2876,
+    "R1.5": 0.4056,
+    "R2": 0.4725,
+    "R2.5": 0.447,
+    "R3": 0.4511
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf5",
+    "slice": "live",
+    "n": 102,
+    "R1": 0.4413,
+    "R1.5": 0.5296,
+    "R2": 0.5161,
+    "R2.5": 0.4682,
+    "R3": 0.4682
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf1",
+    "slice": "live",
+    "n": 102,
+    "R1": -0.0073,
+    "R1.5": 0.0284,
+    "R2": 0.0607,
+    "R2.5": 0.0678,
+    "R3": 0.0892
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf2",
+    "slice": "live",
+    "n": 102,
+    "R1": 0.0543,
+    "R1.5": 0.0946,
+    "R2": 0.0943,
+    "R2.5": 0.1066,
+    "R3": 0.1028
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf3",
+    "slice": "live",
+    "n": 102,
+    "R1": 0.095,
+    "R1.5": 0.1665,
+    "R2": 0.2251,
+    "R2.5": 0.2479,
+    "R3": 0.2554
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf4",
+    "slice": "live",
+    "n": 102,
+    "R1": 0.1409,
+    "R1.5": 0.2176,
+    "R2": 0.2515,
+    "R2.5": 0.2889,
+    "R3": 0.3231
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf5",
+    "slice": "live",
+    "n": 102,
+    "R1": 0.3178,
+    "R1.5": 0.4118,
+    "R2": 0.4984,
+    "R2.5": 0.5419,
+    "R3": 0.5577
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf1",
+    "slice": "live",
+    "n": 102,
+    "R1": -0.125,
+    "R1.5": -0.1156,
+    "R2": -0.1102,
+    "R2.5": -0.1046,
+    "R3": -0.111
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf2",
+    "slice": "live",
+    "n": 102,
+    "R1": -0.1595,
+    "R1.5": -0.1594,
+    "R2": -0.1538,
+    "R2.5": -0.1499,
+    "R3": -0.15
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf3",
+    "slice": "live",
+    "n": 102,
+    "R1": -0.0197,
+    "R1.5": -0.0362,
+    "R2": -0.033,
+    "R2.5": -0.033,
+    "R3": -0.033
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf4",
+    "slice": "live",
+    "n": 102,
+    "R1": -0.0399,
+    "R1.5": 0.0082,
+    "R2": -0.0017,
+    "R2.5": -0.0017,
+    "R3": -0.0017
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf5",
+    "slice": "live",
+    "n": 102,
+    "R1": 0.0288,
+    "R1.5": 0.0222,
+    "R2": 0.0208,
+    "R2.5": 0.0208,
+    "R3": 0.0208
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf1",
+    "slice": "train",
+    "n": 688,
+    "R1": -0.1161,
+    "R1.5": -0.1213,
+    "R2": -0.1182,
+    "R2.5": -0.1189,
+    "R3": -0.1271
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf1",
+    "slice": "test",
+    "n": 909,
+    "R1": -0.1012,
+    "R1.5": -0.1013,
+    "R2": -0.1067,
+    "R2.5": -0.1108,
+    "R3": -0.1065
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf2",
+    "slice": "train",
+    "n": 688,
+    "R1": -0.0776,
+    "R1.5": -0.0859,
+    "R2": -0.0849,
+    "R2.5": -0.0976,
+    "R3": -0.0975
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf2",
+    "slice": "test",
+    "n": 909,
+    "R1": -0.0766,
+    "R1.5": -0.0826,
+    "R2": -0.0931,
+    "R2.5": -0.0871,
+    "R3": -0.084
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf3",
+    "slice": "train",
+    "n": 688,
+    "R1": -0.0753,
+    "R1.5": -0.075,
+    "R2": -0.089,
+    "R2.5": -0.0935,
+    "R3": -0.0935
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf3",
+    "slice": "test",
+    "n": 909,
+    "R1": -0.0705,
+    "R1.5": -0.082,
+    "R2": -0.0821,
+    "R2.5": -0.0752,
+    "R3": -0.0748
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf4",
+    "slice": "train",
+    "n": 688,
+    "R1": -0.0447,
+    "R1.5": -0.0329,
+    "R2": -0.0438,
+    "R2.5": -0.0476,
+    "R3": -0.0378
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf4",
+    "slice": "test",
+    "n": 909,
+    "R1": -0.0693,
+    "R1.5": -0.0703,
+    "R2": -0.0701,
+    "R2.5": -0.0592,
+    "R3": -0.0589
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf5",
+    "slice": "train",
+    "n": 688,
+    "R1": -0.0024,
+    "R1.5": 0.015,
+    "R2": 0.0095,
+    "R2.5": 0.0181,
+    "R3": 0.0134
+   },
+   {
+    "asset": "BTC",
+    "lane": "tf5",
+    "slice": "test",
+    "n": 909,
+    "R1": -0.0524,
+    "R1.5": -0.0563,
+    "R2": -0.0426,
+    "R2.5": -0.0272,
+    "R3": -0.0213
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf1",
+    "slice": "train",
+    "n": 629,
+    "R1": -0.1012,
+    "R1.5": -0.0981,
+    "R2": -0.1008,
+    "R2.5": -0.0839,
+    "R3": -0.0752
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf1",
+    "slice": "test",
+    "n": 383,
+    "R1": -0.1264,
+    "R1.5": -0.1107,
+    "R2": -0.1203,
+    "R2.5": -0.1261,
+    "R3": -0.1233
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf2",
+    "slice": "train",
+    "n": 629,
+    "R1": -0.0796,
+    "R1.5": -0.1048,
+    "R2": -0.0858,
+    "R2.5": -0.0808,
+    "R3": -0.062
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf2",
+    "slice": "test",
+    "n": 381,
+    "R1": -0.0924,
+    "R1.5": -0.1004,
+    "R2": -0.1091,
+    "R2.5": -0.0984,
+    "R3": -0.1026
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf3",
+    "slice": "train",
+    "n": 629,
+    "R1": -0.0945,
+    "R1.5": -0.1009,
+    "R2": -0.0813,
+    "R2.5": -0.0749,
+    "R3": -0.0453
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf3",
+    "slice": "test",
+    "n": 381,
+    "R1": -0.0772,
+    "R1.5": -0.1032,
+    "R2": -0.1004,
+    "R2.5": -0.0907,
+    "R3": -0.0963
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf4",
+    "slice": "train",
+    "n": 629,
+    "R1": -0.0674,
+    "R1.5": -0.0552,
+    "R2": -0.0357,
+    "R2.5": -0.0069,
+    "R3": 0.0171
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf4",
+    "slice": "test",
+    "n": 381,
+    "R1": -0.0981,
+    "R1.5": -0.1267,
+    "R2": -0.1163,
+    "R2.5": -0.1247,
+    "R3": -0.1307
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf5",
+    "slice": "train",
+    "n": 629,
+    "R1": -0.0885,
+    "R1.5": -0.0431,
+    "R2": 0.0031,
+    "R2.5": 0.0356,
+    "R3": 0.0356
+   },
+   {
+    "asset": "ETH",
+    "lane": "tf5",
+    "slice": "test",
+    "n": 381,
+    "R1": -0.0455,
+    "R1.5": -0.0405,
+    "R2": -0.0375,
+    "R2.5": -0.0438,
+    "R3": -0.0399
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf1",
+    "slice": "train",
+    "n": 2083,
+    "R1": -0.1193,
+    "R1.5": -0.1223,
+    "R2": -0.1307,
+    "R2.5": -0.1391,
+    "R3": -0.1453
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf1",
+    "slice": "test",
+    "n": 1770,
+    "R1": -0.0849,
+    "R1.5": -0.0795,
+    "R2": -0.0808,
+    "R2.5": -0.0853,
+    "R3": -0.0859
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf2",
+    "slice": "train",
+    "n": 2083,
+    "R1": -0.0894,
+    "R1.5": -0.101,
+    "R2": -0.1209,
+    "R2.5": -0.1276,
+    "R3": -0.1244
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf2",
+    "slice": "test",
+    "n": 1770,
+    "R1": -0.057,
+    "R1.5": -0.0696,
+    "R2": -0.0749,
+    "R2.5": -0.0779,
+    "R3": -0.0802
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf3",
+    "slice": "train",
+    "n": 2083,
+    "R1": -0.0831,
+    "R1.5": -0.108,
+    "R2": -0.1283,
+    "R2.5": -0.1259,
+    "R3": -0.1244
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf3",
+    "slice": "test",
+    "n": 1770,
+    "R1": -0.0543,
+    "R1.5": -0.0638,
+    "R2": -0.0711,
+    "R2.5": -0.0742,
+    "R3": -0.078
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf4",
+    "slice": "train",
+    "n": 2083,
+    "R1": -0.0801,
+    "R1.5": -0.108,
+    "R2": -0.1181,
+    "R2.5": -0.1129,
+    "R3": -0.1032
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf4",
+    "slice": "test",
+    "n": 1770,
+    "R1": -0.049,
+    "R1.5": -0.057,
+    "R2": -0.0636,
+    "R2.5": -0.0655,
+    "R3": -0.0632
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf5",
+    "slice": "train",
+    "n": 2083,
+    "R1": -0.0948,
+    "R1.5": -0.1102,
+    "R2": -0.1171,
+    "R2.5": -0.0998,
+    "R3": -0.1136
+   },
+   {
+    "asset": "BNB",
+    "lane": "tf5",
+    "slice": "test",
+    "n": 1770,
+    "R1": -0.0469,
+    "R1.5": -0.0451,
+    "R2": -0.0483,
+    "R2.5": -0.0469,
+    "R3": -0.0442
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf1",
+    "slice": "train",
+    "n": 994,
+    "R1": -0.0141,
+    "R1.5": -0.0104,
+    "R2": -0.0037,
+    "R2.5": -0.0115,
+    "R3": -0.0258
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf1",
+    "slice": "test",
+    "n": 776,
+    "R1": -0.0044,
+    "R1.5": 0.0062,
+    "R2": -0.0006,
+    "R2.5": -0.0025,
+    "R3": -0.0015
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf2",
+    "slice": "train",
+    "n": 994,
+    "R1": 0.0346,
+    "R1.5": 0.0328,
+    "R2": 0.0233,
+    "R2.5": 0.0088,
+    "R3": 0.0145
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf2",
+    "slice": "test",
+    "n": 776,
+    "R1": -0.0073,
+    "R1.5": 0.0105,
+    "R2": 0.006,
+    "R2.5": 0.0114,
+    "R3": 0.0139
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf3",
+    "slice": "train",
+    "n": 994,
+    "R1": 0.0399,
+    "R1.5": 0.0445,
+    "R2": 0.0205,
+    "R2.5": 0.0112,
+    "R3": 0.0192
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf3",
+    "slice": "test",
+    "n": 776,
+    "R1": 0.0046,
+    "R1.5": 0.0221,
+    "R2": 0.0215,
+    "R2.5": 0.0259,
+    "R3": 0.0247
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf4",
+    "slice": "train",
+    "n": 994,
+    "R1": 0.0583,
+    "R1.5": 0.0786,
+    "R2": 0.0607,
+    "R2.5": 0.058,
+    "R3": 0.0558
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf4",
+    "slice": "test",
+    "n": 776,
+    "R1": 0.0345,
+    "R1.5": 0.0519,
+    "R2": 0.0515,
+    "R2.5": 0.0544,
+    "R3": 0.0485
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf5",
+    "slice": "train",
+    "n": 994,
+    "R1": 0.0664,
+    "R1.5": 0.0823,
+    "R2": 0.0597,
+    "R2.5": 0.064,
+    "R3": 0.0424
+   },
+   {
+    "asset": "SOL",
+    "lane": "tf5",
+    "slice": "test",
+    "n": 776,
+    "R1": 0.045,
+    "R1.5": 0.069,
+    "R2": 0.0748,
+    "R2.5": 0.0702,
+    "R3": 0.0727
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf1",
+    "slice": "train",
+    "n": 2065,
+    "R1": -0.3478,
+    "R1.5": -0.3414,
+    "R2": -0.3402,
+    "R2.5": -0.3411,
+    "R3": -0.3401
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf1",
+    "slice": "test",
+    "n": 2049,
+    "R1": -0.3064,
+    "R1.5": -0.3001,
+    "R2": -0.2981,
+    "R2.5": -0.2949,
+    "R3": -0.292
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf2",
+    "slice": "train",
+    "n": 2065,
+    "R1": -0.274,
+    "R1.5": -0.2735,
+    "R2": -0.2687,
+    "R2.5": -0.2685,
+    "R3": -0.2746
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf2",
+    "slice": "test",
+    "n": 2046,
+    "R1": -0.227,
+    "R1.5": -0.2166,
+    "R2": -0.21,
+    "R2.5": -0.2047,
+    "R3": -0.1996
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf3",
+    "slice": "train",
+    "n": 2065,
+    "R1": -0.2567,
+    "R1.5": -0.2568,
+    "R2": -0.2512,
+    "R2.5": -0.2515,
+    "R3": -0.2557
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf3",
+    "slice": "test",
+    "n": 2045,
+    "R1": -0.2094,
+    "R1.5": -0.1979,
+    "R2": -0.1879,
+    "R2.5": -0.1835,
+    "R3": -0.1787
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf4",
+    "slice": "train",
+    "n": 2065,
+    "R1": -0.2259,
+    "R1.5": -0.2239,
+    "R2": -0.2172,
+    "R2.5": -0.2206,
+    "R3": -0.2187
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf4",
+    "slice": "test",
+    "n": 2042,
+    "R1": -0.167,
+    "R1.5": -0.153,
+    "R2": -0.1411,
+    "R2.5": -0.1376,
+    "R3": -0.1366
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf5",
+    "slice": "train",
+    "n": 2065,
+    "R1": -0.2065,
+    "R1.5": -0.2002,
+    "R2": -0.1991,
+    "R2.5": -0.1974,
+    "R3": -0.1959
+   },
+   {
+    "asset": "PAXG",
+    "lane": "tf5",
+    "slice": "test",
+    "n": 2036,
+    "R1": -0.1072,
+    "R1.5": -0.0862,
+    "R2": -0.0814,
+    "R2.5": -0.0714,
+    "R3": -0.0677
+   }
+  ],
+  "pooled_mean_R": {
+   "live": {
+    "R1": 0.1036,
+    "R1.5": 0.1355,
+    "R2": 0.161,
+    "R2.5": 0.1765,
+    "R3": 0.1843,
+    "n_cells": 25
+   },
+   "train": {
+    "R1": -0.0936,
+    "R1.5": -0.0928,
+    "R2": -0.0943,
+    "R2.5": -0.0922,
+    "R3": -0.0905,
+    "n_cells": 25
+   },
+   "test": {
+    "R1": -0.0819,
+    "R1.5": -0.0793,
+    "R2": -0.0793,
+    "R2.5": -0.077,
+    "R3": -0.0762,
+    "n_cells": 25
+   }
+  },
+  "note": "the payoff that maximises mean R after friction on the same entries. A wider target only helps if the tape actually reaches it before the stop."
+ }
+}

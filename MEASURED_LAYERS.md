@@ -135,7 +135,7 @@ believed, and they say so in the payload (`credibility`, `predictable_bits`,
 ```bash
 .venv/bin/python -m backtest.tflab.build_policy     # ~2–15 min: tf_policy.{json,md}
 .venv/bin/python -m backtest.tflab.chain            # ~1 s: trust_model.{json,md}
-.venv/bin/python -m pytest tests/ -q                # 1,381 tests
+.venv/bin/python -m pytest tests/ -q                # 1,394 tests
 ```
 
 Endpoints: `GET /api/measured` (lanes, trust, statistics), `GET /api/systems`
@@ -152,3 +152,40 @@ Endpoints: `GET /api/measured` (lanes, trust, statistics), `GET /api/systems`
   as negative where it is negative.
 * Per-cell chain choices rest on ~41 held-out calls each; the pooled figures
   (n = 1,025) are the load-bearing ones.
+
+## 9. The three claims, measured (2026-12-04 review)
+
+The review made three falsifiable claims. Each one was run against the same
+hourly tape and against the app's own 2,550 sealed decisions. Full tables:
+`backtest/results/claims.md`; driver `backtest/tflab/claims.py`; tests
+`tests/test_claims.py`.
+
+| claim | verdict | the number |
+|---|---|---|
+| Win rate can only reach ~53.5–54.5 %, via orthogonal data | cross-asset half negative; rest unmeasurable | 100 pair/lag tests, 0 cleared the 53 % train bar on BTC↔ETH/BNB/SOL/PAXG |
+| A hard wall exists because no abstention forces trading Brownian sessions | **confirmed** | pooled variance ratio **0.952** at every lane's shipped horizon |
+| Abstaining on the bottom 40–50 % is the real multiplier | **not confirmed — it runs the wrong way** | held-out WR 57.65 % → 56.27 %, mean R +0.355 → +0.339 |
+| Partial at 1R / trail to 1.5R–2R beats squeezing 1:1 | **not confirmed** | flat 2:1 +0.161 mean R; all three ladders earn less (+0.141, +0.126, +0.134) |
+| A wider target is worth measuring | **confirmed on the app's calls** | 1:1 +0.104 → 2:1 +0.161 → 3:1 +0.184 mean R |
+
+**The wall is real, and the abstention lever is not the way through it.** The
+variance ratio says the tape has no exploitable autocorrelation at these
+horizons, so the raw win rate ceiling is arithmetic, not a modelling failure.
+But the app's own confidence channel is *negatively* rank-correlated with
+realised R in both halves (−0.087 train, −0.047 held-out), and the channel
+that looks strongest in-sample — `fwd_edge`, +0.222 on train — **inverts** to
+−0.299 held-out. A 40–50 % abstention rule built on that channel would have
+removed winners, not losers. This is the measured reason the shipped app does
+not abstain, and it is a much stronger reason than the standing constraint.
+
+**Where the review is right:** the payoff, not the filtering. Mean R on the
+app's own calls rises monotonically as the target widens. That rests on 1,020
+held-out calls with no per-cell split, so it is a lead worth a proper
+out-of-sample study, not a shipped change — `RR_TARGET` and the barrier
+multiples are untouched.
+
+**What could not be measured, stated plainly:** funding rates, open interest
+and order-book imbalance are not in this repository. There is no such feed in
+the tree and no proxy was substituted. Their contribution is *unmeasured*,
+not zero, and no number above should be read as evidence against them. That
+part of the review needs a data acquisition, not a model.
