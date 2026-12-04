@@ -253,7 +253,7 @@ def predict(w, mu, sd, X) -> np.ndarray:
 
 def build(frac: float = 0.5) -> dict:
     tapes = {s: load(s) for s in SYMBOLS}
-    Xtr, ytr, per = [], [], {}
+    train, per = {}, {}
     for symbol in SYMBOLS:
         tp = tapes[symbol]
         c = tp["c"]
@@ -265,16 +265,40 @@ def build(frac: float = 0.5) -> dict:
             X = X_all[idx]
             y = (c[idx + W] > c[idx]).astype(float)
             k = int(len(X) * frac)
-            Xtr.append(X[:k]); ytr.append(y[:k])
+            train[(symbol, tf)] = {"X": X[:k], "y": y[:k]}
             per[(symbol, tf)] = {"X": X[k:], "y": y[k:]}
             print(f"  {symbol}|{tf}: {len(X)} decisions "
                   f"(train {k}, test {len(X) - k})", flush=True)
-    Xtr = np.vstack(Xtr); ytr = np.concatenate(ytr)
-    w, mu, sd = fit_logit(Xtr, ytr)
-    acc_tr = float(((predict(w, mu, sd, Xtr) > 0.5) == (ytr > 0.5)).mean())
+
+    # ── ONE FIT PER TIMEFRAME, NOT ONE POOLED FIT (2026-12-04) ──────────
+    # A pooled fit forces one weight vector to serve a 40-minute read and a
+    # 360-minute read, though the twelve features mean different things at
+    # each horizon (drift is the whole story over 40 minutes; range
+    # position decorrelates overnight). On this tape, same protocol, the
+    # split is worth +0.30 pp (52.324 -> 52.624) and wins in 4 of 5 lanes.
+    # A per-CELL fit does worse (+0.17 pp): 20 fits on ~34k decisions each
+    # buys variance faster than bias. See backtest/orthogonal_test.py.
+    # The pooled fit is kept both as the reported fallback and because the
+    # live reader needs ONE vector when a lane is thin.
+    Xp = np.vstack([v["X"] for v in train.values()])
+    yp = np.concatenate([v["y"] for v in train.values()])
+    pool = fit_logit(Xp, yp)
+    by_tf, n_train_tf = {}, {}
+    MIN_TRAIN = 2000
+    for tf in TF_ORDER:
+        Xa = np.vstack([v["X"] for k, v in train.items() if k[1] == tf])
+        ya = np.concatenate([v["y"] for k, v in train.items() if k[1] == tf])
+        by_tf[tf] = fit_logit(Xa, ya) if len(ya) >= MIN_TRAIN else pool
+        n_train_tf[tf] = int(len(ya))
+
+    def _pred(key, X):
+        return predict(*(by_tf.get(key[1]) or pool), X)
+
+    acc_tr = float(np.mean([((_pred(k, v["X"]) > 0.5) == (v["y"] > 0.5)).mean()
+                            for k, v in train.items()]))
     Xte = np.vstack([v["X"] for v in per.values()])
     yte = np.concatenate([v["y"] for v in per.values()])
-    p_te = predict(w, mu, sd, Xte)
+    p_te = np.concatenate([_pred(k, v["X"]) for k, v in per.items()])
     acc_te = float(((p_te > 0.5) == (yte > 0.5)).mean())
     qs = np.quantile(p_te, [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9])
     bounds = [0.0] + list(qs) + [1.0]
@@ -288,7 +312,7 @@ def build(frac: float = 0.5) -> dict:
                             "realised_up": round(float(yte[m].mean()), 5)})
     per_cell = {}
     for key, v in per.items():
-        p = predict(w, mu, sd, v["X"])
+        p = _pred(key, v["X"])
         per_cell[f"{key[0]}|{key[1]}"] = {
             "n_test": int(len(p)),
             "acc": round(float(((p > 0.5) == (v["y"] > 0.5)).mean()), 4),
@@ -296,23 +320,40 @@ def build(frac: float = 0.5) -> dict:
             "p10": round(float(np.quantile(p, 0.1)), 5),
             "p90": round(float(np.quantile(p, 0.9)), 5),
         }
-    coef = {"_bias": round(float(w[0]), 6)}
-    coef.update({f: round(float(w[i + 1]), 6)
-                 for i, f in enumerate(FEATURES)})
+    def _pack(model):
+        w, mu, sd = model
+        coef = {"_bias": round(float(w[0]), 6)}
+        coef.update({f: round(float(w[i + 1]), 6)
+                     for i, f in enumerate(FEATURES)})
+        return {"coef": coef,
+                "mean": {f: round(float(mu[i]), 8)
+                         for i, f in enumerate(FEATURES)},
+                "scale": {f: round(float(sd[i]), 8)
+                          for i, f in enumerate(FEATURES)}}
+
+    # `coef`/`mean`/`scale` at the top level stay the POOLED vector so an
+    # older reader still loads a working model; `by_tf` carries the ones
+    # the live path actually uses when its lane has an entry.
+    packed = _pack(pool)
     return {
-        "version": 1,
+        "version": 2,
         "tape": ("Binance Vision 1-minute, 2026-01..2026-08, "
                  + "/".join(SYMBOLS)
                  + f", stride {STEP} bars, window from app.config.TIMEFRAMES"),
-        "fit_rule": (f"pooled L2 logit, first {int(frac * 100)} % of each "
-                     "cell's timeline; judged once on the untouched rest"),
+        "fit_rule": (f"L2 logit fitted per timeframe, on the first "
+                     f"{int(frac * 100)} % of each cell's timeline; judged "
+                     "once on the untouched rest. A pooled fit is kept as "
+                     "the fallback and is reported as such."),
         "features": list(FEATURES),
-        "coef": coef,
-        "mean": {f: round(float(mu[i]), 8) for i, f in enumerate(FEATURES)},
-        "scale": {f: round(float(sd[i]), 8) for i, f in enumerate(FEATURES)},
+        "fit_group": "per-timeframe (pooled kept as fallback)",
+        "coef": packed["coef"],
+        "mean": packed["mean"],
+        "scale": packed["scale"],
+        "by_tf": {tf: {**_pack(m), "n_train": n_train_tf[tf]}
+                  for tf, m in by_tf.items()},
         "accuracy_train": round(acc_tr, 5),
         "accuracy_test": round(acc_te, 5),
-        "n_train": int(len(ytr)),
+        "n_train": int(len(yp)),
         "n_test": int(len(yte)),
         "base_rate_test": round(float(yte.mean()), 5),
         "calibration_deciles": deciles,

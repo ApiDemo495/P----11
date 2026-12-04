@@ -2186,7 +2186,7 @@ class PredictionEngine:
                                       if _taker_buy_base else [],
                     "quote_volumes": _qv_1m[-_dm_need:] if _qv_1m else [],
                     "trade_counts": _qn_1m[-_dm_need:] if _qn_1m else [],
-                }, _dm_W)
+                }, _dm_W, tf)
             except Exception:
                 log.exception("direction model failed %s/%s", symbol, tf)
                 _dm_read = {"available": False, "side": 0, "p_up": 0.5,
@@ -3849,7 +3849,7 @@ class PredictionEngine:
             "last_side": _last_l,
             # the MEASURED direction read (app/direction_model.py): the
             # only general read in the chain with an out-of-sample number
-            # attached (52.32 % on 678,008 held-out decisions). Silent
+            # attached (52.62 % on 678,008 held-out decisions). Silent
             # when no artifact is loaded or the model refuses (coin-flip
             # band / unmeasurable tape), so the tier only speaks with
             # evidence.
@@ -7519,7 +7519,7 @@ class PredictionEngine:
             # minutes, what price?" — so a timeout is graded on the SIGN
             # at the horizon, not as an automatic loss. Barrier touches
             # still decide (SL = loss, TP = win). The measured direction
-            # read is 52.3 % OOS; barrier-only grading printed that as
+            # read is 52.6 % OOS; barrier-only grading printed that as
             # ~13 % and made the record look catastrophic.
             grading=str((final.get("liquidity_plan") or {})
                         .get("call_grading", {}).get("mode") or "direction"),

@@ -115,7 +115,7 @@ ORDER: tuple[str, ...] = (
 # variant on train AND test at 2:1; score-below-lean was a no-op —
 # the lean tier never decides in between).
 # v5 (2026-12-04): "directions" is inserted directly BELOW "tape" in every
-# order. The tier is the measured direction read (52.32 % out-of-sample on
+# order. The tier is the measured direction read (52.62 % out-of-sample on
 # 678,008 held-out decisions, every cell above its base rate) — the only
 # general read in the chain with a number attached — and it sits below the
 # clear-tape coherence read because a tape that is unambiguously trending
@@ -311,7 +311,7 @@ def resolve(e: dict) -> tuple[int, str, list]:
             # MEASURED DIRECTION READ (app/direction_model.py, 2026-12-04).
             # A pooled causal read of twelve trailing features, fitted on
             # the first half of 8 months of real tape and judged once on
-            # the second half: 52.32 % next-window direction on 678,008
+            # the second half: 52.62 % next-window direction on 678,008
             # held-out decisions, every one of the 20 cells above its own
             # base rate. It sits ABOVE every unmeasured tier and BELOW the
             # clear-tape coherence read, because it is the only general

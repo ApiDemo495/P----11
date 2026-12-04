@@ -189,14 +189,14 @@ class PredictionJournal:
             before the stop or the deadline? On measured tape a 2:1 pair
             given one window answers "yes" 3.5-4 % of the time and times
             out 74-80 %, so this record reads ~13 % wins even when the
-            direction read is 52.3 % accurate.
+            direction read is 52.6 % accurate.
           * ``"direction"``: was the close at the horizon on the call's
             side? A barrier touched first still decides (SL = loss, TP =
             win — the trade's own geometry is not ignored), but an
             unresolved timeout is graded on the SIGN at the horizon, not
             as an automatic loss. This is the question the app's cards
             ask ("after W minutes, what price?") and the question the
-            measured direction read (52.3 % OOS on 678,008 decisions)
+            measured direction read (52.6 % OOS on 678,008 decisions)
             actually answers.
 
         Both modes are published separately in ``stats()``; neither is
@@ -516,7 +516,7 @@ class PredictionJournal:
                     # card asks is "after W minutes, what price?", so an
                     # unresolved horizon is graded on the SIGN at the
                     # deadline. Measured: the fitted direction read is
-                    # 52.3 % accurate out-of-sample on 678,008 held-out
+                    # 52.6 % accurate out-of-sample on 678,008 held-out
                     # decisions; grading its timeouts as losses made that
                     # record print as ~13 % and look catastrophic.
                     _ret = (d * (p / entry - 1.0)) if entry else 0.0
@@ -730,7 +730,7 @@ class PredictionJournal:
         # A barrier row answers "did the target get touched?" and a
         # direction row answers "was the close at the horizon on our
         # side?". Pooling them into one hit_rate is how the app ended up
-        # showing a 13 % win rate for a 52.3 %-accurate read. They are
+        # showing a 13 % win rate for a 52.6 %-accurate read. They are
         # reported side by side; the headline number is the direction
         # record once any exists (it is the question the cards ask), with
         # the barrier record published beside it, never instead of it.
@@ -761,7 +761,7 @@ class PredictionJournal:
             "by_tf": by_tf,
             "rule": ("two questions, two records: 'direction' = was the "
                      "close at the horizon on the call's side (measured "
-                     "52.3 % OOS); 'barrier' = was TP touched before SL or "
+                     "52.6 % OOS); 'barrier' = was TP touched before SL or "
                      "the deadline (measured ~13 % at 2:1 on one window). "
                      "A barrier touched before the horizon decides either "
                      "way; expiry bps use the actual deadline mark"),

@@ -4,7 +4,8 @@ Answers to the four things asked for, with the measurement behind each.
 Every number in this document is regenerable in this checkout:
 
 ```
-python -m backtest.direction_model     # the direction read (52.32 % OOS)
+python -m backtest.direction_model     # the direction read (52.62 % OOS)
+python -m backtest.orthogonal_test     # is orthogonal data / abstention worth it?
 python -m backtest.tf_frontier         # the per-lane geometry frontier
 python -m backtest.grading_compare     # direction vs barrier win rates
 python -m backtest.tf_audit            # lane-by-lane strict audit
@@ -108,10 +109,13 @@ are grading, hold and disclosure rather than a new indicator.
 Twelve causal trailing features, pooled L2 logistic, fitted on the first
 half of every cell, judged once on the second:
 
-* **52.32 %** next-window direction on **678,008** held-out decisions
-  (train 52.34 %, so the holdout is not a lucky split).
-* **50.3–53.9 % per cell — 19 of 20 above their own up-rate**; the
-  exception is BNB|tf3 at 50.3 % against a 51.2 % base, disclosed rather
+* **52.62 %** next-window direction on **678,008** held-out decisions
+  (train 52.80 %). That is **one fitted vector per timeframe** rather than
+  one pooled vector: +0.30 pp on the same holdout, 4 of 5 lanes improved
+  (`backtest/orthogonal_test.py`). The pooled vector is kept in the
+  artifact as the fallback and is what `predict()` uses if a lane is thin.
+* **50.2–53.9 % per cell — 19 of 20 above their own up-rate**; the
+  exception is BNB|tf3 at 50.2 % against a 51.2 % base, disclosed rather
   than smoothed.
 * Monotone and calibrated: bottom decile realises 45.87 % up, top decile
   55.81 % up (ten deciles, `direction_model.json` → `calibration_deciles`).
@@ -248,3 +252,54 @@ Changed: `app/predlock.py` (grading + hold cap + honest expiry bps),
 table), `static/app.js` (deadline countdown, measured panels).
 
 Test suite: **1355 passed, 3 skipped**.
+
+---
+
+## 5. "Can it improve without abstention?" — measured answer
+
+The claim: orthogonal data takes accuracy to ~53.5–54.5 %, abstention or
+asymmetric exits would do more for expectancy than another half point of
+accuracy. Reproduce with `python -m backtest.orthogonal_test`.
+
+| what was tested | result | verdict |
+|---|---|---|
+| **Cross-asset lead-lag** (each other asset's W-bar momentum in its own σ units, a market mean, cross-asset dispersion — 4 causal features) | 52.624 → 52.697 % = **+0.07 pp** | The four assets are contemporaneous, not leading. Noise. |
+| **One fit per timeframe** instead of one pooled fit | 52.324 → **52.624 %** = **+0.30 pp**, 4 of 5 lanes better | **Adopted.** Not in the claim, worth 4× the cross-asset idea. |
+| **One fit per cell** | 52.493 % = +0.17 pp | Rejected: 20 fits on ~34k decisions each buys variance faster than bias. |
+| **Abstention — accuracy** (\|p−0.5\| ≥ 0.05, 18 % of bars) | 53.07 → **56.80 %**, and it generalises (train 57.23 %, test 56.80 %) | **Real.** Confidence is informative. |
+| **Abstention — expectancy** (same filter, hold-to-horizon, real round trip) | gross **1.76 → 3.78 bp/trade** against a **12–14 bp** round trip | **Still negative at every threshold.** Best case (\|p−0.5\| ≥ 0.08, 3.6 % of bars): −8.18 bp/trade. |
+| **Abstention — expectancy on barrier geometry** (the app's trade contract) | −16.7 bp/trade unfiltered; **worse** at every threshold (−17.6 at \|p−0.5\| ≥ 0.15) | Abstention *selects for* the stretched, high-confidence setups that revert into the stop. |
+
+**So: half right, and the half that is wrong is the load-bearing half.**
+
+The accuracy prediction is conservative — a per-timeframe fit alone buys
++0.30 pp, more than cross-asset lead-lag, without any new data. But the
+suggestion that abstention multiplies *expectancy* does not survive
+measurement on this tape. Confidence filters reliably raise accuracy, and
+they do so honestly (the lift is identical in-sample and out-of-sample —
+it is not an artefact). What they cannot do is manufacture edge the
+horizon does not contain: the expected move over one tf1 window is ~25 bps
+against a 12–14 bps round trip, so a 52–57 % read is worth 1–5 bps gross.
+Filtering shrinks the sample faster than it grows the edge, and on the
+2:1 barrier contract it actively hurts, because the highest-confidence
+bars are the ones already extended — exactly the bars that mean-revert
+into the stop.
+
+**What is not measured here, and why.** Order-book imbalance, funding
+rates and open-interest shifts are the part of the suggestion with the
+best prior — they are genuinely orthogonal to price-derived features. They
+are **unmeasured in this checkout**, not measured-and-zero: the repo's
+derivatives archive (`scripts/fetch_binance_mirror.py` → `DERIV_REPOS`)
+carries funding/OI/basis for **BTC only**, for **2023-01 → 2025-11** — a
+different market regime and a different window from this 2026 tape, and
+absent for ETH/BNB/SOL entirely. Splicing them would produce a regime
+comparison dressed as a feature lift. Testing that hypothesis honestly
+needs those columns over 2026-01 → 2026-08 for all four assets, which
+this environment cannot fetch.
+
+**On asymmetric exits.** Taking partial profit at 1R and trailing is a
+*payoff* change, not a *skill* change, and `tf_frontier.json` already
+sweeps payoff and hold (`rr` 1/2/3 × `hm` 1/3/4/8 × five stop multiples):
+no row reaches EV ≥ 0. A payoff reshape redistributes the same negative
+expectation; it cannot flip its sign while the read is worth less than
+the round trip.

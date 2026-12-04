@@ -20,18 +20,20 @@ twelve causal tape features — fitted on the first half of each cell's
 timeline, judged once on the untouched second half, never refitted on the
 judgement set — reaches
 
-    **52.32 % next-window direction accuracy on 678,008 held-out
+    **52.62 % next-window direction accuracy on 678,008 held-out
     decisions** (2026-01 → 2026-08, BTC/ETH/BNB/SOL, five lanes) — see
     ``backtest/results/direction_model.json`` for this checkout's exact
     figure, which is what ``predict()`` quotes on the card,
 
-with *per-cell* accuracy 50.3-53.9 % — **19 of the 20 cells above their
-own up-rate, BNB|tf3 at 50.3 % against a 51.2 % base is not** — and the
-strongest reads at BTC/ETH tf3-tf4 (53.0-53.9 %). The earlier 52.40 %
+with *per-cell* accuracy 50.2-53.9 % — **19 of the 20 cells above their
+own up-rate, BNB|tf3 at 50.2 % against a 51.2 % base is not** — and the
+strongest reads at BTC/ETH tf3-tf4 (53.2-53.9 %). The earlier 52.40 %
 figure and its "every cell above base" claim came from a fit whose ``ofi``
 and ``rsi`` columns were unit-broken (see the parity test in
-``tests/test_measured_layers.py``); this is the corrected number, and it
-is smaller because the bugs had been inflating two features.
+``tests/test_measured_layers.py``); that correction took the number to
+52.32 %, and fitting **one vector per timeframe** instead of one pooled
+vector took it back to 52.62 % (+0.30 pp, 4 of 5 lanes improved — see
+``backtest/orthogonal_test.py``).
 Every feature is a trailing statistic at the decision minute; nothing
 reads the bar it is judged on, which is why the holdout is the honest
 number and not a fitted one.
@@ -321,7 +323,8 @@ def features_from_lists(closes: list[float], highs: list[float] | None,
 
 # ─────────────────────────────── prediction ──────────────────────────────
 
-def predict(feats: dict[str, float], *, band: float = NEUTRAL_BAND) -> dict:
+def predict(feats: dict[str, float], *, band: float = NEUTRAL_BAND,
+            tf: str | None = None) -> dict:
     """P(next window up) from the measured artifact; SILENT without one.
 
     Returns ``{available, p_up, side, strength, why}``. ``side`` stays 0
@@ -329,6 +332,10 @@ def predict(feats: dict[str, float], *, band: float = NEUTRAL_BAND) -> dict:
     cannot decide a window; the band is small on purpose — the model is
     calibrated, so a 0.512 is a real 51 % and hide-and-seek with it would
     be the abstention the user forbade.
+
+    ``tf`` selects that timeframe's own fitted vector when the artifact
+    carries one (version 2+). A pooled vector is the fallback, so a v1
+    artifact and a thin lane both keep working.
     """
     doc = load()
     if not doc:
@@ -346,9 +353,15 @@ def predict(feats: dict[str, float], *, band: float = NEUTRAL_BAND) -> dict:
                 "why": ("no measurable tape for this lane (every feature "
                         "returned its cold-start 0) — the model has no read "
                         "to offer, which is not the same as a neutral one")}
-    coef = doc["coef"]
-    mu = doc.get("mean") or {}
-    sd = doc.get("scale") or {}
+    # PER-TIMEFRAME WEIGHTS (2026-12-04): the twelve features mean
+    # different things at 40 minutes and at 6 hours, so the artifact now
+    # carries one fitted vector per lane group. Measured +0.30 pp over a
+    # single pooled vector on the same holdout. Falls back to the pooled
+    # vector when the caller names no lane or the lane is not in the file.
+    src = ((doc.get("by_tf") or {}).get(tf) if tf else None) or doc
+    coef = src.get("coef") or doc["coef"]
+    mu = src.get("mean") or doc.get("mean") or {}
+    sd = src.get("scale") or doc.get("scale") or {}
     z = float(coef.get("_bias", 0.0))
     for f in FEATURES:
         x = float(feats.get(f, 0.0) or 0.0)
@@ -371,12 +384,15 @@ def predict(feats: dict[str, float], *, band: float = NEUTRAL_BAND) -> dict:
     }
 
 
-def read_state(tape: dict, W: int) -> dict:
-    """One call: features → prediction, with what the feed could not carry."""
+def read_state(tape: dict, W: int, tf: str | None = None) -> dict:
+    """One call: features → prediction, with what the feed could not carry.
+
+    ``tf`` picks that lane's fitted vector from the artifact when present.
+    """
     feats = features_from_state(tape, W)
     qv = tape.get("quote_volumes") or tape.get("qv") or []
     missing = [f for f in LIVE_ONLY if not qv]
-    out = predict(feats)
+    out = predict(feats, tf=tf)
     out["features"] = {k: round(v, 5) for k, v in feats.items()}
     out["missing"] = missing
     if missing and out.get("available"):

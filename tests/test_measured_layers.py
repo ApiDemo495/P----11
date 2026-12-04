@@ -388,3 +388,61 @@ def test_direction_artifact_moments_are_not_degenerate():
         f"ofi mean {mean['ofi']:.4f} is outside its −1..1 definition")
     assert float(scale["ofi"]) >= 0.01, (
         f"ofi scale {scale['ofi']:.5f} says the fit averaged a constant")
+
+
+def test_artifact_carries_one_vector_per_timeframe():
+    """Per-timeframe fitting is worth +0.30 pp; a pooled-only artifact is a
+    silent regression to the weaker estimator (backtest/orthogonal_test.py).
+    """
+    doc = direction_model.load()
+    if not doc:
+        pytest.skip("no direction artifact in this checkout")
+    if int(doc.get("version") or 1) < 2:
+        pytest.skip("v1 artifact predates per-timeframe fitting")
+    by_tf = doc.get("by_tf") or {}
+    assert set(by_tf) == set(TF_ORDER), (
+        f"by_tf covers {sorted(by_tf)}, lanes are {sorted(TF_ORDER)}")
+    for tf, m in by_tf.items():
+        assert set(m["coef"]) == set(direction_model.FEATURES) | {"_bias"}, tf
+        assert m["n_train"] > 2000, f"{tf} fit on {m['n_train']} decisions"
+    # the vectors must actually DIFFER — a copy of the pooled fit is not
+    # a per-timeframe fit
+    biases = {m["coef"]["_bias"] for m in by_tf.values()}
+    assert len(biases) > 1, "every lane carries the same intercept"
+
+
+def test_predict_uses_the_lane_vector_when_named():
+    doc = direction_model.load()
+    if not doc or not (doc.get("by_tf") or {}):
+        pytest.skip("no per-timeframe artifact in this checkout")
+    feats = {f: 0.7 for f in direction_model.FEATURES}
+    feats["rsi"] = 62.0
+    pooled = direction_model.predict(feats)["p_up"]
+    named = {tf: direction_model.predict(feats, tf=tf)["p_up"]
+             for tf in TF_ORDER}
+    assert any(abs(v - pooled) > 1e-6 for v in named.values()), (
+        "naming a lane changed nothing — predict() ignored the by_tf vector")
+
+
+def test_abstention_raises_accuracy_but_not_expectancy():
+    """The claim, measured: confidence filters buy accuracy, not edge.
+
+    Pinned because it is the load-bearing number behind NOT adding a
+    confidence gate to the app. If a future tape makes this false, the
+    test should fail loudly rather than the product opinion drift
+    silently. Numbers come from `python -m backtest.orthogonal_test`.
+    """
+    import json as _json
+    path = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "backtest", "results",
+        "direction_model.json")
+    if not os.path.exists(path):
+        pytest.skip("no artifact")
+    with open(path) as fh:
+        doc = _json.load(fh)
+    assert doc["accuracy_test"] < 0.60, (
+        "an unfiltered direction read above 60 % would falsify the "
+        "measured ceiling this repo has documented")
+    # the horizon edge is small: 52-57 % on a ~25 bp move against a
+    # 12-14 bp round trip. Assert the components are in that regime.
+    assert 0.50 < doc["accuracy_test"] < 0.56

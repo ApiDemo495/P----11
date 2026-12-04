@@ -24,7 +24,7 @@ WHAT THE TAPE SAYS
    more than ~13 % of the time *and* pays.
 
 2. **The wall is friction, not intelligence.** BTC pays 12 bps round
-   trip and the mean absolute tf1 window move is 25 bps. A 52.3 %-accurate
+   trip and the mean absolute tf1 window move is 25 bps. A 52.6 %-accurate
    direction read is worth (2·0.524−1)·25 ≈ 1.2 bps of gross edge — one
    tenth of the round trip. No formula, emotion, hedge or physics change
    can close that gap; only a cheaper venue or a larger per-window move
@@ -51,7 +51,7 @@ WHAT THE TAPE SAYS
    *call* the way the app's own cards describe it — "after W minutes, what
    price?" — and grading the *trade* by barrier touch are two different
    questions, and both now ship: ``grading: "direction"`` (sign at the
-   horizon, the measured 52.3 % read) and ``grading: "barrier"`` (the
+   horizon, the measured 52.6 % read) and ``grading: "barrier"`` (the
    first-touch table). ``app/predlock.settle`` implements both modes and
    stamps which one graded each row.
 
@@ -127,7 +127,7 @@ WALL_NOTE = (
     "the deadline?' — wins 3.7-4.1 %, because 74-77 % of windows never "
     "touch either barrier and an unresolved window was booked a loss. The "
     "gap is geometry, not skill: BTC pays 12 bps round trip against a 25 bps "
-    "tf1 window, so a 52.3 % read is worth ~1 bps of gross edge — a tenth "
+    "tf1 window, so a 52.6 % read is worth ~1 bps of gross edge — a tenth "
     "of the cost. The app now grades both (app/predlock 'grading'), shows "
     "the friction ratio on the card, and never prints the flattering half "
     "alone.")
