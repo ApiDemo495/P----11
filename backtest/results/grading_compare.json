@@ -1,0 +1,219 @@
+{
+ "tape": "Binance Vision 1-minute, 2026-01..2026-08, BTC/ETH/BNB/SOL; holdout = untouched second half",
+ "rule": "same calls, same tape: direction = close at the horizon on the call's side; barrier = the 2:1 q80 pair touched first, with an unresolved timeout counted as a loss",
+ "cells": [
+  {
+   "symbol": "BTC",
+   "tf": "tf1",
+   "n": 3000,
+   "direction_wr": 0.5208,
+   "barrier_wr": 0.042,
+   "timeout": 0.7457,
+   "target_hit_rate": 0.042
+  },
+  {
+   "symbol": "BTC",
+   "tf": "tf2",
+   "n": 3000,
+   "direction_wr": 0.52,
+   "barrier_wr": 0.041,
+   "timeout": 0.7323,
+   "target_hit_rate": 0.041
+  },
+  {
+   "symbol": "BTC",
+   "tf": "tf3",
+   "n": 3000,
+   "direction_wr": 0.5382,
+   "barrier_wr": 0.041,
+   "timeout": 0.7547,
+   "target_hit_rate": 0.041
+  },
+  {
+   "symbol": "BTC",
+   "tf": "tf4",
+   "n": 3000,
+   "direction_wr": 0.5293,
+   "barrier_wr": 0.0387,
+   "timeout": 0.7557,
+   "target_hit_rate": 0.0387
+  },
+  {
+   "symbol": "BTC",
+   "tf": "tf5",
+   "n": 3000,
+   "direction_wr": 0.5253,
+   "barrier_wr": 0.039,
+   "timeout": 0.7633,
+   "target_hit_rate": 0.039
+  },
+  {
+   "symbol": "ETH",
+   "tf": "tf1",
+   "n": 3000,
+   "direction_wr": 0.5249,
+   "barrier_wr": 0.0417,
+   "timeout": 0.7453,
+   "target_hit_rate": 0.0417
+  },
+  {
+   "symbol": "ETH",
+   "tf": "tf2",
+   "n": 3000,
+   "direction_wr": 0.5297,
+   "barrier_wr": 0.0393,
+   "timeout": 0.7423,
+   "target_hit_rate": 0.0393
+  },
+  {
+   "symbol": "ETH",
+   "tf": "tf3",
+   "n": 3000,
+   "direction_wr": 0.5318,
+   "barrier_wr": 0.041,
+   "timeout": 0.7433,
+   "target_hit_rate": 0.041
+  },
+  {
+   "symbol": "ETH",
+   "tf": "tf4",
+   "n": 3000,
+   "direction_wr": 0.5442,
+   "barrier_wr": 0.044,
+   "timeout": 0.755,
+   "target_hit_rate": 0.044
+  },
+  {
+   "symbol": "ETH",
+   "tf": "tf5",
+   "n": 3000,
+   "direction_wr": 0.5332,
+   "barrier_wr": 0.039,
+   "timeout": 0.7607,
+   "target_hit_rate": 0.039
+  },
+  {
+   "symbol": "BNB",
+   "tf": "tf1",
+   "n": 3000,
+   "direction_wr": 0.5159,
+   "barrier_wr": 0.0403,
+   "timeout": 0.748,
+   "target_hit_rate": 0.0403
+  },
+  {
+   "symbol": "BNB",
+   "tf": "tf2",
+   "n": 3000,
+   "direction_wr": 0.514,
+   "barrier_wr": 0.042,
+   "timeout": 0.744,
+   "target_hit_rate": 0.042
+  },
+  {
+   "symbol": "BNB",
+   "tf": "tf3",
+   "n": 3000,
+   "direction_wr": 0.5002,
+   "barrier_wr": 0.039,
+   "timeout": 0.751,
+   "target_hit_rate": 0.039
+  },
+  {
+   "symbol": "BNB",
+   "tf": "tf4",
+   "n": 3000,
+   "direction_wr": 0.504,
+   "barrier_wr": 0.0347,
+   "timeout": 0.767,
+   "target_hit_rate": 0.0347
+  },
+  {
+   "symbol": "BNB",
+   "tf": "tf5",
+   "n": 3000,
+   "direction_wr": 0.5207,
+   "barrier_wr": 0.033,
+   "timeout": 0.7813,
+   "target_hit_rate": 0.033
+  },
+  {
+   "symbol": "SOL",
+   "tf": "tf1",
+   "n": 3000,
+   "direction_wr": 0.5199,
+   "barrier_wr": 0.0413,
+   "timeout": 0.744,
+   "target_hit_rate": 0.0413
+  },
+  {
+   "symbol": "SOL",
+   "tf": "tf2",
+   "n": 3000,
+   "direction_wr": 0.5093,
+   "barrier_wr": 0.0397,
+   "timeout": 0.739,
+   "target_hit_rate": 0.0397
+  },
+  {
+   "symbol": "SOL",
+   "tf": "tf3",
+   "n": 3000,
+   "direction_wr": 0.521,
+   "barrier_wr": 0.0327,
+   "timeout": 0.7487,
+   "target_hit_rate": 0.0327
+  },
+  {
+   "symbol": "SOL",
+   "tf": "tf4",
+   "n": 3000,
+   "direction_wr": 0.5161,
+   "barrier_wr": 0.0373,
+   "timeout": 0.7573,
+   "target_hit_rate": 0.0373
+  },
+  {
+   "symbol": "SOL",
+   "tf": "tf5",
+   "n": 3000,
+   "direction_wr": 0.5247,
+   "barrier_wr": 0.036,
+   "timeout": 0.757,
+   "target_hit_rate": 0.036
+  }
+ ],
+ "lanes": {
+  "tf1": {
+   "n": 12000,
+   "direction_wr": 0.5204,
+   "barrier_wr": 0.0413,
+   "timeout": 0.7458
+  },
+  "tf2": {
+   "n": 12000,
+   "direction_wr": 0.5182,
+   "barrier_wr": 0.0405,
+   "timeout": 0.7394
+  },
+  "tf3": {
+   "n": 12000,
+   "direction_wr": 0.5228,
+   "barrier_wr": 0.0384,
+   "timeout": 0.7494
+  },
+  "tf4": {
+   "n": 12000,
+   "direction_wr": 0.5234,
+   "barrier_wr": 0.0387,
+   "timeout": 0.7588
+  },
+  "tf5": {
+   "n": 12000,
+   "direction_wr": 0.526,
+   "barrier_wr": 0.0367,
+   "timeout": 0.7656
+  }
+ },
+ "headline": "A barrier-touch rule counts 74-77 % of windows as losses because they never resolve; on the SAME calls the direction question wins 52 %. The app now grades and publishes both, and never pools them."
+}

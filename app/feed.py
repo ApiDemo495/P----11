@@ -92,6 +92,22 @@ class SymbolState:
     __slots__ = (
         "symbol", "times", "closes", "volumes",
         "opens", "highs", "lows", "sources",
+        # TAKER FLOW (2026-12-04): Binance kline row[9] is the taker-buy
+        # base volume — the signed aggressor split. The feed used to keep
+        # columns 1-5 and THROW THAT AWAY, which left every order-flow
+        # formula (F24 OFI, F32 price-impact, HF1/HF4/HF6) reading a
+        # reconstruction from candles. It is kept now, 0.0 where the
+        # source does not carry it (the sim, and any non-Binance mirror),
+        # with `taker_source` naming which.
+        "taker_buy", "taker_src",
+        # QUOTE VOLUME + TRADE COUNT (2026-12-04): Binance kline row[7] is
+        # quote volume and row[8] is the trade count. The direction model's
+        # three live-only features (ofi, trade_sz, illiq) are defined in
+        # quote units and per-trade terms, so without these columns they can
+        # only ever read "absent" — which is exactly what happened before
+        # this was threaded through. Kept per bar, 0.0 where the source does
+        # not carry them, with `qvol_src` naming which.
+        "quote_vol", "trade_n", "qvol_src",
         "live_price", "live_volume", "live_open", "live_high", "live_low",
         "day_open", "last_tick",
     )
@@ -105,6 +121,11 @@ class SymbolState:
         self.highs: list[float] = []
         self.lows: list[float] = []
         self.sources: list[str] = []   # which source wrote each bar (D-1)
+        self.taker_buy: list[float] = []   # taker-buy base volume per bar
+        self.taker_src: list[str] = []     # "binance" | "absent" per bar
+        self.quote_vol: list[float] = []   # quote volume per bar (row[7])
+        self.trade_n: list[float] = []     # trade count per bar (row[8])
+        self.qvol_src: list[str] = []      # "binance" | "absent" per bar
         self.live_price: float = 0.0
         self.live_volume: float = 0.0     # current partial minute volume
         self.live_open: float = 0.0       # current partial minute OHLC
@@ -126,7 +147,37 @@ class SymbolState:
         high: float | None = None,
         low: float | None = None,
         source: str = "unknown",
+        taker_buy: float | None = None,
+        quote_vol: float | None = None,
+        trade_n: float | None = None,
     ) -> None:
+        # TAKER FLOW: None means "this source does not carry the split"
+        # (the sim), which is recorded as absent rather than as 0.0 —
+        # a zero aggressor volume would read as a perfectly balanced
+        # tape and is a different claim.
+        _tb = float(taker_buy) if taker_buy is not None else 0.0
+        _tbs = "binance" if taker_buy is not None else "absent"
+        if not math.isfinite(_tb) or _tb < 0 or _tb > float(volume or 0.0) + 1e-9:
+            _tb, _tbs = 0.0, "absent"
+        # QUOTE VOLUME / TRADE COUNT: same absent-vs-zero discipline as the
+        # taker split. A quote volume must at least cover the bar's own
+        # base volume at its own low (otherwise it is not a quote volume —
+        # the sim cannot fabricate one); anything else is recorded absent
+        # rather than trusted.
+        _qv, _qn, _qvs = 0.0, 0.0, "absent"
+        try:
+            if quote_vol is not None:
+                _q = float(quote_vol)
+                _floor = float(volume or 0.0) * float(low or 0.0)
+                if (math.isfinite(_q) and _q >= 0.0
+                        and _q + 1e-9 >= _floor):
+                    _qv, _qvs = _q, "binance"
+            if trade_n is not None:
+                _c = float(trade_n)
+                if math.isfinite(_c) and _c >= 0.0:
+                    _qn = _c
+        except (TypeError, ValueError):
+            _qv, _qn, _qvs = 0.0, 0.0, "absent"
         # derive missing OHLC from the close and the previous bar
         if open_ is None:
             open_ = self.closes[-1] if self.closes else close
@@ -148,6 +199,11 @@ class SymbolState:
             self.opens[-1] = open_
             self.highs[-1] = high
             self.lows[-1] = low
+            self.taker_buy[-1] = _tb
+            self.taker_src[-1] = _tbs
+            self.quote_vol[-1] = _qv
+            self.trade_n[-1] = _qn
+            self.qvol_src[-1] = _qvs
             if self.sources:
                 self.sources[-1] = source
         elif self.times and ts < self.times[-1]:
@@ -160,6 +216,11 @@ class SymbolState:
             self.highs.append(high)
             self.lows.append(low)
             self.sources.append(source)
+            self.taker_buy.append(_tb)
+            self.taker_src.append(_tbs)
+            self.quote_vol.append(_qv)
+            self.trade_n.append(_qn)
+            self.qvol_src.append(_qvs)
 
     def flush_foreign(self, family: str) -> int:
         """Drop every bar whose writer is not in `family` (D-1: any source
@@ -174,6 +235,11 @@ class SymbolState:
         self.highs = [self.highs[i] for i in keep]
         self.lows = [self.lows[i] for i in keep]
         self.sources = [self.sources[i] for i in keep]
+        self.taker_buy = [self.taker_buy[i] for i in keep][:len(self.times)]
+        self.taker_src = [self.taker_src[i] for i in keep][:len(self.times)]
+        self.quote_vol = [self.quote_vol[i] for i in keep][:len(self.times)]
+        self.trade_n = [self.trade_n[i] for i in keep][:len(self.times)]
+        self.qvol_src = [self.qvol_src[i] for i in keep][:len(self.times)]
         return dropped
 
     def indices_for_family(self, family: str) -> list[int]:
@@ -184,25 +250,72 @@ class SymbolState:
                 if _family(source) == family]
 
     def replace_history(
-        self, bars: list[tuple[int, float, float, float, float, float, str]],
+        self,
+        bars: list[tuple],
+        taker: list[float] | None = None,
+        quote_vol: list[float] | None = None,
+        trade_n: list[float] | None = None,
     ) -> None:
         """Atomically replace the tape with a sorted, deduplicated OHLC set.
 
         Used when REST backfill arrives after a simulator has already built a
         newer tape. `push_bar` is intentionally append/last-bucket oriented and
         must not be used to insert an old backfill behind that tape.
+
+        ``taker`` — optional per-bar taker-buy base volume aligned with
+        ``bars`` (Binance kline row[9]). A bar without a value is recorded
+        ``absent``, never as 0.0.
+
+        ``quote_vol`` / ``trade_n`` — optional per-bar quote volume and
+        trade count (rows[7] and [8]). Same absent-vs-zero discipline: the
+        direction model's live-only features read quote units and
+        per-trade terms, so a source that cannot supply them must say so
+        rather than pass zeros.
         """
-        by_time: dict[int, tuple[float, float, float, float, float, str]] = {}
+        by_time: dict[int, tuple] = {}
         duplicate_times: set[int] = set()
-        for ts, open_, high, low, close, volume, source in bars:
+        for i, row in enumerate(bars):
+            # Accepted shapes, SOURCE ALWAYS LAST (the stable contract
+            # existing callers/tests read):
+            #   7: ts,o,h,l,c,v,source                     (legacy)
+            #   8: ts,o,h,l,c,v,taker,source
+            #  10: ts,o,h,l,c,v,taker,qvol,trade_n,source  (REST backfill)
+            _qv = _qn = None
+            if len(row) >= 10:
+                (ts, open_, high, low, close, volume,
+                 tb, _qv, _qn, source) = row[:10]
+            elif len(row) >= 8:
+                ts, open_, high, low, close, volume, tb, source = row[:8]
+            else:
+                ts, open_, high, low, close, volume, source = row[:7]
+                tb = None
             if not _valid_ohlcv(ts, open_, high, low, close, volume):
                 continue
             stamp = int(float(ts))
             if stamp in by_time:
                 duplicate_times.add(stamp)
                 continue
+            if tb is None and taker is not None and i < len(taker):
+                tb = taker[i]
+            _ok = (tb is not None and math.isfinite(float(tb))
+                   and 0.0 <= float(tb) <= float(volume) + 1e-9)
+            _q = (_qv if _qv is not None
+                  else (quote_vol[i] if quote_vol is not None
+                        and i < len(quote_vol) else None))
+            _k = (_qn if _qn is not None
+                  else (trade_n[i] if trade_n is not None
+                        and i < len(trade_n) else None))
+            _qok = bool(_q is not None and math.isfinite(float(_q))
+                        and float(_q) >= 0.0)
+            _kok = bool(_k is not None and math.isfinite(float(_k))
+                        and float(_k) >= 0.0)
             by_time[stamp] = (float(open_), float(high), float(low),
-                              float(close), float(volume), str(source))
+                              float(close), float(volume), str(source),
+                              float(tb) if _ok else 0.0,
+                              "binance" if _ok else "absent",
+                              float(_q) if _qok else 0.0,
+                              "binance" if _qok else "absent",
+                              float(_k) if _kok else 0.0)
         ordered = sorted((ts, bar) for ts, bar in by_time.items()
                          if ts not in duplicate_times)
         self.times = [ts for ts, _ in ordered]
@@ -212,9 +325,49 @@ class SymbolState:
         self.closes = [bar[3] for _, bar in ordered]
         self.volumes = [bar[4] for _, bar in ordered]
         self.sources = [bar[5] for _, bar in ordered]
+        self.taker_buy = [bar[6] for _, bar in ordered]
+        self.taker_src = [bar[7] for _, bar in ordered]
+        self.quote_vol = [bar[8] for _, bar in ordered]
+        self.qvol_src = [bar[9] for _, bar in ordered]
+        self.trade_n = [bar[10] for _, bar in ordered]
 
     def aligned(self) -> dict[int, tuple[float, float]]:
         return dict(zip(self.times, zip(self.closes, self.volumes)))
+
+    def taker_flow(self, window: int = 40) -> dict:
+        """The measured aggressor split over the last ``window`` bars.
+
+        This is the quantity every order-flow formula used to reconstruct
+        from candles because the feed threw the kline's taker column away.
+        Reported as a bounded imbalance in [-1, 1] plus the raw totals and
+        an explicit ``source``: ``binance`` when the split was READ from
+        the exchange, ``absent`` when the venue does not publish it (the
+        simulator) — in which case the imbalance is None, never 0.0,
+        because "balanced" and "unmeasured" are different claims.
+        """
+        w = max(1, int(window))
+        seg = self.taker_src[-w:]
+        n_read = sum(1 for s in seg if s == "binance")
+        if not seg or n_read < max(5, w // 3):
+            # imbalance is None — never 0.0: "balanced" and "unmeasured"
+            # are different claims and the panels must be able to say so
+            return {"available": False, "source": "absent",
+                    "imbalance": None, "window": len(seg),
+                    "read_bars": n_read,
+                    "why": (f"only {n_read}/{len(seg)} recent bars carry a "
+                            "taker-buy split (venue does not publish it)")}
+        buys = sum(self.taker_buy[-len(seg):])
+        vols = sum(self.volumes[-len(seg):])
+        sells = vols - buys
+        tot = buys + sells
+        return {
+            "available": True, "source": "binance",
+            "window": len(seg), "read_bars": n_read,
+            "taker_buy": round(buys, 8), "taker_sell": round(sells, 8),
+            "imbalance": round((buys - sells) / tot, 6) if tot > 0 else None,
+            "rule": ("(taker_buy - taker_sell) / total volume, read from "
+                     "the kline's taker column — not reconstructed"),
+        }
 
 
 class MarketFeed:
@@ -623,6 +776,12 @@ class MarketFeed:
                     stamp = stamp_ms // 1000
                     o, high, low, close, volume = (float(row[i])
                                                    for i in (1, 2, 3, 4, 5))
+                    taker = float(row[9]) if len(row) > 9 else None
+                    # row[7] quote volume, row[8] trade count — the two
+                    # columns the direction model's live-only features are
+                    # defined on and the feed used to drop.
+                    qvol = float(row[7]) if len(row) > 7 else None
+                    trade_n = float(row[8]) if len(row) > 8 else None
                 except (IndexError, TypeError, ValueError, OverflowError):
                     continue
                 max_stamp = max(max_stamp or stamp_ms, stamp_ms)
@@ -631,8 +790,12 @@ class MarketFeed:
                         or stamp_ms > end_ms or stamp in accepted
                         or not _valid_ohlcv(stamp, o, high, low, close, volume)):
                     continue
+                # (ts, o, h, l, c, v, taker_buy, source) — the taker
+                # column is the kline's own row[9], None when absent;
+                # the SOURCE stays last (stable shape for existing
+                # callers/tests that read row[-1]).
                 accepted[stamp] = (stamp, o, high, low, close, volume,
-                                   "binance-rest")
+                                   taker, qvol, trade_n, "binance-rest")
                 added += 1
             if max_stamp is None or max_stamp < cursor:
                 break
@@ -682,8 +845,24 @@ class MarketFeed:
                     if (_family(src) == "binance" and
                             (rest_latest is None or ts > rest_latest or
                              (ts == rest_latest and src == "binance-ws"))):
+                        _tb = (st.taker_buy[i]
+                               if i < len(st.taker_buy) else None)
+                        _qv = (st.quote_vol[i]
+                               if i < len(getattr(st, "quote_vol", ()))
+                               else None)
+                        _qn = (st.trade_n[i]
+                               if i < len(getattr(st, "trade_n", ()))
+                               else None)
                         row = (ts, st.opens[i], st.highs[i], st.lows[i],
-                               st.closes[i], st.volumes[i], src)
+                               st.closes[i], st.volumes[i],
+                               _tb if (i < len(st.taker_src)
+                                       and st.taker_src[i] == "binance")
+                               else None,
+                               _qv if (i < len(getattr(st, "qvol_src", ()))
+                                       and st.qvol_src[i] == "binance")
+                               else None,
+                               _qn,
+                               src)
                         if _valid_ohlcv(ts, *row[1:6]):
                             by_time[ts] = row
                 st.replace_history(list(by_time.values()))
@@ -811,10 +990,30 @@ class MarketFeed:
                         st.live_high = float(k["h"])
                         st.live_low = float(k["l"])
                         ts = int(k["t"]) // 1000
+                        # TAKER FLOW: the WS kline carries the taker-buy
+                        # base volume as "V" (the REST kline as row[9]).
+                        # It is the signed aggressor split the order-flow
+                        # formulas need and the feed used to discard.
+                        try:
+                            _tb = float(k["V"]) if k.get("V") is not None else None
+                        except (TypeError, ValueError):
+                            _tb = None
+                        # The WS kline also carries quote volume ("q") and
+                        # trade count ("n"); the live-only direction
+                        # features are defined on exactly those.
+                        try:
+                            _qv = float(k["q"]) if k.get("q") is not None else None
+                        except (TypeError, ValueError):
+                            _qv = None
+                        try:
+                            _qn = float(k["n"]) if k.get("n") is not None else None
+                        except (TypeError, ValueError):
+                            _qn = None
                         st.push_bar(
                             ts, price, float(k["v"]),
                             float(k["o"]), float(k["h"]), float(k["l"]),
-                            source="binance-ws",
+                            source="binance-ws", taker_buy=_tb,
+                            quote_vol=_qv, trade_n=_qn,
                         )
                         await self._emit_tick(sym, price, float(k["v"]))
             except asyncio.CancelledError:
@@ -1104,7 +1303,7 @@ class MarketFeed:
                 st.push_bar(
                     minute * 60, price, st.live_volume,
                     st.live_open or price, st.live_high or price,
-                    st.live_low or price, source="sim",
+                    st.live_low or price, source="sim", taker_buy=None,
                 )
                 await self._emit_tick(sym, price, vol)
             last_minute = minute

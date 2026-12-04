@@ -1,0 +1,734 @@
+{
+ "tape": "Binance Vision 1-minute, 2026-01..2026-08, BTC/ETH/BNB/SOL, stride 5, holdout = the untouched second half of each cell",
+ "rule": "cell = asset \u00d7 lane; accuracy from the fitted read; trading at the app's 2:1 geometry, q80 stop, friction = the venue round trip; verdict needs z >= 2 AND a positive net edge",
+ "cells": [
+  {
+   "symbol": "BTC",
+   "tf": "tf1",
+   "rt_bps": 12.0,
+   "n": 3000,
+   "accuracy": 0.5223,
+   "se": 0.0091,
+   "z": 2.45,
+   "mean_abs_move_bps": 22.19,
+   "gross_edge_bps": 0.99,
+   "net_edge_bps": -11.01,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.0473,
+     "ev_net": -0.3669,
+     "to": 0.752,
+     "longest_losing_run": 232,
+     "median_stop_bps": 31.49
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.1407,
+     "ev_net": -0.3868,
+     "to": 0.449,
+     "longest_losing_run": 58,
+     "median_stop_bps": 31.49
+    }
+   },
+   "verdict": "cost-bound"
+  },
+  {
+   "symbol": "BTC",
+   "tf": "tf2",
+   "rt_bps": 12.0,
+   "n": 3000,
+   "accuracy": 0.512,
+   "se": 0.0091,
+   "z": 1.31,
+   "mean_abs_move_bps": 25.87,
+   "gross_edge_bps": 0.62,
+   "net_edge_bps": -11.38,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.04,
+     "ev_net": -0.3219,
+     "to": 0.7467,
+     "longest_losing_run": 162,
+     "median_stop_bps": 38.27
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.1243,
+     "ev_net": -0.3824,
+     "to": 0.43,
+     "longest_losing_run": 112,
+     "median_stop_bps": 38.27
+    }
+   },
+   "verdict": "weak-forecaster"
+  },
+  {
+   "symbol": "BTC",
+   "tf": "tf3",
+   "rt_bps": 12.0,
+   "n": 3000,
+   "accuracy": 0.5453,
+   "se": 0.0091,
+   "z": 4.99,
+   "mean_abs_move_bps": 40.72,
+   "gross_edge_bps": 3.69,
+   "net_edge_bps": -8.31,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.042,
+     "ev_net": -0.1757,
+     "to": 0.755,
+     "longest_losing_run": 170,
+     "median_stop_bps": 60.08
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.1397,
+     "ev_net": -0.2014,
+     "to": 0.4407,
+     "longest_losing_run": 80,
+     "median_stop_bps": 60.08
+    }
+   },
+   "verdict": "cost-bound"
+  },
+  {
+   "symbol": "BTC",
+   "tf": "tf4",
+   "rt_bps": 12.0,
+   "n": 3000,
+   "accuracy": 0.542,
+   "se": 0.0091,
+   "z": 4.62,
+   "mean_abs_move_bps": 56.02,
+   "gross_edge_bps": 4.71,
+   "net_edge_bps": -7.29,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.0423,
+     "ev_net": -0.1001,
+     "to": 0.772,
+     "longest_losing_run": 202,
+     "median_stop_bps": 85.48
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.1377,
+     "ev_net": -0.1454,
+     "to": 0.445,
+     "longest_losing_run": 139,
+     "median_stop_bps": 85.48
+    }
+   },
+   "verdict": "cost-bound"
+  },
+  {
+   "symbol": "BTC",
+   "tf": "tf5",
+   "rt_bps": 12.0,
+   "n": 3000,
+   "accuracy": 0.515,
+   "se": 0.0091,
+   "z": 1.64,
+   "mean_abs_move_bps": 66.23,
+   "gross_edge_bps": 1.99,
+   "net_edge_bps": -10.01,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.043,
+     "ev_net": -0.1107,
+     "to": 0.755,
+     "longest_losing_run": 199,
+     "median_stop_bps": 106.45
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.13,
+     "ev_net": -0.1934,
+     "to": 0.4127,
+     "longest_losing_run": 108,
+     "median_stop_bps": 106.45
+    }
+   },
+   "verdict": "weak-forecaster"
+  },
+  {
+   "symbol": "ETH",
+   "tf": "tf1",
+   "rt_bps": 12.0,
+   "n": 3000,
+   "accuracy": 0.5,
+   "se": 0.0091,
+   "z": 0.0,
+   "mean_abs_move_bps": 27.44,
+   "gross_edge_bps": 0.0,
+   "net_edge_bps": -12.0,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.0427,
+     "ev_net": -0.3079,
+     "to": 0.7487,
+     "longest_losing_run": 153,
+     "median_stop_bps": 40.95
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.1203,
+     "ev_net": -0.329,
+     "to": 0.459,
+     "longest_losing_run": 69,
+     "median_stop_bps": 40.95
+    }
+   },
+   "verdict": "coin-flip"
+  },
+  {
+   "symbol": "ETH",
+   "tf": "tf2",
+   "rt_bps": 12.0,
+   "n": 3000,
+   "accuracy": 0.5273,
+   "se": 0.0091,
+   "z": 3.0,
+   "mean_abs_move_bps": 31.95,
+   "gross_edge_bps": 1.75,
+   "net_edge_bps": -10.25,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.038,
+     "ev_net": -0.2355,
+     "to": 0.7633,
+     "longest_losing_run": 171,
+     "median_stop_bps": 50.76
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.1187,
+     "ev_net": -0.2725,
+     "to": 0.4727,
+     "longest_losing_run": 101,
+     "median_stop_bps": 50.76
+    }
+   },
+   "verdict": "cost-bound"
+  },
+  {
+   "symbol": "ETH",
+   "tf": "tf3",
+   "rt_bps": 12.0,
+   "n": 3000,
+   "accuracy": 0.5213,
+   "se": 0.0091,
+   "z": 2.34,
+   "mean_abs_move_bps": 50.57,
+   "gross_edge_bps": 2.16,
+   "net_edge_bps": -9.84,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.044,
+     "ev_net": -0.1617,
+     "to": 0.7417,
+     "longest_losing_run": 245,
+     "median_stop_bps": 79.03
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.1363,
+     "ev_net": -0.1862,
+     "to": 0.439,
+     "longest_losing_run": 106,
+     "median_stop_bps": 79.03
+    }
+   },
+   "verdict": "cost-bound"
+  },
+  {
+   "symbol": "ETH",
+   "tf": "tf4",
+   "rt_bps": 12.0,
+   "n": 3000,
+   "accuracy": 0.5447,
+   "se": 0.0091,
+   "z": 4.91,
+   "mean_abs_move_bps": 72.52,
+   "gross_edge_bps": 6.48,
+   "net_edge_bps": -5.52,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.0407,
+     "ev_net": -0.0639,
+     "to": 0.7673,
+     "longest_losing_run": 256,
+     "median_stop_bps": 116.85
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.138,
+     "ev_net": -0.1129,
+     "to": 0.452,
+     "longest_losing_run": 138,
+     "median_stop_bps": 116.85
+    }
+   },
+   "verdict": "cost-bound"
+  },
+  {
+   "symbol": "ETH",
+   "tf": "tf5",
+   "rt_bps": 12.0,
+   "n": 3000,
+   "accuracy": 0.5237,
+   "se": 0.0091,
+   "z": 2.6,
+   "mean_abs_move_bps": 86.33,
+   "gross_edge_bps": 4.09,
+   "net_edge_bps": -7.91,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.0333,
+     "ev_net": -0.0785,
+     "to": 0.7773,
+     "longest_losing_run": 295,
+     "median_stop_bps": 145.85
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.1287,
+     "ev_net": -0.1001,
+     "to": 0.461,
+     "longest_losing_run": 132,
+     "median_stop_bps": 145.85
+    }
+   },
+   "verdict": "cost-bound"
+  },
+  {
+   "symbol": "BNB",
+   "tf": "tf1",
+   "rt_bps": 14.0,
+   "n": 3000,
+   "accuracy": 0.4987,
+   "se": 0.0091,
+   "z": -0.15,
+   "mean_abs_move_bps": 23.57,
+   "gross_edge_bps": -0.06,
+   "net_edge_bps": -14.06,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.0437,
+     "ev_net": -0.4397,
+     "to": 0.7447,
+     "longest_losing_run": 229,
+     "median_stop_bps": 33.11
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.1243,
+     "ev_net": -0.4706,
+     "to": 0.439,
+     "longest_losing_run": 64,
+     "median_stop_bps": 33.11
+    }
+   },
+   "verdict": "coin-flip"
+  },
+  {
+   "symbol": "BNB",
+   "tf": "tf2",
+   "rt_bps": 14.0,
+   "n": 3000,
+   "accuracy": 0.5307,
+   "se": 0.0091,
+   "z": 3.37,
+   "mean_abs_move_bps": 27.7,
+   "gross_edge_bps": 1.7,
+   "net_edge_bps": -12.3,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.0367,
+     "ev_net": -0.3394,
+     "to": 0.765,
+     "longest_losing_run": 166,
+     "median_stop_bps": 40.71
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.133,
+     "ev_net": -0.3669,
+     "to": 0.4463,
+     "longest_losing_run": 78,
+     "median_stop_bps": 40.71
+    }
+   },
+   "verdict": "cost-bound"
+  },
+  {
+   "symbol": "BNB",
+   "tf": "tf3",
+   "rt_bps": 14.0,
+   "n": 3000,
+   "accuracy": 0.5133,
+   "se": 0.0091,
+   "z": 1.46,
+   "mean_abs_move_bps": 42.57,
+   "gross_edge_bps": 1.14,
+   "net_edge_bps": -12.86,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.035,
+     "ev_net": -0.2439,
+     "to": 0.7437,
+     "longest_losing_run": 197,
+     "median_stop_bps": 60.93
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.133,
+     "ev_net": -0.2454,
+     "to": 0.4227,
+     "longest_losing_run": 92,
+     "median_stop_bps": 60.93
+    }
+   },
+   "verdict": "weak-forecaster"
+  },
+  {
+   "symbol": "BNB",
+   "tf": "tf4",
+   "rt_bps": 14.0,
+   "n": 3000,
+   "accuracy": 0.5133,
+   "se": 0.0091,
+   "z": 1.46,
+   "mean_abs_move_bps": 58.57,
+   "gross_edge_bps": 1.56,
+   "net_edge_bps": -12.44,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.0393,
+     "ev_net": -0.1504,
+     "to": 0.7587,
+     "longest_losing_run": 271,
+     "median_stop_bps": 88.9
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.1363,
+     "ev_net": -0.1797,
+     "to": 0.4293,
+     "longest_losing_run": 128,
+     "median_stop_bps": 88.9
+    }
+   },
+   "verdict": "weak-forecaster"
+  },
+  {
+   "symbol": "BNB",
+   "tf": "tf5",
+   "rt_bps": 14.0,
+   "n": 3000,
+   "accuracy": 0.5247,
+   "se": 0.0091,
+   "z": 2.71,
+   "mean_abs_move_bps": 71.67,
+   "gross_edge_bps": 3.54,
+   "net_edge_bps": -10.46,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.0367,
+     "ev_net": -0.0882,
+     "to": 0.784,
+     "longest_losing_run": 345,
+     "median_stop_bps": 110.56
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.1297,
+     "ev_net": -0.1466,
+     "to": 0.46,
+     "longest_losing_run": 178,
+     "median_stop_bps": 110.56
+    }
+   },
+   "verdict": "cost-bound"
+  },
+  {
+   "symbol": "SOL",
+   "tf": "tf1",
+   "rt_bps": 14.0,
+   "n": 3000,
+   "accuracy": 0.5223,
+   "se": 0.0091,
+   "z": 2.45,
+   "mean_abs_move_bps": 34.39,
+   "gross_edge_bps": 1.54,
+   "net_edge_bps": -12.46,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.0423,
+     "ev_net": -0.2953,
+     "to": 0.7347,
+     "longest_losing_run": 151,
+     "median_stop_bps": 48.09
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.1323,
+     "ev_net": -0.3048,
+     "to": 0.44,
+     "longest_losing_run": 64,
+     "median_stop_bps": 48.09
+    }
+   },
+   "verdict": "cost-bound"
+  },
+  {
+   "symbol": "SOL",
+   "tf": "tf2",
+   "rt_bps": 14.0,
+   "n": 3000,
+   "accuracy": 0.5157,
+   "se": 0.0091,
+   "z": 1.72,
+   "mean_abs_move_bps": 41.27,
+   "gross_edge_bps": 1.29,
+   "net_edge_bps": -12.71,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.0403,
+     "ev_net": -0.2259,
+     "to": 0.7527,
+     "longest_losing_run": 252,
+     "median_stop_bps": 59.69
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.1277,
+     "ev_net": -0.2513,
+     "to": 0.449,
+     "longest_losing_run": 69,
+     "median_stop_bps": 59.69
+    }
+   },
+   "verdict": "weak-forecaster"
+  },
+  {
+   "symbol": "SOL",
+   "tf": "tf3",
+   "rt_bps": 14.0,
+   "n": 3000,
+   "accuracy": 0.5367,
+   "se": 0.0091,
+   "z": 4.03,
+   "mean_abs_move_bps": 60.68,
+   "gross_edge_bps": 4.45,
+   "net_edge_bps": -9.55,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.0393,
+     "ev_net": -0.1326,
+     "to": 0.7563,
+     "longest_losing_run": 243,
+     "median_stop_bps": 87.43
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.1313,
+     "ev_net": -0.1624,
+     "to": 0.4403,
+     "longest_losing_run": 136,
+     "median_stop_bps": 87.43
+    }
+   },
+   "verdict": "cost-bound"
+  },
+  {
+   "symbol": "SOL",
+   "tf": "tf4",
+   "rt_bps": 14.0,
+   "n": 3000,
+   "accuracy": 0.535,
+   "se": 0.0091,
+   "z": 3.84,
+   "mean_abs_move_bps": 82.17,
+   "gross_edge_bps": 5.75,
+   "net_edge_bps": -8.25,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.0383,
+     "ev_net": -0.0689,
+     "to": 0.7757,
+     "longest_losing_run": 444,
+     "median_stop_bps": 126.5
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.1203,
+     "ev_net": -0.1338,
+     "to": 0.449,
+     "longest_losing_run": 140,
+     "median_stop_bps": 126.5
+    }
+   },
+   "verdict": "cost-bound"
+  },
+  {
+   "symbol": "SOL",
+   "tf": "tf5",
+   "rt_bps": 14.0,
+   "n": 3000,
+   "accuracy": 0.514,
+   "se": 0.0091,
+   "z": 1.53,
+   "mean_abs_move_bps": 100.33,
+   "gross_edge_bps": 2.81,
+   "net_edge_bps": -11.19,
+   "trades": {
+    "h1": {
+     "n": 3000,
+     "wr": 0.033,
+     "ev_net": -0.0951,
+     "to": 0.7737,
+     "longest_losing_run": 313,
+     "median_stop_bps": 156.56
+    },
+    "h3": {
+     "n": 3000,
+     "wr": 0.1173,
+     "ev_net": -0.1558,
+     "to": 0.4357,
+     "longest_losing_run": 150,
+     "median_stop_bps": 156.56
+    }
+   },
+   "verdict": "weak-forecaster"
+  }
+ ],
+ "lanes": [
+  {
+   "tf": "tf1",
+   "window_minutes": 40,
+   "cells": 4,
+   "n": 12000,
+   "accuracy": 0.5108,
+   "accuracy_range": [
+    0.4987,
+    0.5223
+   ],
+   "timeout_h1": 0.745,
+   "timeout_h3": 0.4467,
+   "wr_2to1_h3": 0.1294,
+   "mean_abs_move_bps": 26.9,
+   "mean_rt_bps": 13.0,
+   "worst_streak_h3": 69,
+   "verdicts": {
+    "coin-flip": 2,
+    "cost-bound": 2
+   }
+  },
+  {
+   "tf": "tf2",
+   "window_minutes": 60,
+   "cells": 4,
+   "n": 12000,
+   "accuracy": 0.5214,
+   "accuracy_range": [
+    0.512,
+    0.5307
+   ],
+   "timeout_h1": 0.7569,
+   "timeout_h3": 0.4495,
+   "wr_2to1_h3": 0.1259,
+   "mean_abs_move_bps": 31.7,
+   "mean_rt_bps": 13.0,
+   "worst_streak_h3": 112,
+   "verdicts": {
+    "cost-bound": 2,
+    "weak-forecaster": 2
+   }
+  },
+  {
+   "tf": "tf3",
+   "window_minutes": 130,
+   "cells": 4,
+   "n": 12000,
+   "accuracy": 0.5291,
+   "accuracy_range": [
+    0.5133,
+    0.5453
+   ],
+   "timeout_h1": 0.7492,
+   "timeout_h3": 0.4357,
+   "wr_2to1_h3": 0.1351,
+   "mean_abs_move_bps": 48.63,
+   "mean_rt_bps": 13.0,
+   "worst_streak_h3": 136,
+   "verdicts": {
+    "cost-bound": 3,
+    "weak-forecaster": 1
+   }
+  },
+  {
+   "tf": "tf4",
+   "window_minutes": 247,
+   "cells": 4,
+   "n": 12000,
+   "accuracy": 0.5337,
+   "accuracy_range": [
+    0.5133,
+    0.5447
+   ],
+   "timeout_h1": 0.7684,
+   "timeout_h3": 0.4438,
+   "wr_2to1_h3": 0.1331,
+   "mean_abs_move_bps": 67.32,
+   "mean_rt_bps": 13.0,
+   "worst_streak_h3": 140,
+   "verdicts": {
+    "cost-bound": 3,
+    "weak-forecaster": 1
+   }
+  },
+  {
+   "tf": "tf5",
+   "window_minutes": 360,
+   "cells": 4,
+   "n": 12000,
+   "accuracy": 0.5194,
+   "accuracy_range": [
+    0.514,
+    0.5247
+   ],
+   "timeout_h1": 0.7725,
+   "timeout_h3": 0.4424,
+   "wr_2to1_h3": 0.1264,
+   "mean_abs_move_bps": 81.14,
+   "mean_rt_bps": 13.0,
+   "worst_streak_h3": 178,
+   "verdicts": {
+    "cost-bound": 2,
+    "weak-forecaster": 2
+   }
+  }
+ ],
+ "tf12_answer": "Short lanes (tf1/tf2) forecast **51.6 %** of the time and long lanes (tf4/tf5) **52.7 %** \u2014 a 1.0-point difference, i.e. the losing streak on short lanes is **not** a forecasting defect. What separates them is size: a tf1/tf2 window moves 29 bps on average against a 13 bps round trip, while tf4/tf5 moves 74 bps against the same cost. The short lanes spend a third of their excursion on friction before any skill is counted, and their one-window timeout rate is 75 % \u2014 every unresolved window was booked a loss, which is the streak the user saw. The fix implemented today is not a new formula: (1) grade the call on direction at the horizon (the question the cards ask) and publish the barrier record beside it; (2) let the call run 3-8x the lane so its own barriers are reachable; (3) show the friction ratio on the card so a cost-bound lane is never mistaken for a bad forecast."
+}

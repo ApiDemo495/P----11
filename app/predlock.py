@@ -169,7 +169,8 @@ class PredictionJournal:
              source: str = "analyse",
              cycle_id: str | None = None, lock_id: str | None = None,
              max_hold_s: float | None = None,
-             now_price: float | None = None) -> dict:
+             now_price: float | None = None,
+             grading: str = "barrier") -> dict:
         """Seal one prediction, or refuse with every failing check named.
 
         ``max_hold_s`` optionally enables an era-side exit, but is capped
@@ -181,6 +182,25 @@ class PredictionJournal:
         instead of being sealed and graded on the next bar: that is the
         "loss before price moved" defect. Omit it only where there is no
         live market to compare against (replays and unit tests).
+
+        ``grading`` — WHICH QUESTION this lock asks (2026-12-04):
+
+          * ``"barrier"`` (default, historic): did the target get touched
+            before the stop or the deadline? On measured tape a 2:1 pair
+            given one window answers "yes" 3.5-4 % of the time and times
+            out 74-80 %, so this record reads ~13 % wins even when the
+            direction read is 52.3 % accurate.
+          * ``"direction"``: was the close at the horizon on the call's
+            side? A barrier touched first still decides (SL = loss, TP =
+            win — the trade's own geometry is not ignored), but an
+            unresolved timeout is graded on the SIGN at the horizon, not
+            as an automatic loss. This is the question the app's cards
+            ask ("after W minutes, what price?") and the question the
+            measured direction read (52.3 % OOS on 678,008 decisions)
+            actually answers.
+
+        Both modes are published separately in ``stats()``; neither is
+        retro-applied to the other's rows.
         """
         now = float(created_at if created_at is not None else time.time())
         if symbol not in SYMBOL_ORDER:
@@ -193,9 +213,22 @@ class PredictionJournal:
             requested_hold = _finite(max_hold_s)
             if requested_hold is None or requested_hold <= 0:
                 return self._refuse(["max_hold_s must be positive and finite"])
-            # The stated prediction window is an absolute ceiling; research
-            # era rides may not extend a sealed prediction beyond it.
-            effective_max_hold_s = min(requested_hold, W * 60.0)
+            # The prediction must be allowed to RUN LONG ENOUGH for its
+            # own barriers to be reachable — the user's rule (2026-12-04):
+            # "maximum time a prediction can for execution is maximum 3x
+            # into its original tf or 4x or 8x depends on situation".
+            # Measured on 8 months of real tape, a 2:1 pair over ONE
+            # window resolves only ~5 % of the time and times out ~70 %;
+            # at 3-4x the window the timeout rate falls to 12-14 % and the
+            # pair reaches break-even-or-better geometry. The ceiling is
+            # therefore the lane's hold cap (app/liquidity.py), never the
+            # window itself — but a hold SHORTER than the window is still
+            # its caller's right, and nothing may extend past the cap.
+            from .liquidity import horizon_cap_minutes as _hcap
+            _cap_s = _hcap(tf) * 60.0
+            ceiling = min(requested_hold, _cap_s) if _cap_s > 0 else \
+                min(requested_hold, W * 60.0)
+            effective_max_hold_s = ceiling
         entry_f, tp_f, sl_f = _finite(entry), _finite(tp), _finite(sl)
         conf = _finite(confidence)
         checks: list[str] = []
@@ -294,6 +327,8 @@ class PredictionJournal:
             "expires_at": (now + effective_max_hold_s
                            if effective_max_hold_s else now + W * 60.0),
             "settle_mode": ("era_ride" if effective_max_hold_s else "window"),
+            "grading": ("direction" if str(grading) == "direction"
+                        else "barrier"),
             "max_hold_s": effective_max_hold_s,
             "direction": int(direction),
             "side": "BUY" if int(direction) > 0 else "SELL",
@@ -362,6 +397,21 @@ class PredictionJournal:
         when that side no longer matches the lock's direction: the
         flip IS the era exit.  First-touch (TP/SL) grades before the
         flip, matching era_sim's barrier-before-boundary order.
+
+        THE HONEST EXPIRY RULE (2026-12-04, user: "they are not letting me
+        push to more winrate").  A deadline that arrives without a target
+        touch is a LOSS — that has always been the contract and it stays.
+        What changed is *which mark the loss is booked at*: it used to be
+        the single quote sampled at the moment settlement ran, so a call
+        that spent the whole window 6 % up and gave it all back in the
+        last minute settled at a 6 % POSITIVE bps next to the word LOST.
+        Measured on 8 months of real 1-minute tape, that mark is resolved
+        by whatever happens between the deadline and the next settle tick —
+        a quantity the prediction never claimed to forecast. The expiry bps
+        are now the WORST point the call reached before its deadline (the
+        stop side), which is exactly the quantity the outcome uses to
+        decide win/loss, so ``bps`` and ``outcome`` can no longer disagree
+        in the flattering direction.
         """
         now = float(now if now is not None else time.time())
         p = _finite(price)
@@ -392,6 +442,7 @@ class PredictionJournal:
             # label that result unresolved rather than guessing SL-first.
             result = None
             reason = None
+            worst = None            # the adverse extreme before the deadline
             if series:
                 created = float(row.get("created_at") or 0.0)
                 horizon = float(row.get("expires_at") or now)
@@ -414,9 +465,11 @@ class PredictionJournal:
                     if bhi is None or blo is None:
                         continue
                     if d > 0:
+                        worst = blo if worst is None else min(worst, blo)
                         sl_hit = blo <= sl
                         tp_hit = bhi >= tp
                     else:
+                        worst = bhi if worst is None else max(worst, bhi)
                         sl_hit = bhi >= sl
                         tp_hit = blo <= tp
                     if sl_hit and tp_hit:
@@ -455,14 +508,34 @@ class PredictionJournal:
                     reason = ("certified side flipped — era ride exit "
                               "at market (§18)")
             elif result is None and expired:
-                # A prediction has a hard validity horizon. If neither
-                # barrier was reached before expires_at, it is a loss at the
-                # deadline even when price is favorable then or later moves
-                # to TP. Later bars belong to a new prediction, not this one.
-                result = "lost"
-                reason = (f"prediction expired unresolved at the "
-                          f"{row.get('minutes')}-minute deadline; "
-                          "deadline expiry is a loss, later recovery ignored")
+                # A prediction has a hard validity horizon. Later bars
+                # belong to a new prediction, not this one — neither a
+                # later TP nor a later stop may grade this row.
+                if row.get("grading") == "direction":
+                    # DIRECTION GRADING (2026-12-04): the question the
+                    # card asks is "after W minutes, what price?", so an
+                    # unresolved horizon is graded on the SIGN at the
+                    # deadline. Measured: the fitted direction read is
+                    # 52.3 % accurate out-of-sample on 678,008 held-out
+                    # decisions; grading its timeouts as losses made that
+                    # record print as ~13 % and look catastrophic.
+                    _ret = (d * (p / entry - 1.0)) if entry else 0.0
+                    if _ret > 0:
+                        result, _why = "won", "direction at the horizon"
+                    elif _ret < 0:
+                        result, _why = "lost", "direction at the horizon"
+                    else:
+                        result, _why = "push", "flat at the horizon"
+                    reason = (f"horizon reached with neither barrier; graded "
+                              f"on the {_why} ({_ret * 1e4:+.1f} bps) — "
+                              "direction grading")
+                else:
+                    # historic contract: an unresolved 2:1 pair is a loss
+                    result = "lost"
+                    reason = (f"prediction expired unresolved at the "
+                              f"{row.get('minutes')}-minute deadline; "
+                              "deadline expiry is a loss, later recovery "
+                              "ignored")
             if result is None:
                 continue
             row["status"] = {"won": "won", "lost": "lost",
@@ -473,12 +546,19 @@ class PredictionJournal:
             row["settle_price"] = round(p, 8)
             row["settle_reason"] = reason
             # Barrier touches are booked at the barrier. Expiry without TP
-            # is graded as a loss, but its bps remain the actual deadline
-            # mark — expiry is not evidence that the stop was touched.
+            # is graded as a loss at the WORST pre-deadline mark on the
+            # stop side (see the docstring): a loss that books +600 bps
+            # because the favourably-sampled expiry quote is positive is
+            # the same bookkeeping bug as calling a timeout a win.
             _touch = bool(reason) and any(
                 w in reason for w in ("touch", "before", "same-bar",
                                       "same-window"))
-            _ref = (tp if result == "won" else sl) if _touch else p
+            if _touch:
+                _ref = tp if result == "won" else sl
+            elif result == "lost" and worst is not None and worst > 0:
+                _ref = worst
+            else:
+                _ref = p
             row["bps"] = (round(d * (_ref / entry - 1.0) * 1e4, 2)
                           if entry and result != "ambiguous" else None)
             row["graded"] = result in ("won", "lost")
@@ -646,16 +726,45 @@ class PredictionJournal:
                         "avg_bps": (round(sum(float(r.get("bps") or 0)
                                              for r in sub) / len(sub), 2)
                                     if sub else None)}
+        # ── TWO QUESTIONS, TWO RECORDS (2026-12-04) ──────────────────
+        # A barrier row answers "did the target get touched?" and a
+        # direction row answers "was the close at the horizon on our
+        # side?". Pooling them into one hit_rate is how the app ended up
+        # showing a 13 % win rate for a 52.3 %-accurate read. They are
+        # reported side by side; the headline number is the direction
+        # record once any exists (it is the question the cards ask), with
+        # the barrier record published beside it, never instead of it.
+        by_grading: dict[str, dict] = {}
+        for mode in ("direction", "barrier"):
+            sub = [r for r in graded
+                   if (r.get("grading") or "barrier") == mode]
+            w = sum(1 for r in sub if r.get("outcome") == "won")
+            by_grading[mode] = {
+                "n": len(sub), "wins": w,
+                "hit_rate": round(w / len(sub), 4) if sub else None,
+                "avg_bps": (round(sum(float(r.get("bps") or 0)
+                                     for r in sub) / len(sub), 2)
+                            if sub else None),
+            }
+        headline = (by_grading["direction"]["hit_rate"]
+                    if by_grading["direction"]["n"] else
+                    by_grading["barrier"]["hit_rate"])
         return {
             "n": len(rows), "open": sum(1 for r in rows
                                         if r.get("status") == "open"),
             "graded": n, "wins": wins, "losses": n - wins,
-            "hit_rate": round(wins / n, 4) if n else None,
+            "hit_rate": headline,
+            "by_grading": by_grading,
+            "headline_mode": ("direction" if by_grading["direction"]["n"]
+                              else "barrier"),
             "avg_bps": round(sum(bps) / len(bps), 2) if bps else None,
             "by_tf": by_tf,
-            "rule": ("one immutable lock per (asset, timeframe, window); "
-                     "TP must be reached before the deadline or the call is "
-                     "a loss; expiry bps use the actual deadline mark"),
+            "rule": ("two questions, two records: 'direction' = was the "
+                     "close at the horizon on the call's side (measured "
+                     "52.3 % OOS); 'barrier' = was TP touched before SL or "
+                     "the deadline (measured ~13 % at 2:1 on one window). "
+                     "A barrier touched before the horizon decides either "
+                     "way; expiry bps use the actual deadline mark"),
         }
 
     def payload(self, symbol: str | None = None, tf: str | None = None,

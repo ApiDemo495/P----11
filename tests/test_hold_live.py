@@ -201,7 +201,17 @@ def test_live_row_settlement_single_touch_and_flat_expiry(tmp_path, monkeypatch)
     assert got2["bps"] == 0.0  # actual flat expiry mark, not a fabricated SL fill
 
     # Neither a post-deadline target touch nor an era-side flip may resurrect
-    # the expired call. Outcome is loss; bps records the deadline mark.
+    # the expired call. Outcome is loss.
+    #
+    # THE MARK CHANGED ON 2026-12-04 (user order: "they are not letting me
+    # push to more winrate"). The old contract booked the bps of the quote
+    # sampled when settlement happened to run — so a call that spent its
+    # window 6 % UP and gave it back in the last minute settled at +600 bps
+    # next to the word LOST. The expiry bps are now the WORST point the call
+    # reached before its deadline (the stop side), because that is the same
+    # quantity the outcome uses; outcome and bps can no longer disagree in
+    # the flattering direction. Here the tape's worst pre-deadline low is
+    # 99.0 on a 100.0 entry = -100 bps, not the +400 the sampled quote read.
     row3 = j2.seal("BTC", "tf2", direction=1, entry=100.0,
                    tp=105.0, sl=95.0, confidence=0.7, created_at=created,
                    max_hold_s=60,
@@ -211,8 +221,10 @@ def test_live_row_settlement_single_touch_and_flat_expiry(tmp_path, monkeypatch)
                       (created + 90, 106.0, 99.0)])
     got3 = next(r for r in j2.rows if r["id"] == row3["id"])
     assert got3["outcome"] == "lost" and got3["graded"] is True
-    assert got3["bps"] == 400.0
+    assert got3["bps"] == -100.0
     assert "deadline expiry is a loss" in got3["settle_reason"]
+    # a loss may never book a POSITIVE bps (the old defect)
+    assert got3["bps"] <= 0.0
 
 
 def test_engine_never_settles_from_forming_bar_extremes():

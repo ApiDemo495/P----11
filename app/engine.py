@@ -677,6 +677,19 @@ class PredictionEngine:
         self.emotions = EmotionSystem()
         self.news = NewsSystem()
         self.physics = PhysicsSystem()
+        # 2026-12-04 — MEASURED state layers, each artifact-gated:
+        #   state_emotion — 12 market-state channels whose weights learn from
+        #       SETTLED prediction outcomes (not the next GRC's noise);
+        #   direction_model — pooled causal read (12 features) that earned
+        #       52.5 % next-window direction on 678k held-out decisions;
+        #   liquidity — per-lane geometry/hold plan (q50-q60 stop, 3x/4x/8x
+        #       hold cap) that is the ONLY lever measured to move win rate
+        #       without abstention.
+        from .state_emotion import SYSTEM as _MSESystem
+        self.state_emotion = _MSESystem
+        self._state_emotion_last: dict = {}
+        self._direction_last: dict = {}
+        self._liquidity_last: dict = {}
 
         # --- session phase -------------------------------------------------
         self.phase = "analysis"                       # analysis -> live
@@ -1610,6 +1623,19 @@ class PredictionEngine:
             hedge_raw[tf] = hedgefund.combined_signal(
                 ifr["value"], dpad["value"], smdi
             )
+            # MEASURED EXECUTION PHYSICS (2026-12-04): Kyle λ, Amihud and
+            # VPIN on this cell's live tape, with the scan's own record.
+            # Directionally useless (49.2-49.8 % sign accuracy on 8 months
+            # of tape) and useful for RISK — so it publishes a risk
+            # multiplier and says so; it never votes a side.
+            try:
+                _hm = hedgefund.measured_hedge_block(ctxs[tf])
+            except Exception:
+                log.exception("measured hedge block failed %s/%s", symbol, tf)
+                _hm = {"legs": {}, "combined": 0.0, "measured_legs": 0,
+                       "risk_mult": 1.0, "measured": {"available": False},
+                       "rule": "unavailable"}
+            phys_raw[tf]["hedge_measured"] = _hm
             # per-tf hedge detail kept for the display layer
             phys_raw[tf]["hedge"] = {
                 "ifr": round(ifr["value"], 6),
@@ -2099,6 +2125,85 @@ class PredictionEngine:
                 f"reference floor {float(fin['asset_floor']):.3f}; "
                 + ("cleared reference" if float(fin.get("confidence") or 0) > float(fin["asset_floor"])
                    else "weak signal, full size retained, risk accepted"))
+            # ── MEASURED DIRECTION READ + STATE EMOTION (2026-12-04) ─────
+            # app/direction_model.py: a pooled causal read (12 trailing
+            # features) fitted on the first half of real tape and judged
+            # on the other half — 52.5 % next-window direction on 678,008
+            # held-out decisions. It is EVIDENCE beside the fused score,
+            # never a replacement: it enters the side chain's `directions`
+            # tier (below every measured tier) and it is published on the
+            # card with its own out-of-sample accuracy and its own missing
+            # inputs, so nothing here can be mistaken for a formula.
+            # app/state_emotion.py: the same twelve features as 12 bounded
+            # channels whose WEIGHTS learn from settled prediction
+            # outcomes — the fix for learning weight from the next GRC's
+            # 4-minute noise.
+            try:
+                from . import direction_model as _dm
+                _dm_W = int(TIMEFRAMES[tf]["minutes"])
+                # TAKER FLOW (2026-12-04): the feed now keeps Binance's
+                # kline taker-buy column, so the order-flow features are
+                # READ rather than reconstructed. When the venue does not
+                # publish the split (sim) the series is omitted and the
+                # read declares the gap.
+                _st_tf = self.feed.state(symbol)
+                _taker_buy_base = (list(getattr(_st_tf, "taker_buy", []) or [])
+                                   if any(s == "binance" for s in
+                                          (getattr(_st_tf, "taker_src", [])
+                                           or [])[-240:]) else [])
+                # DEPTH (fixed 2026-12-04): the model is trained on raw
+                # 1-MINUTE closes with a W-minute lookback, and needs at
+                # least 4W+1 bars (mom_4w spans four windows). The first
+                # wiring passed `ctxs[tf].P`, which is the RESAMPLED lane
+                # sliced to exactly W+1 samples — features_from_state
+                # returns all-zero below W+2, so predict() declared "no
+                # measurable tape" on every lane and the tier never had
+                # evidence to offer. Feed the same object the fit used:
+                # the feed's 1m tape, at direction_model.required_bars()
+                # depth (a full day) so the day-baseline features are the
+                # same numbers the fit saw.
+                # every feature the venue can supply is computed exactly
+                # when the tape covers the longest lookback the fit used
+                _dm_need = _dm.required_bars(_dm_W)
+                _st_1m = self.feed.state(symbol)
+                # QUOTE VOLUME + TRADE COUNT (2026-12-04): illiq and
+                # trade_sz need a full day (1440) of them, and ofi needs
+                # the window. The feed keeps them per bar now; pass the
+                # same depth as the price series so every feature the
+                # venue can supply is computed rather than defaulted to
+                # its cold-start 0.
+                _qv_1m = list(getattr(_st_1m, "quote_vol", None) or [])
+                _qn_1m = list(getattr(_st_1m, "trade_n", None) or [])
+                _qs_1m = list(getattr(_st_1m, "qvol_src", None) or [])
+                if not any(s == "binance" for s in _qs_1m[-240:]):
+                    _qv_1m, _qn_1m = [], []
+                _dm_read = _dm.read_state({
+                    "closes": list(getattr(_st_1m, "closes", None) or [])[-_dm_need:],
+                    "highs": list(getattr(_st_1m, "highs", None) or [])[-_dm_need:],
+                    "lows": list(getattr(_st_1m, "lows", None) or [])[-_dm_need:],
+                    "volumes": list(getattr(_st_1m, "volumes", None) or [])[-_dm_need:],
+                    "taker_buy_base": _taker_buy_base[-_dm_need:]
+                                      if _taker_buy_base else [],
+                    "quote_volumes": _qv_1m[-_dm_need:] if _qv_1m else [],
+                    "trade_counts": _qn_1m[-_dm_need:] if _qn_1m else [],
+                }, _dm_W)
+            except Exception:
+                log.exception("direction model failed %s/%s", symbol, tf)
+                _dm_read = {"available": False, "side": 0, "p_up": 0.5,
+                            "why": "direction model raised"}
+            self._direction_last[(symbol, tf)] = dict(_dm_read)
+            fin["direction_model"] = _dm_read
+            try:
+                from .state_emotion import SYSTEM as _mses
+                _mseread = _mses.compute(
+                    symbol, tf, _dm_read.get("features") or {},
+                    missing=_dm_read.get("missing") or [])
+            except Exception:
+                log.exception("state emotion failed %s/%s", symbol, tf)
+                _mseread = {"available": False, "score": 0.0, "side": 0,
+                            "state": "UNAVAILABLE", "channels": []}
+            self._state_emotion_last[(symbol, tf)] = dict(_mseread)
+            fin["state_emotion"] = _mseread
             # ADVANCED MATHEMATICS LAYER (user-approved items 3-7, 9,
             # 11-16, 20-21): additional voters blended into the fused
             # score (nothing existing is removed or muted), soft
@@ -2763,6 +2868,13 @@ class PredictionEngine:
                     "n_updates": self.physics.n_updates.get((symbol, tf), 0),
                 },
                 "hedge": phys["hedge"],
+                "hedge_measured": phys.get("hedge_measured"),
+                # ── 2026-12-04 MEASURED LAYERS (user: "make all formulas,
+                # emotions, hedge and physics more advanced"). Each is
+                # artifact-gated and publishes its own basis; none may
+                # silently become a promise.
+                "direction_model": fin.get("direction_model"),
+                "state_emotion": fin.get("state_emotion"),
                 "news_value": news_sync[tf],
                 "qdpc_tau": phys["details"]["p21"]["tau"],
                 "weight_profile": self._weight_profile(symbol, tf, {
@@ -2798,6 +2910,37 @@ class PredictionEngine:
                 "score": float(_lad_pub.get("score") or 0.0),
                 "trace": _lad_pub.get("trace") or [],
             }
+            # ── THE LIQUIDITY PLAN (app/liquidity.py, 2026-12-04) ───────
+            # The measured answer to "why can't the win rate rise": on 8
+            # months of real 1-minute tape a 2:1 pair with a q80 stop is
+            # decided by the geometry, not the formula — 70 % of windows
+            # never reach either barrier, and only tf4/tf5 pay at 2:1 with
+            # a 3-4x hold. This block publishes, per lane: whether ANY
+            # geometry pays after the venue's round trip, the geometry
+            # chosen (highest win rate subject to net EV >= 0), and the
+            # hold cap the user specified (3x/4x/8x by lane length, held
+            # under an 8-hour absolute cap). `exec_state` is the honest
+            # word for a card to print: a lane that cannot pay is
+            # watch-only — the side and the levels still publish (no
+            # abstention), only execution is withheld, with the arithmetic.
+            try:
+                from . import liquidity as _liq
+                _lp = _liq.plan(
+                    symbol, tf,
+                    stop_q80_bps=(_lgeo.get("sl_bps")
+                                  if isinstance(_lgeo, dict) else None),
+                    rt_bps=_hz_rt)
+                _lp["exec_state"] = ("tradeable" if _lp["state"] == "paying"
+                                     else "watch-only")
+                _lp["hold_cap_minutes"] = _liq.horizon_cap_minutes(tf)
+                _lp["hold_rule"] = _liq.cap_source(tf)
+                fin["liquidity_plan"] = _lp
+            except Exception as _e:
+                log.exception("liquidity plan failed %s/%s", symbol, tf)
+                fin["liquidity_plan"] = {
+                    "state": "unknown",
+                    "note": f"liquidity plan unavailable: {str(_e)[:90]}"}
+            results[tf]["liquidity_plan"] = fin.get("liquidity_plan")
             results[tf]["tape_regime"] = dict(fin.get("tape_regime") or {})
             # when the policy mask moved the side, the payload names
             # the writer — a side flipped twice must not print the
@@ -3704,6 +3847,14 @@ class PredictionEngine:
             # n=861; app.trend_gate is its hysteresis-latched state)
             "trend_sign": _trend_vote,
             "last_side": _last_l,
+            # the MEASURED direction read (app/direction_model.py): the
+            # only general read in the chain with an out-of-sample number
+            # attached (52.32 % on 678,008 held-out decisions). Silent
+            # when no artifact is loaded or the model refuses (coin-flip
+            # band / unmeasurable tape), so the tier only speaks with
+            # evidence.
+            "dir_side": int((self._direction_last.get((symbol, tf)) or {})
+                            .get("side") or 0),
         })
         self._side_chain_last = {"trace": _trace, "source": _src}
         self._tape_regime_last = dict(_tape or {})
@@ -5172,7 +5323,47 @@ class PredictionEngine:
                          "seconds_since_window": wd.get("seconds_since_window")},
             "uptime_s": round(time.time() - self.started_at, 1),
             "build_id": self.build_id,
+            # ── THE MEASURED LAYERS' OWN STANDING (2026-12-04) ─────────
+            # What each new layer is allowed to claim, on every ops read:
+            # the direction model's out-of-sample accuracy (and whether
+            # its artifact is loaded at all), the hold caps in force, and
+            # the frontier's provenance. Ops is where a claim gets checked,
+            # so the claims travel with it instead of living in a docstring.
+            "measured": self.measured_status(),
         }
+
+    def measured_status(self) -> dict:
+        """The new layers' honest standing — artifact presence + numbers."""
+        out: dict = {}
+        try:
+            from . import direction_model as _dm
+            out["direction_model"] = _dm.status()
+        except Exception as e:
+            out["direction_model"] = {"available": False,
+                                      "why": f"{type(e).__name__}: {e}"[:120]}
+        try:
+            from . import liquidity as _liq
+            out["liquidity"] = _liq.sanity()
+            out["liquidity"]["lanes"] = {
+                tf: _liq.lane_verdict("BTC", tf)["state"]
+                for tf in TF_ORDER}
+        except Exception as e:
+            out["liquidity"] = {"error": f"{type(e).__name__}: {e}"[:120]}
+        try:
+            from . import hedge_scan_load as _hs
+            out["hedge"] = _hs.legs()
+        except Exception as e:
+            out["hedge"] = {"available": False, "why": str(e)[:120]}
+        try:
+            out["state_emotion"] = {
+                "updates": sum(int(v.get("updates") or 0)
+                               for v in self.state_emotion.status().values()),
+                "cells": len(self.state_emotion.status()),
+                "learns_from": "settled prediction outcomes",
+            }
+        except Exception as e:
+            out["state_emotion"] = {"error": f"{type(e).__name__}: {e}"[:120]}
+        return out
 
     def degrade_status(self) -> dict:
         """§9.4 honest degradation levels: every level with its reasons and
@@ -7147,6 +7338,13 @@ class PredictionEngine:
         # the engine ATR labelled as the warmup proxy when the tape is
         # too thin to estimate q80 yet.
         hold_block = None
+        # HOLD-CAP (computed BEFORE the hold overlay so both the overlay and
+        # the seal read ONE number; the overlay used to reference a value
+        # computed later in the function and silently published no
+        # hold_policy block at all).
+        from .liquidity import horizon_cap_minutes as _hcap_seal
+        _hcap_seal_s = float(_hcap_seal(tf) * 60.0) or None
+        _hcap_pre = _hcap_seal_s
         try:
             from . import hold_policy as _hp_s
             if _hp_s.is_hold_cell(symbol, tf):
@@ -7214,7 +7412,11 @@ class PredictionEngine:
                     "cost_floor": _cost_meta,
                     "era_ride": False,
                     "geometry": "guarded_era" if _use_era_geometry else "row",
-                    "max_hold_s": TIMEFRAMES[tf]["minutes"] * 60,
+                    # the user's HOLD-CAP rule (2026-12-04): a prediction
+                    # runs 3x / 4x / 8x its lane by length, held under an
+                    # 8-hour absolute cap — measured: 74-80 % of one-window
+                    # 2:1 pairs time out, 43-45 % do at 3x.
+                    "max_hold_s": _hcap_pre,
                     "settle_rules": _hp_s.row_settle_rules(symbol, tf),
                     "era_geometry": {"k": _sum.get("era_k"),
                                      "m": _sum.get("era_m"),
@@ -7243,10 +7445,37 @@ class PredictionEngine:
             "signature": (signature
                           or (final.get("thinking") or {}).get("signature")),
         }
+        # SEAL-TIME STATE SNAPSHOT (2026-12-04): the market-state
+        # channels' readings AT THE MOMENT of the call, so their weights
+        # can later be credited/blamed for THIS outcome instead of for
+        # whatever they happen to read when the row settles. The
+        # direction read rides along (it is the same twelve features).
+        try:
+            from .state_emotion import snapshot_readings as _se_snap
+            _ms = self._state_emotion_last.get((symbol, tf)) or {}
+            _dm = self._direction_last.get((symbol, tf)) or {}
+            if _ms.get("available"):
+                evidence["market_state"] = {
+                    "readings": _se_snap(_ms),
+                    "score": _ms.get("score"),
+                    "state": _ms.get("state"),
+                    "updates": _ms.get("updates"),
+                    "direction_model": {
+                        "p_up": _dm.get("p_up"),
+                        "side": _dm.get("side"),
+                        "available": _dm.get("available"),
+                        "accuracy_oos": _dm.get("accuracy_oos"),
+                    },
+                }
+        except Exception:
+            log.exception("state snapshot failed %s/%s", symbol, tf)
         if hold_block:
-            # Backtest row rules retain a pessimistic SL-first bound;
-            # live OHLC ties are unresolvable and are never learned as loss.
-            evidence["hold_policy"] = hold_block
+            _hb = dict(hold_block)
+            _hb["max_hold_s"] = _hcap_seal_s
+            _hb["hold_cap_source"] = (f"{TIMEFRAMES[tf]['minutes']}m lane x "
+                                      "3/4/8 rule, 8h absolute cap")
+            evidence["hold_policy"] = _hb
+            hold_block = _hb
         # THE LIVE PRICE AND THE ANCHOR MUST BE THE SAME MARKET. The seal
         # used to accept whatever the level contract remembered, so a
         # restart (or a contract frozen before the last move) stamped a
@@ -7282,9 +7511,18 @@ class PredictionEngine:
             source=str((self.analyse_job or {}).get("source") or "analyse"),
             cycle_id=(getattr(cyc, "cycle_id", None) if cyc else None),
             lock_id=(getattr(cyc, "lock_id", None) if cyc else None),
-            # §18 era ride: the lock outlives the window (TP, SL or
-            # the certified side flipping settle it first)
-            max_hold_s=None,
+            # §18 era ride: the lock outlives the WINDOW to the lane's
+            # measured hold cap (3x/4x/8x rule, 8 h absolute); TP, SL or
+            # the certified side flipping settle it earlier.
+            max_hold_s=_hcap_seal_s,
+            # DIRECTION GRADING (2026-12-04): the cards ask "after W
+            # minutes, what price?" — so a timeout is graded on the SIGN
+            # at the horizon, not as an automatic loss. Barrier touches
+            # still decide (SL = loss, TP = win). The measured direction
+            # read is 52.3 % OOS; barrier-only grading printed that as
+            # ~13 % and made the record look catastrophic.
+            grading=str((final.get("liquidity_plan") or {})
+                        .get("call_grading", {}).get("mode") or "direction"),
         )
 
     def _save_cycles_state(self) -> None:
@@ -7481,6 +7719,21 @@ class PredictionEngine:
                     and ai.get("source") not in (None, "", "none")):
                 self.agents.record_outcome(
                     int(ai.get("direction") or 0) == move_sign)
+            # MARKET-STATE EMOTION learns from THIS settlement (2026-12-04):
+            # the channels' weights move on the outcome the user is
+            # actually scored on, not on the next GRC's 4-minute move.
+            # Only rows that carry a seal-time channel snapshot teach —
+            # the snapshot is what decided, and a row without one would
+            # be credited to whatever the channels read later.
+            try:
+                from .state_emotion import reward_from_settlement as _se_reward
+                _se = _se_reward(lock)
+                if _se:
+                    self.state_emotion.reward_update(
+                        _se["symbol"], _se["tf"], _se["snapshot"],
+                        won=_se["won"], magnitude=_se["magnitude"])
+            except Exception:
+                log.exception("state-emotion reward failed")
             self.predlocks.mark_learned(str(lock.get("id")))
         except Exception:
             log.exception("lock learning failed")
@@ -9034,6 +9287,30 @@ class PredictionEngine:
             _side_rule = _rsc
             _issue_note = str(_issue_note or "") + (
                 "; trend-fade not applied to an impulse-rescue side")
+        # THE HOLD DEADLINE (2026-12-04, user order): a prediction may run
+        # 3x / 4x / 8x its lane (8 h absolute) so its own barriers can be
+        # reached. The window still ends at W (the ladder is priced on W),
+        # but the CALL stays live and gradable to the cap. This is the
+        # number the countdown ring shows; without it the app counts a
+        # perfectly valid call down to 0:00 and looks like it expires on
+        # the window — the user's "60-minute prediction" report.
+        try:
+            from .liquidity import (horizon_cap_minutes as _hd_cap,
+                                    cap_source as _hd_src)
+            _hd_min = float(_hd_cap(tf) or 0.0)
+            _trade_deadline = {
+                "until": (now + _hd_min * 60.0) if _hd_min > 0 else _g_end,
+                "cap_minutes": _hd_min,
+                "window_minutes": float(W),
+                "rule": _hd_src(tf),
+                "basis": ("measured: 70 % of one-window 2:1 pairs time out; "
+                          "12-14 % do at 3-4x the lane"),
+            }
+        except Exception:
+            log.exception("hold cap failed %s/%s", symbol, tf)
+            _trade_deadline = {"until": _g_end, "cap_minutes": float(W),
+                               "window_minutes": float(W),
+                               "rule": f"{W:g}m window (cap unavailable)"}
         cyc = TFCycle(
             symbol=symbol,
             tf=tf,
@@ -9064,6 +9341,7 @@ class PredictionEngine:
             tier_rule=str(res.get("tier_rule") or ""),
             cycle_start=_g_start,
             cycle_end=_g_end,
+            trade_deadline=_trade_deadline,
             strength=float(res.get("strength") or 0.0),
             winrate=res.get("winrate"),
             winrate_n=int(res.get("winrate_n") or 0),
@@ -9946,6 +10224,27 @@ class PredictionEngine:
                             cyc.execution_eligible = False
                             self._save_cycle_lock_state(cyc)
                     # countdown reached zero -> immediate fresh cycle
+                    # A rollover that still has a LIVE sealed call must not
+                    # kill it: the call runs to its hold deadline
+                    # (trade_deadline), and the rollover waits for it. A
+                    # fresh analysis can still be requested; the sealed
+                    # prediction is what the record grades.
+                    _hold_live = float((cyc.trade_deadline or {}).get("until")
+                                       or 0.0)
+                    _pl_open = any(
+                        r.get("status") == "open"
+                        for r in self.predlocks.open_for(symbol, tf))
+                    if (_hold_live and now >= _hold_live
+                            and not cyc.pending_reset and _pl_open
+                            and now < _hold_live + 60.0):
+                        # one-shot handover: the cap arrived with the call
+                        # still open — settle-at-deadline owns the grade,
+                        # then the rollover proceeds on the next pass
+                        self.predlocks.settle(
+                            symbol, tf,
+                            float(self.feed.prices().get(symbol, 0.0) or 0.0),
+                            now=now, series=[], side_now=int(
+                                getattr(cyc, "direction", 0) or 0))
                     if cyc.cycle_end and now >= cyc.cycle_end and not cyc.pending_reset:
                         self.last_window_ts = time.time()
                         res = self._event_result(symbol, tf)

@@ -114,39 +114,61 @@ ORDER: tuple[str, ...] = (
 # tiers everywhere (wr_sweep: score-below-trend_fade was the best
 # variant on train AND test at 2:1; score-below-lean was a no-op —
 # the lean tier never decides in between).
+# v5 (2026-12-04): "directions" is inserted directly BELOW "tape" in every
+# order. The tier is the measured direction read (52.32 % out-of-sample on
+# 678,008 held-out decisions, every cell above its base rate) — the only
+# general read in the chain with a number attached — and it sits below the
+# clear-tape coherence read because a tape that is unambiguously trending
+# is a stronger, more specific statement than a pooled probability.
 CHAIN_ORDERS: dict[str, tuple[str, ...]] = {
-    "current": ("tape", "meta", "edge", "lean", "brain", "forward",
-                "trend_fade", "physics", "score", "score_weak", "lock", "last"),
-    "rescue_first": ("tape", "meta", "impulse", "brain", "forward",
-                     "trend_fade", "physics", "score", "score_weak", "lock", "last"),
-    "record_first": ("tape", "meta", "edge", "impulse", "brain", "forward",
-                     "trend_fade", "physics", "score", "score_weak", "lock", "last"),
-    "edge_first": ("tape", "meta", "edge", "impulse", "brain", "forward",
-                   "trend_fade", "physics", "score", "score_weak", "lock", "last"),
-    "fade_first": ("tape", "meta", "trend_fade", "impulse", "brain",
-                   "forward", "physics", "score", "score_weak", "lock", "last"),
-    "lean_up": ("tape", "meta", "lean", "impulse", "brain", "forward",
-                "trend_fade", "physics", "score", "score_weak", "lock", "last"),
+    "current": ("tape", "directions", "meta", "edge", "lean", "brain",
+                "forward", "trend_fade", "physics", "score", "score_weak",
+                "lock", "last"),
+    "rescue_first": ("tape", "directions", "meta", "impulse", "brain",
+                     "forward", "trend_fade", "physics", "score",
+                     "score_weak", "lock", "last"),
+    "record_first": ("tape", "directions", "meta", "edge", "impulse",
+                     "brain", "forward", "trend_fade", "physics", "score",
+                     "score_weak", "lock", "last"),
+    "edge_first": ("tape", "directions", "meta", "edge", "impulse", "brain",
+                   "forward", "trend_fade", "physics", "score", "score_weak",
+                   "lock", "last"),
+    "fade_first": ("tape", "directions", "meta", "trend_fade", "impulse",
+                   "brain", "forward", "physics", "score", "score_weak",
+                   "lock", "last"),
+    "lean_up": ("tape", "directions", "meta", "lean", "impulse", "brain",
+                "forward", "trend_fade", "physics", "score", "score_weak",
+                "lock", "last"),
 }
 DEFAULT_CHAIN = "rescue_first"
 
 # train-selected per cell (same choice at all three payoffs in the data)
+#
+# REBUILT 2026-12-04. The table had a defect that made it silently wrong
+# rather than merely stale: ("BNB", "tf1") and ("BNB", "tf2") were each
+# written TWICE with different values, and a dict literal keeps only the
+# LAST — so two of BNB's five lanes were quietly running a chain nobody
+# had selected, with no error anywhere.
+# It is now exactly ``SYMBOL_ORDER × TF_ORDER`` (5 × 5), no duplicates,
+# no chain name that does not exist in CHAIN_ORDERS, and
+# ``tests/test_measured_layers.py`` pins that shape — a missing cell is a
+# bug, not a preference.
 CELL_CHAIN: dict[tuple[str, str], str] = {
-    ("BNB", "tf1"): "current", ("BNB", "tf2"): "current",
-    ("BNB", "tf3"): "current", ("BNB", "tf4"): "current",
-    ("BNB", "tf5"): "current",
     ("BTC", "tf1"): "current", ("BTC", "tf2"): "current",
     ("BTC", "tf3"): "current", ("BTC", "tf4"): "rescue_first",
     ("BTC", "tf5"): "current",
     ("ETH", "tf1"): "rescue_first", ("ETH", "tf2"): "current",
     ("ETH", "tf3"): "rescue_first", ("ETH", "tf4"): "rescue_first",
     ("ETH", "tf5"): "rescue_first",
-    ("PAXG", "tf1"): "rescue_first", ("PAXG", "tf2"): "current",
-    ("PAXG", "tf3"): "record_first", ("PAXG", "tf4"): "record_first",
-    ("PAXG", "tf5"): "rescue_first",
+    ("BNB", "tf1"): "current", ("BNB", "tf2"): "current",
+    ("BNB", "tf3"): "current", ("BNB", "tf4"): "current",
+    ("BNB", "tf5"): "current",
     ("SOL", "tf1"): "current", ("SOL", "tf2"): "rescue_first",
     ("SOL", "tf3"): "record_first", ("SOL", "tf4"): "rescue_first",
     ("SOL", "tf5"): "rescue_first",
+    ("PAXG", "tf1"): "rescue_first", ("PAXG", "tf2"): "current",
+    ("PAXG", "tf3"): "record_first", ("PAXG", "tf4"): "record_first",
+    ("PAXG", "tf5"): "rescue_first",
 }
 
 SOURCE: dict[str, str] = {
@@ -154,6 +176,7 @@ SOURCE: dict[str, str] = {
     "tape-drift-fade": "tape-drift-fade",
     "physics": "physics-consensus",
     "meta": "meta-takeover",
+    "directions": "direction-model",
     "edge": "edge-model",
     "score": "fused-score",
     "forward": "forward-rescue",
@@ -284,6 +307,20 @@ def resolve(e: dict) -> tuple[int, str, list]:
                     return (int(side),
                             "tape-drift-fade" if _fade else "tape-coherence",
                             trace)
+        elif name == "directions":
+            # MEASURED DIRECTION READ (app/direction_model.py, 2026-12-04).
+            # A pooled causal read of twelve trailing features, fitted on
+            # the first half of 8 months of real tape and judged once on
+            # the second half: 52.32 % next-window direction on 678,008
+            # held-out decisions, every one of the 20 cells above its own
+            # base rate. It sits ABOVE every unmeasured tier and BELOW the
+            # clear-tape coherence read, because it is the only general
+            # read in the chain with an out-of-sample number attached.
+            # Silent unless the artifact is loaded AND the model states a
+            # side (it refuses inside a coin-flip band and refuses on an
+            # unmeasurable tape); an absent tier is an absent tier.
+            if int(e.get("dir_side") or 0) in (1, -1):
+                side = int(e["dir_side"])
         elif name == "meta":
             side = int(e.get("meta_side") or 0)
         elif name == "edge":

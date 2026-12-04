@@ -83,8 +83,16 @@ def test_era_ride_is_capped_to_the_configured_window_and_flips(tmp_path):
     assert out["locked"] is True and not out["already"]
     row = pl.rows[-1]
     assert row["settle_mode"] == "era_ride"
-    assert row["expires_at"] == now + 60 * 60.0
-    assert row["max_hold_s"] == 60 * 60.0
+    # HOLD CAP (2026-12-04, user rule): the ceiling is the lane's hold cap
+    # — 4x for lanes <= 130 min, 3x at 247, 8x nominal at 360 under an
+    # 8-hour absolute cap — not the window itself. tf2 is 60 min, so the
+    # cap is 4 x 60 = 240 min. Measured basis: a 2:1 pair resolves 3.5-4 %
+    # in ONE window (74-80 % timeouts) and 12.8-13.6 % in three, so a
+    # window-length deadline was grading patience, not forecasting.
+    from app.liquidity import horizon_cap_minutes as _hcap
+    assert row["expires_at"] == now + _hcap("tf2") * 60.0
+    assert row["max_hold_s"] == _hcap("tf2") * 60.0
+    assert row["max_hold_s"] == 4 * 60 * 60.0
 
     # Before the configured deadline, with no barrier touch and the
     # certified side unchanged, the prediction remains open.
@@ -125,7 +133,8 @@ def test_only_one_open_era_ride_per_symbol_tf(tmp_path):
                     sl=95.0, confidence=0.5, created_at=now,
                     max_hold_s=7 * 24 * 3600.0, gate_ok=True)
     assert first["locked"] and not first["already"]
-    assert first["expires_at"] == now + 60 * 60  # capped at tf2's duration
+    from app.liquidity import horizon_cap_minutes as _hcap2
+    assert first["expires_at"] == now + _hcap2("tf2") * 60  # capped at tf2's hold
     second = pl.seal("BTC", "tf2", direction=1, entry=101.0, tp=111.0,
                      sl=96.0, confidence=0.5, created_at=now + 60,
                      max_hold_s=7 * 24 * 3600.0, gate_ok=True)

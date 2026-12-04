@@ -139,6 +139,14 @@ class TFCycle:
     tier_rule: str = ""
     cycle_start: float = 0.0         # epoch seconds
     cycle_end: float = 0.0           # epoch seconds (countdown target)
+    #: THE HOLD DEADLINE — when the PREDICTION stops being valid, which is
+    #: NOT this window's end: the user's rule (2026-12-04) lets a call run
+    #: 3x/4x/8x its lane, held under an 8-hour cap, because a 2:1 pair
+    #: over one window resolves ~5 % of the time on real tape and times
+    #: out ~70 %. Written by the GRC so the card counts down to the real
+    #: deadline instead of 0:00 while the call is still alive.
+    #: {"until": epoch, "cap_minutes": 160.0, "rule": "4x 40m lane", ...}
+    trade_deadline: dict = field(default_factory=dict)
     targets: list[TargetState] = field(default_factory=list)
     active_k: int | None = None      # sub-target currently being tracked (1..3)
     tp: float | None = None
@@ -227,7 +235,18 @@ class TFCycle:
             "prediction_lock": self.prediction_lock,
             "cycle_start": self.cycle_start,
             "cycle_end": self.cycle_end,
+            # THE HOLD DEADLINE (2026-12-04). `cycle_end` is the WINDOW's
+            # end; the prediction may run past it to its lane's hold cap
+            # (3x/4x/8x rule, 8 h absolute — app/liquidity.py), and the
+            # card must show THAT deadline or a still-valid call counts
+            # down to 0:00 and looks like a "60-minute prediction".
+            "hold_cap_minutes": (self.trade_deadline or {}).get(
+                "cap_minutes") if isinstance(self.trade_deadline, dict) else None,
+            "trade_deadline": self.trade_deadline,
             "countdown_s": max(0, int(self.cycle_end - now)) if now else 0,
+            "hold_remaining_s": (
+                max(0, int(float((self.trade_deadline or {}).get("until")
+                                 or self.cycle_end) - now)) if now else 0),
             "targets": [t.to_dict() for t in self.targets],
             "active_k": self.active_k,
             "tp": self.tp,

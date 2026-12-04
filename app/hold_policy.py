@@ -1556,8 +1556,14 @@ class CellLockBook:
               minutes: int | None = None) -> dict[str, Any]:
         """Arm the timer for this cell (called at ANALYSE click)."""
         now = float(now if now is not None else time.time())
-        mins = int(minutes if minutes is not None
-                   else TF_MINUTES.get(tf, 22))
+        # The lock must last as long as the lane it locks. `22` here was
+        # a stale literal from the PAXG-era walk (22/44/130/247) and only
+        # ever fired for an unknown tf — but if it ever did, the cell came
+        # unlocked mid-lane while the engine's own error message quoted
+        # TIMEFRAMES[tf]["minutes"]. Fail loudly on an unknown tf instead.
+        if minutes is None and tf not in TF_MINUTES:
+            raise KeyError(f"unknown timeframe {tf!r} for a hold lock")
+        mins = int(minutes if minutes is not None else TF_MINUTES[tf])
         until = now + mins * 60.0
         self._locks[self._key(symbol, tf)] = until
         self._save()

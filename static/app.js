@@ -4698,6 +4698,11 @@ async function loadBrains() {
     const hf = s.hedge || {};
     const em = s.emotion || {};
     const ph = s.physics || {};
+    // 2026-12-04 measured layers — read off THIS card's payload so the
+    // panel and the decision can never cite different numbers
+    const hm = s.hedge_measured || null;
+    const dm = s.direction_model || null;
+    const se = s.state_emotion || null;
     const fvs = S.snap?.formula_values?.[`${S.symbol}|${S.focusTf}`] || {};
     const active = Object.values(fvs.raw || {}).filter(v => Math.abs(v) > 0.7).length;
     $("#wiring-panel").innerHTML = `
@@ -4706,8 +4711,11 @@ async function loadBrains() {
       <div class="kv"><span>TEDR → P6 DRPT</span><b>${fmt(em.tedr, 4)} → ${fmt(ph.drpt, 2)}</b></div>
       <div class="kv"><span>HF flags IFR/DPAD/SMDI</span><b>${hf.ifr ? "IFR " : ""}${hf.dpad ? "DPAD " : ""}${hf.smdi ? "SMDI " : ""}${!hf.ifr && !hf.dpad && !hf.smdi ? "—" : ""}</b></div>
       <div class="kv"><span>hedge combined</span><b>${fmt(hf.combined, 4)}</b></div>
+      <div class="kv"><span>hedge measured (KLAM / AMIH / VPIN)</span><b>${hm && hm.available ? `risk ×${fmt(hm.risk_mult, 2)} · ${hm.measured_legs} legs${hm.measured && hm.measured.available ? ` · sign acc ${fmt(hm.measured.legs?.kyle_lambda?.sign_accuracy, 3)} (no direction)` : ""}` : "—"}</b></div>
+      <div class="kv"><span>direction model (OOS)</span><b>${dm && dm.available ? `${fmt(100 * dm.p_up, 1)}% up · acc ${fmt(100 * dm.accuracy_oos, 1)}% on ${(dm.n_test || 0).toLocaleString()} held-out` : "untested — silent"}</b></div>
+      <div class="kv"><span>market-state emotion (learned)</span><b>${se && se.available ? `${se.state} ${fmt(se.score, 3)} · ${se.updates} settled updates${se.dominant ? " · " + esc(se.dominant.name) : ""}` : "—"}</b></div>
       <div class="kv"><span>double-check</span><b>${s.double_check ? s.double_check.label + (s.double_check.agree ? " ✓" : " ✗") : "—"}</b></div>
-      <div class="hint">Seams update every GRC; corel edges accumulate over the 50-GRC window.</div>`;
+      <div class="hint">Seams update every GRC; corel edges accumulate over the 50-GRC window. Hedge legs are a RISK gauge (measured sign accuracy ~49.5 % — they never vote); the direction read is a pooled causal model fitted on the first half of the tape and judged on the second.</div>`;
   } catch (e) { toast("brains: " + e.message, "err"); }
 }
 function renderCorel(corel) {
@@ -5243,9 +5251,17 @@ async function loadSealedPredictions() {
     ]);
     const st = p.stats || s || {};
     const meta = $("#pred-meta");
-    if (meta) meta.textContent =
-      `${st.graded ?? 0} settled · hit ${st.hit_rate != null ? Math.round(st.hit_rate * 100) + "%" : "—"}` +
-      ` · avg ${st.avg_bps != null ? (st.avg_bps >= 0 ? "+" : "") + fmt(st.avg_bps, 1) + " bp" : "—"}` +
+    // TWO QUESTIONS, TWO RECORDS (2026-12-04). The headline used to be one
+    // blended hit rate, which let the flattering half stand for both. The
+    // API now splits by grading mode and this prints BOTH, labelled, with
+    // the sample size attached — a rate without its n is not a rate.
+    const _pm = (g) => (g && g.hit_rate != null
+      ? `${Math.round(g.hit_rate * 100)}% (n=${g.n})` : `— (n=${(g && g.n) || 0})`);
+    const bg = st.by_grading || {};
+    if (meta) meta.innerHTML =
+      `<b>CALL</b> ${_pm(bg.direction)} <span class="dim">was the close at the horizon on the call's side</span>` +
+      ` · <b>TRADE</b> ${_pm(bg.barrier)} <span class="dim">did the 2:1 target touch before the stop or deadline</span>` +
+      ` · ${st.graded ?? 0} settled · avg ${st.avg_bps != null ? (st.avg_bps >= 0 ? "+" : "") + fmt(st.avg_bps, 1) + " bp" : "—"}` +
       ` · ${st.open ?? 0} open`;
     const rows = (p.locks || []).map(r => {
       const outcome = r.outcome === "won" ? '<span class="acc-up">WON</span>'
@@ -5889,10 +5905,18 @@ function _quadTick() {
   TF.forEach(tf => {
     const cyc = a.tfs?.[tf]; if (!cyc) return;
     const q = $("#q-" + tf); if (!q) return;
-    const total = Math.max(1, (cyc.cycle_end || 0) - (cyc.cycle_start || 0));
+    // THE COUNTDOWN IS THE CALL'S DEADLINE, NOT THE WINDOW'S (2026-12-04).
+    // A sealed prediction runs 3x/4x/8x its lane (8 h cap — app/liquidity),
+    // so counting to cycle_end showed a perfectly valid call hitting 0:00
+    // and read as a 60-minute expiry. `trade_deadline.until` is the real
+    // deadline; cycle_end stays the fallback for old payloads.
+    const dl = (cyc.trade_deadline || {});
+    const end = (dl.until && dl.until > (cyc.cycle_start || 0))
+      ? dl.until : (cyc.cycle_end || 0);
+    const total = Math.max(1, end - (cyc.cycle_start || 0));
     // server-anchored remaining time (advice H-2): re-anchored each snapshot
     const serverNow = (Date.now() + (S.serverOffset || 0)) / 1000;
-    const rem = clamp((cyc.cycle_end || 0) - serverNow, 0, total);
+    const rem = clamp(end - serverNow, 0, total);
     const fg = $(".ring-fg", q);
     if (fg) fg.style.strokeDashoffset = (97.4 * (1 - rem / total)).toFixed(1);
     const t = $(".q-time", q);
