@@ -131,12 +131,6 @@ def live_engine():
 
 async def _boot(engine=None):
     engine = engine or make_engine()[0]
-    # AUTO must be ON for the boot lock to run: _lock_initial issues the
-    # first cycle only when agents.settings.auto_predict is true (bug 1 —
-    # the shipped default left fresh boots never-lock/no-call). Set on the
-    # IN-MEMORY settings only: configure() persists to data/settings.json
-    # and poisons every later suite's manual-by-default assertion.
-    engine.agents.settings["auto_predict"] = True
     await engine.feed.start()          # production main.py does this at startup
     await engine.start()
     # The first lock walks all 4 lanes on all 4 assets, and the tf1 lane is a

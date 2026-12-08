@@ -1880,20 +1880,6 @@ async def analyse_start(symbol: str, tf: str = "tf1",
 
     ``request_id`` (optional) is stamped onto every analyse_* event so
     the UI can discard superseded work atomically (latest-wins)."""
-    # BLOCKING STEP-0 gate (bug 4): an analysis may only start once the
-    # deep hydration finished — a request that arrives mid-fetch (or on
-    # an unreachable exchange) is refused honestly instead of computing
-    # on a tape thinner than one window.
-    feed = engine.feed
-    if not feed.ready.is_set() or any(
-            len(feed.state(s).closes) < 30 for s in SYMBOL_ORDER):
-        return JSONResponse(
-            {"ok": False,
-             "error": "feed not ready — Step-0 history hydration still "
-                      "running (or the exchange is unreachable); retry "
-                      "in a moment"},
-            status_code=409,
-        )
     out = engine.start_analyse(symbol, tf, request_id=request_id)
     status = 200 if out.get("ok") else 409
     return JSONResponse(out, status_code=status)

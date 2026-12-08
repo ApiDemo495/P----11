@@ -145,7 +145,6 @@ STATE_DIRECTIONS = {
 def _recheck_prediction(*, direction: int, conf: float, floor: float,
                         feed_age_s, voters: dict, levels_ok: bool,
                         ratio, lock_dir: int, tfs_computed: int,
-                        tfs_required: int | None = None,
                         exp_bps=None, exp_n: int = 0,
                         exp_bps_all=None, exp_n_all: int = 0,
                         exp_sd=None, pa_conflict: bool = False) -> dict:
@@ -184,14 +183,8 @@ def _recheck_prediction(*, direction: int, conf: float, floor: float,
     add("live data", live_ok,
         (f"feed age {feed_age_s:.1f}s" if feed_age_s is not None
          else "no ticks yet"), 0.0, hard=True)
-    # ON-DEMAND SCOPE (bug 2): a manual ▶ ANALYSE runs only the selected
-    # cell, so the run is complete when ITS timeframe is computed. The
-    # full-board default (every configured TF) is unchanged for the
-    # background passes, and the check stays hard either way.
-    _tfs_need = (len(TF_ORDER) if tfs_required is None
-                 else max(1, int(tfs_required)))
-    add("all timeframes computed", tfs_computed >= _tfs_need,
-        f"{tfs_computed}/{_tfs_need} timeframes in this run", 0.0, hard=True)
+    add("all timeframes computed", tfs_computed >= len(TF_ORDER),
+        f"{tfs_computed}/{len(TF_ORDER)} timeframes in this run", 0.0, hard=True)
 
     agreeing = [k for k, v in voters.items()
                 if v and direction and (v > 0) == (direction > 0)]
@@ -954,14 +947,6 @@ class PredictionEngine:
                     self.compute_asset(symbol, record=True)
                 except Exception:
                     log.exception("warm-up compute failed for %s", symbol)
-            # AUTO OFF: record=True necessarily refreshed the display block,
-            # but a display entry IS a published cell — manual mode must
-            # boot with every cell NOT ANALYSED until the user's first
-            # ▶ ANALYSE. Drop the warm-up's publication; the rings, weights
-            # and baselines it trained all stay.
-            if not self._auto_on():
-                for tf in TF_ORDER:
-                    self.display_systems.pop((symbol, tf), None)
 
     # ==================================================================
     # context construction
@@ -1292,34 +1277,14 @@ class PredictionEngine:
     # ==================================================================
     # full computation pass (formulas -> Bgn -> brains/emotion/news/physics -> CCI)
     # ==================================================================
-    def compute_asset(self, symbol: str, record: bool, display: bool = False,
-                      tfs: tuple[str, ...] | list[str] | None = None
-                      ) -> dict[str, dict]:
-        # ON-DEMAND SCOPE (bug 2): a manual ▶ ANALYSE computes ONLY the
-        # selected lane — never all five TFs of the asset. Cross-TF
-        # synchronisation (BGN formula sync, brain/CERC/physics consensus)
-        # still needs every lane's reading; the other lanes feed from their
-        # last full pass (self._last_raws / self._last_subsys). A cold
-        # cache widens the scope back to the full board exactly once, so a
-        # scoped pass can never synchronise against invented zeros.
-        scope = tuple(dict.fromkeys(t for t in (tfs or ()) if t in TF_ORDER))
-        if not scope:
-            scope = tuple(TF_ORDER)
-        if len(scope) < len(TF_ORDER):
-            _cache = getattr(self, "_last_subsys", None)
-            if _cache is None:
-                _cache = self._last_subsys = {}
-            if any((symbol, t) not in _cache
-                   or (symbol, t) not in self._last_raws
-                   for t in TF_ORDER if t not in scope):
-                scope = tuple(TF_ORDER)
+    def compute_asset(self, symbol: str, record: bool, display: bool = False) -> dict[str, dict]:
         matrix = self.bgn.matrix(symbol)   # coherence from RPIC history
         results: dict[str, dict] = {}
 
         # 1) Formulas 1..20 raw, per timeframe
         raws: dict[str, dict[int, float]] = {}
         ctxs: dict[str, FormulaContext] = {}
-        for tf in scope:
+        for tf in TF_ORDER:
             ctx = self.build_ctx(symbol, tf)
             ctxs[tf] = ctx
             _anoms: list = []
@@ -1344,15 +1309,9 @@ class PredictionEngine:
         forward_probs: dict[str, dict[str, dict[str, Any]]] = {
             tf: {} for tf in TF_ORDER}
         for fid in FORMULA_FUNCTIONS:
-            # scoped passes feed the OTHER lanes' raws from their last
-            # full pass (cache warmed by the readiness dry-run / GRC)
-            raw_by_tf = {
-                tf: (raws[tf].get(fid, 0.0) if tf in raws else
-                     float((self._last_raws.get((symbol, tf))
-                            or {}).get(fid, 0.0)))
-                for tf in TF_ORDER}
+            raw_by_tf = {tf: raws[tf].get(fid, 0.0) for tf in TF_ORDER}
             synced = BgnSynchronizer.adjust(matrix, raw_by_tf)
-            for tf in scope:
+            for tf in TF_ORDER:
                 adj[tf][fid] = synced[tf]
                 # §2.7: once a same-asset / same-horizon bucket has 30
                 # settled readings, use its empirical P(up) − 0.5 in the
@@ -1389,9 +1348,8 @@ class PredictionEngine:
         long_closes = {sym: list(self.feed.state(sym).closes)
                        for sym in SYMBOL_ORDER}
 
-        _px_ctx = ctxs.get("tf1") or ctxs[scope[0]]
         price = self.feed.prices().get(symbol) or (
-            _px_ctx.P[-1] if _px_ctx.P else 0.0
+            ctxs["tf1"].P[-1] if ctxs["tf1"].P else 0.0
         )
         # move since the previous GRC — drives every reward rule this pass
         move = 0.0
@@ -1402,7 +1360,7 @@ class PredictionEngine:
 
         # 4) reward-phase updates (previous pass' signals) BEFORE new reads
         if record:
-            for tf in scope:
+            for tf in TF_ORDER:
                 # Brain-1 pattern valence auto-learn (previous pass act)
                 self.brains.update_pattern_valence(symbol, tf, move)
                 # CCI component rewards (28 weighted components)
@@ -1565,7 +1523,7 @@ class PredictionEngine:
         # 5) brains (4 instances per asset x timeframe) + emotions
         brain_res: dict[str, dict] = {}
         emotion_res: dict[str, dict] = {}
-        for tf in scope:
+        for tf in TF_ORDER:
             tf_ctx = ctxs[tf]
             atr_tf = self._atr(tf_ctx)
             affinity = {
@@ -1592,23 +1550,12 @@ class PredictionEngine:
                 tf_ctx, market, brain_res[tf], news_agg, None
             )
 
-        # 6) Bgn synchronization of brain consensus + CERC across timeframes.
-        # Scoped passes read the other lanes from the last full pass
-        # (self._last_subsys) — the same values a full pass would feed.
-        def _lane(tf: str, key: str, fresh: dict) -> float:
-            if tf in fresh:
-                return fresh[tf]
-            return float(
-                (getattr(self, "_last_subsys", None) or {})
-                .get((symbol, tf), {}).get(key, 0.0))
-
-        _brain_fresh = {t: brain_res[t]["consensus"] for t in brain_res}
-        _cerc_fresh = {t: emotion_res[t]["cerc"] for t in emotion_res}
+        # 6) Bgn synchronization of brain consensus + CERC across timeframes
         brain_sync = BgnSynchronizer.adjust(
-            matrix, {tf: _lane(tf, "brain", _brain_fresh) for tf in TF_ORDER}
+            matrix, {tf: brain_res[tf]["consensus"] for tf in TF_ORDER}
         )
         cerc_sync = BgnSynchronizer.adjust(
-            matrix, {tf: _lane(tf, "cerc", _cerc_fresh) for tf in TF_ORDER}
+            matrix, {tf: emotion_res[tf]["cerc"] for tf in TF_ORDER}
         )
 
         # 7a) physics layer (P1..P21 + P22 UFP) and hedge/dark-pool layer
@@ -1627,7 +1574,7 @@ class PredictionEngine:
 
         _mandate_comps: dict = {}
         _mandate_dc: dict = {}
-        for tf in scope:
+        for tf in TF_ORDER:
             drhe = adj[tf].get(20, 1.0)
             # Hedge-Flow Tracer (id102): real-time cross-asset rotation
             # effect — measured volume-share delta + relative return
@@ -1674,35 +1621,18 @@ class PredictionEngine:
                 "tracer": round(tracer_raw.get(tf, 0.0), 6),
                 "tracer_detail": tracer_detail,
             }
-            # cross-TF synchronisation feed for the NEXT scoped pass —
-            # one cached reading per lane, written by every pass (full or
-            # scoped) so a manual single-TF analyse never syncs against
-            # zeros for the lanes it did not compute
-            if not hasattr(self, "_last_subsys"):
-                self._last_subsys = {}
-            self._last_subsys[(symbol, tf)] = {
-                "brain": brain_res[tf].get("consensus", 0.0),
-                "cerc": emotion_res[tf].get("cerc", 0.0),
-                "ufp": phys_raw[tf]["ufp"]["value"],
-                "hedge": hedge_raw[tf],
-                "at": time.time(),
-            }
 
         # 7b) Bgn synchronization of the part-3 signals across timeframes
-        _ufp_fresh = {t: phys_raw[t]["ufp"]["value"] for t in phys_raw}
         physics_sync = BgnSynchronizer.adjust(
-            matrix, {tf: _lane(tf, "ufp", _ufp_fresh) for tf in TF_ORDER}
+            matrix, {tf: phys_raw[tf]["ufp"]["value"] for tf in TF_ORDER}
         )
-        hedge_sync = BgnSynchronizer.adjust(
-            matrix, {tf: (hedge_raw[tf] if tf in hedge_raw
-                          else _lane(tf, "hedge", {})) for tf in TF_ORDER}
-        )
+        hedge_sync = BgnSynchronizer.adjust(matrix, hedge_raw)
         news_sync = BgnSynchronizer.adjust(
             matrix, {tf: news_agg["value"] for tf in TF_ORDER}
         )
 
         # 7) Formula 21 per timeframe: 35 weighted components + confidence
-        for tf in scope:
+        for tf in TF_ORDER:
             atr_tf = self._atr(ctxs[tf])        # per-tf ATR (fixes leak from step 5)
             drhe = adj[tf].get(20, 1.0)
             comp: dict[int, float] = {fid: adj[tf][fid] for fid in FORMULA_FUNCTIONS}
@@ -3422,11 +3352,7 @@ class PredictionEngine:
             if _mcfg_i.direction_rule(symbol, _tf) != "inv4g":
                 continue
             _long_tf = TF_ORDER[-1]
-            # scoped passes do not compute the longest lane — fall back to
-            # its last published result (one pass stale, never invented)
-            _long_result = (results.get(_long_tf)
-                            or self.last_result.get((symbol, _long_tf))
-                            or {})
+            _long_result = results.get(_long_tf) or {}
             _t4raw = int(_long_result.get("direction_raw",
                                          _long_result.get("direction") or 0) or 0)
             _oldd = int(_res.get("direction") or 0)
@@ -4066,14 +3992,9 @@ class PredictionEngine:
             # so /api/health, the websocket and the snapshot build all
             # stalled behind it. That is the "ENGINE BUSY" banner — measured
             # at clock.handler_ms ~10400 — not a slow network.
-            # ON-DEMAND SCOPE (bug 2): a manual ▶ ANALYSE computes ONLY the
-            # selected (asset, timeframe) — never all five TFs and never
-            # another asset. The background passes (initial lock / GRC,
-            # AUTO only) still run the full board.
-            _scope = (tf,)
             def _stage_formulas():
                 out, ms = {}, {}
-                for t in _scope:
+                for t in TF_ORDER:
                     _gov.cooperate()
                     ctx = self.build_ctx(symbol, t)
                     anoms: list = []
@@ -4087,15 +4008,15 @@ class PredictionEngine:
             # HARD GUARD (user order): a prediction may never seal
             # without formulas actually producing readings — the failed
             # run must fail loudly, not lock a timer on an empty brain
-            if not raws or not any(raws.get(t) for t in _scope):
+            if not raws or not any(raws.get(t) for t in TF_ORDER):
                 raise RuntimeError(
                     "formulas stage produced no readings — refusing to "
                     "seal a prediction that never used the formulas")
-            nz = sum(1 for t in _scope for v in raws[t].values()
+            nz = sum(1 for t in TF_ORDER for v in raws[t].values()
                      if abs(v) > 1e-9)
             total = sum(len(v) for v in raws.values())
             top = sorted(
-                ((v, t, fid) for t in _scope for fid, v in raws[t].items()),
+                ((v, t, fid) for t in TF_ORDER for fid, v in raws[t].items()),
                 key=lambda r: -abs(r[0]))[:5]
             await self._emit_stage(
                 job, "formulas", "done", t0, time.time(),
@@ -4108,7 +4029,7 @@ class PredictionEngine:
             news_agg = self.news.aggregate(symbol)
             def _stage_emotions():
                 out = {}
-                for t in _scope:
+                for t in TF_ORDER:
                     _gov.cooperate()
                     ctx = self.build_ctx(symbol, t)
                     atr = self._atr(ctx)
@@ -4151,7 +4072,7 @@ class PredictionEngine:
             news_minutes = self.news.arrival_minutes_last(600)
             def _stage_physics():
                 out = {}
-                for t in _scope:
+                for t in TF_ORDER:
                     _gov.cooperate()
                     ctx = self.build_ctx(symbol, t)
                     w = self.cci.get_weights(symbol, t)
@@ -4207,7 +4128,7 @@ class PredictionEngine:
             t0 = time.time()
             def _stage_hedge():
                 out = {}
-                for t in _scope:
+                for t in TF_ORDER:
                     ctx = self.build_ctx(symbol, t)
                     ifr = hedgefund.institutional_flow(ctx)
                     dpad = hedgefund.dark_pool_flow(ctx)
@@ -4336,8 +4257,7 @@ class PredictionEngine:
             # 7 ── final: authoritative fusion + box ------------------------
             t0 = time.time()
             res_pack = await run_pass(
-                self.compute_asset, symbol, record=False, display=True,
-                tfs=_scope)
+                self.compute_asset, symbol, record=False, display=True)
             # FRESH-FIRST (user order 2026-11-29: "it calculates everything
             # after I click analysis" — the box used to serve the PREPARED
             # `last_result` and only fill gaps from this run, so the numbers
@@ -4508,41 +4428,6 @@ class PredictionEngine:
             # of contradictions in one panel. No lock yet -> build ONE
             # direction-aware 2:1 block anchored at the analysis entry.
             cyc = self.cycles.get((symbol, tf))
-            # ── A FRESH ANALYSIS SUPERSEDES A CONTRADICTING WINDOW (bug 1) ──
-            # "WATCH ONLY — locked BUY vs analysis SELL" while the banner,
-            # the chart lines and the grid showed the other side was three
-            # truths on one screen. When the side THIS run resolved differs
-            # from the sealed window's side, the fresh result wins: the
-            # cell's window is re-locked on the published side through the
-            # SAME mechanism as the GRC retake and the manual override
-            # (mid-window that keeps the settlement lock — nothing graded
-            # is rewritten), the sealed-window disclosure is cleared, and
-            # the recheck's "agrees with locked call" hard check then reads
-            # the superseded lock instead of failing the run. The old
-            # window is superseded, not hidden: `superseded_lock` travels
-            # with the result and the client banner names the move.
-            if (cyc is not None and int(direction or 0) in (-1, 1)
-                    and int(getattr(cyc, "direction", 0) or 0) in (-1, 1)
-                    and int(cyc.direction) != int(direction)):
-                _sup_from = int(cyc.direction)
-                _sup_id = getattr(cyc, "cycle_id", None)
-                try:
-                    self.fresh_cycle(symbol, tf, time.time(), res,
-                                     reason="manual_supersede")
-                    cyc = self.cycles.get((symbol, tf))
-                    locked_call = None
-                    res["superseded_lock"] = {
-                        "from": _sup_from, "to": int(direction),
-                        "cycle_id": _sup_id,
-                        "why": ("the fresh analysis result supersedes the "
-                                "stale window — one side, one card"),
-                    }
-                    log.info("analyse %s/%s superseded sealed side %+d with "
-                             "fresh %+d", symbol, tf, _sup_from,
-                             int(direction))
-                except Exception:
-                    log.exception("manual supersede failed for %s/%s",
-                                  symbol, tf)
             from .levels import from_cycle as _lv_from_cycle, freeze as _lv_freeze
             _lv = _lv_from_cycle(cyc) if cyc is not None else None
             # ── THE PUBLISHED SIDE OWNS THE PUBLISHED LEVELS (2026-11-29) ─
@@ -4702,7 +4587,6 @@ class PredictionEngine:
                 ratio=_ratio_canonical,
                 lock_dir=int(getattr(cyc, "direction", 0) or 0) if cyc else 0,
                 tfs_computed=len(res_pack),
-                tfs_required=len(_scope),
                 exp_bps=(_lstats.get("exp_bps_recent")
                          if int(_lstats.get("exp_n_recent") or 0) >= 20
                          else _lstats.get("exp_bps")),
@@ -4786,9 +4670,6 @@ class PredictionEngine:
                 # the fresh-vs-sealed comparison and the 4-brain recheck
                 # trail — the blue worth-it box reads both
                 "locked_call": locked_call,
-                # named when THIS run superseded a contradicting sealed
-                # window (one side, one card — bug 1)
-                "superseded_lock": res.get("superseded_lock"),
                 # where the SIDE came from — especially the never-FLAT
                 # resolve labels (forward-bucket / brains / trend-fade /
                 # last-bar), which must never look like a measured edge
@@ -5109,22 +4990,6 @@ class PredictionEngine:
                     # routing held on the next tick; the tier, the side and
                     # the sealed contract are untouched (see the note above)
                     cyc.execution_eligible = False
-            # ── ONE CELL, ONE STATE (bug 1 + bug 2) ─────────────────────
-            # The manual analysis atomically publishes THIS (asset, tf)
-            # cell's state: last_result feeds the cells grid and the
-            # provisional card, the display copy feeds the WHY/quads
-            # payload. Only the analysed cell is written — with AUTO OFF
-            # this is the board's only prediction writer, so every surface
-            # (decision card, banner, chart lines, metrics grid) reads the
-            # same fresh result instead of a stale auto-locked window.
-            _cell_prev = dict(self.last_result.get((symbol, tf)) or {})
-            _cell_prev.update(final)
-            self.last_result[(symbol, tf)] = _cell_prev
-            try:
-                self._sync_display(symbol, {tf: final})
-            except Exception:
-                log.exception("display sync after analyse failed for %s/%s",
-                              symbol, tf)
             # COGNITION: produce and record the thinking trace for the call
             # that was just made (signature + metacognitive snapshot). Failure
             # here must never cost the user their analysis.
@@ -9352,22 +9217,6 @@ class PredictionEngine:
     # ==================================================================
     # Initial Analysis Phase
     # ==================================================================
-    def _auto_on(self) -> bool:
-        """The ONE switch that authorises every background prediction loop.
-
-        AUTO-PREDICT is manual by default (user directive): with it OFF the
-        engine must not issue a single prediction on its own — no initial
-        lock across the 25 cells, no GRC re-issue, no auto-analyse. Each
-        (asset, tf) cell stays IDLE/READY until the user presses ▶ ANALYSE
-        for that cell. Only `agents.settings.auto_predict` flips this; the
-        UI chip is the only writer (plus an explicit settings PUT).
-        """
-        try:
-            return bool(self.agents and
-                        self.agents.settings.get("auto_predict", False))
-        except Exception:
-            return False
-
     async def _analysis_loop(self) -> None:
         """Readiness evaluation + prominent countdown broadcast (1 Hz)."""
         last_beat = 0.0
@@ -9454,39 +9303,33 @@ class PredictionEngine:
                                         # a GRC during phase may race here)
         self.locked = True
         now = time.time()
-        # AUTO OFF (manual default): the board boots IDLE/READY — no
-        # compute, no fresh_cycle, no pre-issued prediction on ANY of the
-        # 25 cells, therefore no ISSUED toast flood on load. Readiness
-        # already ran the dry-run; predictions start with the user's
-        # first ▶ ANALYSE click (or the moment AUTO is switched on).
-        if self._auto_on():
-            for symbol in SYMBOL_ORDER:
+        for symbol in SYMBOL_ORDER:
+            try:
+                # the initial lock computes all six assets; inline it stalled
+                # the loop right at the moment the UI expects its first frame
+                res_pack = await run_pass(
+                    self.compute_asset, symbol, record=True, display=True)
+            except Exception:
+                log.exception("initial compute failed for %s", symbol)
+                res_pack = self.last_result
+            for tf in TF_ORDER:
+                res = res_pack.get(tf)
+                if not res:
+                    continue
+                self.last_result[(symbol, tf)] = res
                 try:
-                    # the initial lock computes all six assets; inline it stalled
-                    # the loop right at the moment the UI expects its first frame
-                    res_pack = await run_pass(
-                        self.compute_asset, symbol, record=True, display=True)
-                except Exception:
-                    log.exception("initial compute failed for %s", symbol)
-                    res_pack = self.last_result
-                for tf in TF_ORDER:
-                    res = res_pack.get(tf)
-                    if not res:
-                        continue
-                    self.last_result[(symbol, tf)] = res
-                    try:
-                        self.fresh_cycle(symbol, tf, now, res,
-                                         reason="initial_lock", warning=warning)
-                    except Exception as exc:
-                        # One failing lane used to abort the WHOLE initial lock:
-                        # phase never reached "live", _tick_loop never ran and no
-                        # TF ever got a contract (the "waiting for the first
-                        # lock…" dead end). Log, record and keep going.
-                        log.exception("initial lock failed for %s/%s", symbol, tf)
-                        errs = getattr(self, "cycle_errors", None)
-                        if errs is None:
-                            errs = self.cycle_errors = {}
-                        errs[f"{symbol}:{tf}"] = repr(exc)[:200]
+                    self.fresh_cycle(symbol, tf, now, res,
+                                     reason="initial_lock", warning=warning)
+                except Exception as exc:
+                    # One failing lane used to abort the WHOLE initial lock:
+                    # phase never reached "live", _tick_loop never ran and no
+                    # TF ever got a contract (the "waiting for the first
+                    # lock…" dead end). Log, record and keep going.
+                    log.exception("initial lock failed for %s/%s", symbol, tf)
+                    errs = getattr(self, "cycle_errors", None)
+                    if errs is None:
+                        errs = self.cycle_errors = {}
+                    errs[f"{symbol}:{tf}"] = repr(exc)[:200]
         self.phase = "live"
         await self.emit({
             "type": "phase",
@@ -9495,10 +9338,8 @@ class PredictionEngine:
             "readiness": dict(self.readiness),
             "warning": warning,
             "message": (
-                "Manual mode — no automatic predictions; press ▶ ANALYSE"
-                if not self._auto_on() else
-                ("Initial analysis expired — locked best available prediction"
-                 if warning else "Initial analysis complete — prediction locked")
+                "Initial analysis expired — locked best available prediction"
+                if warning else "Initial analysis complete — prediction locked"
             ),
         })
         await self._broadcast_full("initial_lock")
@@ -9533,12 +9374,8 @@ class PredictionEngine:
                         res_pack = await run_pass(
                             self.compute_asset, symbol,
                             record=False, display=False)
-                        # AUTO OFF: never publish cell state from a
-                        # background pass — cells stay NOT ANALYSED until
-                        # the user runs ▶ ANALYSE on them.
-                        if self._auto_on():
-                            for tf in TF_ORDER:
-                                self.last_result[(symbol, tf)] = res_pack[tf]
+                        for tf in TF_ORDER:
+                            self.last_result[(symbol, tf)] = res_pack[tf]
                     except Exception:
                         log.exception("analysis GRC compute failed")
                 _t("analysis_compute", now)
@@ -9549,16 +9386,6 @@ class PredictionEngine:
                 return
 
             if not self.locked:
-                return
-            # AUTO OFF: no background prediction loop may touch the board.
-            # The 4-minute GRC pass (compute → agents → lock rules →
-            # learning) is THE multi-asset/multi-TF loop; it resumes the
-            # moment the user turns AUTO on. Manual ▶ ANALYSE runs its own
-            # scoped pass and is unaffected.
-            if not self._auto_on():
-                _t("auto-off-skipped", now)
-                self.grc_ms = round(
-                    (time.time() - self.grc_started_at) * 1000, 1)
                 return
 
             _done = 0
@@ -10036,15 +9863,11 @@ class PredictionEngine:
                         # SELF-HEAL: if the initial lock (or a rollover)
                         # failed, this lane would never show a contract.
                         # Retry at most every 30 s, off the lock path.
-                        # AUTO OFF: a missing lane STAYS missing — the
-                        # self-heal may not become the prediction writer
-                        # the initial-lock gate just refused to be.
                         retry = getattr(self, "_cycle_retry", None)
                         if retry is None:
                             retry = self._cycle_retry = {}
                         _k = (symbol, tf)
-                        if (self._auto_on()
-                                and now - float(retry.get(_k, 0.0)) > 30.0):
+                        if now - float(retry.get(_k, 0.0)) > 30.0:
                             retry[_k] = now
                             try:
                                 _res = self._event_result(symbol, tf)
@@ -10124,13 +9947,8 @@ class PredictionEngine:
                         if cyc.contract_tp_hit or cyc.sl_observed:
                             cyc.execution_eligible = False
                             self._save_cycle_lock_state(cyc)
-                    # countdown reached zero -> immediate fresh cycle.
-                    # AUTO OFF: an expired window simply ends — renewing
-                    # it would be a background prediction the user never
-                    # asked for (settlement of the old window continues).
-                    if (self._auto_on() and cyc.cycle_end
-                            and now >= cyc.cycle_end
-                            and not cyc.pending_reset):
+                    # countdown reached zero -> immediate fresh cycle
+                    if cyc.cycle_end and now >= cyc.cycle_end and not cyc.pending_reset:
                         self.last_window_ts = time.time()
                         res = self._event_result(symbol, tf)
                         self.last_result[(symbol, tf)] = res

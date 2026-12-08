@@ -192,41 +192,7 @@ const S = {
   cycles: {}, grcFlash: {}, lastSec: {},
   charts: {}, spark: {},
   newsSel: "BTC", histDay: null,
-  // the ▶ ANALYSE result the screen is currently showing — hero, quads,
-  // why-panel and chart lines follow THIS cell's analysis instead of a
-  // cycle card that may never have locked (MANUAL mode never locks).
-  activePrediction: null,
 };
-
-/* ═══════ ACTIVE PREDICTION helpers ═══════
-   One store, one truth: written by onAnalyseDone, expired/superseded by
-   applySnapshot (the server re-measuring this cell = a fresher answer),
-   read by every surface that used to disagree with the analysis. */
-function activePredictionFor(sym, tf) {
-  const ap = S.activePrediction;
-  if (!ap || !ap.result || ap.cell !== `${sym}|${tf}`) return null;
-  return ap.result;
-}
-function apDir(ap) {
-  if (!ap) return 0;
-  if (ap.signal === "BUY" || ap.direction === 1) return 1;
-  if (ap.signal === "SELL" || ap.direction === -1) return -1;
-  return 0;
-}
-/* normalise an analysis result onto the cycle's level shape so the
-   chart-line helpers (ownSetLines / quads) can consume either source */
-function apLevels(ap) {
-  const lock = ap.prediction_lock || {};
-  const rungs = Array.isArray(ap.tps) ? ap.tps : [];
-  return {
-    levels_ok: ap.levels_ok !== false,
-    entry: lock.entry ?? ap.entry ?? ap.price,
-    tp: lock.tp ?? ap.contract_tp
-      ?? (rungs.length ? rungs[rungs.length - 1].level : undefined),
-    sl: lock.sl ?? ap.contract_sl ?? ap.sl,
-    direction: apDir(ap),
-  };
-}
 
 /* ═══════════ shell: assets, tabs, focus bar ═══════════ */
 document.addEventListener("DOMContentLoaded", () => {
@@ -256,8 +222,7 @@ function buildRail() {
 }
 function setSymbol(sym) {
   S.lastViewFetch = 0;
-  const ab = $("#analyse-sym");
-  if (ab) ab.textContent = `${sym} · ${S.focusTf.toUpperCase()}`;
+  const ab = $("#analyse-sym"); if (ab) ab.textContent = sym;
   if (sym !== S.symbol) {
     // Invalidate any request for the previous asset and never let its late
     // response populate the newly selected asset's candle buffers.
@@ -610,12 +575,6 @@ function drawOwnChart() {
   resetOwnChartForSymbol(S.symbol); // clear the prior asset before reading its new tape
   const a = S.snap?.assets?.[S.symbol]; if (!a) return;
   const d = a.tfs?.[S.focusTf]; if (!d) return;
-  // ACTIVE PREDICTION levels: the ENTRY/TP/SL lines drawn on this chart
-  // must be the analysis the user is reading, not a cycle that may be
-  // older (or, in MANUAL mode, never locked at all). The cycle still
-  // drives the window markers/branches below — only the LEVELS switch.
-  const _apOwn = activePredictionFor(S.symbol, S.focusTf);
-  const _dLines = _apOwn ? apLevels(_apOwn) : d;
   const now = serverNow();
   // Fail closed on the exact rendered tape, not only a server-side link
   // sample. A stale chart must never sit below a current quote with no label.
@@ -677,7 +636,7 @@ function drawOwnChart() {
       inst.candles.setMarkers([]);
     } catch {}
     inst.last = null; Own.key = ""; Own.rangeKey = "";
-    ownSetLines(inst, _dLines);
+    ownSetLines(inst, d);
     return;
   }
   let bars = tapeArr.filter(b2 => b2.close > 0 && b2.time <= bt0);
@@ -783,7 +742,7 @@ function drawOwnChart() {
     const l = inst.last;
     try { inst.candles.update({ time: lt(l.time), open: l.open, high: l.high, low: l.low, close: l.close }); } catch {}
   }
-  ownSetLines(inst, _dLines);
+  ownSetLines(inst, d);
   // markers: LOCK at the window boundary + settled hits (server-settled)
   const bucket = (S.focusTf === "tf3" || S.focusTf === "tf4" || S.focusTf === "tf5") ? 300 : 60;
   const markers = [];
@@ -1256,9 +1215,6 @@ function setFocusTf(tf) {
   if (!TF.includes(tf)) return;
   S.focusTf = tf;
   try { localStorage.setItem("focusTf", tf); } catch (e) { /* private */ }
-  // the ANALYSE button names the cell it will run: BTC · TF1
-  const ab = $("#analyse-sym");
-  if (ab) ab.textContent = `${S.symbol} · ${tf.toUpperCase()}`;
   // choosing a timeframe switches the DASHBOARD to focus mode:
   // that window + its sub-timeframe TPs only (⊞ all timeframes reverts)
   S.tfFocus = true;
@@ -1694,11 +1650,7 @@ function renderHero() {
   const tf = S.focusTf;
   const a = S.snap?.assets?.[S.symbol] || {};
   const cyc = a.tfs?.[tf];
-  // ACTIVE PREDICTION FIRST: the analysis the user just ran is the card —
-  // its side, levels and verdict outrank the cycle (which in MANUAL mode
-  // may never have locked at all).
-  const ap = activePredictionFor(S.symbol, tf);
-  const res = ap || S.snap?.systems?.[`${S.symbol}|${tf}`] || {};
+  const res = S.snap?.systems?.[`${S.symbol}|${tf}`] || {};
   const m = TF_META[tf];
   // Bug fixed 2026-11-26: the header badge said "▲ BULLISH*" while the chip
   // right next to it said "📉 impulse bear · conf 0.10" - two panels, two
@@ -1728,46 +1680,27 @@ function renderHero() {
   // different, the hero follows IT and names the move instead of leaving
   // two truths on one screen.
   S.heroReconciled = null;
-  if (ap) {
-    // the active prediction IS the answer — the reconcile banner still
-    // names the move when it differs from what the cycle card printed
-    const _apd = apDir(ap);
-    if (_apd && _apd !== dir) {
-      S.heroReconciled = { from: dir, to: _apd,
-                           why: (S.activePrediction && S.activePrediction.why)
-                             || "fresh analysis" };
-    }
-    if (_apd) dir = _apd;
-  } else {
-    const _la = (S.lastAnalyse && S.lastAnalyse.cell === `${S.symbol}|${tf}` &&
-                 Date.now() - (S.lastAnalyse.at || 0) < 30 * 60 * 1000 &&
-                 (S.lastAnalyse.direction === 1 || S.lastAnalyse.direction === -1))
-      ? S.lastAnalyse : null;
-    if (_la && _la.direction !== dir) {
-      S.heroReconciled = { from: dir, to: _la.direction,
-                           why: _la.why || "fresh analysis" };
-      dir = _la.direction;
-    }
+  const _la = (S.lastAnalyse && S.lastAnalyse.cell === `${S.symbol}|${tf}` &&
+               Date.now() - (S.lastAnalyse.at || 0) < 30 * 60 * 1000 &&
+               (S.lastAnalyse.direction === 1 || S.lastAnalyse.direction === -1))
+    ? S.lastAnalyse : null;
+  if (_la && _la.direction !== dir) {
+    S.heroReconciled = { from: dir, to: _la.direction,
+                         why: _la.why || "fresh analysis" };
+    dir = _la.direction;
   }
   // Backend now always publishes a card (provisional when no cycle is
   // locked yet); these fallbacks keep the hero honest even mid-boot.
-  const issued = ap ? (ap.issued ?? false) : (cyc?.issued ?? res.issued ?? false);
+  const issued = cyc?.issued ?? res.issued ?? false;
   // ISSUED means "cleared the issue floor" — the analysis and the card now
   // read the same gate, so the hero can never advertise a call the recheck
   // rejects. `verdict` is the sealed answer written with the prediction lock.
-  const gateOk = ap ? (ap.gate_ok ?? issued)
-    : (cyc?.gate_ok ?? res.gate_ok ?? issued);
+  const gateOk = cyc?.gate_ok ?? res.gate_ok ?? issued;
   const prov = !!cyc?.provisional;
-  const verdict = ap ? verdictOf({ verdict: ap.verdict }, ap)
-    : verdictOf(cyc, res);
-  const lockedId = ap ? (ap.prediction_lock?.id || "")
-    : (cyc?.prediction_lock?.id || res?.prediction_lock?.id || "");
-  const heroEntry = ap
-    ? (ap.prediction_lock?.entry ?? ap.entry ?? ap.price ?? null)
-    : (cyc?.entry ?? res.entry ?? res.lock?.price ?? null);
-  const heroSl = ap
-    ? (ap.prediction_lock?.sl ?? ap.contract_sl ?? ap.sl ?? null)
-    : (cyc?.sl ?? res.sl ?? null);
+  const verdict = verdictOf(cyc, res);
+  const lockedId = cyc?.prediction_lock?.id || res?.prediction_lock?.id || "";
+  const heroEntry = cyc?.entry ?? res.entry ?? res.lock?.price ?? null;
+  const heroSl = cyc?.sl ?? res.sl ?? null;
   const weak = String(res?.ladder?.source || "").includes("inside noise floor")
     || Number(res?.confidence ?? 0) < 0.05;
   const marketRegime = S.snap?.assets?.[S.symbol]?.tfs?.[tf]?.regime
@@ -1873,11 +1806,6 @@ function renderHero() {
           ["contract TP", res.contract_tp],
           ["locked contract TP", (cyc?.level_contract || {}).tp],
         ];
-        // ACTIVE PREDICTION: the analysis's own target outranks the
-        // cycle's (possibly older) one — same table, moved to the front,
-        // so the pick and the wrong-side naming read the freshest TP first.
-        if (ap) _cands.unshift(["analysis TP",
-          ap.contract_tp ?? ap.prediction_lock?.tp]);
         const _pick = _cands.find(([, v]) => _ahead(v));
         const _wrong = _cands.filter(([, v]) => v != null &&
           Number.isFinite(+v) && !_ahead(v));
@@ -2292,23 +2220,16 @@ function renderQuads(opts = {}) {
   const a = S.snap?.assets?.[S.symbol] || {};
   TF.forEach(tf => {
     const cyc = a.tfs?.[tf];
-    // ACTIVE PREDICTION outranks the cell's cycle card (the analysis the
-    // user ran for THIS tf is what the quad must show).
-    const apTf = activePredictionFor(S.symbol, tf);
-    const res = apTf || S.snap?.systems?.[`${S.symbol}|${tf}`];
+    const res = S.snap?.systems?.[`${S.symbol}|${tf}`];
     // same rule as the hero: the quick bar shows the side the engine
     // certified. A regime disagreement only holds ROUTING back — it never
     // blanks the side (that was an abstention wearing a chip's clothes).
-    let dir = cyc?.direction ?? res?.direction ?? 0;
-    const _apd = apDir(apTf);
-    if (apTf && _apd) dir = _apd;
+    const dir = cyc?.direction ?? res?.direction ?? 0;
     const _cf = res?.regime_conflict || cyc?.regime_conflict || null;
     const qd = $("#qd-" + tf);
     if (qd) {
       qd.className = "q-dir " + (dir > 0 ? "up" : dir < 0 ? "down" : "flat");
-      const v = apTf
-        ? verdictOf({ verdict: apTf.verdict }, apTf)
-        : verdictOf(cyc, res);
+      const v = verdictOf(cyc, res);
       qd.innerHTML = `${dir > 0 ? "▲ BULLISH" : dir < 0 ? "▼ BEARISH" : "● NO CALL"}
         <span class="iss">${cyc?.provisional
           ? "PREVIEW · no lock yet"
@@ -2349,20 +2270,16 @@ function renderQuads(opts = {}) {
       : (_agMode ? `AI ${_agMode} · no reply` : "AI — not configured");
     const tp = $("#qt-" + tf);
     if (tp) {
-      const _apLv = apTf ? apLevels(apTf) : null;
-      const _qtg = apTf
-        ? (apTf.tps || []).map(t => ({ minutes: t.minutes, level: t.level }))
-        : (cyc?.targets || []);
+      const _qtg = cyc?.targets || [];
       const _qord = _qtg.map((_, i) => i);
       if (_qtg.length >= 4) _qord.unshift(_qord.pop());
-      const _slv = _apLv ? _apLv.sl : cyc?.sl;
       tp.innerHTML = _qord.map(i => {
         const t = _qtg[i];
         if (!t) return "";
         const isTf = i === _qtg.length - 1;
         const lbl = isTf ? `TF${t.minutes}m` : `TP${i + 1}`;
         return `<span class="tp ${t.status === "hit" ? "hit" : t.status === "locked" ? "locked" : ""}${isTf ? " tp-horizon" : ""}">${lbl}${t.status === "hit" ? " ✓" : t.status === "locked" ? " 🔒" : ""} ${t.level ? px(t.level) : ""}</span>`;
-      }).join("") + (_slv ? `<span class="tp sl">SL ${px(_slv)}</span>` : "");
+      }).join("") + (cyc?.sl ? `<span class="tp sl">SL ${px(cyc.sl)}</span>` : "");
     }
     // price line
     const pr = S.prices[S.symbol] ?? a.price;
@@ -2370,13 +2287,10 @@ function renderQuads(opts = {}) {
     $("#qp-" + tf).innerHTML = pr != null
       ? `${px(pr)} <span class="chg ${chg >= 0 ? "up" : "down"}">${chg >= 0 ? "+" : ""}${fmt(chg, 2)}%</span>` : "—";
     // Frozen contract pair scales with the price series; measured rungs stay distinct.
-    // The ACTIVE PREDICTION's contract outranks the cycle's (same cell,
-    // fresher measurement — the chart must match the quad's own text).
-    const _lv = apTf ? apLevels(apTf) : cyc;
     const lines = [];
-    if (Number.isFinite(_lv?.entry)) lines.push({ price: _lv.entry, color: "#c9d1d9", title: "ENTRY", contract: true });
-    if (Number.isFinite(_lv?.tp)) lines.push({ price: _lv.tp, color: "#26a69a", title: "TP", contract: true });
-    if (Number.isFinite(_lv?.sl)) lines.push({ price: _lv.sl, color: "#f0385a", title: "SL", contract: true });
+    if (Number.isFinite(cyc?.entry)) lines.push({ price: cyc.entry, color: "#c9d1d9", title: "ENTRY", contract: true });
+    if (Number.isFinite(cyc?.tp)) lines.push({ price: cyc.tp, color: "#26a69a", title: "TP", contract: true });
+    if (Number.isFinite(cyc?.sl)) lines.push({ price: cyc.sl, color: "#f0385a", title: "SL", contract: true });
     // liquidation clusters (measured @forceOrder buckets) as purple overlays
     // (liquidation-cluster overlays live on the hero chart only — on
     // the small quad cards they were two more colliding labels)
@@ -2549,11 +2463,6 @@ function bindAnalyse() {
   if (!b) return;
   b.addEventListener("click", async () => {
     if (b.disabled) return;
-    // STEP-0 GATE: the server would answer 409 anyway — say why at once
-    if (S.snap?.feed?.ready === false) {
-      toast("feed still hydrating — Step-0 history is loading; ANALYSE unlocks when the feed is ready", "err");
-      return;
-    }
     b.disabled = true;
     const sym = S.symbol;
     try {
@@ -2826,16 +2735,12 @@ function renderCells() {
     loadCells();
   }));
   // ANALYSE button state for the FOCUS cell: disabled while its timer runs
-  // AND while Step-0 history hydration is still loading the tape
   const cur = cells[`${S.symbol}|${S.focusTf}`];
   const btn = $("#btn-analyse");
   if (btn && cur && !btn.dataset.busy) {
     const a = cur.analyse || {};
     const left2 = (a.locked_until || 0) * 1000 - now;
-    if (S.snap?.feed?.ready === false) {
-      btn.disabled = true;
-      btn.title = "Step-0 history hydration is still loading the exchange tape — ANALYSE unlocks when the feed is ready.";
-    } else if (left2 > 0) {
+    if (left2 > 0) {
       btn.disabled = true;
       btn.title = `${S.symbol} ${S.focusTf.toUpperCase()} is inside its ${(a.tf_minutes || 22)}-minute analysis window — ${Math.ceil(left2 / 60000)} min left. Pick another cell or wait; timers are independent.`;
     } else {
@@ -3110,18 +3015,6 @@ function onAnalyseDone(msg) {
       ? "the measured fade of the chase" : (r.mandate_flip
         ? `mandate rule ${r.mandate_flip.rule || ""}` : "fresh analysis"),
   };
-  // ACTIVE PREDICTION — the whole result (side + levels + verdict) becomes
-  // what the hero/quad/why/chart show for this cell. `measuredAt` is the
-  // SERVER's finish time: applySnapshot compares it against the cell's
-  // measured_at (same clock) to know whether a later GRC superseded it.
-  S.activePrediction = {
-    cell: S.lastAnalyse.cell,
-    at: Date.now(),
-    measuredAt: (r.calculation_period && r.calculation_period.finished_at)
-      ? r.calculation_period.finished_at * 1000 : Date.now(),
-    why: S.lastAnalyse.why,
-    result: r,
-  };
   stopAnalyseTicker();
   // SYNC: the analysis recomputes every subsystem — refetch whatever view
   // is open so formulas/emotion/physics/brain/news all show the same run
@@ -3237,20 +3130,12 @@ function BTC_MODE() { return S.symbol; }
 function renderWhy() {
   const el = $("#why-panel"); if (!el) return;
   const tf = S.focusTf;
-  const _base = S.snap?.systems?.[`${S.symbol}|${tf}`];
-  // ACTIVE PREDICTION: the analysis result overlays the cell's snapshot
-  // entry (its side/confidence/verdict/ladder win) while the snapshot's
-  // panels — breakdown, ticks, who-decided, lock — stay underneath.
-  const ap = activePredictionFor(S.symbol, tf);
-  const s = ap ? { ...(_base || {}), ...ap } : _base;
+  const s = S.snap?.systems?.[`${S.symbol}|${tf}`];
   if (!s) { el.innerHTML = `<div class="dim pad">warming up…</div>`; return; }
   const bd = s.breakdown || {}, m = bd.multipliers || {}, votes = bd.votes || {};
+  // a regime conflict withholds the side here as well (see renderHero)
   const _cf = s.regime_conflict || null;
-  // With an ACTIVE PREDICTION the analysis's own side stands (the pass
-  // already resolved the conflict into one call); without one a regime
-  // conflict withholds the side here as well (see renderHero).
-  const dir = ap ? (apDir(ap) || (s.direction ?? 0))
-    : (_cf ? 0 : (s.direction ?? 0));
+  const dir = _cf ? 0 : (s.direction ?? 0);
   const comps = (bd.components || []).slice(0, 10);
   const syn = s.synthesis;
   const synBlock = syn
@@ -6209,10 +6094,6 @@ pollV5();   // repeats via the tick loop below
 /* alert the moment a call actually ISSUES (crosses the floor) —
    sub-floor leans stay silent by design */
 function checkIssuedAlerts(snap) {
-  // AUTO OFF (manual mode, the default): the cycle never re-locks on its
-  // own, so there is no new ISSUE transition to toast — only an AUTO run
-  // may fire the issued alert.
-  if (S.autoPredict !== true) return;
   if (!S._issuedSeen) S._issuedSeen = {};
   for (const [sym, a] of Object.entries(snap.assets || {})) {
     for (const [tf, c] of Object.entries(a.tfs || {})) {
@@ -6242,26 +6123,6 @@ function applySnapshot(snap) {
   renderBoot(snap);   // overlay FIRST
   renderAlert(snap);
   try { renderQuads(); renderWhy(); renderRail(); } catch (e) { console.error("render", e); }
-  // ACTIVE PREDICTION sync — the analysis stays on screen until the
-  // SERVER measures this same cell again (its measured_at is newer than
-  // our analysis finish: same clock, no drift) or 30 minutes pass. Both
-  // conditions hand the surface back to the cycle card honestly. Runs
-  // after this tick's content render (the overlay contract above pins
-  // renderBoot → renderQuads inside the first 700 chars); the next
-  // snapshot — one second later — paints with the synced value.
-  {
-    const ap = S.activePrediction;
-    if (ap) {
-      const cellNow = (snap.systems || {})[ap.cell];
-      const measuredAt = (cellNow && cellNow.measured_at)
-        ? cellNow.measured_at * 1000 : 0;
-      const serverNowMs = snap.ts ? snap.ts * 1000 : Date.now();
-      if ((measuredAt && measuredAt > ap.measuredAt + 1500)
-          || serverNowMs - ap.measuredAt > 30 * 60 * 1000) {
-        S.activePrediction = null;
-      }
-    }
-  }
   S.lastHttpAt = Date.now();   // REST proof of life (banner + feed chip)
   try { renderBranches(); } catch (e) { console.error("branches", e); }
   try { drawMainChart(); } catch (e) { console.error("main chart", e); }
@@ -6277,28 +6138,6 @@ function applySnapshot(snap) {
   if (S.view === "formulas") {
     try { drawSparks(S.fvBackfill || {}); } catch (e) { /* sparks optional */ }
   }
-  // FEED MODE CHANGE → the candle buffers belong to the old family
-  // (sim bars under a live tape or vice versa): refetch at once so the
-  // chart never keeps showing the previous feed's bars.
-  try {
-    const _modeNow = snap.feed?.mode || null;
-    if (_modeNow && S.tfBarsMode && S.tfBarsMode !== "unknown"
-        && _modeNow !== S.tfBarsMode) {
-      S.tfBarsFetchedAt = 0;
-      loadCandles().catch(() => {});
-    }
-  } catch (e) { /* candles optional */ }
-  // STEP-0 GATE — ANALYSE stays disabled (and honestly titled) until the
-  // deep history hydration finished; a click during the fetch would only
-  // be answered with a 409 anyway.
-  try {
-    const _ba = $("#btn-analyse");
-    if (_ba && snap.feed && snap.feed.ready === false
-        && !_ba.dataset.busy) {
-      _ba.disabled = true;
-      _ba.title = "Step-0 history hydration is still loading the exchange tape — ANALYSE unlocks when the feed is ready.";
-    }
-  } catch (e) { /* button optional */ }
   // honesty: tape chip AFTER content render (feed stats carry source/label)
   const fchip = $("#feed-chip");
   if (fchip && snap.feed) {

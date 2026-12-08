@@ -24,12 +24,10 @@ import time
 import httpx
 
 from .config import (
-    AUTO_CONNECT_GRACE_S,
     BACKFILL_BARS,
     BINANCE_REST,
     BINANCE_WS,
     FEED_MODE,
-    SIM_SEED_BARS,
     SYMBOLS,
     SYMBOL_ORDER,
 )
@@ -219,37 +217,6 @@ class SymbolState:
         return dict(zip(self.times, zip(self.closes, self.volumes)))
 
 
-class _RestPacer:
-    """Global client-side guard for Binance's per-minute request budget.
-
-    The Step-0 hydration pages ~1800 kline requests per cold boot across
-    five symbols; the pacer spaces EVERY request globally and self-tunes
-    (429/418 → back off, clean streaks → creep forward) so a deep fetch
-    never trips the exchange's weight limit into a ban window.
-    """
-
-    def __init__(self, interval: float = 0.08) -> None:
-        self.interval = interval
-        self.min_interval = 0.05
-        self.max_interval = 1.5
-        self._lock = asyncio.Lock()
-        self._next_at = 0.0
-
-    async def wait(self) -> None:
-        async with self._lock:
-            now = time.monotonic()
-            delay = max(0.0, self._next_at - now)
-            self._next_at = max(now, self._next_at) + self.interval
-        if delay:
-            await asyncio.sleep(delay)
-
-    def penalize(self) -> None:
-        self.interval = min(self.max_interval, self.interval * 2.0)
-
-    def reward(self) -> None:
-        self.interval = max(self.min_interval, self.interval * 0.99)
-
-
 class MarketFeed:
     def __init__(self) -> None:
         # honesty counters (advice D: never a bare "online")
@@ -284,7 +251,6 @@ class MarketFeed:
         self.micro = MicroPhysics()
         self.book = DepthBook()                    # live top-20 L2 book
         self._fo_task: asyncio.Task | None = None   # forceOrder listener
-        self._rest_pacer = _RestPacer()             # Step-0 kline budget
 
     # ------------------------------------------------------------------ API
     def state(self, symbol: str) -> SymbolState:
@@ -363,10 +329,6 @@ class MarketFeed:
         return {
             "source": self.source,
             "mode": self.mode,
-            # Step-0 complete: deep hydration finished and the feed is
-            # delivering (getattr guard: test fixtures build via __new__)
-            "ready": bool(getattr(self, "ready", None)
-                          and self.ready.is_set()),
             "simulated": self.mode != "binance",
             "last_delivery_age_s": age,
             "ticks_per_s": round(tps, 2),
@@ -534,51 +496,15 @@ class MarketFeed:
                     if time.time() >= deadline:
                         raise
                     await asyncio.sleep(5.0)
-        elif mode == "sim":
+        else:
+            # auto: the simulator starts IMMEDIATELY so the tape is never
+            # empty at boot (formula/emotion windows must exist from the
+            # first compute — an empty tape made every reading 0.00).
+            # The real feed is probed in the background and ADOPTED the
+            # moment it delivers (advice D-1/D-2: sim runs under real).
             await self._start_sim()
             self.mode = "sim"
-        else:
-            # AUTO (the default) boots LIVE-FIRST (bug 3): Step-0 REST
-            # hydration runs to completion and the WebSocket attaches
-            # BEFORE anything else — no simulator exists to mix with, so
-            # a fresh boot can never print synthetic candles under live
-            # ticks (the SIM→LIVE price cliff). The simulator starts only
-            # as the emergency fallback when the exchange is unreachable,
-            # with the failure recorded for the "exchange unreachable"
-            # banner; the reconcile loop keeps retrying adoption (each
-            # switch flushes the previous tape, and the client refetches
-            # on a mode change, so a later adoption is clean too).
-            # Never probe the network under pytest: TestClient boots the
-            # app and tests must not depend on exchange reachability.
-            import os as _os
-            if _os.environ.get("PYTEST_CURRENT_TEST"):
-                await self._start_sim()
-                self.mode = "sim"
-            else:
-                deadline = time.time() + AUTO_CONNECT_GRACE_S
-                try:
-                    while True:
-                        try:
-                            await self._start_binance()
-                            self.mode = "binance"
-                            log.info("feed: live Binance active "
-                                     "(Step-0 hydration complete)")
-                            break
-                        except Exception as exc:
-                            self._real_attempts += 1
-                            if time.time() >= deadline:
-                                raise
-                            log.info("feed: live attempt failed (%s) — "
-                                     "retrying within grace", exc)
-                            await asyncio.sleep(2.5)
-                except Exception as exc:
-                    self._real_error = (
-                        f"{type(exc).__name__}: {str(exc)[:120]}")
-                    log.warning("feed: live Binance unreachable (%s) — "
-                                "SIMULATED fallback (emergency, banner on)",
-                                exc)
-                    await self._start_sim()
-                    self.mode = "sim"
+            self._tasks.append(asyncio.create_task(self._try_binance_once()))
         self._reconcile_task = asyncio.create_task(self._reconcile_loop())
         self._tasks.append(self._reconcile_task)
 
@@ -677,35 +603,14 @@ class MarketFeed:
         end_bucket = end_ms // 60_000 * 60_000
         cursor = max(0, end_bucket - (wanted - 1) * 60_000)
         accepted: dict[int, tuple] = {}
-        throttle_hits = 0
         while cursor <= end_ms and len(accepted) < wanted:
-            pacer = getattr(self, "_rest_pacer", None)
-            if pacer is None:
-                pacer = self._rest_pacer = _RestPacer()
-            await pacer.wait()
             limit = min(1000, wanted - len(accepted))
             response = await client.get(
                 f"{base}/api/v3/klines",
                 params={"symbol": exchange_symbol, "interval": "1m",
                         "startTime": cursor, "endTime": end_ms,
                         "limit": limit})
-            status_code = getattr(response, "status_code", 200)
-            if status_code in (418, 429):
-                # rate-limited: back the shared pacer off and retry the
-                # SAME page (Retry-After honored) — never lose the cursor
-                pacer.penalize()
-                throttle_hits += 1
-                if throttle_hits > 10:
-                    response.raise_for_status()
-                retry_after = (getattr(response, "headers", None)
-                               or {}).get("Retry-After")
-                try:
-                    await asyncio.sleep(min(60.0, float(retry_after or 5)))
-                except ValueError:
-                    await asyncio.sleep(5.0)
-                continue
             response.raise_for_status()
-            pacer.reward()
             rows = response.json()
             if not isinstance(rows, list) or not rows:
                 break
@@ -739,19 +644,8 @@ class MarketFeed:
                 break
         return [accepted[ts] for ts in sorted(accepted)][-wanted:]
 
-    async def fetch_history_bars(self) -> int:
-        """BLOCKING STEP-0: deep 1m kline hydration for EVERY asset.
-
-        Pages the last ``BACKFILL_BARS`` minutes (≥500 closed candles on
-        the deepest configured timeframe — 500 × 360 = 180 000 one-minute
-        bars) for all five symbols, Binance first with the vision mirror
-        as the rotation target, then replaces each history in one atomic
-        write. Runs to completion BEFORE the WebSocket attaches, so a
-        fresh boot always has the full cache before the first tick.
-        Returns the number of bars written.
-        """
-        log.info("feed: Step-0 hydration started — %d minutes × %d symbols",
-                 BACKFILL_BARS, len(SYMBOLS))
+    async def _fetch_backfill(self) -> int:
+        """Paginated real 1m history from Binance, then its official mirror."""
         bases = [BINANCE_REST, BINANCE_REST_VISION]
         rows_by_sym: dict[str, list[tuple]] | None = None
         used_base = bases[0]
@@ -779,7 +673,6 @@ class MarketFeed:
             for sym, rest_bars in rows_by_sym.items():
                 st = self.states[sym]
                 pushed += len(rest_bars)
-                log.info("feed: hydrated %s — %d bars", sym, len(rest_bars))
                 rest_latest = max((bar[0] for bar in rest_bars), default=None)
                 by_time = {bar[0]: bar for bar in rest_bars}
                 # Retain verified WS candles newer than the REST snapshot,
@@ -819,20 +712,11 @@ class MarketFeed:
                 pass                         # measured bar fallback remains
         return pushed
 
-    # Historical private name — pinned by tests/test_feed_source_handover
-    _fetch_backfill = fetch_history_bars
-
     async def _start_binance(self) -> None:
-        # BLOCKING STEP-0 (bug 4): the deep REST hydration must complete
-        # before the WebSocket attaches and before ANALYSE can unlock —
-        # a first tick may never arrive on an unhydrated tape.
-        await self.fetch_history_bars()
+        # 1m kline backfill so all four TF windows (248 bars) are ready
+        # instantly; D-3 mirror rotation lives in _fetch_backfill.
+        await self._fetch_backfill()
         self.last_real_delivery = time.time()
-        # SINGLE-WRITER SWITCH BEFORE THE FIRST LIVE TICK: adopt the
-        # binance family now (flushes any simulator history), so the WS
-        # task below writes into a pure-Binance tape. Callers' own
-        # _switch_tape calls are then no-ops (same mode).
-        self._switch_tape("binance", "binance-rest")
         if all(len(self.states[s].closes) >= 30 for s in SYMBOL_ORDER):
             self.ready.set()
 
@@ -1025,11 +909,7 @@ class MarketFeed:
         # Without this, the final sim bar could be :47, so Binance's :00 bar
         # was rejected as out-of-order during handover.
         now_minute = int(time.time() // 60) * 60
-        # SIM_SEED_BARS (7 days), NOT the deep live hydration depth: the
-        # simulator is synthetic and must boot fast — the ≥500-candles-per-TF
-        # Step-0 guarantee is the REAL feed's job (fetch_history_bars).
-        _seed_n = min(BACKFILL_BARS, SIM_SEED_BARS)
-        start_ts = now_minute - (_seed_n + 5) * 60
+        start_ts = now_minute - (BACKFILL_BARS + 5) * 60
 
         # regime-switching pre-history so baselines/regimes start populated
         for sym in SYMBOL_ORDER:
@@ -1039,7 +919,7 @@ class MarketFeed:
             drift = 0.0
             regime_left = 0
             vol_mult = 1.0
-            for i in range(_seed_n + 5):
+            for i in range(BACKFILL_BARS + 5):
                 if regime_left <= 0:
                     regime_left = rng.randint(30, 240)
                     vol_mult = rng.choice([0.7, 1.0, 1.6, 2.4])
