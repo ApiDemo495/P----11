@@ -35,6 +35,8 @@ import time
 from datetime import datetime, timezone
 from itertools import product
 
+import numpy as np
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from backtest.profit_book import TRAIN_FRAC, month_ends  # noqa: E402
@@ -97,6 +99,17 @@ def _rank_key(r: dict):
 
 def _slim(r: dict) -> dict:
     return {k: v for k, v in r.items() if not k.startswith("_")}
+
+
+def _jsonable(o):
+    """numpy scalars -> Python (np.bool_/np.float64 break json.dump)."""
+    if isinstance(o, dict):
+        return {k: _jsonable(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_jsonable(v) for v in o]
+    if isinstance(o, np.generic):
+        return o.item()
+    return o
 
 
 def _cut(grid):
@@ -176,7 +189,9 @@ def _benchmarks() -> dict:
     with open(PROFIT_BOOK) as f:
         pb = json.load(f)
     out = {}
-    for tag, src in (("v4", pb["selected"]), ("v3", pb["reference_v3_oos"]),
+    # NOTE: pb["selected"] is the CONFIG dict; the v4 OOS metrics live
+    # in pb["oos"] (v3 in reference_v3_oos, EW in oos_ew_benchmark).
+    for tag, src in (("v4", pb["oos"]), ("v3", pb["reference_v3_oos"]),
                      ("ew", pb["oos_ew_benchmark"])):
         out[tag] = {k: src.get(k) for k in
                     ("total_x", "cagr", "sharpe", "maxdd", "trades",
@@ -218,12 +233,13 @@ def cmd_oos() -> int:
     c1 = rows[0]
     st1 = c1["trade_stats"]
     checks = {
-        "oos_x": c1["total_x"] >= PROMO_GATES["oos_x"],
-        "oos_cagr": (c1["cagr"] or 0) >= PROMO_GATES["oos_cagr"],
-        "oos_hit": c1["hits"]["period_hit_pct"] >= PROMO_GATES["oos_hit"],
-        "payoff": (st1.get("payoff") or 0) >= PROMO_GATES["payoff"],
-        "trades": (st1.get("n") or 0) >= PROMO_GATES["trades"],
-        "material": c1["cfg"] != V4_PARITY,
+        "oos_x": bool(c1["total_x"] >= PROMO_GATES["oos_x"]),
+        "oos_cagr": bool((c1["cagr"] or 0) >= PROMO_GATES["oos_cagr"]),
+        "oos_hit": bool(c1["hits"]["period_hit_pct"]
+                        >= PROMO_GATES["oos_hit"]),
+        "payoff": bool((st1.get("payoff") or 0) >= PROMO_GATES["payoff"]),
+        "trades": bool((st1.get("n") or 0) >= PROMO_GATES["trades"]),
+        "material": bool(c1["cfg"] != V4_PARITY),
     }
     promoted = all(checks.values())
     book = {
@@ -248,7 +264,7 @@ def cmd_oos() -> int:
         ],
     }
     with open(BOOK_PATH, "w") as f:
-        json.dump(book, f, indent=1)
+        json.dump(_jsonable(book), f, indent=1)
     # console table
     print(f"\n{'tag':<7}{'net':>8}{'cagr':>8}{'hit%':>7}{'WR%':>7}"
           f"{'payoff':>8}{'n':>5}  role")

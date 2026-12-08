@@ -1337,6 +1337,33 @@ async def profit_book() -> dict:
 _POS_CACHE: dict = {}
 
 
+@app.get("/api/v5")
+async def v5_book() -> dict:
+    """v5 regime dual-book research outcome: IS grid -> locked top-3 ->
+    ONE clean OOS walk, written by `python backtest/v5_research.py`
+    (is then oos) → `backtest/results/v5_book.json`.
+
+    Serves the artifact verbatim (locked configs, candidate OOS rows,
+    v4/v3/EW benchmarks, promotion checks, verdict). Honest empty state
+    when the walk artifact is absent — never synthesise these numbers."""
+    import json as _json
+    import os as _os
+    path = _os.path.join("backtest", "results", "v5_book.json")
+    if not _os.path.exists(path):
+        return {"ok": False,
+                "reason": "no v5 walk artifact yet — run "
+                          "`python backtest/v5_research.py is` then "
+                          "`... oos` (lock before OOS)",
+                "looked_for": [path]}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = _json.load(f)
+    except (OSError, _json.JSONDecodeError) as e:
+        return {"ok": False, "reason": f"v5_book.json unreadable: {e}",
+                "looked_for": [path]}
+    return {"ok": True, "artifact": path, **data}
+
+
 @app.get("/api/chart-link")
 async def chart_link(symbol: str = "") -> JSONResponse:
     """NEW: measured chart<->price link per asset (docs11 Part D).

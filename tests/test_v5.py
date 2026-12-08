@@ -164,3 +164,31 @@ def test_v4_parity_constant_matches_profit_book():
     assert V4_PARITY == {"gate": "none", "consensus": False, "mtf": False,
                          "router_mode": "off", "weighting": "topk",
                          "vt": 0.4, "k": 1}
+
+
+def test_api_v5_serves_walk_artifact():
+    """Dashboard contract: side-by-side rows + verdict, verbatim."""
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    c = TestClient(app)
+    j = c.get("/api/v5").json()
+    assert j["ok"] is True
+    assert j["promoted"] is False and j["winner"] == "v4"
+    tags = [r["tag"] for r in j["rows"]]
+    assert tags == ["v5-1", "v5-2", "v5-3", "v4", "v3", "ew"]
+    by = {r["tag"]: r for r in j["rows"]}
+    # mandated side-by-side columns exist on every row
+    for r in j["rows"]:
+        assert "win_rate" in r["trade_stats"]
+        assert "period_hit_pct" in r["hits"]
+        assert r["total_x"] is not None and r["cagr"] is not None
+    # the clone invariant: v5-2 (mechanisms off) == v4 to the digit
+    assert by["v5-2"]["total_x"] == by["v4"]["total_x"] == 1.8552
+    assert by["v5-2"]["hits"]["period_hit_pct"] \
+        == by["v4"]["hits"]["period_hit_pct"] == 46.2
+    assert by["v5-2"]["trade_stats"]["win_rate"] \
+        == by["v4"]["trade_stats"]["win_rate"]
+    # pre-declared gates recorded, all honestly evaluated
+    assert j["checks"]["oos_x"] is False and j["checks"]["material"] is True
+    assert len(j["disclosures"]) >= 4

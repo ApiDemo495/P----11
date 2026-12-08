@@ -5804,7 +5804,7 @@ setInterval(() => {
   if (_tickN % 2 === 0 && Date.now() - S.lastMsgAt >= 4000) {
     schedRun("snapshot", () => api("/api/snapshot").then(applySnapshot));
   }
-  if (_tickN % 5 === 0) { pollChartLink(); pollBacktest(); pollProfitBook(); }
+  if (_tickN % 5 === 0) { pollChartLink(); pollBacktest(); pollProfitBook(); pollV5(); }
   // issue 3: analyse REST reconciliation runs on THIS timer (every ~2 s
   // while a poll budget is open) — never a second setInterval (H-2)
   if (_tickN % 2 === 0 && S._anPollUntil && Date.now() < S._anPollUntil) {
@@ -6042,6 +6042,51 @@ async function pollProfitBook() {
   } catch { /* warming up */ }
 }
 pollProfitBook();   // repeats via the tick loop below
+
+async function pollV5() {
+  const now = Date.now();                    // 5-min self-throttle
+  if (S._v5At && now - S._v5At < 290000) return;
+  S._v5At = now;
+  try {
+    const d = await api("/api/v5");
+    const box = $("#v5-panel"); if (!box) return;
+    if (!d.ok) { box.innerHTML = `<div class="dim pad">${esc(d.reason || "no v5 walk yet")}</div>`; return; }
+    const pct = v => v == null ? "—" : (100 * v).toFixed(1) + "%";
+    const num = (v, dg) => v == null ? "—" : Number(v).toFixed(dg == null ? 3 : dg);
+    const label = t => ({ "v5-1": "v5-1 (locked #1)", "v5-2": "v5-2 (v4 clone)",
+      "v5-3": "v5-3", "v4": "v4 (deployed)", "v3": "v3 (reference)",
+      "ew": "EW buy&hold" }[t] || t);
+    const tr = (r, hl) => {
+      const st = r.trade_stats || {}, h = r.hits || {};
+      return `<tr${hl ? ' style="font-weight:600"' : ""}><td>${label(r.tag)}</td>
+        <td class="mono">${st.win_rate != null ? st.win_rate + "%" : "—"}</td>
+        <td class="mono">${h.period_hit_pct != null ? h.period_hit_pct + "%" : "—"}</td>
+        <td class="mono" style="color:${(r.total_x || 0) > 1 ? "var(--green)" : "var(--red)"}">${num(r.total_x)}×</td>
+        <td class="mono" style="color:${(r.cagr || 0) > 0 ? "var(--green)" : "var(--red)"}">${pct(r.cagr)}</td>
+        <td class="mono">${num(st.payoff, 2)}</td>
+        <td class="mono">${st.n != null ? st.n : "—"}</td></tr>`;
+    };
+    const banner = d.promoted
+      ? `<div class="hint" style="color:var(--green)">✓ V5 DEPLOYED — every promotion gate passed on the one OOS walk</div>`
+      : `<div class="hint" style="color:var(--red)">✗ V5 did NOT clear every gate — <b>v4 stays deployed</b> (honest walk, lock frozen before OOS, no cherry-pick)</div>`;
+    const checks = Object.entries(d.checks || {}).map(([k, v]) =>
+      `${v ? "✓" : "✗"} ${esc(k)}`).join(" · ");
+    const win = (d.locked && d.locked.top && d.locked.top[0]) || null;
+    const cfgLine = win ? `locked #1 on IS: net ${num(win.total_x)}× · hit ${win.hits ? win.hits.period_hit_pct : "—"}% · ${esc(JSON.stringify(win.cfg))}` : "";
+    const rows = (d.rows || []).map(r => tr(r, r.tag === "v4")).join("");
+    const w0 = (d.rows || [])[0] || {};
+    box.innerHTML = `${banner}
+      <div class="hint dim" style="font-size:11px">gates: ${checks} · OOS window ${esc(w0.start || "")} → ${esc(w0.end || "")}</div>
+      <div class="hint dim" style="font-size:11px">${cfgLine}</div>
+      <table class="tbl"><thead><tr><th>BOOK</th><th>TRADE WR</th><th>MONTH HIT</th><th>OOS NET</th><th>OOS CAGR</th><th>PAYOFF</th><th>TRADES</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="hint dim" style="font-size:11px">all rows the same OOS window, net of 30 bps RT fees + 31.2% VDA tax · payoff ≥ 1.0 = anti-WR-inflation floor · n = closed round trips</div>
+      <details style="margin-top:6px"><summary class="dim" style="cursor:pointer">disclosures (${(d.disclosures || []).length})</summary>
+      ${(d.disclosures || []).map(x => `<div class="hint">• ${esc(x)}</div>`).join("")}</details>`;
+    const meta = $("#v5-meta");
+    if (meta) meta.textContent = `artifact v5_book.json · ${d.promoted ? "v5 deployed" : "v4 stays"} · walked ${esc(d.generated_at || "")}`;
+  } catch { /* warming up */ }
+}
+pollV5();   // repeats via the tick loop below
 
 /* ═══════════ snapshot / tick plumbing ═══════════ */
 // s.serverOffset re-anchors on EVERY message (advice H-2): the countdown

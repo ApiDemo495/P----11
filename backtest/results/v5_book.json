@@ -1,0 +1,348 @@
+{
+ "generated_at": "2026-12-08T09:48:53.377310+00:00",
+ "protocol": "top-3 locked on IS before this walk; single OOS pass; benchmarks read-only from profit_book.json",
+ "locked": {
+  "locked_at": "2026-12-08T09:10:12.919153+00:00",
+  "rule": "hard filters (maxdd>=-60%, payoff>=1.0, trades>=60); rank period_hit -> sharpe -> cagr -> total_x",
+  "is_gates": {
+   "maxdd": -0.6,
+   "payoff": 1.0,
+   "trades": 60
+  },
+  "n_configs": 512,
+  "top": [
+   {
+    "cfg": {
+     "gate": "none",
+     "consensus": false,
+     "mtf": false,
+     "router_mode": "cash",
+     "weighting": "topk",
+     "vt": 0.4,
+     "k": 1
+    },
+    "total_x": 2.5687,
+    "cagr": 0.1666,
+    "sharpe": 0.593,
+    "maxdd": -0.5502,
+    "trades": 191,
+    "months_active_pct": 85.1,
+    "hits": {
+     "periods": 74,
+     "periods_pos": 33,
+     "period_hit_pct": 44.6,
+     "days": 2234,
+     "days_pos": 774,
+     "day_hit_pct": 34.6
+    },
+    "trade_stats": {
+     "n": 72,
+     "wins": 31,
+     "win_rate": 43.1,
+     "avg_win": 0.50529,
+     "avg_loss": -0.17154,
+     "payoff": 2.946
+    }
+   },
+   {
+    "cfg": {
+     "gate": "none",
+     "consensus": false,
+     "mtf": false,
+     "router_mode": "off",
+     "weighting": "topk",
+     "vt": 0.4,
+     "k": 1
+    },
+    "total_x": 3.4461,
+    "cagr": 0.2239,
+    "sharpe": 0.674,
+    "maxdd": -0.5928,
+    "trades": 210,
+    "months_active_pct": 86.5,
+    "hits": {
+     "periods": 74,
+     "periods_pos": 32,
+     "period_hit_pct": 43.2,
+     "days": 2234,
+     "days_pos": 851,
+     "day_hit_pct": 38.1
+    },
+    "trade_stats": {
+     "n": 76,
+     "wins": 32,
+     "win_rate": 42.1,
+     "avg_win": 0.4606,
+     "avg_loss": -0.17066,
+     "payoff": 2.699
+    }
+   },
+   {
+    "cfg": {
+     "gate": "none",
+     "consensus": false,
+     "mtf": false,
+     "router_mode": "cash",
+     "weighting": "eq",
+     "vt": 0.4,
+     "k": 1
+    },
+    "total_x": 2.1146,
+    "cagr": 0.1301,
+    "sharpe": 0.513,
+    "maxdd": -0.5453,
+    "trades": 399,
+    "months_active_pct": 86.5,
+    "hits": {
+     "periods": 74,
+     "periods_pos": 31,
+     "period_hit_pct": 41.9,
+     "days": 2234,
+     "days_pos": 829,
+     "day_hit_pct": 37.1
+    },
+    "trade_stats": {
+     "n": 141,
+     "wins": 51,
+     "win_rate": 36.2,
+     "avg_win": 0.4457,
+     "avg_loss": -0.16392,
+     "payoff": 2.719
+    }
+   }
+  ]
+ },
+ "promotion_gates": {
+  "oos_x": 1.8552,
+  "oos_cagr": 0.214,
+  "oos_hit": 46.2,
+  "payoff": 1.0,
+  "trades": 40
+ },
+ "checks": {
+  "oos_x": false,
+  "oos_cagr": false,
+  "oos_hit": false,
+  "payoff": true,
+  "trades": true,
+  "material": true
+ },
+ "promoted": false,
+ "winner": "v4",
+ "rows": [
+  {
+   "tag": "v5-1",
+   "role": "candidate",
+   "cfg": {
+    "gate": "none",
+    "consensus": false,
+    "mtf": false,
+    "router_mode": "cash",
+    "weighting": "topk",
+    "vt": 0.4,
+    "k": 1
+   },
+   "start": "2023-09-30",
+   "end": "2026-12-05",
+   "days": 1163,
+   "total_x": 1.552,
+   "cagr": 0.1479,
+   "sharpe": 0.55,
+   "maxdd": -0.4926,
+   "fees_paid": 0.1265,
+   "tax_paid_realised": 1.1827,
+   "unrealised_tax_at_liq": 0.0,
+   "net_liquidation_x": 1.552,
+   "trades": 114,
+   "months_active_pct": 92.5,
+   "hits": {
+    "periods": 39,
+    "periods_pos": 17,
+    "period_hit_pct": 43.6,
+    "days": 1162,
+    "days_pos": 455,
+    "day_hit_pct": 39.2
+   },
+   "trade_stats": {
+    "n": 44,
+    "wins": 20,
+    "win_rate": 45.5,
+    "avg_win": 0.32127,
+    "avg_loss": -0.15249,
+    "payoff": 2.107
+   }
+  },
+  {
+   "tag": "v5-2",
+   "role": "candidate",
+   "cfg": {
+    "gate": "none",
+    "consensus": false,
+    "mtf": false,
+    "router_mode": "off",
+    "weighting": "topk",
+    "vt": 0.4,
+    "k": 1
+   },
+   "start": "2023-09-30",
+   "end": "2026-12-05",
+   "days": 1163,
+   "total_x": 1.8552,
+   "cagr": 0.214,
+   "sharpe": 0.65,
+   "maxdd": -0.5444,
+   "fees_paid": 0.191,
+   "tax_paid_realised": 1.7413,
+   "unrealised_tax_at_liq": 0.0,
+   "net_liquidation_x": 1.8552,
+   "trades": 125,
+   "months_active_pct": 95.0,
+   "hits": {
+    "periods": 39,
+    "periods_pos": 18,
+    "period_hit_pct": 46.2,
+    "days": 1162,
+    "days_pos": 515,
+    "day_hit_pct": 44.3
+   },
+   "trade_stats": {
+    "n": 45,
+    "wins": 20,
+    "win_rate": 44.4,
+    "avg_win": 0.32571,
+    "avg_loss": -0.15617,
+    "payoff": 2.086
+   }
+  },
+  {
+   "tag": "v5-3",
+   "role": "candidate",
+   "cfg": {
+    "gate": "none",
+    "consensus": false,
+    "mtf": false,
+    "router_mode": "cash",
+    "weighting": "eq",
+    "vt": 0.4,
+    "k": 1
+   },
+   "start": "2023-09-30",
+   "end": "2026-12-05",
+   "days": 1163,
+   "total_x": 1.2124,
+   "cagr": 0.0623,
+   "sharpe": 0.349,
+   "maxdd": -0.4912,
+   "fees_paid": 0.0985,
+   "tax_paid_realised": 0.7615,
+   "unrealised_tax_at_liq": 0.0,
+   "net_liquidation_x": 1.2124,
+   "trades": 243,
+   "months_active_pct": 92.5,
+   "hits": {
+    "periods": 39,
+    "periods_pos": 18,
+    "period_hit_pct": 46.2,
+    "days": 1162,
+    "days_pos": 449,
+    "day_hit_pct": 38.6
+   },
+   "trade_stats": {
+    "n": 87,
+    "wins": 40,
+    "win_rate": 46.0,
+    "avg_win": 0.23178,
+    "avg_loss": -0.11542,
+    "payoff": 2.008
+   }
+  },
+  {
+   "tag": "v4",
+   "role": "benchmark",
+   "cfg": null,
+   "total_x": 1.8552,
+   "cagr": 0.214,
+   "sharpe": 0.65,
+   "maxdd": -0.5444,
+   "trades": 125,
+   "hits": {
+    "periods": 39,
+    "periods_pos": 18,
+    "period_hit_pct": 46.2,
+    "days": 1162,
+    "days_pos": 515,
+    "day_hit_pct": 44.3
+   },
+   "trade_stats": {
+    "n": 45,
+    "wins": 20,
+    "win_rate": 44.4,
+    "avg_win": 0.32571,
+    "avg_loss": -0.15617,
+    "payoff": 2.086
+   },
+   "fee_rt_bps": 30.0
+  },
+  {
+   "tag": "v3",
+   "role": "benchmark",
+   "cfg": null,
+   "total_x": 1.3875,
+   "cagr": 0.1082,
+   "sharpe": 0.455,
+   "maxdd": -0.5227,
+   "trades": 272,
+   "hits": {
+    "periods": 39,
+    "periods_pos": 20,
+    "period_hit_pct": 51.3,
+    "days": 1162,
+    "days_pos": 506,
+    "day_hit_pct": 43.5
+   },
+   "trade_stats": {
+    "n": 93,
+    "wins": 42,
+    "win_rate": 45.2,
+    "avg_win": 0.21761,
+    "avg_loss": -0.12232,
+    "payoff": 1.779
+   },
+   "fee_rt_bps": 30.0
+  },
+  {
+   "tag": "ew",
+   "role": "benchmark",
+   "cfg": null,
+   "total_x": 0.8997,
+   "cagr": -0.0326,
+   "sharpe": 0.257,
+   "maxdd": -0.783,
+   "trades": 443,
+   "hits": {
+    "periods": 39,
+    "periods_pos": 19,
+    "period_hit_pct": 48.7,
+    "days": 1162,
+    "days_pos": 582,
+    "day_hit_pct": 50.1
+   },
+   "trade_stats": {
+    "n": 12,
+    "wins": 6,
+    "win_rate": 50.0,
+    "avg_win": 0.26451,
+    "avg_loss": -0.25426,
+    "payoff": 1.04
+   },
+   "fee_rt_bps": 30.0
+  }
+ ],
+ "disclosures": [
+  "IS-only exploration (grid in v5_research.grid_configs), lock written before OOS",
+  "costs: 30 bps round trip + 31.2% VDA tax, average cost, no loss offset, fees not deductible (identical to v4)",
+  "physics router: app/advanced.ou_hurst_block on daily closes (DFA Hurst + OU half-life), causal 520-day tail",
+  "mandate minute lanes 40/60/130/247 map to daily fast/slow/macro legs; the audited intraday ladder was negative-EV",
+  "v4 benchmark row corrected in place from profit_book.json oos (initial copy used the config key); candidate v5 rows are the single walked results, untouched"
+ ]
+}

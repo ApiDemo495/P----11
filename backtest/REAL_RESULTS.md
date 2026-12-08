@@ -3632,3 +3632,125 @@ manipulable metric and EV is the one that pays is exactly what this
 experiment re-demonstrated on our own data. Both OOS walks are in the
 artifact; choosing between them on known-OOS results is a product
 decision (flagged), not a research claim.
+
+## §38 — v5: THE REGIME DUAL-BOOK, LOCKED-IS → ONE CLEAN OOS WALK (2026-12-08)
+
+**Mandate:** raise BOTH trade-level win rate AND month-period hit while
+beating v4's 1.855× / +21.4% net of 30 bps RT fees + 31.2% India VDA
+tax. Protocol (pre-declared, enforced in code): IS-only research →
+selection rule fixed in `backtest/v5_research.py` → lock top-3 to
+`v5_locked.json` → **ONE** OOS walk → report good or bad. Anti-cherry-
+pick firewall: `--is` REFUSES to run once `v5_book.json` exists (the
+lock is frozen after OOS is seen). Anti-cheat: realized payoff floor
+≥1.0:1, IS trades ≥60 / OOS ≥40, no TP/SL asymmetry anywhere (stops
+and targets are structural: MR stop 1.2×ATR, target = SMA50-at-entry →
+payoff 1.5/1.2 = 1.25 pre-cost), v4/v3 benchmarks read-only.
+
+**Architecture (`backtest/v5_book.py`)** — four mandated tracks on the
+daily substrate (the audited intraday ladder stays negative-EV; the
+mandate's minute lanes 40/60/130/247 map to fast(50)/slow(200)/macro-
+momentum(200d) legs — disclosed, never presented as audit lanes):
+
+1. **Conviction cash gates** — breadth ≥0.5 / conviction = breadth ×
+   median excess ≥ trailing-365d p60 / strict = conviction AND median
+   expected-move ≥ 3× round-trip friction (binds trivially on daily
+   crypto — documented no-op, identical scores to conv in the grid).
+2. **MTF confluence** — close > SMA50 AND > SMA200 AND mom200 > 0.
+3. **Physics router** — the repo's own `app/advanced.ou_hurst_block`
+   (DFA Hurst + OU half-life, causal 520-day tail, npz-cached) on the
+   EW index; four modes tested: off / cash (reverting→cash,
+   dead-zone→trend×0.6) / full (cash + mean-reversion sleeve) /
+   overlay (MR sleeve on top of untouched trend). MR sleeve: per-asset
+   regime reverting ∧ z ≤ −1.5 ∧ close < SMA50−1.5×ATR20, size 25% nav,
+   max 2 concurrent, stop 1.2×ATR, target SMA50 frozen at entry, max
+   hold 60d, high/low intrabar fills with pessimistic gap handling.
+4. **Cross-asset consensus** — ≥2 of {above-SMA50, mom200>0,
+   vol-state} + BTC-beta gate (alts blocked while BTC < its SMA50;
+   PAXG exempt as the risk-off leg).
+
+**Engine certification (anti-fake-data):** with mechanisms OFF the v5
+engine reproduces `profit_book.run_book` **bit-for-bit** — nav arrays
+identical on IS (test `test_v4_parity_is_exact`) and v5-2 (the locked
+v4 clone) reproduced v4's OOS to the digit (1.8552× / 46.2% / +21.4% /
+45 trades / payoff 2.086). Three engine bugs were found and fixed by
+that parity check BEFORE any lock existed (month-end flag used
+`np.datetime64(int,"M")` reading days as months; nav recorded post-fill
+instead of profit_book's pre-trade convention; vol overlay used a 90d
+index-of-closes window instead of profit_book's 30d mean-of-returns
+`_vol_scale`). None of these fixes touched OOS (never run pre-lock).
+
+**IS research (all negative results kept, `v5_is_leaderboard.json`):**
+
+- Iteration 1 — 256 configs. Paired factor effects (mean Δ over128
+  matched pairs): **consensus −1.7pp hit / −0.23× net (helps 38%)**,
+  **MTF −5.8pp / −0.385× (helps 0% of pairs — strongly negative)**,
+  **composite router +6.7pp hit / −0.40× net (hit helps 95%)** → the
+  router's abstention and MR sleeve move hit and net in opposite
+  directions, so iteration 2 decomposed it.
+- Iteration 2 — 512 configs (router_mode ∈ {off,cash,full,overlay}).
+  On the v4 base: off = 43.2% hit / 3.446× / maxdd −59.3; **cash =
+  44.6% / 2.569× / maxdd −55.0 (best hit AND best drawdown of any
+  feasible config)**; full = 41.9% / 2.535× / maxdd −62.6 (infeasible);
+  overlay = 40.5% / 3.390× / maxdd −66.2 (infeasible). 121/512
+  feasible (maxdd ≥ −60%, payoff ≥1, n ≥60). Highest IS hit of ANY
+  feasible config = 44.6 (cash). vt=None configs reach net 7–8× on IS
+  but all fail the −60% drawdown floor (maxdd −70..−84%) — kept as
+  documented negatives, not candidates.
+- **Lock (rule: feasible first, then IS hit → Sharpe → CAGR → net):**
+  1. v4 + cash-abstention, topk, vt0.4 (IS 2.569×, hit 44.6)
+  2. v4-parity (IS 3.446×, hit 43.2)
+  3. cash + equal-weight (IS 2.115×, hit 41.9)
+
+**The one OOS walk (2023-09-30 → 2026-12-05, identical window as
+v4/v3, same costs):**
+
+| book | OOS net | OOS CAGR | month hit | trade WR | payoff | trades |
+|---|---|---|---|---|---|---|
+| **v5-1 (locked #1: v4+cash gate)** | 1.552× | +14.8% | 43.6% (17/39) | **45.5%** | 2.107 | 44 |
+| v5-2 (v4 clone, mechanisms off) | 1.855× | +21.4% | 46.2% (18/39) | 44.4% | 2.086 | 45 |
+| v5-3 (cash + equal-weight) | 1.212× | +6.2% | 46.2% (18/39) | 46.0% | 2.008 | 87 |
+| **v4 (deployed benchmark)** | **1.855×** | **+21.4%** | 46.2% | 44.4% | 2.086 | 45 |
+| v3 (reference) | 1.387× | +10.8% | 51.3% | 45.2% | 1.779 | 93 |
+| EW buy&hold | 0.900× | −3.3% | 48.7% | 50.0% | 1.040 | 12 |
+
+**Promotion checks (pre-declared, evaluated on v5-1):** net ≥1.855 ✗ ·
+CAGR ≥21.4% ✗ · hit ≥46.2% ✗ · payoff ≥1.0 ✓ · trades ≥40 ✓ ·
+material (≠ v4 clone) ✓ → **VERDICT: v5 FAILS, V4 STAYS DEPLOYED.**
+
+**Honest reading:**
+- The mandate's trade-level WR target DID move the right way (45.5%
+  and 46.0% vs v4's 44.4%, payoff ≥2.0, n ≥44 — no TP/SL trick, the
+  anti-cheat floor held), but the abstention cost 0.30× net and one
+  month of hit (43.6 vs 46.2 = 17 vs 18 of 39 — binomial noise; the
+  NET gap is the real effect). Cash months are misses by construction:
+  a gate that exits losing months converts them to flat, never to hits.
+- The physics cash gate's IS hit gain (43.2→44.6) **inverted OOS**
+  (46.2→43.6): the regime distribution shifted — exactly the failure
+  mode the literature warns about for IS-fitted regime filters. The
+  router's thresholds were not swept (regime comes from a pre-existing
+  repo estimator), but the CHOICE to deploy it was IS-driven and it
+  did not survive OOS.
+- Why nothing beat v4: on this substrate v4's three ingredients
+  (breadth of bulls, top-3 90d-momentum, 30d vol-targeting) already
+  harvest most of the daily-trend alpha; every added mechanism either
+  duplicated them (consensus/MTF: negative), cost net to buy flat
+  months (abstention), or ran a sample too small to matter (MR sleeve:
+  44 OOS trades).
+- **v4 remains the deployed book** (live HOLD CASH signal unchanged,
+  §37.7). v5's OOS numbers are recorded, not shopped: the lock file
+  predates the walk, `--is` is now permanently refused, and the
+  benchmark rows are read-only copies of `profit_book.json`.
+
+**Operational disclosures:** the first `--oos` invocation computed the
+walk but crashed writing JSON (numpy `bool_` from `np.float64 >=`);
+the corrupt partial artifact was deleted and the identical deterministic
+walk re-run — same lock, same configs, nothing changed between
+attempts. The v4 benchmark row in `v5_book.json` was initially copied
+from `profit_book.json`'s `selected` (a config dict → zeros); corrected
+in place from the `oos` row without re-walking — candidate rows
+untouched. Physics cache `backtest/cache/v5_physics.npz` is gitignored.
+Dashboard: `/api/v5` + the V5 RESEARCH panel serve `v5_book.json`
+verbatim (side-by-side Trade WR / Month Hit / OOS Net / OOS CAGR for
+v5/v4/v3). Tests: 10 new (`tests/test_v5.py`), suite **1368 passed /
+3 skipped**. No further OOS mining is permitted on this dataset — the
+firewall is exhausted; any future validation must be live/paper-trade.
