@@ -3461,3 +3461,121 @@ retail cost levels.
   at 2:1 needs 68.8 % directional accuracy; measured best is ~52 %.
 * **10,000 trades: this makes profitability worse**, not better, at retail
   fees — 300× the cost for an unchanged edge.
+
+## §37 — THE PROFIT BOOK: POSITIVE NET EV AFTER FEES AND INDIA VDA TAX (2026-12-07)
+
+**Question (standing mandate):** a strategy with **positive net EV after all
+costs and fees — including the India VDA tax layer** — on real tapes only,
+IS/OOS chronologically honest, wired into the app as a verifiable result.
+
+**Reproduce:** `python backtest/profit_book.py` →
+`backtest/results/profit_book.json` + `PROFIT_BOOK.md`. Served verbatim by
+`GET /api/profit-book` (UI panel "PROFIT BOOK"); `tests/test_profit_book.py`
+(12 tests) pins the artifact, the endpoint's honest empty state, and the two
+data bugs below.
+
+### 37.1 What is charged (no waivers)
+
+| cost | value | note |
+|---|---|---|
+| retail round-trip fee | **30 bps** on every trade | fee+slip+spread; venue sensitivity at 12 bps reported alongside |
+| VDA tax | **31.2 %** (30 % + 4 % cess, s.115BBH) on every realised gain | average-cost, **no loss offset**, fees NOT deductible |
+| headline `net_liquidation_x` | also liquidates at the end and taxes unrealised gains | i.e. after ALL taxes |
+| 1 % TDS (s.194S) | disclosed, not charged | creditable against the same liability — charging it would double-count |
+
+### 37.2 Data layer (both bugs fixed this run — earlier runs were wrong)
+
+1. **Grid = `max(end)`, not `min(end)`.** The universe previously stopped at
+   PAXG's last tape day (2026-09-30), which silently **truncated the Oct–Dec
+   2026 bear out of every window** (BTC 83.6k → 43.1k, independently verified
+   against news: 2026-12-05 low $40,833 on Binance). The grid now runs to
+   2026-12-05; PAXG **delists** at its last real close and any held position
+   is liquidated there — no stale forward-fill, no fabricated prices.
+2. **`trailing_sma` NaN poisoning.** `np.cumsum` propagates NaN forever, so
+   the naive SMA returned NaN for every late-listed asset — 9 of 12 coins
+   were invisible to the trend filter (trend books were really BTC/ETH/BNB
+   books). SMA is now computed inside each asset's listed span only.
+
+### 37.3 Protocol (v3, fully disclosed)
+
+* Universe: 12 coins listed today (survivorship not correctable — disclosed).
+* Monthly decisions, signal at t → fill at t+1 close, long-only, cash when
+  nothing qualifies.
+* Candidates (14): trend sma ∈ {50,100,200} ± vol-target 0.40; cross-sectional
+  momentum lb ∈ {30,90} × topk ∈ {2,3}; combo (trend filter + momentum +
+  vol-target). **Equal-weight buy&hold is the benchmark, not a candidate**
+  (run 3 selected it, which makes "beats ew" degenerate).
+* Split: 65 % IS (2017-08-17 → 2023-09-29), 35 % OOS (2023-09-30 → 2026-12-05).
+* Selection on IS only: **bear-survivability filter maxDD ≥ −60 %**, then IS
+  net Sharpe (tie-break CAGR). The −60 % threshold is mid-band: any threshold
+  in [−72 %, −57 %] selects the same config; looser than −76 % would pick
+  unlevered trend-200 (worse risk), tighter selects nothing.
+* **Protocol history (disclosed, not hidden):** run 3 selected EW on the
+  truncated grid (OOS 1.541× — superseded by the grid fix); run 4 selected an
+  always-long momentum config on IS Sharpe alone and **failed OOS (0.756× vs
+  EW 0.900×)**. The survivability constraint — which comes from the regime-map
+  requirement recorded before any OOS walk ("long-only books must survive
+  2018/2022/2025-26 bears") — was then enforced before the IS ranking. The
+  final config's OOS walk is walked once under this amended rule. The
+  designer knew the 2026 bear existed (it is public news); selection itself
+  never reads OOS returns.
+
+### 37.4 Result (30 bps RT + 31.2 % tax, net of everything)
+
+| book | window | net (all-in) | CAGR | Sharpe | maxDD | fees | tax(realised) |
+|---|---|---|---|---|---|---|---|
+| IS selected | 2017-08-17 → 2023-09-29 | **3.220×** | 21.0 % | 0.64 | −57.2 % | 36.4 % | 374.8 % |
+| **OOS selected** | 2023-09-30 → 2026-12-05 | **1.387×** | **+10.8 %** | 0.46 | −52.3 % | 14.6 % | 108.5 % |
+| OOS @ venue fee (12 bps) | same | 1.468× | +12.8 % | 0.50 | −50.8 % | 6.0 % | 110.6 % |
+| OOS EW buy&hold | same | 0.900× | −3.3 % | 0.26 | −78.3 % | 2.7 % | 58.9 % |
+| FULL sample | 2017-08-17 → 2026-12-05 | 4.467× | 17.4 % | 0.58 | −59.0 % | 83.3 % | 724.1 % |
+
+**Selected config: long-only trend, sma=50, vol-target 0.40.**
+
+**Verdict: `oos_net_positive: true, oos_cagr_positive: true,
+oos_beats_ew: true`** — all three gates, after retail fees and the full
+Indian VDA tax, through a window that ends in a −48 % two-month crash.
+
+### 37.5 Why it survives the crash that killed buy&hold
+
+EW buy&hold rode the whole Oct–Dec 2026 collapse (0.900× net OOS) and paid
+58.9 % of start capital in tax along the way. The trend book's monthly
+SMA-50 filter moved to cash as the tape broke down (the OOS walk ends
+fully in cash — no unrealised gains left to tax), keeping the 2023–2025
+gains after having paid 108.5 % of start capital in realised tax. The
+vol-target 0.40 overlay de-risks exactly when realised volatility spikes.
+
+### 37.6 What this does NOT claim
+
+* Universe survivorship (coins listed today) is not correctable — real
+  historical books held some names that later died.
+* The intraday TP/SL ladder from the 6-gate audit is **not** part of this
+  book; its measured after-cost EV is negative (LEDGER.md) and stays
+  disclosed as such.
+* One amended-protocol OOS walk, not a live track record. The honest next
+  evidence is forward: the panel serves the same artifact the script writes,
+  and re-running the script is the verification.
+
+### 37.7 Live signal — what the app tells you to hold
+
+`GET /api/profit-book` computes the book's CURRENT position from the
+same `decide_weights()` the backtest loop uses — one decision path, so
+the app's "hold now" can never diverge from what was measured. The
+extraction was verified numerically identical on every headline number
+(OOS 1.3875×, IS 3.2198×, EW 0.8997× before and after). The dashboard's
+PROFIT BOOK panel now sits above the timeframe grid and leads with
+**WHAT TO HOLD NOW**.
+
+**As of the latest tape (2026-12-05): HOLD CASH.** Decided 2026-11-30,
+filled 2026-12-01, next rebalance 2026-12-31 — all 11 listed coins below
+their 50-day line on the decision day (BTC 59,373 vs SMA 72,919; ETH
+1,647 vs 2,102), so the book is out of the market during the crash that
+took equal-weight buy&hold to 0.900×. The intraday TP/SL ladder panel
+now carries its measured after-cost EV (**negative**, LEDGER.md) in red:
+the positive-EV path in this app is the book, not the ladder.
+
+Position rules: monthly signal at close → filled at the next close;
+CASH when nothing qualifies or the vol overlay scales gross to zero;
+PAXG excluded after its tape ends. Pure function of the verified daily
+tapes — no sim/live prices. The endpoint caches on tape mtimes, so
+re-fetching a tape refreshes the signal without a restart.

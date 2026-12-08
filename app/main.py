@@ -1289,6 +1289,54 @@ async def backtest_report() -> dict:
             "per_asset": by_asset(raw), "combined": metrics(raw)}
 
 
+@app.get("/api/profit-book")
+async def profit_book() -> dict:
+    """THE profit mandate result: net-of-everything long-only daily book
+    (30 bps RT retail fees + 31.2% Indian VDA tax, s.115BBH) written by
+    `python backtest/profit_book.py` → `backtest/results/profit_book.json`.
+
+    Serves the artifact verbatim (selected config, IS/OOS walks,
+    benchmark, disclosures). Honest empty state when the run artifact is
+    absent — never synthesise these numbers at request time."""
+    import json as _json
+    import os as _os
+    path = _os.path.join("backtest", "results", "profit_book.json")
+    if not _os.path.exists(path):
+        return {"ok": False, "reason": "no profit_book run artifact yet — "
+                "run `python backtest/profit_book.py` to generate it",
+                "looked_for": [path]}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = _json.load(f)
+    except (OSError, _json.JSONDecodeError) as e:
+        return {"ok": False, "reason": f"profit_book.json unreadable: {e}",
+                "looked_for": [path]}
+    out = {"ok": True, "artifact": path, **data}
+    # live "hold now": artifact's selected config × latest daily tapes.
+    # cached on (artifact mtime, tape mtimes) so it tracks re-fetched
+    # tapes without recomputing on every poll; errors stay visible.
+    try:
+        import glob as _glob
+        tapes = sorted(_glob.glob(_os.path.join("backtest", "cache",
+                                                "*_1d.csv")))
+        key = (_os.path.getmtime(path),
+               tuple(_os.path.getmtime(t) for t in tapes))
+        if _POS_CACHE.get("key") != key:
+            from backtest.profit_book import current_position
+            val = current_position(cfg=data.get("selected"))
+            _POS_CACHE.clear()          # only cache a SUCCESSFUL compute
+            _POS_CACHE["key"] = key
+            _POS_CACHE["val"] = val
+        out["position"] = _POS_CACHE["val"]
+    except Exception as e:            # tapes absent / unreadable — say so
+        out["position_error"] = f"{type(e).__name__}: {e}"
+    return out
+
+
+# cache for /api/profit-book position: {"key": mtimes, "val": dict}
+_POS_CACHE: dict = {}
+
+
 @app.get("/api/chart-link")
 async def chart_link(symbol: str = "") -> JSONResponse:
     """NEW: measured chart<->price link per asset (docs11 Part D).

@@ -5804,7 +5804,7 @@ setInterval(() => {
   if (_tickN % 2 === 0 && Date.now() - S.lastMsgAt >= 4000) {
     schedRun("snapshot", () => api("/api/snapshot").then(applySnapshot));
   }
-  if (_tickN % 5 === 0) { pollChartLink(); pollBacktest(); }
+  if (_tickN % 5 === 0) { pollChartLink(); pollBacktest(); pollProfitBook(); }
   // issue 3: analyse REST reconciliation runs on THIS timer (every ~2 s
   // while a poll budget is open) — never a second setInterval (H-2)
   if (_tickN % 2 === 0 && S._anPollUntil && Date.now() < S._anPollUntil) {
@@ -5982,6 +5982,58 @@ async function pollBacktest() {
   } catch { /* warming up */ }
 }
 pollBacktest();   // repeats via the tick loop below (one clock, H-2)
+
+/* ═══════════ profit book (net of fees + India VDA tax) ═══════════ */
+async function pollProfitBook() {
+  const now = Date.now();                    // 5-min self-throttle
+  if (S._pbAt && now - S._pbAt < 290000) return;
+  S._pbAt = now;
+  try {
+    const d = await api("/api/profit-book");
+    const box = $("#pb-panel"); if (!box) return;
+    if (!d.ok) { box.innerHTML = `<div class="dim pad">${esc(d.reason || "no profit book yet")}</div>`; return; }
+    const row = (n, r, hl) => r ? `<tr${hl ? ' style="font-weight:600"' : ""}><td>${n}</td>
+      <td class="mono">${esc(r.start)} → ${esc(r.end)}</td>
+      <td class="mono" style="color:${r.net_liquidation_x > 1 ? "var(--green)" : "var(--red)"}">${r.net_liquidation_x.toFixed(3)}×</td>
+      <td class="mono" style="color:${(r.cagr || 0) > 0 ? "var(--green)" : "var(--red)"}">${(100 * (r.cagr || 0)).toFixed(1)}%</td>
+      <td class="mono">${r.sharpe.toFixed(2)}</td>
+      <td class="mono" style="color:var(--red)">${(100 * r.maxdd).toFixed(1)}%</td>
+      <td class="mono">${(100 * r.fees_paid).toFixed(2)}%</td>
+      <td class="mono">${(100 * r.tax_paid_realised).toFixed(1)}%</td></tr>` : "";
+    const v = d.verdict || {};
+    const sel = d.selected || {};
+    const banner = (v.oos_net_positive && v.oos_cagr_positive && v.oos_beats_ew)
+      ? `<div class="hint" style="color:var(--green)">✓ OOS net-positive after ALL costs · beats equal-weight buy&hold</div>`
+      : `<div class="hint" style="color:var(--red)">✗ OOS did not clear every gate — see disclosures</div>`;
+    const p = d.position;
+    let holdLine = "";
+    if (p) {
+      const above = (p.regime || []).filter(r => r.above).map(r => r.sym);
+      const below = (p.regime || []).filter(r => !r.above).map(r => r.sym);
+      const body = p.action === "CASH"
+        ? `<b style="color:var(--green)">HOLD CASH</b> <span class="dim">— nothing is above its ${p.config.sma}-day line, the book is out of the market</span>`
+        : p.holdings.map(h => `<b>${esc(h.sym)}</b> ${(100 * h.weight).toFixed(0)}%`).join(" · ")
+          + ` <span class="dim">· cash ${(100 * p.cash_weight).toFixed(0)}%</span>`;
+      holdLine = `<div class="hint" style="font-size:12px">▶ WHAT TO HOLD NOW — ${body}<br>
+        <span class="dim">decided ${esc(p.decided_at)} · tape ${esc(p.as_of)} · next rebalance ${esc(p.next_month_end)}
+        · above ${p.config.sma}d: ${above.length ? esc(above.join(", ")) : "none"}${below.length ? " · below: " + esc(below.join(", ")) : ""}</span></div>`;
+    } else if (d.position_error) {
+      holdLine = `<div class="hint">position unavailable: ${esc(d.position_error)}</div>`;
+    }
+    box.innerHTML = `${banner}${holdLine}
+      <div class="hint">selected on IS only: <b class="mono">${esc(sel.mode || "?")}${sel.sma_w ? " sma" + sel.sma_w : ""}${sel.vol_target ? " vt" + sel.vol_target : ""}</b>
+      · fee ${d.costs?.fee_rt_bps ?? "—"} bps RT · VDA tax ${d.costs ? (100 * d.costs.vda_tax_rate).toFixed(1) : "—"}%</div>
+      <table class="tbl"><thead><tr><th>BOOK</th><th>WINDOW</th><th>NET (all-in)</th><th>CAGR</th><th>SHARPE</th><th>MAXDD</th><th>FEES</th><th>TAX</th></tr></thead><tbody>
+      ${row("IS selected", d.is)}${row("OOS", d.oos, true)}${row("OOS @ venue fee", d.oos_at_venue_fee)}
+      ${row("OOS EW buy&hold", d.oos_ew_benchmark)}${row("FULL sample", d.full_sample)}
+      </tbody></table>
+      <details style="margin-top:6px"><summary class="dim" style="cursor:pointer">disclosures (${(d.disclosures || []).length})</summary>
+      ${(d.disclosures || []).map(x => `<div class="hint">• ${esc(x)}</div>`).join("")}</details>`;
+    const meta = $("#pb-meta");
+    if (meta) meta.textContent = `artifact ${String(d.artifact || "").split("/").pop()} · generated ${esc(d.generated_at || "")}`;
+  } catch { /* warming up */ }
+}
+pollProfitBook();   // repeats via the tick loop below
 
 /* ═══════════ snapshot / tick plumbing ═══════════ */
 // s.serverOffset re-anchors on EVERY message (advice H-2): the countdown
