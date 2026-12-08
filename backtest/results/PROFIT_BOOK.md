@@ -1,5 +1,5 @@
 # PROFIT BOOK — net of fees AND Indian VDA tax
-generated 2026-12-08 07:13:12 UTC
+generated 2026-12-08 08:32:51 UTC
 
 **Question:** positive net EV after all taxes and fees, real data only.
 

@@ -227,6 +227,19 @@ def run_book(
     total_fee = 0.0
     total_tax = 0.0
     trades = 0
+    # per-position cash accounting for honest trade-level win rate:
+    # pos_in = cash spent (incl fees), pos_out = cash received (net of
+    # fees + VDA tax); a round trip closes when qty hits 0
+    pos_in = np.zeros(ns)
+    pos_out = np.zeros(ns)
+    roundtrips: list[dict] = []
+
+    def _record_close(i: int) -> None:
+        if pos_in[i] > 1e-12:
+            net = (pos_out[i] - pos_in[i]) / pos_in[i]
+            roundtrips.append({"sym": names[i], "net": round(net, 6)})
+            pos_in[i] = 0.0
+            pos_out[i] = 0.0
 
     # pre-compute signals at every day (used at decision time)
     sma = np.vstack([trailing_sma(close[i], sma_w) for i in range(ns)])
@@ -258,8 +271,10 @@ def run_book(
                 cash += proceeds - f - tax
                 total_fee += f
                 total_tax += tax
+                pos_out[i] += proceeds - f - tax
                 qty[i] = 0.0
                 avg_cost[i] = 0.0
+                _record_close(i)
                 trades += 1
         # refresh last known prices for today
         for i in range(ns):
@@ -294,14 +309,13 @@ def run_book(
                     cash += proceeds - f - tax
                     total_fee += f
                     total_tax += tax
+                    pos_out[i] += proceeds - f - tax
                     qty[i] -= sell_q
                     trades += 1
                     if qty[i] <= 1e-12:
                         qty[i] = 0.0
                         avg_cost[i] = 0.0
-                    else:
-                        # avg cost unchanged on partial sell
-                        pass
+                        _record_close(i)
             # BUY leg (cap to available cash)
             for i in range(ns):
                 if delta[i] > 1e-12 and listed[:, t][i]:
@@ -319,6 +333,7 @@ def run_book(
                     qty[i] += buy_q
                     avg_cost[i] = new_basis / qty[i] if qty[i] > 0 else 0.0
                     cash -= cost + f
+                    pos_in[i] += cost + f
                     total_fee += f
                     trades += 1
             pending = None
@@ -342,7 +357,12 @@ def run_book(
     for i in range(ns):
         if qty[i] > 0:
             gain = (px[i] - avg_cost[i]) * qty[i]
-            unreal_tax += TAX_RATE * max(gain, 0.0)
+            t_i = TAX_RATE * max(gain, 0.0)
+            unreal_tax += t_i
+            # close the round trip at the same liquidation convention
+            # as net_liquidation_x (no final fee, unrealised taxed)
+            pos_out[i] += qty[i] * px[i] - t_i
+            _record_close(i)
 
     seg = nav_series[start_idx:end_idx]
     ret = np.diff(seg) / seg[:-1] if len(seg) > 1 else np.array([0.0])
@@ -377,8 +397,32 @@ def run_book(
         # month-bounded periods and of days — the book's real "WR"
         # (a period runs window-start -> month-end -> ... -> window-end)
         "hits": _window_hits(nav_series, grid, start_idx, end_idx),
+        "trade_stats": _trade_stats(roundtrips),
         "_nav": nav_series[start_idx:end_idx].copy(),
+        "_roundtrips": roundtrips,
     }
+
+
+def _trade_stats(rts: list[dict]) -> dict:
+    """Trade-level win rate + realized payoff (net of fees + tax).
+
+    payoff = mean(win net %) / |mean(loss net %)| — the anti-cheat
+    floor (>=1.0) is enforced on this at v5 selection; end-of-window
+    positions use the liquidation convention (no final fee), matching
+    net_liquidation_x."""
+    nets = [r["net"] for r in rts]
+    wins = [x for x in nets if x > 0]
+    loss = [x for x in nets if x <= 0]
+    st = {"n": len(nets), "wins": len(wins),
+          "win_rate": (round(100.0 * len(wins) / len(nets), 1)
+                       if nets else None),
+          "avg_win": round(sum(wins) / len(wins), 5) if wins else None,
+          "avg_loss": round(sum(loss) / len(loss), 5) if loss else None,
+          "payoff": None}
+    if wins and loss:
+        st["payoff"] = round(
+            (sum(wins) / len(wins)) / abs(sum(loss) / len(loss)), 3)
+    return st
 
 
 def _window_hits(nav_series, grid, start_idx: int, end_idx: int) -> dict:
@@ -742,15 +786,20 @@ def main() -> int:
         "split": {"train_frac": TRAIN_FRAC, "cut_day": int(grid[cut]),
                   "is_days": cut, "oos_days": int(len(grid) - cut)},
         "selected": best_cfg,
-        "is": {k: v for k, v in best_r.items() if k != "_nav"},
-        "oos": {k: v for k, v in oos.items() if k != "_nav"},
-        "oos_at_venue_fee": {k: v for k, v in oos_venue.items() if k != "_nav"},
-        "oos_ew_benchmark": {k: v for k, v in bench.items() if k != "_nav"},
-        "full_sample": {k: v for k, v in full.items() if k != "_nav"},
+        "is": {k: v for k, v in best_r.items() if not k.startswith("_")},
+        "oos": {k: v for k, v in oos.items() if not k.startswith("_")},
+        "oos_at_venue_fee": {k: v for k, v in oos_venue.items()
+                             if not k.startswith("_")},
+        "oos_ew_benchmark": {k: v for k, v in bench.items()
+                             if not k.startswith("_")},
+        "full_sample": {k: v for k, v in full.items()
+                        if not k.startswith("_")},
         "position": pos,
-        "reference_v3_oos": ({k: v for k, v in ref_v3.items() if k != "_nav"}
+        "reference_v3_oos": ({k: v for k, v in ref_v3.items()
+                              if not k.startswith("_")}
                              if ref_v3 else None),
-        "candidates_is": [{k: v for k, v in r.items() if k != "_nav"}
+        "candidates_is": [{k: v for k, v in r.items()
+                           if not k.startswith("_")}
                           for r, _ in scored],
         "verdict": verdict,
         "disclosures": [

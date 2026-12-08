@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-08 07:13:12 UTC",
+ "generated_at": "2026-12-08 08:32:51 UTC",
  "data": {
   "BTC": "backtest/cache/BTC_1d.csv (real, anchor-verified)",
   "ETH": "backtest/cache/ETH_1d.csv (real, anchor-verified)",
@@ -61,6 +61,14 @@
    "days": 2234,
    "days_pos": 851,
    "day_hit_pct": 38.1
+  },
+  "trade_stats": {
+   "n": 76,
+   "wins": 32,
+   "win_rate": 42.1,
+   "avg_win": 0.4606,
+   "avg_loss": -0.17066,
+   "payoff": 2.699
   }
  },
  "oos": {
@@ -91,6 +99,14 @@
    "days": 1162,
    "days_pos": 515,
    "day_hit_pct": 44.3
+  },
+  "trade_stats": {
+   "n": 45,
+   "wins": 20,
+   "win_rate": 44.4,
+   "avg_win": 0.32571,
+   "avg_loss": -0.15617,
+   "payoff": 2.086
   }
  },
  "oos_at_venue_fee": {
@@ -121,6 +137,14 @@
    "days": 1162,
    "days_pos": 515,
    "day_hit_pct": 44.3
+  },
+  "trade_stats": {
+   "n": 45,
+   "wins": 20,
+   "win_rate": 44.4,
+   "avg_win": 0.33051,
+   "avg_loss": -0.15312,
+   "payoff": 2.158
   }
  },
  "oos_ew_benchmark": {
@@ -151,6 +175,14 @@
    "days": 1162,
    "days_pos": 582,
    "day_hit_pct": 50.1
+  },
+  "trade_stats": {
+   "n": 12,
+   "wins": 6,
+   "win_rate": 50.0,
+   "avg_win": 0.26451,
+   "avg_loss": -0.25426,
+   "payoff": 1.04
   }
  },
  "full_sample": {
@@ -181,6 +213,14 @@
    "days": 3397,
    "days_pos": 1366,
    "day_hit_pct": 40.2
+  },
+  "trade_stats": {
+   "n": 121,
+   "wins": 52,
+   "win_rate": 43.0,
+   "avg_win": 0.40872,
+   "avg_loss": -0.16541,
+   "payoff": 2.471
   }
  },
  "position": {
@@ -295,6 +335,14 @@
    "days": 1162,
    "days_pos": 506,
    "day_hit_pct": 43.5
+  },
+  "trade_stats": {
+   "n": 93,
+   "wins": 42,
+   "win_rate": 45.2,
+   "avg_win": 0.21761,
+   "avg_loss": -0.12232,
+   "payoff": 1.779
   }
  },
  "candidates_is": [
@@ -326,6 +374,14 @@
     "days": 2234,
     "days_pos": 915,
     "day_hit_pct": 41.0
+   },
+   "trade_stats": {
+    "n": 141,
+    "wins": 42,
+    "win_rate": 29.8,
+    "avg_win": 0.50841,
+    "avg_loss": -0.16118,
+    "payoff": 3.154
    }
   },
   {
@@ -356,6 +412,14 @@
     "days": 2234,
     "days_pos": 906,
     "day_hit_pct": 40.6
+   },
+   "trade_stats": {
+    "n": 142,
+    "wins": 46,
+    "win_rate": 32.4,
+    "avg_win": 0.52672,
+    "avg_loss": -0.16408,
+    "payoff": 3.21
    }
   },
   {
@@ -386,6 +450,14 @@
     "days": 2234,
     "days_pos": 874,
     "day_hit_pct": 39.1
+   },
+   "trade_stats": {
+    "n": 89,
+    "wins": 24,
+    "win_rate": 27.0,
+    "avg_win": 0.57924,
+    "avg_loss": -0.19714,
+    "payoff": 2.938
    }
   },
   {
@@ -416,6 +488,14 @@
     "days": 2234,
     "days_pos": 871,
     "day_hit_pct": 39.0
+   },
+   "trade_stats": {
+    "n": 89,
+    "wins": 26,
+    "win_rate": 29.2,
+    "avg_win": 0.73565,
+    "avg_loss": -0.18989,
+    "payoff": 3.874
    }
   },
   {
@@ -446,6 +526,14 @@
     "days": 2234,
     "days_pos": 842,
     "day_hit_pct": 37.7
+   },
+   "trade_stats": {
+    "n": 60,
+    "wins": 18,
+    "win_rate": 30.0,
+    "avg_win": 0.44345,
+    "avg_loss": -0.19639,
+    "payoff": 2.258
    }
   },
   {
@@ -476,6 +564,14 @@
     "days": 2234,
     "days_pos": 845,
     "day_hit_pct": 37.8
+   },
+   "trade_stats": {
+    "n": 60,
+    "wins": 21,
+    "win_rate": 35.0,
+    "avg_win": 0.51742,
+    "avg_loss": -0.19308,
+    "payoff": 2.68
    }
   },
   {
@@ -506,6 +602,14 @@
     "days": 2234,
     "days_pos": 1111,
     "day_hit_pct": 49.7
+   },
+   "trade_stats": {
+    "n": 106,
+    "wins": 46,
+    "win_rate": 43.4,
+    "avg_win": 0.37474,
+    "avg_loss": -0.20307,
+    "payoff": 1.845
    }
   },
   {
@@ -536,6 +640,14 @@
     "days": 2234,
     "days_pos": 838,
     "day_hit_pct": 37.5
+   },
+   "trade_stats": {
+    "n": 69,
+    "wins": 28,
+    "win_rate": 40.6,
+    "avg_win": 0.44013,
+    "avg_loss": -0.17859,
+    "payoff": 2.465
    }
   },
   {
@@ -566,6 +678,14 @@
     "days": 2234,
     "days_pos": 1145,
     "day_hit_pct": 51.3
+   },
+   "trade_stats": {
+    "n": 134,
+    "wins": 59,
+    "win_rate": 44.0,
+    "avg_win": 0.39005,
+    "avg_loss": -0.19562,
+    "payoff": 1.994
    }
   },
   {
@@ -596,6 +716,14 @@
     "days": 2234,
     "days_pos": 854,
     "day_hit_pct": 38.2
+   },
+   "trade_stats": {
+    "n": 85,
+    "wins": 35,
+    "win_rate": 41.2,
+    "avg_win": 0.45587,
+    "avg_loss": -0.17745,
+    "payoff": 2.569
    }
   },
   {
@@ -626,6 +754,14 @@
     "days": 2234,
     "days_pos": 1103,
     "day_hit_pct": 49.4
+   },
+   "trade_stats": {
+    "n": 55,
+    "wins": 27,
+    "win_rate": 49.1,
+    "avg_win": 0.54971,
+    "avg_loss": -0.22516,
+    "payoff": 2.441
    }
   },
   {
@@ -656,6 +792,14 @@
     "days": 2234,
     "days_pos": 842,
     "day_hit_pct": 37.7
+   },
+   "trade_stats": {
+    "n": 49,
+    "wins": 22,
+    "win_rate": 44.9,
+    "avg_win": 0.6426,
+    "avg_loss": -0.22263,
+    "payoff": 2.886
    }
   },
   {
@@ -686,6 +830,14 @@
     "days": 2234,
     "days_pos": 1119,
     "day_hit_pct": 50.1
+   },
+   "trade_stats": {
+    "n": 75,
+    "wins": 37,
+    "win_rate": 49.3,
+    "avg_win": 0.60581,
+    "avg_loss": -0.23233,
+    "payoff": 2.608
    }
   },
   {
@@ -716,6 +868,14 @@
     "days": 2234,
     "days_pos": 849,
     "day_hit_pct": 38.0
+   },
+   "trade_stats": {
+    "n": 66,
+    "wins": 30,
+    "win_rate": 45.5,
+    "avg_win": 0.51718,
+    "avg_loss": -0.20543,
+    "payoff": 2.518
    }
   },
   {
@@ -746,6 +906,14 @@
     "days": 2234,
     "days_pos": 555,
     "day_hit_pct": 24.8
+   },
+   "trade_stats": {
+    "n": 151,
+    "wins": 54,
+    "win_rate": 35.8,
+    "avg_win": 0.56777,
+    "avg_loss": -0.15699,
+    "payoff": 3.617
    }
   },
   {
@@ -776,6 +944,14 @@
     "days": 2234,
     "days_pos": 805,
     "day_hit_pct": 36.0
+   },
+   "trade_stats": {
+    "n": 142,
+    "wins": 43,
+    "win_rate": 30.3,
+    "avg_win": 0.5697,
+    "avg_loss": -0.17592,
+    "payoff": 3.238
    }
   },
   {
@@ -806,6 +982,14 @@
     "days": 2234,
     "days_pos": 554,
     "day_hit_pct": 24.8
+   },
+   "trade_stats": {
+    "n": 146,
+    "wins": 50,
+    "win_rate": 34.2,
+    "avg_win": 0.52189,
+    "avg_loss": -0.16253,
+    "payoff": 3.211
    }
   },
   {
@@ -836,6 +1020,14 @@
     "days": 2234,
     "days_pos": 580,
     "day_hit_pct": 26.0
+   },
+   "trade_stats": {
+    "n": 81,
+    "wins": 28,
+    "win_rate": 34.6,
+    "avg_win": 0.89182,
+    "avg_loss": -0.19122,
+    "payoff": 4.664
    }
   },
   {
@@ -866,6 +1058,14 @@
     "days": 2234,
     "days_pos": 851,
     "day_hit_pct": 38.1
+   },
+   "trade_stats": {
+    "n": 76,
+    "wins": 32,
+    "win_rate": 42.1,
+    "avg_win": 0.4606,
+    "avg_loss": -0.17066,
+    "payoff": 2.699
    }
   }
  ],

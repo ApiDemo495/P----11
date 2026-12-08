@@ -1,0 +1,111 @@
+{
+ "locked_at": "2026-12-08T09:10:12.919153+00:00",
+ "rule": "hard filters (maxdd>=-60%, payoff>=1.0, trades>=60); rank period_hit -> sharpe -> cagr -> total_x",
+ "is_gates": {
+  "maxdd": -0.6,
+  "payoff": 1.0,
+  "trades": 60
+ },
+ "n_configs": 512,
+ "top": [
+  {
+   "cfg": {
+    "gate": "none",
+    "consensus": false,
+    "mtf": false,
+    "router_mode": "cash",
+    "weighting": "topk",
+    "vt": 0.4,
+    "k": 1
+   },
+   "total_x": 2.5687,
+   "cagr": 0.1666,
+   "sharpe": 0.593,
+   "maxdd": -0.5502,
+   "trades": 191,
+   "months_active_pct": 85.1,
+   "hits": {
+    "periods": 74,
+    "periods_pos": 33,
+    "period_hit_pct": 44.6,
+    "days": 2234,
+    "days_pos": 774,
+    "day_hit_pct": 34.6
+   },
+   "trade_stats": {
+    "n": 72,
+    "wins": 31,
+    "win_rate": 43.1,
+    "avg_win": 0.50529,
+    "avg_loss": -0.17154,
+    "payoff": 2.946
+   }
+  },
+  {
+   "cfg": {
+    "gate": "none",
+    "consensus": false,
+    "mtf": false,
+    "router_mode": "off",
+    "weighting": "topk",
+    "vt": 0.4,
+    "k": 1
+   },
+   "total_x": 3.4461,
+   "cagr": 0.2239,
+   "sharpe": 0.674,
+   "maxdd": -0.5928,
+   "trades": 210,
+   "months_active_pct": 86.5,
+   "hits": {
+    "periods": 74,
+    "periods_pos": 32,
+    "period_hit_pct": 43.2,
+    "days": 2234,
+    "days_pos": 851,
+    "day_hit_pct": 38.1
+   },
+   "trade_stats": {
+    "n": 76,
+    "wins": 32,
+    "win_rate": 42.1,
+    "avg_win": 0.4606,
+    "avg_loss": -0.17066,
+    "payoff": 2.699
+   }
+  },
+  {
+   "cfg": {
+    "gate": "none",
+    "consensus": false,
+    "mtf": false,
+    "router_mode": "cash",
+    "weighting": "eq",
+    "vt": 0.4,
+    "k": 1
+   },
+   "total_x": 2.1146,
+   "cagr": 0.1301,
+   "sharpe": 0.513,
+   "maxdd": -0.5453,
+   "trades": 399,
+   "months_active_pct": 86.5,
+   "hits": {
+    "periods": 74,
+    "periods_pos": 31,
+    "period_hit_pct": 41.9,
+    "days": 2234,
+    "days_pos": 829,
+    "day_hit_pct": 37.1
+   },
+   "trade_stats": {
+    "n": 141,
+    "wins": 51,
+    "win_rate": 36.2,
+    "avg_win": 0.4457,
+    "avg_loss": -0.16392,
+    "payoff": 2.719
+   }
+  }
+ ]
+}
