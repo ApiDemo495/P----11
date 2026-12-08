@@ -6024,7 +6024,11 @@ async function pollProfitBook() {
     const hitLine = (hOos && hOos.period_hit_pct != null)
       ? `<div class="hint dim" style="font-size:11px">hit rate (OOS): <b style="color:var(--ink)">${hOos.period_hit_pct}%</b> of month-periods positive (${hOos.periods_pos}/${hOos.periods}) · days ${hOos.day_hit_pct}% · EW buy&amp;hold ${hEw && hEw.period_hit_pct != null ? hEw.period_hit_pct + "%" : "—"}</div>`
       : "";
-    box.innerHTML = `${banner}${holdLine}${hitLine}
+    const ref = d.reference_v3_oos;
+    const refLine = ref
+      ? `<div class="hint dim" style="font-size:11px">v3-rule reference, same window: ${Number(ref.net_liquidation_x).toFixed(3)}× · hit ${ref.hits && ref.hits.period_hit_pct != null ? ref.hits.period_hit_pct + "%" : "—"} (previous rule's pick — both walks disclosed)</div>`
+      : "";
+    box.innerHTML = `${banner}${holdLine}${hitLine}${refLine}
       <div class="hint">selected on IS only: <b class="mono">${esc(sel.mode || "?")}${sel.sma_w ? " sma" + sel.sma_w : ""}${sel.vol_target ? " vt" + sel.vol_target : ""}</b>
       · fee ${d.costs?.fee_rt_bps ?? "—"} bps RT · VDA tax ${d.costs ? (100 * d.costs.vda_tax_rate).toFixed(1) : "—"}%</div>
       <table class="tbl"><thead><tr><th>BOOK</th><th>WINDOW</th><th>NET (all-in)</th><th>CAGR</th><th>SHARPE</th><th>MAXDD</th><th>FEES</th><th>TAX</th></tr></thead><tbody>

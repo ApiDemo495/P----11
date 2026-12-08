@@ -3579,3 +3579,56 @@ CASH when nothing qualifies or the vol overlay scales gross to zero;
 PAXG excluded after its tape ends. Pure function of the verified daily
 tapes — no sim/live prices. The endpoint caches on tape mtimes, so
 re-fetching a tape refreshes the signal without a restart.
+
+### 37.8 Protocol v4 — internet-informed win-rate experiment (2026-12-08)
+
+**Request:** "search internet to increase win rate without abstention."
+Searches: crypto WR-improvement techniques, trend-following expectancy
+math, %-above-MA breadth as a regime gate, BTC session/hour-of-day
+studies. What the literature actually says:
+
+* **Win rate alone is the wrong target** — EV = WR×avgWin − (1−WR)×avgLoss;
+  trend systems win 30–45% and profit; taking profits early inflates WR
+  while destroying EV (we did not do this).
+* **The one improvement that survived an honest 5-strategy study was a
+  filter reducing trade count** (fewer trades = less friction drag).
+* **Breadth (% above own MA) is a regime gate, not a timing signal** —
+  and "the regime filter must exist during in-sample testing, not be
+  added after OOS shows problems" (Better System Trader).
+* **Session effects exist in volatility** (US hours 13:00–21:59 UTC =
+  50.6% of BTC variance 2022–25; Monday-Asia-open trend persistence)
+  but the Aalto study finds Asian-session trading **underperforms
+  buy&hold after retail fees**.
+
+**Ladder test (honest negative):** on the real 206-trade artifact with a
+chronological 65/35 split, every IS ranking inverted or vanished OOS —
+US-session WR 40.8% IS → 27.8% OOS; weekend 32.5% IS → 47.4% OOS;
+above-SMA50 alignment 39.6% vs 40.5% IS (no gap) and OOS counter-trend
+n=7. **No session, weekday, or HTF-trend filter applied to the ladder.**
+
+**v4 protocol (disclosed):** grid +5 pre-declared candidates (breadth
+≥50% gate, 3-day confirmation, combo sma50 — thresholds fixed, not
+swept); selection step 2 amended to rank **IS month-period hit rate**
+(Sharpe tie-break), the user's stated objective — amended BEFORE any
+v4 candidate saw OOS (only v3's known OOS exists, recorded as
+`reference_v3_oos`). Breadth/confirmation behaved as the mechanism
+predicts: cash months count as misses, so gates that convert losing
+months to cash CANNOT create hits — breadth variants scored 28–30% IS
+hit (published below, negative result kept).
+
+**Result — one OOS walk each, same window (2023-09-30 → 2026-12-05):**
+
+| config | rule | OOS net | OOS CAGR | OOS hit (month-periods) |
+|---|---|---|---|---|
+| **combo sma50/lb90/k3/vt0.4** | v4 IS-hit (deployed) | **1.855×** | **+21.4%** | 46.2% (18/39) |
+| trend sma50/vt0.4 | v3 IS-Sharpe (reference) | 1.387× | +10.8% | 51.3% (20/39) |
+| EW buy&hold | benchmark | 0.900× | −3.3% | 48.7% (19/39) |
+
+Verdict gates all true for the deployed config (net-positive, CAGR-positive,
+beats EW). **Honest reading:** the hit-rate differences are 1–2 months out
+of 39 — binomial noise — while the NET difference (1.855 vs 1.387 vs
+0.900) is the real signal; the literature's warning that WR is the
+manipulable metric and EV is the one that pays is exactly what this
+experiment re-demonstrated on our own data. Both OOS walks are in the
+artifact; choosing between them on known-OOS results is a product
+decision (flagged), not a research claim.

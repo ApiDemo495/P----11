@@ -201,6 +201,8 @@ def run_book(
     xs_lb: int = 90,
     topk: int = 3,
     vol_target: float | None = None,
+    min_breadth: float | None = None,   # v4: breadth regime gate
+    confirm_k: int = 0,                 # v4: k-day confirmation gate
     fee_rt_bps: float = FEE_RT_BPS,
     start_idx: int = 0,
     end_idx: int | None = None,
@@ -228,6 +230,7 @@ def run_book(
 
     # pre-compute signals at every day (used at decision time)
     sma = np.vstack([trailing_sma(close[i], sma_w) for i in range(ns)])
+    confirmed = _confirmed_mask(close, sma, confirm_k)   # None unless k>1
     # trailing returns for XS momentum (NaN until enough history: no signal = cash)
     mom = np.full((ns, n), np.nan)
     mom[:, xs_lb:] = close[:, xs_lb:] / close[:, :-xs_lb] - 1.0
@@ -324,7 +327,8 @@ def run_book(
         if t in rebal_set and t < end_idx - 1 and t >= start_idx:
             pending = {"w": decide_weights(
                 names, close, listed, sma, mom, rets, t,
-                mode, sma_w, xs_lb, topk, vol_target)}
+                mode, sma_w, xs_lb, topk, vol_target,
+                min_breadth, confirmed)}
 
     # final liquidation value at end (unrealised gains taxed too);
     # positions in still-listed assets priced at today's close
@@ -354,6 +358,7 @@ def run_book(
     return {
         "mode": mode, "sma": sma_w, "xs_lb": xs_lb, "topk": topk,
         "vol_target": vol_target, "fee_rt_bps": fee_rt_bps,
+        "min_breadth": min_breadth, "confirm_k": confirm_k,
         "start": str(datetime.fromtimestamp(int(grid[start_idx]) * 86400,
                                              tz=timezone.utc).date()),
         "end": str(datetime.fromtimestamp(int(grid[end_idx - 1]) * 86400,
@@ -404,7 +409,38 @@ def _window_hits(nav_series, grid, start_idx: int, end_idx: int) -> dict:
     return hits
 
 
-def _target_weights(names, close, listed, sma, mom, t, mode, sma_w, xs_lb, topk):
+def _confirmed_mask(close, sma, k: int):
+    """True where the last k closes were ALL above their own SMA —
+    k-day confirmation (published whipsaw filter: enter only after the
+    trend has held for k consecutive closes). k<=1 -> None (no gate)."""
+    if k <= 1:
+        return None
+    above = (close > sma) & np.isfinite(sma) & np.isfinite(close)
+    ns, n = above.shape
+    if n < k:
+        return np.zeros_like(above)
+    csum = np.cumsum(above, axis=1)
+    # window [t-k+1 .. t] sum = csum[t] - csum[t-k] (csum[t-k]=0 for t<k)
+    base = np.concatenate([np.zeros((ns, k), dtype=csum.dtype),
+                           csum[:, :n - k]], axis=1)
+    out = np.zeros((ns, n), dtype=bool)
+    out[:, k - 1:] = (csum - base)[:, k - 1:] == k
+    return out
+
+
+def _breadth_ok(close, sma, avail, t, min_breadth: float) -> bool:
+    """% of listed coins above their own SMA at t (moving-average
+    breadth — published regime gate: trade only when participation
+    confirms). Returns False -> all cash for this decision."""
+    elig = avail & np.isfinite(sma[:, t])
+    if not elig.any():
+        return False
+    n_above = int(((close[:, t] > sma[:, t]) & elig).sum())
+    return (n_above / int(elig.sum())) >= min_breadth
+
+
+def _target_weights(names, close, listed, sma, mom, t, mode, sma_w, xs_lb,
+                    topk, min_breadth=None, confirmed=None):
     ns = len(names)
     w = np.zeros(ns)
     avail = listed[:, t] & np.isfinite(close[:, t]) & (close[:, t] > 0)
@@ -414,13 +450,23 @@ def _target_weights(names, close, listed, sma, mom, t, mode, sma_w, xs_lb, topk)
         return w
     if mode == "trend":
         bull = avail & np.isfinite(sma[:, t]) & (close[:, t] > sma[:, t])
+        if confirmed is not None:
+            bull &= confirmed[:, t]
         if bull.any():
+            if min_breadth is not None and not _breadth_ok(
+                    close, sma, avail, t, min_breadth):
+                return w            # breadth regime off — all cash
             w[bull] = 1.0 / bull.sum()
         return w
     if mode in ("xs", "combo"):
         pool = avail.copy()
         if mode == "combo":
             pool &= np.isfinite(sma[:, t]) & (close[:, t] > sma[:, t])
+            if confirmed is not None:
+                pool &= confirmed[:, t]
+            if min_breadth is not None and not _breadth_ok(
+                    close, sma, avail, t, min_breadth):
+                return w            # breadth regime off — all cash
         if not pool.any():
             return w
         score = np.where(pool, mom[:, t], -np.inf)
@@ -451,12 +497,14 @@ def _vol_scale(rets, listed, t, vol_target: float) -> float:
 
 
 def decide_weights(names, close, listed, sma, mom, rets, t,
-                   mode, sma_w, xs_lb, topk, vol_target) -> np.ndarray:
+                   mode, sma_w, xs_lb, topk, vol_target,
+                   min_breadth=None, confirmed=None) -> np.ndarray:
     """THE decision: signal at close of day t. Shared by the backtest
     loop (run_book) and the live position (position_from) so the app's
     "hold now" can never diverge from what was measured."""
     w = _target_weights(names, close, listed, sma, mom, t,
-                        mode, sma_w, xs_lb, topk)
+                        mode, sma_w, xs_lb, topk,
+                        min_breadth=min_breadth, confirmed=confirmed)
     if vol_target is not None:
         w = w * _vol_scale(rets, listed, t, vol_target)
     return w
@@ -472,10 +520,13 @@ def position_from(names, grid, close, listed, cfg: dict) -> dict:
     xs_lb = int(cfg.get("xs_lb", 90))
     topk = int(cfg.get("topk", 3))
     vol_target = cfg.get("vol_target")
+    min_breadth = cfg.get("min_breadth")
+    confirm_k = int(cfg.get("confirm_k") or 0)
     n = len(grid)
     rets = np.zeros((len(names), n))
     rets[:, 1:] = close[:, 1:] / close[:, :-1] - 1.0
     sma = np.vstack([trailing_sma(close[i], sma_w) for i in range(len(names))])
+    confirmed = _confirmed_mask(close, sma, confirm_k)
     mom = np.full((len(names), n), np.nan)
     mom[:, xs_lb:] = close[:, xs_lb:] / close[:, :-xs_lb] - 1.0
     as_of = str(np.datetime64(int(grid[-1]), "D"))
@@ -486,7 +537,8 @@ def position_from(names, grid, close, listed, cfg: dict) -> dict:
                 "regime": [], "note": "no executed rebalance yet"}
     t = execs[-1]
     w = decide_weights(names, close, listed, sma, mom, rets, t,
-                       mode, sma_w, xs_lb, topk, vol_target)
+                       mode, sma_w, xs_lb, topk, vol_target,
+                       min_breadth, confirmed)
     d = datetime.fromtimestamp(int(grid[t]) * 86400, tz=timezone.utc)
     ny, nm = (d.year + 1, 1) if d.month == 12 else (d.year, d.month + 1)
     nxt = f"{ny:04d}-{nm:02d}-{_cal.monthrange(ny, nm)[1]:02d}"
@@ -512,7 +564,9 @@ def position_from(names, grid, close, listed, cfg: dict) -> dict:
         "cash_weight": round(max(0.0, 1.0 - total), 4),
         "gross_weight": round(total, 4),
         "regime": regime,
-        "config": {"mode": mode, "sma": sma_w, "vol_target": vol_target},
+        "config": {"mode": mode, "sma": sma_w, "vol_target": vol_target,
+                   **({"min_breadth": min_breadth} if min_breadth else {}),
+                   **({"confirm_k": confirm_k} if confirm_k > 1 else {})},
         "note": ("monthly rebalance: signal at decided_at's close, "
                  "filled at effective_from's close; CASH = nothing "
                  "qualified (or vol overlay scaled gross to zero)"),
@@ -569,6 +623,24 @@ def main() -> int:
     # NOTE: equal-weight buy&hold is NOT a candidate — it is the benchmark.
     # Selecting it would make "beats ew" degenerate (run 3 hit exactly that:
     # selected == benchmark → oos_beats_ew trivially false).
+    # ── v4 grid additions (disclosed, pre-declared, NOT swept) ─────────
+    # Added after the v3 OOS walk, at the user's explicit request to
+    # raise win rate. Literature: %-above-MA breadth as a REGIME gate
+    # (Schwab/Better System Trader — "the regime filter must exist
+    # during in-sample testing"), k-day confirmation against whipsaw,
+    # and "the only improvement that worked was a filter reducing
+    # trade count" (honest 5-strategy study, note.com 2026-08).
+    # Thresholds are fixed here (0.5, k=3) — no threshold sweep.
+    cands.append(dict(mode="trend", sma_w=50, vol_target=VOL_TARGET,
+                      min_breadth=0.5))
+    cands.append(dict(mode="trend", sma_w=50, vol_target=VOL_TARGET,
+                      confirm_k=3))
+    cands.append(dict(mode="trend", sma_w=50, vol_target=VOL_TARGET,
+                      min_breadth=0.5, confirm_k=3))
+    cands.append(dict(mode="trend", sma_w=100, vol_target=VOL_TARGET,
+                      min_breadth=0.5))
+    cands.append(dict(mode="combo", sma_w=50, xs_lb=90, topk=3,
+                      vol_target=VOL_TARGET))
 
     print(f"\n=== IS selection over {len(cands)} pre-registered candidates "
           f"(fee {FEE_RT_BPS} bps RT + {TAX_RATE:.1%} VDA tax) ===", flush=True)
@@ -577,10 +649,13 @@ def main() -> int:
         r = evaluate(cfg, names, grid, close, listed, 0, cut)
         scored.append((r, cfg))
         print(f"  {r['mode']:5s} sma={r['sma']:3d} lb={r['xs_lb']:3d} "
-              f"k={r['topk']} vt={r['vol_target']} | "
+              f"k={r['topk']} vt={r['vol_target']} "
+              f"mb={r['min_breadth']} ck={r['confirm_k']} | "
               f"IS net_liq={r['net_liquidation_x']:6.3f}x "
               f"CAGR={100 * (r['cagr'] or 0):6.2f}% "
-              f"Sharpe={r['sharpe']:5.2f} DD={100 * r['maxdd']:6.1f}% "
+              f"Sharpe={r['sharpe']:5.2f} "
+              f"hit={r['hits']['period_hit_pct']:5.1f}% "
+              f"DD={100 * r['maxdd']:6.1f}% "
               f"fees={100 * r['fees_paid']:5.2f}% tax={100 * r['tax_paid_realised']:6.2f}%",
               flush=True)
 
@@ -593,19 +668,25 @@ def main() -> int:
     #   configs clear the bar. This constraint was reaffirmed after
     #   run 4's selected always-long config failed OOS (0.756x); it is
     #   a product requirement, not an OOS-return fit.
-    # Step 2 — among survivors: max IS net-of-everything Sharpe,
-    #   tie-break liquidation CAGR.
+    # Step 2 (v4, disclosed) — among survivors: max IS month-period
+    #   HIT RATE (the user's stated objective: win rate), ties broken
+    #   by IS net-of-everything Sharpe, then CAGR. v3 ranked Sharpe
+    #   first; this amendment was made BEFORE any v4 candidate saw
+    #   OOS (the only known OOS is v3's — recorded as reference below).
     eligible = [(r, c) for r, c in scored if r["maxdd"] >= -0.60]
     if not eligible:
         raise SystemExit("no candidate survives the IS drawdown constraint")
     best_r, best_cfg = max(
         eligible,
-        key=lambda rc: (rc[0]["sharpe"], rc[0]["cagr"] or -9),
+        key=lambda rc: (rc[0]["hits"]["period_hit_pct"] or -1.0,
+                        rc[0]["sharpe"], rc[0]["cagr"] or -9),
     )
     print(f"\nIS drawdown filter (maxDD >= -60%): "
           f"{len(eligible)}/{len(scored)} survive", flush=True)
-    print(f"SELECTED ON IS: {best_cfg} -> sharpe {best_r['sharpe']}, "
-          f"CAGR {best_r['cagr']}, IS maxDD {best_r['maxdd']}", flush=True)
+    print(f"SELECTED ON IS: {best_cfg} -> "
+          f"hit {best_r['hits']['period_hit_pct']}%, "
+          f"sharpe {best_r['sharpe']}, CAGR {best_r['cagr']}, "
+          f"IS maxDD {best_r['maxdd']}", flush=True)
 
     # ── OOS: walk ONCE for the selected config ───────────────────────
     oos = evaluate(best_cfg, names, grid, close, listed, cut, len(grid))
@@ -615,6 +696,11 @@ def main() -> int:
     ven = dict(best_cfg)
     ven["fee_rt_bps"] = VENUE_RT_BPS
     oos_venue = evaluate(ven, names, grid, close, listed, cut, len(grid))
+    # reference: the v3 rule's pick walked OOS (result already public —
+    # 1.3875x, 51.3% hit). Recorded so the v4 comparison is explicit.
+    v3_cfg = dict(mode="trend", sma_w=50, vol_target=VOL_TARGET)
+    ref_v3 = (None if best_cfg == v3_cfg else
+              evaluate(v3_cfg, names, grid, close, listed, cut, len(grid)))
 
     print(f"\n=== OOS (walked once) fee {FEE_RT_BPS} bps RT + tax {TAX_RATE:.1%} ===",
           flush=True)
@@ -662,6 +748,8 @@ def main() -> int:
         "oos_ew_benchmark": {k: v for k, v in bench.items() if k != "_nav"},
         "full_sample": {k: v for k, v in full.items() if k != "_nav"},
         "position": pos,
+        "reference_v3_oos": ({k: v for k, v in ref_v3.items() if k != "_nav"}
+                             if ref_v3 else None),
         "candidates_is": [{k: v for k, v in r.items() if k != "_nav"}
                           for r, _ in scored],
         "verdict": verdict,
@@ -691,6 +779,20 @@ def main() -> int:
             "IS-Sharpe winner for any maxDD threshold in [-72%, -57%] "
             "(-60% sits mid-band); looser than -76% would pick unlevered "
             "trend-200 (worse risk), tighter than -57% selects nothing",
+            "protocol v4 (2026-12-08): grid expanded with 5 pre-declared "
+            "literature-derived candidates (breadth>=50%% regime gate, "
+            "3-day confirmation, combo sma50) AFTER the v3 OOS walk, at "
+            "the user's explicit request to raise win rate; selection "
+            "step 2 amended to rank IS month-period hit rate (Sharpe "
+            "tie-break). The v3 winner's OOS (1.3875x, 51.3% hit) was "
+            "known when amending — contamination disclosed; each config "
+            "still gets exactly one OOS walk (reference_v3_oos records "
+            "the known one for explicit comparison)",
+            "ladder session/weekday/HTF-trend WR structure tested on "
+            "the 206-trade artifact with a chronological 65/35 split: "
+            "every IS ranking inverted or vanished OOS (e.g. US-session "
+            "40.8% IS -> 27.8% OOS) — no session or trend-alignment "
+            "filter applied to the ladder (honest negative)",
         ],
     }
     os.makedirs(RESULTS, exist_ok=True)
@@ -730,6 +832,7 @@ Above {pos['config']['sma']}d line: {above_txt}; below: {below_txt}.
 {oos['hits']['period_hit_pct']}% ({oos['hits']['periods_pos']}/{oos['hits']['periods']})
 positive · days {oos['hits']['day_hit_pct']}% — EW buy&hold month-periods
 {bench['hits']['period_hit_pct']}% over the same window.
+{f"**v3-rule reference (already-known OOS):** net {ref_v3['net_liquidation_x']:.3f}× · hit {ref_v3['hits']['period_hit_pct']}% — the previous rule's pick, kept for explicit comparison." if ref_v3 else ""}
 
 **Costs charged:** {FEE_RT_BPS} bps round trip on every trade (fee+slip+spread),
 tax {TAX_RATE:.1%} (30% + 4% cess, s.115BBH) on every realised gain with
