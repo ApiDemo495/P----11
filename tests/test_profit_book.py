@@ -231,3 +231,26 @@ def test_oos_numbers_pinned_for_this_tape():
     assert d["is"]["net_liquidation_x"] == pytest.approx(3.2198, abs=1e-3)
     assert d["oos_ew_benchmark"]["net_liquidation_x"] == pytest.approx(
         0.8997, abs=1e-3)
+
+
+def test_hit_rates_present_and_sane():
+    """The book's honest win rate: % of month-bounded periods (and
+    days) with positive return, for IS/OOS/full and the EW benchmark."""
+    if not os.path.exists(ART):
+        pytest.skip("profit_book.json not generated in this checkout")
+    with open(ART, encoding="utf-8") as f:
+        d = json.load(f)
+    for k in ("is", "oos", "full_sample", "oos_ew_benchmark"):
+        h = d[k]["hits"]
+        assert h["periods"] > 0, k
+        assert 0 <= h["periods_pos"] <= h["periods"]
+        assert 0.0 <= h["period_hit_pct"] <= 100.0
+        assert h["days"] > 0 and 0.0 <= h["day_hit_pct"] <= 100.0
+    # tape-frozen pin: over the OOS window the book wins month-periods
+    # MORE often than equal-weight buy&hold (51.3% vs 48.7%) — and
+    # massively more in net terms (1.387x vs 0.900x)
+    if d["oos"]["end"] == "2026-12-05":
+        assert d["oos"]["hits"]["period_hit_pct"] == pytest.approx(
+            51.3, abs=0.2)
+        assert (d["oos"]["hits"]["period_hit_pct"]
+                > d["oos_ew_benchmark"]["hits"]["period_hit_pct"])

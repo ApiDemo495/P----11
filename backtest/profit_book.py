@@ -152,9 +152,6 @@ def build_universe() -> tuple[list[str], np.ndarray, np.ndarray, np.ndarray,
 
 def month_ends(grid: np.ndarray) -> np.ndarray:
     """Positions of the last grid day of each calendar month."""
-    ym = grid // 31  # rough bucket; refined below with datetime
-    # exact year-month via integer date math
-    # day -> (year, month): use datetime only on unique months (fast enough)
     uniq = {}
     for i, d in enumerate(grid):
         dt = datetime.fromtimestamp(int(d) * 86400, tz=timezone.utc)
@@ -224,12 +221,10 @@ def run_book(
     qty = np.zeros(ns)            # units held
     cash = 1.0
     avg_cost = np.zeros(ns)
-    invested_cost = np.zeros(ns)  # total cost basis still open (qty*avg)
     nav_series = np.ones(n)
     total_fee = 0.0
     total_tax = 0.0
     trades = 0
-    rebal_days = month_ends(grid)
 
     # pre-compute signals at every day (used at decision time)
     sma = np.vstack([trailing_sma(close[i], sma_w) for i in range(ns)])
@@ -373,8 +368,40 @@ def run_book(
         "unrealised_tax_at_liq": round(unreal_tax, 4),
         "net_liquidation_x": round(liq_total, 4),
         "trades": trades,
+        # honest hit rate for THIS window: positive-return share of
+        # month-bounded periods and of days — the book's real "WR"
+        # (a period runs window-start -> month-end -> ... -> window-end)
+        "hits": _window_hits(nav_series, grid, start_idx, end_idx),
         "_nav": nav_series[start_idx:end_idx].copy(),
     }
+
+
+def _window_hits(nav_series, grid, start_idx: int, end_idx: int) -> dict:
+    """% of month-bounded periods (and days) with positive return."""
+    hits = {"periods": 0, "periods_pos": 0, "period_hit_pct": None,
+            "days": 0, "days_pos": 0, "day_hit_pct": None}
+    seg = nav_series[start_idx:end_idx]
+    if len(seg) < 2:
+        return hits
+    with np.errstate(divide="ignore", invalid="ignore"):
+        day_rets = seg[1:] / seg[:-1] - 1.0
+    finite = np.isfinite(day_rets) & (seg[:-1] > 0)
+    hits["days"] = int(finite.sum())
+    hits["days_pos"] = int((day_rets[finite] > 0).sum())
+    if hits["days"]:
+        hits["day_hit_pct"] = round(100.0 * hits["days_pos"] / hits["days"], 1)
+    me_abs = [int(m) for m in month_ends(grid) if start_idx < m < end_idx]
+    bounds = [0] + [m - start_idx for m in me_abs]
+    if bounds[-1] != len(seg) - 1:
+        bounds.append(len(seg) - 1)
+    per = [seg[y] / seg[x] - 1.0 for x, y in zip(bounds, bounds[1:])
+           if seg[x] > 0 and np.isfinite(seg[y])]
+    hits["periods"] = len(per)
+    hits["periods_pos"] = int(sum(1 for r in per if r > 0))
+    if hits["periods"]:
+        hits["period_hit_pct"] = round(
+            100.0 * hits["periods_pos"] / hits["periods"], 1)
+    return hits
 
 
 def _target_weights(names, close, listed, sma, mom, t, mode, sma_w, xs_lb, topk):
@@ -698,6 +725,11 @@ generated {out['generated_at']}
 {pos['next_month_end']}; cash {100 * pos['cash_weight']:.0f}%.
 Holdings: {hold_txt}.
 Above {pos['config']['sma']}d line: {above_txt}; below: {below_txt}.
+
+**Hit rate (the book's honest WR):** OOS month-periods
+{oos['hits']['period_hit_pct']}% ({oos['hits']['periods_pos']}/{oos['hits']['periods']})
+positive · days {oos['hits']['day_hit_pct']}% — EW buy&hold month-periods
+{bench['hits']['period_hit_pct']}% over the same window.
 
 **Costs charged:** {FEE_RT_BPS} bps round trip on every trade (fee+slip+spread),
 tax {TAX_RATE:.1%} (30% + 4% cess, s.115BBH) on every realised gain with

@@ -47,7 +47,6 @@ def regime(bars, t, W):
     c = [b.c for b in bars[:t + 1]]
     rets = [(c[i] / c[i - 1] - 1) for i in range(max(1, len(c) - 100), len(c))]
     vol = (sum(r * r for r in rets) / max(1, len(rets))) ** 0.5
-    ema = c[-1]
     k = 2 / 51
     e = c[0]
     for x in c:

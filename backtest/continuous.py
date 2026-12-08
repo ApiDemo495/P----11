@@ -575,11 +575,11 @@ def grade_cell(asset: str, w_min: int, bars: tuple, *,
                         "friction — honest failure, reported as such"}
             continue
         _, k, m, res = best
-        def _agg(mask2):
+        def _agg(mask2, _res=res):   # _res binds THIS iteration (B023)
             if not mask2.any():
                 return {}
-            w_ = res["win"][mask2]
-            pnl = res["pnl"][mask2]
+            w_ = _res["win"][mask2]
+            pnl = _res["pnl"][mask2]
             lo, hi = wilson(int(w_.sum()), int(len(w_)))
             return {"n": int(len(w_)), "wr": round(float(w_.mean()), 4),
                     "wilson": [round(lo, 4), round(hi, 4)],

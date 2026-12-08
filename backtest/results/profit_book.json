@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-08 02:35:47 UTC",
+ "generated_at": "2026-12-08 05:06:30 UTC",
  "data": {
   "BTC": "backtest/cache/BTC_1d.csv (real, anchor-verified)",
   "ETH": "backtest/cache/ETH_1d.csv (real, anchor-verified)",
@@ -49,7 +49,15 @@
   "tax_paid_realised": 3.7484,
   "unrealised_tax_at_liq": 0.0,
   "net_liquidation_x": 3.2198,
-  "trades": 429
+  "trades": 429,
+  "hits": {
+   "periods": 74,
+   "periods_pos": 30,
+   "period_hit_pct": 40.5,
+   "days": 2234,
+   "days_pos": 906,
+   "day_hit_pct": 40.6
+  }
  },
  "oos": {
   "mode": "trend",
@@ -69,7 +77,15 @@
   "tax_paid_realised": 1.0847,
   "unrealised_tax_at_liq": 0.0,
   "net_liquidation_x": 1.3875,
-  "trades": 272
+  "trades": 272,
+  "hits": {
+   "periods": 39,
+   "periods_pos": 20,
+   "period_hit_pct": 51.3,
+   "days": 1162,
+   "days_pos": 506,
+   "day_hit_pct": 43.5
+  }
  },
  "oos_at_venue_fee": {
   "mode": "trend",
@@ -89,7 +105,15 @@
   "tax_paid_realised": 1.1064,
   "unrealised_tax_at_liq": 0.0,
   "net_liquidation_x": 1.4683,
-  "trades": 272
+  "trades": 272,
+  "hits": {
+   "periods": 39,
+   "periods_pos": 20,
+   "period_hit_pct": 51.3,
+   "days": 1162,
+   "days_pos": 506,
+   "day_hit_pct": 43.5
+  }
  },
  "oos_ew_benchmark": {
   "mode": "ew",
@@ -109,7 +133,15 @@
   "tax_paid_realised": 0.5893,
   "unrealised_tax_at_liq": 0.0,
   "net_liquidation_x": 0.8997,
-  "trades": 443
+  "trades": 443,
+  "hits": {
+   "periods": 39,
+   "periods_pos": 19,
+   "period_hit_pct": 48.7,
+   "days": 1162,
+   "days_pos": 582,
+   "day_hit_pct": 50.1
+  }
  },
  "full_sample": {
   "mode": "trend",
@@ -129,7 +161,15 @@
   "tax_paid_realised": 7.241,
   "unrealised_tax_at_liq": 0.0,
   "net_liquidation_x": 4.4674,
-  "trades": 701
+  "trades": 701,
+  "hits": {
+   "periods": 113,
+   "periods_pos": 50,
+   "period_hit_pct": 44.2,
+   "days": 3397,
+   "days_pos": 1412,
+   "day_hit_pct": 41.6
+  }
  },
  "position": {
   "as_of": "2026-12-05",
@@ -234,7 +274,15 @@
    "tax_paid_realised": 6.7909,
    "unrealised_tax_at_liq": 0.0,
    "net_liquidation_x": 2.8023,
-   "trades": 419
+   "trades": 419,
+   "hits": {
+    "periods": 74,
+    "periods_pos": 33,
+    "period_hit_pct": 44.6,
+    "days": 2234,
+    "days_pos": 915,
+    "day_hit_pct": 41.0
+   }
   },
   {
    "mode": "trend",
@@ -254,7 +302,15 @@
    "tax_paid_realised": 3.7484,
    "unrealised_tax_at_liq": 0.0,
    "net_liquidation_x": 3.2198,
-   "trades": 429
+   "trades": 429,
+   "hits": {
+    "periods": 74,
+    "periods_pos": 30,
+    "period_hit_pct": 40.5,
+    "days": 2234,
+    "days_pos": 906,
+    "day_hit_pct": 40.6
+   }
   },
   {
    "mode": "trend",
@@ -274,7 +330,15 @@
    "tax_paid_realised": 5.4231,
    "unrealised_tax_at_liq": 0.0,
    "net_liquidation_x": 2.332,
-   "trades": 360
+   "trades": 360,
+   "hits": {
+    "periods": 74,
+    "periods_pos": 28,
+    "period_hit_pct": 37.8,
+    "days": 2234,
+    "days_pos": 874,
+    "day_hit_pct": 39.1
+   }
   },
   {
    "mode": "trend",
@@ -294,7 +358,15 @@
    "tax_paid_realised": 2.4011,
    "unrealised_tax_at_liq": 0.0,
    "net_liquidation_x": 2.2552,
-   "trades": 373
+   "trades": 373,
+   "hits": {
+    "periods": 74,
+    "periods_pos": 28,
+    "period_hit_pct": 37.8,
+    "days": 2234,
+    "days_pos": 871,
+    "day_hit_pct": 39.0
+   }
   },
   {
    "mode": "trend",
@@ -314,7 +386,15 @@
    "tax_paid_realised": 7.0315,
    "unrealised_tax_at_liq": 0.0684,
    "net_liquidation_x": 4.6427,
-   "trades": 313
+   "trades": 313,
+   "hits": {
+    "periods": 74,
+    "periods_pos": 30,
+    "period_hit_pct": 40.5,
+    "days": 2234,
+    "days_pos": 842,
+    "day_hit_pct": 37.7
+   }
   },
   {
    "mode": "trend",
@@ -334,7 +414,15 @@
    "tax_paid_realised": 2.2574,
    "unrealised_tax_at_liq": 0.0344,
    "net_liquidation_x": 2.5442,
-   "trades": 322
+   "trades": 322,
+   "hits": {
+    "periods": 74,
+    "periods_pos": 29,
+    "period_hit_pct": 39.2,
+    "days": 2234,
+    "days_pos": 845,
+    "day_hit_pct": 37.8
+   }
   },
   {
    "mode": "xs",
@@ -354,7 +442,15 @@
    "tax_paid_realised": 7.4955,
    "unrealised_tax_at_liq": 0.003,
    "net_liquidation_x": 0.6356,
-   "trades": 248
+   "trades": 248,
+   "hits": {
+    "periods": 74,
+    "periods_pos": 33,
+    "period_hit_pct": 44.6,
+    "days": 2234,
+    "days_pos": 1111,
+    "day_hit_pct": 49.7
+   }
   },
   {
    "mode": "combo",
@@ -374,7 +470,15 @@
    "tax_paid_realised": 3.3974,
    "unrealised_tax_at_liq": 0.0,
    "net_liquidation_x": 1.8758,
-   "trades": 167
+   "trades": 167,
+   "hits": {
+    "periods": 74,
+    "periods_pos": 28,
+    "period_hit_pct": 37.8,
+    "days": 2234,
+    "days_pos": 838,
+    "day_hit_pct": 37.5
+   }
   },
   {
    "mode": "xs",
@@ -394,7 +498,15 @@
    "tax_paid_realised": 11.7814,
    "unrealised_tax_at_liq": 0.0113,
    "net_liquidation_x": 1.4977,
-   "trades": 342
+   "trades": 342,
+   "hits": {
+    "periods": 74,
+    "periods_pos": 34,
+    "period_hit_pct": 45.9,
+    "days": 2234,
+    "days_pos": 1145,
+    "day_hit_pct": 51.3
+   }
   },
   {
    "mode": "combo",
@@ -414,7 +526,15 @@
    "tax_paid_realised": 3.0061,
    "unrealised_tax_at_liq": 0.0,
    "net_liquidation_x": 1.8711,
-   "trades": 220
+   "trades": 220,
+   "hits": {
+    "periods": 74,
+    "periods_pos": 29,
+    "period_hit_pct": 39.2,
+    "days": 2234,
+    "days_pos": 854,
+    "day_hit_pct": 38.2
+   }
   },
   {
    "mode": "xs",
@@ -434,7 +554,15 @@
    "tax_paid_realised": 13.37,
    "unrealised_tax_at_liq": 0.0327,
    "net_liquidation_x": 5.0824,
-   "trades": 193
+   "trades": 193,
+   "hits": {
+    "periods": 74,
+    "periods_pos": 32,
+    "period_hit_pct": 43.2,
+    "days": 2234,
+    "days_pos": 1103,
+    "day_hit_pct": 49.4
+   }
   },
   {
    "mode": "combo",
@@ -454,7 +582,15 @@
    "tax_paid_realised": 3.558,
    "unrealised_tax_at_liq": 0.0,
    "net_liquidation_x": 3.4708,
-   "trades": 147
+   "trades": 147,
+   "hits": {
+    "periods": 74,
+    "periods_pos": 29,
+    "period_hit_pct": 39.2,
+    "days": 2234,
+    "days_pos": 842,
+    "day_hit_pct": 37.7
+   }
   },
   {
    "mode": "xs",
@@ -474,7 +610,15 @@
    "tax_paid_realised": 16.3737,
    "unrealised_tax_at_liq": 0.0302,
    "net_liquidation_x": 7.0609,
-   "trades": 272
+   "trades": 272,
+   "hits": {
+    "periods": 74,
+    "periods_pos": 37,
+    "period_hit_pct": 50.0,
+    "days": 2234,
+    "days_pos": 1119,
+    "day_hit_pct": 50.1
+   }
   },
   {
    "mode": "combo",
@@ -494,7 +638,15 @@
    "tax_paid_realised": 3.0919,
    "unrealised_tax_at_liq": 0.0,
    "net_liquidation_x": 2.9876,
-   "trades": 201
+   "trades": 201,
+   "hits": {
+    "periods": 74,
+    "periods_pos": 30,
+    "period_hit_pct": 40.5,
+    "days": 2234,
+    "days_pos": 849,
+    "day_hit_pct": 38.0
+   }
   }
  ],
  "verdict": {

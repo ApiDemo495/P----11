@@ -6020,7 +6020,11 @@ async function pollProfitBook() {
     } else if (d.position_error) {
       holdLine = `<div class="hint">position unavailable: ${esc(d.position_error)}</div>`;
     }
-    box.innerHTML = `${banner}${holdLine}
+    const hOos = (d.oos || {}).hits, hEw = (d.oos_ew_benchmark || {}).hits;
+    const hitLine = (hOos && hOos.period_hit_pct != null)
+      ? `<div class="hint dim" style="font-size:11px">hit rate (OOS): <b style="color:var(--ink)">${hOos.period_hit_pct}%</b> of month-periods positive (${hOos.periods_pos}/${hOos.periods}) · days ${hOos.day_hit_pct}% · EW buy&amp;hold ${hEw && hEw.period_hit_pct != null ? hEw.period_hit_pct + "%" : "—"}</div>`
+      : "";
+    box.innerHTML = `${banner}${holdLine}${hitLine}
       <div class="hint">selected on IS only: <b class="mono">${esc(sel.mode || "?")}${sel.sma_w ? " sma" + sel.sma_w : ""}${sel.vol_target ? " vt" + sel.vol_target : ""}</b>
       · fee ${d.costs?.fee_rt_bps ?? "—"} bps RT · VDA tax ${d.costs ? (100 * d.costs.vda_tax_rate).toFixed(1) : "—"}%</div>
       <table class="tbl"><thead><tr><th>BOOK</th><th>WINDOW</th><th>NET (all-in)</th><th>CAGR</th><th>SHARPE</th><th>MAXDD</th><th>FEES</th><th>TAX</th></tr></thead><tbody>

@@ -2041,12 +2041,14 @@ class PredictionEngine:
             _ctrace: list[dict] = []
 
             def _conf_stage(name: str, before: float, after: float,
-                            why: str = "") -> None:
+                            why: str = "", _ct: list = _ctrace) -> None:
+                # _ct binds the CURRENT list (B023): a later loop
+                # iteration rebinding _ctrace can't retarget this closure
                 if abs(float(after) - float(before)) > 1e-9:
-                    _ctrace.append({"stage": name,
-                                    "before": round(float(before), 4),
-                                    "after": round(float(after), 4),
-                                    "why": why})
+                    _ct.append({"stage": name,
+                                "before": round(float(before), 4),
+                                "after": round(float(after), 4),
+                                "why": why})
 
             _ctrace.append({"stage": "calibrated chain",
                             "before": None,

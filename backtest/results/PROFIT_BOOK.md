@@ -1,5 +1,5 @@
 # PROFIT BOOK — net of fees AND Indian VDA tax
-generated 2026-12-08 02:35:47 UTC
+generated 2026-12-08 05:06:30 UTC
 
 **Question:** positive net EV after all taxes and fees, real data only.
 
@@ -10,6 +10,11 @@ generated 2026-12-08 02:35:47 UTC
 2026-12-31; cash 100%.
 Holdings: nothing qualified — full cash.
 Above 50d line: none; below: BTC, ETH, BNB, LTC, XRP, DOGE, SOL, ADA, LINK, AVAX, DOT.
+
+**Hit rate (the book's honest WR):** OOS month-periods
+51.3% (20/39)
+positive · days 43.5% — EW buy&hold month-periods
+48.7% over the same window.
 
 **Costs charged:** 30.0 bps round trip on every trade (fee+slip+spread),
 tax 31.2% (30% + 4% cess, s.115BBH) on every realised gain with
