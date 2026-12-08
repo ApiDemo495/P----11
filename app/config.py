@@ -236,16 +236,25 @@ LEVEL_BASE_SCALE = 0.25           # provisional TP/SL base distance scale (F29 s
 # ---------------------------------------------------------------------------
 BINANCE_REST = "https://api.binance.com"
 BINANCE_WS = "wss://stream.binance.com:9443/stream"
-# 1m klines at startup = 7 days of tape. This covers the active 360-minute
-# maximum window plus warmup context, and the longer research scorecards.
-# 10_080 bars = 7 days is fetched in 11 paginated REST calls per symbol.
-BACKFILL_BARS = 10_080            # 1m klines at startup = 7 days of tape
+# BLOCKING STEP-0 HYDRATION (bug 4): a fresh boot must show ≥500 closed
+# candles on EVERY timeframe before the WS attaches or ANALYSE unlocks —
+# the deepest lane (tf5 = 360 m) needs 500 × 360 = 180 000 one-minute
+# bars. Paginated REST (1000/call) behind a shared rate pacer.
+BACKFILL_BARS = max(10_080, 500 * max(m["minutes"] for m in TIMEFRAMES.values()))
+# The SIMULATOR is synthetic by definition: it seeds 7 days (the old
+# depth — charts need only four windows) so the emergency fallback boots
+# fast. The ≥500-candles-per-TF guarantee belongs to the REAL feed above.
+SIM_SEED_BARS = 10_080
 # The warmup gate clears the longest configured lane, whichever key that is.
 MIN_BARS_FULL_WINDOW = max(m["minutes"] for m in TIMEFRAMES.values()) + 1
 MIN_BARS_COMPUTE = 30             # below this a formula pass returns zeros
 FEED_MODE = os.environ.get("FEED_MODE", "auto").strip().lower()
 if FEED_MODE not in {"auto", "binance", "sim"}:
     raise ValueError("FEED_MODE must be one of: auto, binance, sim")
+# AUTO boots LIVE-FIRST: binance REST hydration + WS attach are attempted
+# before any simulator starts; the grace bounds the retry loop when the
+# exchange is unreachable (each attempt fails fast on DNS/connect).
+AUTO_CONNECT_GRACE_S = float(os.environ.get("AUTO_CONNECT_GRACE_S", "30"))
 
 # ---------------------------------------------------------------------------
 # Paths
