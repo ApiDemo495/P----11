@@ -1,0 +1,5065 @@
+{
+ "generated_at": "2026-12-07 15:09:10 UTC",
+ "lookahead": {
+  "symbol": "BTC",
+  "tf": "tf1",
+  "corrupt_from_bar": 2928863,
+  "series_checked": 20,
+  "decisions_checked": 30,
+  "pass": true,
+  "paxg": {
+   "symbol": "PAXG",
+   "tf": "tf1",
+   "corrupt_from_bar": 7957,
+   "series_checked": 20,
+   "decisions_checked": 8,
+   "pass": true
+  },
+  "seconds": 172.9
+ },
+ "gates": {
+  "GATE_1_lookahead": true,
+  "GATE_2_retained_positive": {
+   "pass": false,
+   "bad": [
+    "EST:kalman=-0.20309",
+    "EST:lead=-0.21111",
+    "EST:ou_z=-0.21379",
+    "EST:rsi=-0.21639",
+    "EST:streak=-0.21138",
+    "EST:tod=-0.21086",
+    "EST:vpd=-0.22083",
+    "EST:wick=-0.21997"
+   ],
+   "strict_retained_count": 0,
+   "using_is_only_fallback": true,
+   "note": "absolute rule (OOS_EV>0) deleted all 97 candidates; fallback = top-8 upgraded estimators by pooled IS EV (OOS never used to select), |corr|>0.70 purged \u2014 GATE 2 still evaluated against the absolute rule and FAILS for these members"
+  },
+  "GATE_3_oos_positive_pf": {
+   "pass": false,
+   "per_tf": {
+    "tf1": {
+     "trades": 29511,
+     "ev": -0.17777,
+     "pf": 0.498,
+     "wr": 0.3361
+    },
+    "tf2": {
+     "trades": 17102,
+     "ev": -0.18505,
+     "pf": 0.505,
+     "wr": 0.3369
+    },
+    "tf3": {
+     "trades": 26311,
+     "ev": -0.17669,
+     "pf": 0.526,
+     "wr": 0.3352
+    },
+    "tf4": {
+     "trades": 16347,
+     "ev": -0.17202,
+     "pf": 0.54,
+     "wr": 0.3407
+    },
+    "tf6": {
+     "trades": 11777,
+     "ev": -0.1657,
+     "pf": 0.555,
+     "wr": 0.3472
+    }
+   },
+   "failing": {
+    "tf1": {
+     "ev": -0.1777686510792586,
+     "pf": 0.49761182003627713
+    },
+    "tf2": {
+     "ev": -0.1850529697696176,
+     "pf": 0.5053200524864925
+    },
+    "tf3": {
+     "ev": -0.17669187955607923,
+     "pf": 0.5260554740158206
+    },
+    "tf4": {
+     "ev": -0.17202273995228484,
+     "pf": 0.539961244796599
+    },
+    "tf6": {
+     "ev": -0.1656993214740596,
+     "pf": 0.5548990399791187
+    }
+   }
+  },
+  "GATE_4_rr_set": {
+   "pass": true,
+   "bad": []
+  },
+  "GATE_5_leverage_window": {
+   "pass": true,
+   "bad": []
+  },
+  "GATE_6_horizon": {
+   "pass": true,
+   "note": "assert_trade inside execute_trade raises on any >4x/>8x duration; 0 exceptions in 20 cells"
+  }
+ },
+ "tf_pooled_oos": {
+  "tf1": {
+   "trades": 29511,
+   "ev": -0.1777686510792586,
+   "pf": 0.49761182003627713,
+   "wr": 0.3360780725831046
+  },
+  "tf2": {
+   "trades": 17102,
+   "ev": -0.1850529697696176,
+   "pf": 0.5053200524864925,
+   "wr": 0.3369196585194714
+  },
+  "tf3": {
+   "trades": 26311,
+   "ev": -0.17669187955607923,
+   "pf": 0.5260554740158206,
+   "wr": 0.3351830033066018
+  },
+  "tf4": {
+   "trades": 16347,
+   "ev": -0.17202273995228484,
+   "pf": 0.539961244796599,
+   "wr": 0.34067412980975104
+  },
+  "tf6": {
+   "trades": 11777,
+   "ev": -0.1656993214740596,
+   "pf": 0.5548990399791187,
+   "wr": 0.34720217372845374
+  }
+ },
+ "rows_oos": [
+  {
+   "asset": "BTC",
+   "tf": "tf1",
+   "trades": 11961,
+   "win_rate_pct": 34.04,
+   "net_ev": -0.1811,
+   "pf": 0.496,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 0.03,
+   "max_hold_min": 320.0,
+   "max_hold_x_tf": 8.0,
+   "reasons": {
+    "TP": 3293,
+    "SL": 6945,
+    "TIME": 1723
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 18305
+  },
+  {
+   "asset": "ETH",
+   "tf": "tf1",
+   "trades": 5173,
+   "win_rate_pct": 34.54,
+   "net_ev": -0.14119,
+   "pf": 0.568,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 0.02,
+   "max_hold_min": 320.0,
+   "max_hold_x_tf": 8.0,
+   "reasons": {
+    "TP": 1520,
+    "SL": 3138,
+    "TIME": 515
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 18305
+  },
+  {
+   "asset": "BNB",
+   "tf": "tf1",
+   "trades": 11738,
+   "win_rate_pct": 33.69,
+   "net_ev": -0.19473,
+   "pf": 0.478,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 0.02,
+   "max_hold_min": 320.0,
+   "max_hold_x_tf": 8.0,
+   "reasons": {
+    "TP": 3257,
+    "SL": 6846,
+    "TIME": 1635
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 17869
+  },
+  {
+   "asset": "PAXG",
+   "tf": "tf1",
+   "trades": 639,
+   "win_rate_pct": 16.43,
+   "net_ev": -0.10009,
+   "pf": 0.15,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 0.13,
+   "max_hold_min": 300.0,
+   "max_hold_x_tf": 7.5,
+   "reasons": {
+    "TP": 7,
+    "SL": 19,
+    "TIME": 613
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 3977
+  },
+  {
+   "asset": "BTC",
+   "tf": "tf2",
+   "trades": 5196,
+   "win_rate_pct": 34.22,
+   "net_ev": -0.1863,
+   "pf": 0.51,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 0.29,
+   "max_hold_min": 480.0,
+   "max_hold_x_tf": 8.0,
+   "reasons": {
+    "TP": 1631,
+    "SL": 3248,
+    "TIME": 317
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 12203
+  },
+  {
+   "asset": "ETH",
+   "tf": "tf2",
+   "trades": 2480,
+   "win_rate_pct": 34.76,
+   "net_ev": -0.1314,
+   "pf": 0.601,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 0.25,
+   "max_hold_min": 480.0,
+   "max_hold_x_tf": 8.0,
+   "reasons": {
+    "TP": 800,
+    "SL": 1550,
+    "TIME": 130
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 12203
+  },
+  {
+   "asset": "BNB",
+   "tf": "tf2",
+   "trades": 9141,
+   "win_rate_pct": 33.43,
+   "net_ev": -0.20118,
+   "pf": 0.484,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 0.09,
+   "max_hold_min": 480.0,
+   "max_hold_x_tf": 8.0,
+   "reasons": {
+    "TP": 2790,
+    "SL": 5713,
+    "TIME": 638
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 11913
+  },
+  {
+   "asset": "PAXG",
+   "tf": "tf2",
+   "trades": 285,
+   "win_rate_pct": 23.16,
+   "net_ev": -0.11179,
+   "pf": 0.203,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 0.01,
+   "max_hold_min": 480.0,
+   "max_hold_x_tf": 8.0,
+   "reasons": {
+    "TP": 4,
+    "SL": 21,
+    "TIME": 260
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 1988
+  },
+  {
+   "asset": "BTC",
+   "tf": "tf3",
+   "trades": 8557,
+   "win_rate_pct": 32.89,
+   "net_ev": -0.19938,
+   "pf": 0.493,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 0.08,
+   "max_hold_min": 1040.0,
+   "max_hold_x_tf": 8.0,
+   "reasons": {
+    "TP": 2745,
+    "SL": 5667,
+    "TIME": 145
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 11264
+  },
+  {
+   "asset": "ETH",
+   "tf": "tf3",
+   "trades": 8939,
+   "win_rate_pct": 33.52,
+   "net_ev": -0.14358,
+   "pf": 0.579,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 0.29,
+   "max_hold_min": 778.0,
+   "max_hold_x_tf": 5.98,
+   "reasons": {
+    "TP": 2927,
+    "SL": 5899,
+    "TIME": 113
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 11264
+  },
+  {
+   "asset": "BNB",
+   "tf": "tf3",
+   "trades": 8423,
+   "win_rate_pct": 34.39,
+   "net_ev": -0.19202,
+   "pf": 0.515,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 0.02,
+   "max_hold_min": 827.0,
+   "max_hold_x_tf": 6.36,
+   "reasons": {
+    "TP": 2841,
+    "SL": 5478,
+    "TIME": 104
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 10996
+  },
+  {
+   "asset": "PAXG",
+   "tf": "tf3",
+   "trades": 392,
+   "win_rate_pct": 28.57,
+   "net_ev": -0.10707,
+   "pf": 0.273,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 0.37,
+   "max_hold_min": 1020.0,
+   "max_hold_x_tf": 7.85,
+   "reasons": {
+    "TP": 6,
+    "SL": 55,
+    "TIME": 331
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 1988
+  },
+  {
+   "asset": "BTC",
+   "tf": "tf4",
+   "trades": 5330,
+   "win_rate_pct": 33.66,
+   "net_ev": -0.19231,
+   "pf": 0.511,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 0.27,
+   "max_hold_min": 1952.0,
+   "max_hold_x_tf": 7.9,
+   "reasons": {
+    "TP": 1786,
+    "SL": 3524,
+    "TIME": 20
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 5928
+  },
+  {
+   "asset": "ETH",
+   "tf": "tf4",
+   "trades": 5492,
+   "win_rate_pct": 34.03,
+   "net_ev": -0.13816,
+   "pf": 0.595,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 0.46,
+   "max_hold_min": 988.0,
+   "max_hold_x_tf": 4.0,
+   "reasons": {
+    "TP": 1858,
+    "SL": 3617,
+    "TIME": 17
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 5928
+  },
+  {
+   "asset": "BNB",
+   "tf": "tf4",
+   "trades": 5300,
+   "win_rate_pct": 34.58,
+   "net_ev": -0.18941,
+   "pf": 0.522,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 1.39,
+   "max_hold_min": 1200.0,
+   "max_hold_x_tf": 4.86,
+   "reasons": {
+    "TP": 1829,
+    "SL": 3454,
+    "TIME": 17
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 5788
+  },
+  {
+   "asset": "PAXG",
+   "tf": "tf4",
+   "trades": 225,
+   "win_rate_pct": 32.44,
+   "net_ev": -0.10851,
+   "pf": 0.357,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 0.27,
+   "max_hold_min": 1920.0,
+   "max_hold_x_tf": 7.77,
+   "reasons": {
+    "TP": 9,
+    "SL": 56,
+    "TIME": 160
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 994
+  },
+  {
+   "asset": "BTC",
+   "tf": "tf6",
+   "trades": 3840,
+   "win_rate_pct": 34.9,
+   "net_ev": -0.17874,
+   "pf": 0.539,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 1.88,
+   "max_hold_min": 1440.0,
+   "max_hold_x_tf": 4.0,
+   "reasons": {
+    "TP": 1337,
+    "SL": 2496,
+    "TIME": 7
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 4068
+  },
+  {
+   "asset": "ETH",
+   "tf": "tf6",
+   "trades": 3946,
+   "win_rate_pct": 34.69,
+   "net_ev": -0.13033,
+   "pf": 0.615,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 14.3,
+   "max_hold_min": 1440.0,
+   "max_hold_x_tf": 4.0,
+   "reasons": {
+    "TP": 1366,
+    "SL": 2574,
+    "TIME": 6
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 4068
+  },
+  {
+   "asset": "BNB",
+   "tf": "tf6",
+   "trades": 3841,
+   "win_rate_pct": 34.6,
+   "net_ev": -0.19173,
+   "pf": 0.52,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 27.57,
+   "max_hold_min": 1440.0,
+   "max_hold_x_tf": 4.0,
+   "reasons": {
+    "TP": 1328,
+    "SL": 2512,
+    "TIME": 1
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 3971
+  },
+  {
+   "asset": "PAXG",
+   "tf": "tf6",
+   "trades": 150,
+   "win_rate_pct": 34.0,
+   "net_ev": -0.09581,
+   "pf": 0.468,
+   "avg_rr": 2.0,
+   "win_min_pct": 60.0,
+   "win_max_pct": 60.0,
+   "all_win_min_pct": 0.57,
+   "max_hold_min": 2880.0,
+   "max_hold_x_tf": 8.0,
+   "reasons": {
+    "TP": 11,
+    "SL": 45,
+    "TIME": 94
+   },
+   "rr_set": [
+    2.0
+   ],
+   "decisions": 662
+  }
+ ],
+ "cells": {
+  "BTC:tf1": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     -0.7401684477699865,
+     0.006859810688497517,
+     -0.031285506308209754,
+     -0.01496781581639206,
+     0.013720878624823196
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.0009148005869105394,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.8722010365577493,
+    "ent_lo": 0.8282778784942001,
+    "hur_hi": 0.5564552495463821,
+    "hur_lo": 0.5240752699579384,
+    "cap_tau": null,
+    "ent_filter": null,
+    "align": false,
+    "frac_d": 0.25,
+    "ic": [
+     -0.00478,
+     -0.0136,
+     -0.00248,
+     0.01083
+    ],
+    "fit_note": "IS-only grid 972 variants, 42706 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.12116,
+      "n": 17739,
+      "wr": 0.3485
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.12116,
+      "n": 17739,
+      "wr": 0.3485
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.12116,
+      "n": 17739,
+      "wr": 0.3485
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.12136,
+      "n": 17732,
+      "wr": 0.3493
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.7,
+      "align": false,
+      "ev": -0.12375,
+      "n": 12954,
+      "wr": 0.3488
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.7,
+      "align": false,
+      "ev": -0.12375,
+      "n": 12954,
+      "wr": 0.3488
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.7,
+      "align": false,
+      "ev": -0.12375,
+      "n": 12954,
+      "wr": 0.3488
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.7,
+      "align": false,
+      "ev": -0.12411,
+      "n": 12954,
+      "wr": 0.3493
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.1244,
+      "n": 18593,
+      "wr": 0.3477
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.1244,
+      "n": 18593,
+      "wr": 0.3477
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.1244,
+      "n": 18593,
+      "wr": 0.3477
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.12471,
+      "n": 18601,
+      "wr": 0.3486
+     }
+    ],
+    "best_is_ev": -0.12116,
+    "n_is": 42706,
+    "n_oos": 18305,
+    "fit_seconds": 527.8
+   },
+   "IS": {
+    "asset": "BTC",
+    "tf": "tf1",
+    "trades": 26073,
+    "win_rate_pct": 35.1,
+    "net_ev": -0.11723,
+    "pf": 0.589,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.03,
+    "max_hold_min": 320.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 6551,
+     "SL": 14492,
+     "TIME": 5030
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 42706
+   },
+   "OOS": {
+    "asset": "BTC",
+    "tf": "tf1",
+    "trades": 11961,
+    "win_rate_pct": 34.04,
+    "net_ev": -0.1811,
+    "pf": 0.496,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.03,
+    "max_hold_min": 320.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 3293,
+     "SL": 6945,
+     "TIME": 1723
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 18305
+   },
+   "elapsed_s": 617.8
+  },
+  "ETH:tf1": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     -0.693902219804093,
+     -0.002643103916639654,
+     0.01533465379606926,
+     -0.006835933482720696,
+     -0.00037345300336201747
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.0011559776020285243,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.8730459964959526,
+    "ent_lo": 0.8291905410683312,
+    "hur_hi": 0.5709352872636155,
+    "hur_lo": 0.5395692680219523,
+    "cap_tau": null,
+    "ent_filter": 0.8927376486136672,
+    "align": true,
+    "frac_d": 0.25,
+    "ic": [
+     0.00286,
+     0.00765,
+     -0.00519,
+     -0.00318
+    ],
+    "fit_note": "IS-only grid 972 variants, 42706 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.7,
+      "align": true,
+      "ev": -0.09418,
+      "n": 6938,
+      "wr": 0.3602
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.7,
+      "align": true,
+      "ev": -0.09418,
+      "n": 6938,
+      "wr": 0.3602
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.7,
+      "align": true,
+      "ev": -0.09418,
+      "n": 6938,
+      "wr": 0.3602
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": 0.7,
+      "align": true,
+      "ev": -0.09566,
+      "n": 6987,
+      "wr": 0.3592
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": 0.7,
+      "align": true,
+      "ev": -0.09566,
+      "n": 6987,
+      "wr": 0.3592
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": 0.7,
+      "align": true,
+      "ev": -0.09566,
+      "n": 6987,
+      "wr": 0.3592
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.5,
+      "align": true,
+      "ev": -0.09624,
+      "n": 4995,
+      "wr": 0.358
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.5,
+      "align": true,
+      "ev": -0.09624,
+      "n": 4995,
+      "wr": 0.358
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.5,
+      "align": true,
+      "ev": -0.09624,
+      "n": 4995,
+      "wr": 0.358
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": 0.7,
+      "align": true,
+      "ev": -0.09683,
+      "n": 7028,
+      "wr": 0.358
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": 0.7,
+      "align": true,
+      "ev": -0.09683,
+      "n": 7028,
+      "wr": 0.358
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": 0.7,
+      "align": true,
+      "ev": -0.09683,
+      "n": 7028,
+      "wr": 0.358
+     }
+    ],
+    "best_is_ev": -0.09418,
+    "n_is": 42706,
+    "n_oos": 18305,
+    "fit_seconds": 514.2
+   },
+   "IS": {
+    "asset": "ETH",
+    "tf": "tf1",
+    "trades": 12355,
+    "win_rate_pct": 35.37,
+    "net_ev": -0.09835,
+    "pf": 0.648,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.02,
+    "max_hold_min": 320.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 3462,
+     "SL": 7169,
+     "TIME": 1724
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 42706
+   },
+   "OOS": {
+    "asset": "ETH",
+    "tf": "tf1",
+    "trades": 5173,
+    "win_rate_pct": 34.54,
+    "net_ev": -0.14119,
+    "pf": 0.568,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.02,
+    "max_hold_min": 320.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 1520,
+     "SL": 3138,
+     "TIME": 515
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 18305
+   },
+   "elapsed_s": 600.6
+  },
+  "BNB:tf1": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     -0.7328616476312223,
+     -0.00048102224090923755,
+     -0.01996697589042361,
+     -0.013048019855390452,
+     -0.007686547951794155
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.0012631758227261917,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.8566937912793422,
+    "ent_lo": 0.8085721030294183,
+    "hur_hi": 0.5545999912508388,
+    "hur_lo": 0.5166334626089655,
+    "cap_tau": null,
+    "ent_filter": null,
+    "align": false,
+    "frac_d": 0.75,
+    "ic": [
+     -0.00251,
+     -0.00616,
+     -0.00366,
+     8e-05
+    ],
+    "fit_note": "IS-only grid 972 variants, 41689 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.10464,
+      "n": 17403,
+      "wr": 0.3576
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.10464,
+      "n": 17403,
+      "wr": 0.3576
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.10464,
+      "n": 17403,
+      "wr": 0.3576
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.10515,
+      "n": 17386,
+      "wr": 0.3579
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.10785,
+      "n": 18164,
+      "wr": 0.3553
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.10785,
+      "n": 18164,
+      "wr": 0.3553
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.10785,
+      "n": 18164,
+      "wr": 0.3553
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.10827,
+      "n": 18177,
+      "wr": 0.3562
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.10894,
+      "n": 18848,
+      "wr": 0.3545
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.10894,
+      "n": 18848,
+      "wr": 0.3545
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.10894,
+      "n": 18848,
+      "wr": 0.3545
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.10946,
+      "n": 18875,
+      "wr": 0.3553
+     }
+    ],
+    "best_is_ev": -0.10464,
+    "n_is": 41689,
+    "n_oos": 17869,
+    "fit_seconds": 525.6
+   },
+   "IS": {
+    "asset": "BNB",
+    "tf": "tf1",
+    "trades": 25733,
+    "win_rate_pct": 35.75,
+    "net_ev": -0.10304,
+    "pf": 0.629,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.0,
+    "max_hold_min": 320.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 6691,
+     "SL": 14284,
+     "TIME": 4758
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 41689
+   },
+   "OOS": {
+    "asset": "BNB",
+    "tf": "tf1",
+    "trades": 11738,
+    "win_rate_pct": 33.69,
+    "net_ev": -0.19473,
+    "pf": 0.478,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.02,
+    "max_hold_min": 320.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 3257,
+     "SL": 6846,
+     "TIME": 1635
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 17869
+   },
+   "elapsed_s": 614.2
+  },
+  "PAXG:tf1": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.002857944222671733,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.867405667154161,
+    "ent_lo": 0.8274034249893258,
+    "hur_hi": 0.5842478800947613,
+    "hur_lo": 0.56448690804789,
+    "cap_tau": 0.35,
+    "ent_filter": 0.8852130207431889,
+    "align": true,
+    "frac_d": 0.25,
+    "ic": [
+     -0.02009,
+     -0.0085,
+     0.01421,
+     -0.01282
+    ],
+    "fit_note": "IS-only grid 972 variants, 8683 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": 0.7,
+      "align": true,
+      "ev": -0.07993,
+      "n": 1083,
+      "wr": 0.2041
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": 0.7,
+      "align": true,
+      "ev": -0.07993,
+      "n": 1083,
+      "wr": 0.2041
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.7,
+      "align": true,
+      "ev": -0.07993,
+      "n": 1083,
+      "wr": 0.2041
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": 0.7,
+      "align": false,
+      "ev": -0.08053,
+      "n": 1553,
+      "wr": 0.2118
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": 0.7,
+      "align": false,
+      "ev": -0.08053,
+      "n": 1553,
+      "wr": 0.2118
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.7,
+      "align": false,
+      "ev": -0.08053,
+      "n": 1553,
+      "wr": 0.2118
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": 0.5,
+      "align": true,
+      "ev": -0.08056,
+      "n": 747,
+      "wr": 0.2021
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": 0.5,
+      "align": true,
+      "ev": -0.08056,
+      "n": 747,
+      "wr": 0.2021
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.5,
+      "align": true,
+      "ev": -0.08056,
+      "n": 747,
+      "wr": 0.2021
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.08122,
+      "n": 2064,
+      "wr": 0.1957
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.08122,
+      "n": 2064,
+      "wr": 0.1957
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.08122,
+      "n": 2064,
+      "wr": 0.1957
+     }
+    ],
+    "best_is_ev": -0.07993,
+    "n_is": 8683,
+    "n_oos": 3977,
+    "fit_seconds": 18.0
+   },
+   "IS": {
+    "asset": "PAXG",
+    "tf": "tf1",
+    "trades": 1437,
+    "win_rate_pct": 20.04,
+    "net_ev": -0.08436,
+    "pf": 0.157,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.01,
+    "max_hold_min": 300.0,
+    "max_hold_x_tf": 7.5,
+    "reasons": {
+     "TP": 7,
+     "SL": 26,
+     "TIME": 1404
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 8683
+   },
+   "OOS": {
+    "asset": "PAXG",
+    "tf": "tf1",
+    "trades": 639,
+    "win_rate_pct": 16.43,
+    "net_ev": -0.10009,
+    "pf": 0.15,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.13,
+    "max_hold_min": 300.0,
+    "max_hold_x_tf": 7.5,
+    "reasons": {
+     "TP": 7,
+     "SL": 19,
+     "TIME": 613
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 3977
+   },
+   "elapsed_s": 19.2
+  },
+  "BTC:tf2": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     -0.7064270794478194,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.0009148005869105394,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.8484258775097558,
+    "ent_lo": 0.8006620507487924,
+    "hur_hi": 0.5567239602421402,
+    "hur_lo": 0.524440365671671,
+    "cap_tau": null,
+    "ent_filter": null,
+    "align": true,
+    "frac_d": 0.25,
+    "ic": [
+     -0.02691,
+     -0.01717,
+     0.0042,
+     0.00561
+    ],
+    "fit_note": "IS-only grid 972 variants, 28471 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": true,
+      "ev": -0.12205,
+      "n": 6674,
+      "wr": 0.3431
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": true,
+      "ev": -0.12205,
+      "n": 6674,
+      "wr": 0.3431
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": true,
+      "ev": -0.12208,
+      "n": 6669,
+      "wr": 0.3431
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.12239,
+      "n": 12860,
+      "wr": 0.345
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.12247,
+      "n": 12860,
+      "wr": 0.345
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.12247,
+      "n": 12860,
+      "wr": 0.345
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": true,
+      "ev": -0.1227,
+      "n": 5922,
+      "wr": 0.3426
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.5,
+      "align": false,
+      "ev": -0.12329,
+      "n": 6587,
+      "wr": 0.3539
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": true,
+      "ev": -0.12397,
+      "n": 7134,
+      "wr": 0.341
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.12415,
+      "n": 12844,
+      "wr": 0.3438
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": true,
+      "ev": -0.12416,
+      "n": 5962,
+      "wr": 0.341
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.7,
+      "align": false,
+      "ev": -0.12423,
+      "n": 9120,
+      "wr": 0.3496
+     }
+    ],
+    "best_is_ev": -0.12205,
+    "n_is": 28471,
+    "n_oos": 12203,
+    "fit_seconds": 458.4
+   },
+   "IS": {
+    "asset": "BTC",
+    "tf": "tf2",
+    "trades": 11768,
+    "win_rate_pct": 34.79,
+    "net_ev": -0.11494,
+    "pf": 0.622,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.03,
+    "max_hold_min": 480.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 3573,
+     "SL": 7138,
+     "TIME": 1057
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 28471
+   },
+   "OOS": {
+    "asset": "BTC",
+    "tf": "tf2",
+    "trades": 5196,
+    "win_rate_pct": 34.22,
+    "net_ev": -0.1863,
+    "pf": 0.51,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.29,
+    "max_hold_min": 480.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 1631,
+     "SL": 3248,
+     "TIME": 317
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 12203
+   },
+   "elapsed_s": 544.6
+  },
+  "ETH:tf2": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     -0.6640012449442576,
+     -0.0014476747136417827,
+     -0.0007105591491160379,
+     0.020072641242020538,
+     -0.010676819825514171
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.0011559776020285243,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.8496217391550891,
+    "ent_lo": 0.8035729530950133,
+    "hur_hi": 0.5713623288729021,
+    "hur_lo": 0.5398491848176213,
+    "cap_tau": null,
+    "ent_filter": 0.8284219708501221,
+    "align": true,
+    "frac_d": 0.25,
+    "ic": [
+     3e-05,
+     -0.00111,
+     0.00899,
+     -0.00344
+    ],
+    "fit_note": "IS-only grid 972 variants, 28471 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.5,
+      "align": true,
+      "ev": -0.10024,
+      "n": 3439,
+      "wr": 0.3481
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.5,
+      "align": true,
+      "ev": -0.10024,
+      "n": 3439,
+      "wr": 0.3481
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.5,
+      "align": true,
+      "ev": -0.10024,
+      "n": 3439,
+      "wr": 0.3481
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": 0.5,
+      "align": true,
+      "ev": -0.10112,
+      "n": 3448,
+      "wr": 0.3466
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": 0.5,
+      "align": true,
+      "ev": -0.10112,
+      "n": 3448,
+      "wr": 0.3466
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": 0.5,
+      "align": true,
+      "ev": -0.10112,
+      "n": 3448,
+      "wr": 0.3466
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": 0.5,
+      "align": true,
+      "ev": -0.10114,
+      "n": 3455,
+      "wr": 0.3467
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": 0.5,
+      "align": true,
+      "ev": -0.10114,
+      "n": 3455,
+      "wr": 0.3467
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": 0.5,
+      "align": true,
+      "ev": -0.10114,
+      "n": 3455,
+      "wr": 0.3467
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": true,
+      "ev": -0.10124,
+      "n": 6694,
+      "wr": 0.346
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": true,
+      "ev": -0.10124,
+      "n": 6694,
+      "wr": 0.346
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": true,
+      "ev": -0.10124,
+      "n": 6694,
+      "wr": 0.346
+     }
+    ],
+    "best_is_ev": -0.10024,
+    "n_is": 28471,
+    "n_oos": 12203,
+    "fit_seconds": 439.5
+   },
+   "IS": {
+    "asset": "ETH",
+    "tf": "tf2",
+    "trades": 6369,
+    "win_rate_pct": 35.14,
+    "net_ev": -0.09889,
+    "pf": 0.659,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.01,
+    "max_hold_min": 480.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 1942,
+     "SL": 3895,
+     "TIME": 532
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 28471
+   },
+   "OOS": {
+    "asset": "ETH",
+    "tf": "tf2",
+    "trades": 2480,
+    "win_rate_pct": 34.76,
+    "net_ev": -0.1314,
+    "pf": 0.601,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.25,
+    "max_hold_min": 480.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 800,
+     "SL": 1550,
+     "TIME": 130
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 12203
+   },
+   "elapsed_s": 526.8
+  },
+  "BNB:tf2": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     -1.0,
+     0.0,
+     0.0,
+     0.40042919997610193,
+     0.5995708000238981
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.0012631758227261917,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.836884593787445,
+    "ent_lo": 0.7874884100928116,
+    "hur_hi": 0.5548566382057505,
+    "hur_lo": 0.5170294104111754,
+    "cap_tau": null,
+    "ent_filter": null,
+    "align": false,
+    "frac_d": 0.5,
+    "ic": [
+     -0.00502,
+     -0.02109,
+     0.00431,
+     0.00646
+    ],
+    "fit_note": "IS-only grid 972 variants, 27793 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.09478,
+      "n": 12553,
+      "wr": 0.3609
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.09495,
+      "n": 12576,
+      "wr": 0.3605
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.09495,
+      "n": 12576,
+      "wr": 0.3605
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.09495,
+      "n": 12576,
+      "wr": 0.3605
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.09686,
+      "n": 12863,
+      "wr": 0.3599
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.09686,
+      "n": 12863,
+      "wr": 0.3599
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.09686,
+      "n": 12863,
+      "wr": 0.3599
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.09778,
+      "n": 12859,
+      "wr": 0.3595
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.09797,
+      "n": 13128,
+      "wr": 0.3618
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.09797,
+      "n": 13128,
+      "wr": 0.3618
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.09797,
+      "n": 13128,
+      "wr": 0.3618
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.09867,
+      "n": 13131,
+      "wr": 0.3621
+     }
+    ],
+    "best_is_ev": -0.09478,
+    "n_is": 27793,
+    "n_oos": 11913,
+    "fit_seconds": 431.5
+   },
+   "IS": {
+    "asset": "BNB",
+    "tf": "tf2",
+    "trades": 19987,
+    "win_rate_pct": 35.41,
+    "net_ev": -0.09998,
+    "pf": 0.655,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.06,
+    "max_hold_min": 480.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 5963,
+     "SL": 11937,
+     "TIME": 2087
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 27793
+   },
+   "OOS": {
+    "asset": "BNB",
+    "tf": "tf2",
+    "trades": 9141,
+    "win_rate_pct": 33.43,
+    "net_ev": -0.20118,
+    "pf": 0.484,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.09,
+    "max_hold_min": 480.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 2790,
+     "SL": 5713,
+     "TIME": 638
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 11913
+   },
+   "elapsed_s": 516.9
+  },
+  "PAXG:tf2": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.002857944222671733,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.867405667154161,
+    "ent_lo": 0.82657121273841,
+    "hur_hi": 0.5842478800947613,
+    "hur_lo": 0.5643701358437869,
+    "cap_tau": null,
+    "ent_filter": 0.8516788441924219,
+    "align": true,
+    "frac_d": 0.25,
+    "ic": [
+     -0.01909,
+     -0.01205,
+     0.00832,
+     0.00565
+    ],
+    "fit_note": "IS-only grid 972 variants, 4342 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.5,
+      "align": true,
+      "ev": -0.07516,
+      "n": 398,
+      "wr": 0.3015
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.7,
+      "align": true,
+      "ev": -0.07517,
+      "n": 562,
+      "wr": 0.2918
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.7,
+      "align": false,
+      "ev": -0.07544,
+      "n": 818,
+      "wr": 0.2641
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": 0.7,
+      "align": false,
+      "ev": -0.07657,
+      "n": 895,
+      "wr": 0.2592
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.07702,
+      "n": 1150,
+      "wr": 0.2661
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.5,
+      "align": true,
+      "ev": -0.07821,
+      "n": 399,
+      "wr": 0.2682
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": 0.7,
+      "align": true,
+      "ev": -0.07862,
+      "n": 632,
+      "wr": 0.2722
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": true,
+      "ev": -0.0788,
+      "n": 726,
+      "wr": 0.2741
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": 0.5,
+      "align": true,
+      "ev": -0.07965,
+      "n": 439,
+      "wr": 0.287
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.08075,
+      "n": 1044,
+      "wr": 0.2663
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": 0.5,
+      "align": false,
+      "ev": -0.08085,
+      "n": 581,
+      "wr": 0.2771
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": 0.7,
+      "align": true,
+      "ev": -0.08127,
+      "n": 600,
+      "wr": 0.2817
+     }
+    ],
+    "best_is_ev": -0.07516,
+    "n_is": 4342,
+    "n_oos": 1988,
+    "fit_seconds": 11.1
+   },
+   "IS": {
+    "asset": "PAXG",
+    "tf": "tf2",
+    "trades": 564,
+    "win_rate_pct": 29.43,
+    "net_ev": -0.07263,
+    "pf": 0.317,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.1,
+    "max_hold_min": 480.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 6,
+     "SL": 26,
+     "TIME": 532
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 4342
+   },
+   "OOS": {
+    "asset": "PAXG",
+    "tf": "tf2",
+    "trades": 285,
+    "win_rate_pct": 23.16,
+    "net_ev": -0.11179,
+    "pf": 0.203,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.01,
+    "max_hold_min": 480.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 4,
+     "SL": 21,
+     "TIME": 260
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 1988
+   },
+   "elapsed_s": 12.1
+  },
+  "BTC:tf3": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     -0.724436018504917,
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.0009148005869105394,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.7793430867181992,
+    "ent_lo": 0.7262291676598945,
+    "hur_hi": 0.5732383110462558,
+    "hur_lo": 0.5503906903798473,
+    "cap_tau": null,
+    "ent_filter": null,
+    "align": false,
+    "frac_d": 0.25,
+    "ic": [
+     0.01,
+     -0.00325,
+     -0.00087,
+     -0.00646
+    ],
+    "fit_note": "IS-only grid 162 variants, 26281 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.12184,
+      "n": 11791,
+      "wr": 0.3375
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.12184,
+      "n": 11791,
+      "wr": 0.3375
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.12319,
+      "n": 11834,
+      "wr": 0.3364
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.12319,
+      "n": 11834,
+      "wr": 0.3364
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.12411,
+      "n": 11877,
+      "wr": 0.3364
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.12411,
+      "n": 11877,
+      "wr": 0.3364
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.12498,
+      "n": 11825,
+      "wr": 0.334
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.12498,
+      "n": 11825,
+      "wr": 0.334
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.12498,
+      "n": 11825,
+      "wr": 0.334
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.12639,
+      "n": 11867,
+      "wr": 0.3329
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.12639,
+      "n": 11867,
+      "wr": 0.3329
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.12639,
+      "n": 11867,
+      "wr": 0.3329
+     }
+    ],
+    "best_is_ev": -0.12184,
+    "n_is": 26281,
+    "n_oos": 11264,
+    "fit_seconds": 99.4
+   },
+   "IS": {
+    "asset": "BTC",
+    "tf": "tf3",
+    "trades": 18598,
+    "win_rate_pct": 33.57,
+    "net_ev": -0.12063,
+    "pf": 0.618,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.01,
+    "max_hold_min": 1040.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 5984,
+     "SL": 12159,
+     "TIME": 455
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 26281
+   },
+   "OOS": {
+    "asset": "BTC",
+    "tf": "tf3",
+    "trades": 8557,
+    "win_rate_pct": 32.89,
+    "net_ev": -0.19938,
+    "pf": 0.493,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.08,
+    "max_hold_min": 1040.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 2745,
+     "SL": 5667,
+     "TIME": 145
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 11264
+   },
+   "elapsed_s": 188.2
+  },
+  "ETH:tf3": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.0011559776020285243,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.7832915248082941,
+    "ent_lo": 0.7304081003556937,
+    "hur_hi": 0.584806642006279,
+    "hur_lo": 0.5632129795802941,
+    "cap_tau": null,
+    "ent_filter": null,
+    "align": false,
+    "frac_d": 0.75,
+    "ic": [
+     0.01424,
+     -0.00299,
+     -0.0153,
+     -0.00081
+    ],
+    "fit_note": "IS-only grid 162 variants, 26281 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.09569,
+      "n": 12077,
+      "wr": 0.345
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.0961,
+      "n": 12091,
+      "wr": 0.3446
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.09631,
+      "n": 12111,
+      "wr": 0.3442
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.09959,
+      "n": 12109,
+      "wr": 0.3406
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.09959,
+      "n": 12109,
+      "wr": 0.3406
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.09959,
+      "n": 12109,
+      "wr": 0.3406
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.09996,
+      "n": 12122,
+      "wr": 0.3401
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.09996,
+      "n": 12122,
+      "wr": 0.3401
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.09996,
+      "n": 12122,
+      "wr": 0.3401
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.10042,
+      "n": 12140,
+      "wr": 0.3394
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.10042,
+      "n": 12140,
+      "wr": 0.3394
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.10042,
+      "n": 12140,
+      "wr": 0.3394
+     }
+    ],
+    "best_is_ev": -0.09569,
+    "n_is": 26281,
+    "n_oos": 11264,
+    "fit_seconds": 95.4
+   },
+   "IS": {
+    "asset": "ETH",
+    "tf": "tf3",
+    "trades": 19609,
+    "win_rate_pct": 33.91,
+    "net_ev": -0.10012,
+    "pf": 0.665,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 1.27,
+    "max_hold_min": 1021.0,
+    "max_hold_x_tf": 7.85,
+    "reasons": {
+     "TP": 6421,
+     "SL": 12831,
+     "TIME": 357
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 26281
+   },
+   "OOS": {
+    "asset": "ETH",
+    "tf": "tf3",
+    "trades": 8939,
+    "win_rate_pct": 33.52,
+    "net_ev": -0.14358,
+    "pf": 0.579,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.29,
+    "max_hold_min": 778.0,
+    "max_hold_x_tf": 5.98,
+    "reasons": {
+     "TP": 2927,
+     "SL": 5899,
+     "TIME": 113
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 11264
+   },
+   "elapsed_s": 184.9
+  },
+  "BNB:tf3": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     -0.7373020508205838,
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.0012631758227261917,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.7801210103322896,
+    "ent_lo": 0.7317819946519823,
+    "hur_hi": 0.5699881872663011,
+    "hur_lo": 0.5432970179705039,
+    "cap_tau": null,
+    "ent_filter": null,
+    "align": false,
+    "frac_d": 0.25,
+    "ic": [
+     0.00519,
+     -0.00825,
+     -0.00827,
+     -0.02077
+    ],
+    "fit_note": "IS-only grid 162 variants, 25655 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.09488,
+      "n": 11514,
+      "wr": 0.3531
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.09564,
+      "n": 11549,
+      "wr": 0.3527
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.09577,
+      "n": 11596,
+      "wr": 0.3533
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.10034,
+      "n": 11528,
+      "wr": 0.3476
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.10034,
+      "n": 11528,
+      "wr": 0.3476
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.10034,
+      "n": 11528,
+      "wr": 0.3476
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.10104,
+      "n": 11514,
+      "wr": 0.3471
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.10153,
+      "n": 11563,
+      "wr": 0.3465
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.10153,
+      "n": 11563,
+      "wr": 0.3465
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.10153,
+      "n": 11563,
+      "wr": 0.3465
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.10154,
+      "n": 11607,
+      "wr": 0.3471
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.10154,
+      "n": 11607,
+      "wr": 0.3471
+     }
+    ],
+    "best_is_ev": -0.09488,
+    "n_is": 25655,
+    "n_oos": 10996,
+    "fit_seconds": 100.6
+   },
+   "IS": {
+    "asset": "BNB",
+    "tf": "tf3",
+    "trades": 18122,
+    "win_rate_pct": 34.87,
+    "net_ev": -0.09701,
+    "pf": 0.677,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.27,
+    "max_hold_min": 1040.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 6052,
+     "SL": 11634,
+     "TIME": 436
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 25655
+   },
+   "OOS": {
+    "asset": "BNB",
+    "tf": "tf3",
+    "trades": 8423,
+    "win_rate_pct": 34.39,
+    "net_ev": -0.19202,
+    "pf": 0.515,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.02,
+    "max_hold_min": 827.0,
+    "max_hold_x_tf": 6.36,
+    "reasons": {
+     "TP": 2841,
+     "SL": 5478,
+     "TIME": 104
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 10996
+   },
+   "elapsed_s": 188.5
+  },
+  "PAXG:tf3": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.002857944222671733,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.867405667154161,
+    "ent_lo": 0.82657121273841,
+    "hur_hi": 0.5989090132144321,
+    "hur_lo": 0.5805135965316006,
+    "cap_tau": 0.35,
+    "ent_filter": null,
+    "align": false,
+    "frac_d": 0.25,
+    "ic": [
+     0.00263,
+     -0.01296,
+     -0.0152,
+     -0.0126
+    ],
+    "fit_note": "IS-only grid 162 variants, 4342 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.06032,
+      "n": 742,
+      "wr": 0.3369
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.0619,
+      "n": 703,
+      "wr": 0.3201
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.06576,
+      "n": 773,
+      "wr": 0.3182
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed15",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.078,
+      "n": 744,
+      "wr": 0.3441
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.07819,
+      "n": 722,
+      "wr": 0.2978
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed15",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.07842,
+      "n": 710,
+      "wr": 0.3324
+     },
+     {
+      "weights": "prior_long",
+      "rr": "regime",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.07856,
+      "n": 743,
+      "wr": 0.3378
+     },
+     {
+      "weights": "prior_long",
+      "rr": "regime",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.08224,
+      "n": 711,
+      "wr": 0.3235
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.08455,
+      "n": 795,
+      "wr": 0.2717
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.08513,
+      "n": 758,
+      "wr": 0.2757
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.08695,
+      "n": 773,
+      "wr": 0.282
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.08803,
+      "n": 716,
+      "wr": 0.2723
+     }
+    ],
+    "best_is_ev": -0.06032,
+    "n_is": 4342,
+    "n_oos": 1988,
+    "fit_seconds": 2.0
+   },
+   "IS": {
+    "asset": "PAXG",
+    "tf": "tf3",
+    "trades": 865,
+    "win_rate_pct": 33.18,
+    "net_ev": -0.06292,
+    "pf": 0.447,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.02,
+    "max_hold_min": 1020.0,
+    "max_hold_x_tf": 7.85,
+    "reasons": {
+     "TP": 15,
+     "SL": 83,
+     "TIME": 767
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 4342
+   },
+   "OOS": {
+    "asset": "PAXG",
+    "tf": "tf3",
+    "trades": 392,
+    "win_rate_pct": 28.57,
+    "net_ev": -0.10707,
+    "pf": 0.273,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.37,
+    "max_hold_min": 1020.0,
+    "max_hold_x_tf": 7.85,
+    "reasons": {
+     "TP": 6,
+     "SL": 55,
+     "TIME": 331
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 1988
+   },
+   "elapsed_s": 3.3
+  },
+  "BTC:tf4": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     -0.7251812896283367,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.0009148005869105394,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.7080562991048093,
+    "ent_lo": 0.6470626621738642,
+    "hur_hi": 0.5781701905793535,
+    "hur_lo": 0.5611746984431157,
+    "cap_tau": null,
+    "ent_filter": null,
+    "align": false,
+    "frac_d": 0.25,
+    "ic": [
+     -0.02402,
+     -0.02083,
+     -0.01201,
+     0.0108
+    ],
+    "fit_note": "IS-only grid 162 variants, 13831 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.11536,
+      "n": 6746,
+      "wr": 0.3418
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.11563,
+      "n": 6751,
+      "wr": 0.3419
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.11568,
+      "n": 6749,
+      "wr": 0.3418
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.11691,
+      "n": 6737,
+      "wr": 0.3408
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.11713,
+      "n": 6743,
+      "wr": 0.3408
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.11717,
+      "n": 6747,
+      "wr": 0.34
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.11717,
+      "n": 6747,
+      "wr": 0.34
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.11719,
+      "n": 6740,
+      "wr": 0.3408
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.11731,
+      "n": 6747,
+      "wr": 0.3399
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.1174,
+      "n": 6752,
+      "wr": 0.34
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.1174,
+      "n": 6752,
+      "wr": 0.34
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.11745,
+      "n": 6750,
+      "wr": 0.34
+     }
+    ],
+    "best_is_ev": -0.11536,
+    "n_is": 13831,
+    "n_oos": 5928,
+    "fit_seconds": 74.9
+   },
+   "IS": {
+    "asset": "BTC",
+    "tf": "tf4",
+    "trades": 12229,
+    "win_rate_pct": 33.59,
+    "net_ev": -0.11809,
+    "pf": 0.629,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.85,
+    "max_hold_min": 1976.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 4079,
+     "SL": 8093,
+     "TIME": 57
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 13831
+   },
+   "OOS": {
+    "asset": "BTC",
+    "tf": "tf4",
+    "trades": 5330,
+    "win_rate_pct": 33.66,
+    "net_ev": -0.19231,
+    "pf": 0.511,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.27,
+    "max_hold_min": 1952.0,
+    "max_hold_x_tf": 7.9,
+    "reasons": {
+     "TP": 1786,
+     "SL": 3524,
+     "TIME": 20
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 5928
+   },
+   "elapsed_s": 168.2
+  },
+  "ETH:tf4": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     -0.7280577954583651,
+     0.03716835463092626,
+     -0.019234765134177875,
+     0.021432312215317585,
+     0.011513572165806518
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.0011559776020285243,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.7135295294952056,
+    "ent_lo": 0.6557186073142985,
+    "hur_hi": 0.5896551655088486,
+    "hur_lo": 0.5723236601393485,
+    "cap_tau": 0.35,
+    "ent_filter": null,
+    "align": false,
+    "frac_d": 0.25,
+    "ic": [
+     0.01242,
+     -0.00788,
+     0.01176,
+     0.00337
+    ],
+    "fit_note": "IS-only grid 162 variants, 13831 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.08934,
+      "n": 6795,
+      "wr": 0.347
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.08934,
+      "n": 6795,
+      "wr": 0.347
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.08934,
+      "n": 6795,
+      "wr": 0.347
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.08935,
+      "n": 6795,
+      "wr": 0.347
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.08935,
+      "n": 6795,
+      "wr": 0.347
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.08935,
+      "n": 6795,
+      "wr": 0.347
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.08937,
+      "n": 6792,
+      "wr": 0.347
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.08937,
+      "n": 6792,
+      "wr": 0.347
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.08937,
+      "n": 6792,
+      "wr": 0.347
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.09215,
+      "n": 6800,
+      "wr": 0.3443
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.09216,
+      "n": 6800,
+      "wr": 0.3443
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.09218,
+      "n": 6797,
+      "wr": 0.3443
+     }
+    ],
+    "best_is_ev": -0.08934,
+    "n_is": 13831,
+    "n_oos": 5928,
+    "fit_seconds": 71.1
+   },
+   "IS": {
+    "asset": "ETH",
+    "tf": "tf4",
+    "trades": 12605,
+    "win_rate_pct": 34.44,
+    "net_ev": -0.09166,
+    "pf": 0.692,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.33,
+    "max_hold_min": 1491.0,
+    "max_hold_x_tf": 6.04,
+    "reasons": {
+     "TP": 4310,
+     "SL": 8243,
+     "TIME": 52
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 13831
+   },
+   "OOS": {
+    "asset": "ETH",
+    "tf": "tf4",
+    "trades": 5492,
+    "win_rate_pct": 34.03,
+    "net_ev": -0.13816,
+    "pf": 0.595,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.46,
+    "max_hold_min": 988.0,
+    "max_hold_x_tf": 4.0,
+    "reasons": {
+     "TP": 1858,
+     "SL": 3617,
+     "TIME": 17
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 5928
+   },
+   "elapsed_s": 167.1
+  },
+  "BNB:tf4": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     -0.722981564085702,
+     -0.015612126887076283,
+     -0.07238916282318128,
+     -0.04411272884645654,
+     -0.03513126884382561
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.0012631758227261917,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.7223783841287329,
+    "ent_lo": 0.6734524977763283,
+    "hur_hi": 0.5754891506466994,
+    "hur_lo": 0.5535924946380427,
+    "cap_tau": 0.35,
+    "ent_filter": null,
+    "align": false,
+    "frac_d": 0.75,
+    "ic": [
+     -0.00768,
+     -0.02597,
+     -0.01468,
+     -0.00511
+    ],
+    "fit_note": "IS-only grid 162 variants, 13501 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.10311,
+      "n": 6597,
+      "wr": 0.342
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.10311,
+      "n": 6597,
+      "wr": 0.342
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.10311,
+      "n": 6597,
+      "wr": 0.342
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.10312,
+      "n": 6594,
+      "wr": 0.3418
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.10312,
+      "n": 6594,
+      "wr": 0.3418
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.10312,
+      "n": 6594,
+      "wr": 0.3418
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.10316,
+      "n": 6602,
+      "wr": 0.342
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.10316,
+      "n": 6602,
+      "wr": 0.342
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.10316,
+      "n": 6602,
+      "wr": 0.342
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.10555,
+      "n": 6595,
+      "wr": 0.3395
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.10558,
+      "n": 6592,
+      "wr": 0.3395
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.1056,
+      "n": 6600,
+      "wr": 0.3395
+     }
+    ],
+    "best_is_ev": -0.10311,
+    "n_is": 13501,
+    "n_oos": 5788,
+    "fit_seconds": 74.3
+   },
+   "IS": {
+    "asset": "BNB",
+    "tf": "tf4",
+    "trades": 11950,
+    "win_rate_pct": 34.39,
+    "net_ev": -0.09992,
+    "pf": 0.673,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.7,
+    "max_hold_min": 1881.0,
+    "max_hold_x_tf": 7.62,
+    "reasons": {
+     "TP": 4084,
+     "SL": 7817,
+     "TIME": 49
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 13501
+   },
+   "OOS": {
+    "asset": "BNB",
+    "tf": "tf4",
+    "trades": 5300,
+    "win_rate_pct": 34.58,
+    "net_ev": -0.18941,
+    "pf": 0.522,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 1.39,
+    "max_hold_min": 1200.0,
+    "max_hold_x_tf": 4.86,
+    "reasons": {
+     "TP": 1829,
+     "SL": 3454,
+     "TIME": 17
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 5788
+   },
+   "elapsed_s": 166.2
+  },
+  "PAXG:tf4": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.002857944222671733,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.867405667154161,
+    "ent_lo": 0.8257390004874943,
+    "hur_hi": 0.6058346295540262,
+    "hur_lo": 0.5867646135957783,
+    "cap_tau": 0.25,
+    "ent_filter": null,
+    "align": false,
+    "frac_d": 0.5,
+    "ic": [
+     -0.03158,
+     -0.05226,
+     0.01445,
+     0.0121
+    ],
+    "fit_note": "IS-only grid 162 variants, 2171 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.05745,
+      "n": 402,
+      "wr": 0.3756
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.06841,
+      "n": 379,
+      "wr": 0.3852
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.07566,
+      "n": 388,
+      "wr": 0.3711
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.07976,
+      "n": 384,
+      "wr": 0.3229
+     },
+     {
+      "weights": "single",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.08351,
+      "n": 377,
+      "wr": 0.3501
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.08418,
+      "n": 396,
+      "wr": 0.3106
+     },
+     {
+      "weights": "prior_long",
+      "rr": "regime",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.08462,
+      "n": 408,
+      "wr": 0.3824
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 2.5,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.08633,
+      "n": 424,
+      "wr": 0.4033
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed15",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.08731,
+      "n": 407,
+      "wr": 0.3808
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.08831,
+      "n": 385,
+      "wr": 0.3247
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.08831,
+      "n": 385,
+      "wr": 0.3247
+     },
+     {
+      "weights": "prior_long",
+      "rr": "regime",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.08831,
+      "n": 382,
+      "wr": 0.3927
+     }
+    ],
+    "best_is_ev": -0.05745,
+    "n_is": 2171,
+    "n_oos": 994,
+    "fit_seconds": 1.2
+   },
+   "IS": {
+    "asset": "PAXG",
+    "tf": "tf4",
+    "trades": 459,
+    "win_rate_pct": 36.6,
+    "net_ev": -0.0507,
+    "pf": 0.604,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.12,
+    "max_hold_min": 1920.0,
+    "max_hold_x_tf": 7.77,
+    "reasons": {
+     "TP": 23,
+     "SL": 78,
+     "TIME": 358
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 2171
+   },
+   "OOS": {
+    "asset": "PAXG",
+    "tf": "tf4",
+    "trades": 225,
+    "win_rate_pct": 32.44,
+    "net_ev": -0.10851,
+    "pf": 0.357,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.27,
+    "max_hold_min": 1920.0,
+    "max_hold_x_tf": 7.77,
+    "reasons": {
+     "TP": 9,
+     "SL": 56,
+     "TIME": 160
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 994
+   },
+   "elapsed_s": 2.3
+  },
+  "BTC:tf6": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     -0.7777112363069711,
+     0.029497332661962455,
+     0.008639054951467866,
+     -0.04236718397118129,
+     0.007557894535410153
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.0009148005869105394,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.6610239013167017,
+    "ent_lo": 0.5973680422899158,
+    "hur_hi": 0.5801426777373803,
+    "hur_lo": 0.5653241274133671,
+    "cap_tau": null,
+    "ent_filter": null,
+    "align": false,
+    "frac_d": 0.25,
+    "ic": [
+     0.0146,
+     0.01001,
+     -0.02108,
+     -0.00194
+    ],
+    "fit_note": "IS-only grid 162 variants, 9488 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.11572,
+      "n": 4693,
+      "wr": 0.3431
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.11572,
+      "n": 4693,
+      "wr": 0.3431
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.11572,
+      "n": 4693,
+      "wr": 0.3431
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.11625,
+      "n": 4695,
+      "wr": 0.3423
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.11625,
+      "n": 4695,
+      "wr": 0.3423
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.11625,
+      "n": 4695,
+      "wr": 0.3423
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.11631,
+      "n": 4695,
+      "wr": 0.3423
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.11631,
+      "n": 4695,
+      "wr": 0.3423
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.11631,
+      "n": 4695,
+      "wr": 0.3423
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.11771,
+      "n": 4694,
+      "wr": 0.3413
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.11825,
+      "n": 4696,
+      "wr": 0.3405
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.11831,
+      "n": 4696,
+      "wr": 0.3405
+     }
+    ],
+    "best_is_ev": -0.11572,
+    "n_is": 9488,
+    "n_oos": 4068,
+    "fit_seconds": 65.7
+   },
+   "IS": {
+    "asset": "BTC",
+    "tf": "tf6",
+    "trades": 8934,
+    "win_rate_pct": 33.62,
+    "net_ev": -0.11891,
+    "pf": 0.628,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 1.03,
+    "max_hold_min": 1539.0,
+    "max_hold_x_tf": 4.28,
+    "reasons": {
+     "TP": 2990,
+     "SL": 5921,
+     "TIME": 23
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 9488
+   },
+   "OOS": {
+    "asset": "BTC",
+    "tf": "tf6",
+    "trades": 3840,
+    "win_rate_pct": 34.9,
+    "net_ev": -0.17874,
+    "pf": 0.539,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 1.88,
+    "max_hold_min": 1440.0,
+    "max_hold_x_tf": 4.0,
+    "reasons": {
+     "TP": 1337,
+     "SL": 2496,
+     "TIME": 7
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 4068
+   },
+   "elapsed_s": 162.1
+  },
+  "ETH:tf6": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     -0.7119440810286163,
+     -0.04987033965465257,
+     0.04493912573863367,
+     0.0046052137698539735,
+     0.004880012356367308
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.0011559776020285243,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.6698200267820129,
+    "ent_lo": 0.6094504093250492,
+    "hur_hi": 0.5907951664546286,
+    "hur_lo": 0.5766012702779343,
+    "cap_tau": null,
+    "ent_filter": null,
+    "align": false,
+    "frac_d": 0.25,
+    "ic": [
+     -0.01541,
+     0.01448,
+     -0.00022,
+     0.00241
+    ],
+    "fit_note": "IS-only grid 162 variants, 9488 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.07815,
+      "n": 4717,
+      "wr": 0.3587
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.07815,
+      "n": 4717,
+      "wr": 0.3587
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.07815,
+      "n": 4717,
+      "wr": 0.3587
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.07829,
+      "n": 4718,
+      "wr": 0.3588
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.07829,
+      "n": 4718,
+      "wr": 0.3588
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.07829,
+      "n": 4718,
+      "wr": 0.3588
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.07829,
+      "n": 4718,
+      "wr": 0.3588
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.07829,
+      "n": 4718,
+      "wr": 0.3588
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.07829,
+      "n": 4718,
+      "wr": 0.3588
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.08397,
+      "n": 4721,
+      "wr": 0.3535
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.08397,
+      "n": 4721,
+      "wr": 0.3535
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.08397,
+      "n": 4721,
+      "wr": 0.3533
+     }
+    ],
+    "best_is_ev": -0.07815,
+    "n_is": 9488,
+    "n_oos": 4068,
+    "fit_seconds": 62.5
+   },
+   "IS": {
+    "asset": "ETH",
+    "tf": "tf6",
+    "trades": 9105,
+    "win_rate_pct": 34.54,
+    "net_ev": -0.08899,
+    "pf": 0.7,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 17.82,
+    "max_hold_min": 1440.0,
+    "max_hold_x_tf": 4.0,
+    "reasons": {
+     "TP": 3143,
+     "SL": 5952,
+     "TIME": 10
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 9488
+   },
+   "OOS": {
+    "asset": "ETH",
+    "tf": "tf6",
+    "trades": 3946,
+    "win_rate_pct": 34.69,
+    "net_ev": -0.13033,
+    "pf": 0.615,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 14.3,
+    "max_hold_min": 1440.0,
+    "max_hold_x_tf": 4.0,
+    "reasons": {
+     "TP": 1366,
+     "SL": 2574,
+     "TIME": 6
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 4068
+   },
+   "elapsed_s": 159.8
+  },
+  "BNB:tf6": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     -1.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.0012631758227261917,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.6849982905276047,
+    "ent_lo": 0.6353108511383884,
+    "hur_hi": 0.5782546463780416,
+    "hur_lo": 0.5579959239898029,
+    "cap_tau": null,
+    "ent_filter": null,
+    "align": false,
+    "frac_d": 0.25,
+    "ic": [
+     -0.00694,
+     -0.03378,
+     -0.01473,
+     0.00534
+    ],
+    "fit_note": "IS-only grid 162 variants, 9262 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.10712,
+      "n": 4596,
+      "wr": 0.3344
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.10723,
+      "n": 4596,
+      "wr": 0.3344
+     },
+     {
+      "weights": "ic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.1075,
+      "n": 4597,
+      "wr": 0.3346
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.10853,
+      "n": 4596,
+      "wr": 0.3331
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.10853,
+      "n": 4596,
+      "wr": 0.3331
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.10853,
+      "n": 4596,
+      "wr": 0.3331
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.10864,
+      "n": 4596,
+      "wr": 0.3331
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.10864,
+      "n": 4596,
+      "wr": 0.3331
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.10864,
+      "n": 4596,
+      "wr": 0.3331
+     },
+     {
+      "weights": "logistic",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.1089,
+      "n": 4597,
+      "wr": 0.3333
+     },
+     {
+      "weights": "prior",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.1089,
+      "n": 4597,
+      "wr": 0.3333
+     },
+     {
+      "weights": "prior_short",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.1089,
+      "n": 4597,
+      "wr": 0.3333
+     }
+    ],
+    "best_is_ev": -0.10712,
+    "n_is": 9262,
+    "n_oos": 3971,
+    "fit_seconds": 64.6
+   },
+   "IS": {
+    "asset": "BNB",
+    "tf": "tf6",
+    "trades": 8788,
+    "win_rate_pct": 34.41,
+    "net_ev": -0.10031,
+    "pf": 0.673,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 2.87,
+    "max_hold_min": 2064.0,
+    "max_hold_x_tf": 5.73,
+    "reasons": {
+     "TP": 3014,
+     "SL": 5758,
+     "TIME": 16
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 9262
+   },
+   "OOS": {
+    "asset": "BNB",
+    "tf": "tf6",
+    "trades": 3841,
+    "win_rate_pct": 34.6,
+    "net_ev": -0.19173,
+    "pf": 0.52,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 27.57,
+    "max_hold_min": 1440.0,
+    "max_hold_x_tf": 4.0,
+    "reasons": {
+     "TP": 1328,
+     "SL": 2512,
+     "TIME": 1
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 3971
+   },
+   "elapsed_s": 160.2
+  },
+  "PAXG:tf6": {
+   "policy": {
+    "feature_names": [
+     "EST:kalman",
+     "EST:ou_z",
+     "EST:vpd",
+     "EST:wick"
+    ],
+    "weights": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "atr_mult": 4.0,
+    "noise_floor": 0.002857944222671733,
+    "rr_mode": "fixed2",
+    "rr_fixed": 2.0,
+    "ent_hi": 0.867405667154161,
+    "ent_lo": 0.8257390004874943,
+    "hur_hi": 0.6042038719403245,
+    "hur_lo": 0.5842573542117963,
+    "cap_tau": null,
+    "ent_filter": null,
+    "align": false,
+    "frac_d": 0.25,
+    "ic": [
+     0.00136,
+     0.00494,
+     0.01306,
+     0.00675
+    ],
+    "fit_note": "IS-only grid 162 variants, 1448 IS decisions"
+   },
+   "calibration": {
+    "grid": [
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.03682,
+      "n": 298,
+      "wr": 0.4161
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.03855,
+      "n": 314,
+      "wr": 0.4204
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.04179,
+      "n": 300,
+      "wr": 0.41
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 2.5,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.06496,
+      "n": 388,
+      "wr": 0.4149
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed15",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.06676,
+      "n": 306,
+      "wr": 0.4216
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed15",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.06882,
+      "n": 322,
+      "wr": 0.4348
+     },
+     {
+      "weights": "prior_long",
+      "rr": "regime",
+      "atr": 4.0,
+      "tau": 0.25,
+      "entf": null,
+      "align": false,
+      "ev": -0.06943,
+      "n": 320,
+      "wr": 0.4313
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 2.5,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.0701,
+      "n": 364,
+      "wr": 0.4176
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed15",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.07028,
+      "n": 309,
+      "wr": 0.4207
+     },
+     {
+      "weights": "prior_long",
+      "rr": "regime",
+      "atr": 4.0,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.07059,
+      "n": 303,
+      "wr": 0.4191
+     },
+     {
+      "weights": "prior_long",
+      "rr": "fixed2",
+      "atr": 2.5,
+      "tau": null,
+      "entf": null,
+      "align": false,
+      "ev": -0.07182,
+      "n": 347,
+      "wr": 0.415
+     },
+     {
+      "weights": "prior_long",
+      "rr": "regime",
+      "atr": 4.0,
+      "tau": 0.35,
+      "entf": null,
+      "align": false,
+      "ev": -0.07447,
+      "n": 306,
+      "wr": 0.4183
+     }
+    ],
+    "best_is_ev": -0.03682,
+    "n_is": 1448,
+    "n_oos": 662,
+    "fit_seconds": 1.0
+   },
+   "IS": {
+    "asset": "PAXG",
+    "tf": "tf6",
+    "trades": 319,
+    "win_rate_pct": 39.81,
+    "net_ev": -0.03027,
+    "pf": 0.78,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.09,
+    "max_hold_min": 2880.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 31,
+     "SL": 73,
+     "TIME": 215
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 1448
+   },
+   "OOS": {
+    "asset": "PAXG",
+    "tf": "tf6",
+    "trades": 150,
+    "win_rate_pct": 34.0,
+    "net_ev": -0.09581,
+    "pf": 0.468,
+    "avg_rr": 2.0,
+    "win_min_pct": 60.0,
+    "win_max_pct": 60.0,
+    "all_win_min_pct": 0.57,
+    "max_hold_min": 2880.0,
+    "max_hold_x_tf": 8.0,
+    "reasons": {
+     "TP": 11,
+     "SL": 45,
+     "TIME": 94
+    },
+    "rr_set": [
+     2.0
+    ],
+    "decisions": 662
+   },
+   "elapsed_s": 2.0
+  }
+ },
+ "all_pass": false
+}

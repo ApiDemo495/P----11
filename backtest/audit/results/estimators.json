@@ -1,0 +1,201 @@
+{
+ "generated_at": "2026-12-07 13:00:19 UTC",
+ "protocol": {
+  "rr": 2.0,
+  "cap_mult": 3,
+  "atr_mult": 1.5,
+  "atr_window": "lane-scaled (tf_duration in bars)",
+  "warmup_bars": 600,
+  "target_decisions": 4000,
+  "split": "70% IS / 30% OOS chronological per asset",
+  "fill": "entry Open[t+1], pessimistic SL-first intrabar, round-trip venue friction + vol-scaled slippage"
+ },
+ "excluded_math": {
+  "20": "confidence multiplier (not a directional claim)",
+  "21": "the CCI aggregator itself (not a component claim)",
+  "28": "ARC risk-layer price level (not a directional claim)",
+  "29": "DLP risk-layer price level (not a directional claim)",
+  "30": "PCV post-CCI validator (consumes the CCI, not a signal)",
+  "32": "DBI live order-book depth (needs live book \u2014 ungradeable on klines)",
+  "33": "MPD live micro-price (needs live book \u2014 ungradeable on klines)",
+  "34": "CWA cancel elasticity (needs live book \u2014 ungradeable on klines)",
+  "35": "LNP liquidation pressure (needs live book \u2014 ungradeable on klines)",
+  "41": "FND funding archive (no funding tape on klines \u2014 ungradeable)"
+ },
+ "excluded_est": {
+  "hurst": "trend-strength regime key (no standalone direction)",
+  "entropy": "Brownian-chop filter mandated for tf1/tf2 (no direction)",
+  "kurt": "tail-risk regime key (no standalone direction)",
+  "corr_break": "cross-asset coupling regime key (no direction)",
+  "kinetic": "market-temperature magnitude (no standalone direction)"
+ },
+ "pooled": {
+  "EST:mom": {
+   "module": "est",
+   "is_n": 32361,
+   "oos_n": 13976,
+   "cells_pos_oos": 0,
+   "cells": 20,
+   "silent": false,
+   "is_ev": -0.20465,
+   "oos_ev": -0.2089
+  },
+  "EST:ffd": {
+   "module": "est",
+   "is_n": 32361,
+   "oos_n": 13976,
+   "cells_pos_oos": 0,
+   "cells": 20,
+   "silent": false,
+   "is_ev": -0.20264,
+   "oos_ev": -0.22208
+  },
+  "EST:ou_z": {
+   "module": "est",
+   "is_n": 32361,
+   "oos_n": 13976,
+   "cells_pos_oos": 0,
+   "cells": 20,
+   "silent": false,
+   "is_ev": -0.18499,
+   "oos_ev": -0.21379
+  },
+  "EST:kalman": {
+   "module": "est",
+   "is_n": 32361,
+   "oos_n": 13976,
+   "cells_pos_oos": 0,
+   "cells": 20,
+   "silent": false,
+   "is_ev": -0.20169,
+   "oos_ev": -0.20309
+  },
+  "EST:obi": {
+   "module": "est",
+   "is_n": 32361,
+   "oos_n": 13976,
+   "cells_pos_oos": 0,
+   "cells": 20,
+   "silent": false,
+   "is_ev": -0.20382,
+   "oos_ev": -0.21588
+  },
+  "EST:wick": {
+   "module": "est",
+   "is_n": 32361,
+   "oos_n": 13976,
+   "cells_pos_oos": 0,
+   "cells": 20,
+   "silent": false,
+   "is_ev": -0.20174,
+   "oos_ev": -0.21997
+  },
+  "EST:vpd": {
+   "module": "est",
+   "is_n": 32361,
+   "oos_n": 13976,
+   "cells_pos_oos": 0,
+   "cells": 20,
+   "silent": false,
+   "is_ev": -0.19407,
+   "oos_ev": -0.22083
+  },
+  "EST:resmom": {
+   "module": "est",
+   "is_n": 32361,
+   "oos_n": 13976,
+   "cells_pos_oos": 0,
+   "cells": 20,
+   "silent": true,
+   "is_ev": -0.20239,
+   "oos_ev": -0.21548
+  },
+  "EST:fpd": {
+   "module": "est",
+   "is_n": 32361,
+   "oos_n": 13976,
+   "cells_pos_oos": 0,
+   "cells": 20,
+   "silent": false,
+   "is_ev": -0.20438,
+   "oos_ev": -0.2087
+  },
+  "EST:donchian": {
+   "module": "est",
+   "is_n": 32361,
+   "oos_n": 13976,
+   "cells_pos_oos": 0,
+   "cells": 20,
+   "silent": false,
+   "is_ev": -0.20767,
+   "oos_ev": -0.21016
+  },
+  "EST:rsi": {
+   "module": "est",
+   "is_n": 32361,
+   "oos_n": 13976,
+   "cells_pos_oos": 0,
+   "cells": 20,
+   "silent": false,
+   "is_ev": -0.18272,
+   "oos_ev": -0.21639
+  },
+  "EST:vwap_dev": {
+   "module": "est",
+   "is_n": 32361,
+   "oos_n": 13976,
+   "cells_pos_oos": 0,
+   "cells": 20,
+   "silent": false,
+   "is_ev": -0.20533,
+   "oos_ev": -0.20965
+  },
+  "EST:streak": {
+   "module": "est",
+   "is_n": 32361,
+   "oos_n": 13976,
+   "cells_pos_oos": 0,
+   "cells": 20,
+   "silent": false,
+   "is_ev": -0.19174,
+   "oos_ev": -0.21138
+  },
+  "EST:tod": {
+   "module": "est",
+   "is_n": 32361,
+   "oos_n": 13976,
+   "cells_pos_oos": 0,
+   "cells": 20,
+   "silent": false,
+   "is_ev": -0.19361,
+   "oos_ev": -0.21086
+  },
+  "EST:lead": {
+   "module": "est",
+   "is_n": 32361,
+   "oos_n": 13976,
+   "cells_pos_oos": 0,
+   "cells": 20,
+   "silent": false,
+   "is_ev": -0.20033,
+   "oos_ev": -0.21111
+  }
+ },
+ "collinear_pairs": [
+  {
+   "a": "EST:fpd",
+   "b": "EST:mom",
+   "corr": 0.996
+  },
+  {
+   "a": "EST:donchian",
+   "b": "EST:rsi",
+   "corr": -0.78
+  },
+  {
+   "a": "EST:rsi",
+   "b": "EST:vwap_dev",
+   "corr": -0.76
+  }
+ ]
+}
