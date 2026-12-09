@@ -149,6 +149,18 @@ CELL_CHAIN: dict[tuple[str, str], str] = {
     ("SOL", "tf5"): "rescue_first",
 }
 
+#: per-cell EDGE MASK (train-selected, 2026-12-09 — same protocol as
+#: CELL_CHAIN: pick on the cell's TRAIN slice, read TEST once). On these
+#: four cells the walk-forward edge model's raw side was the deciding
+#: tier at ~52 % (coin flip) while the measured tiers below it won; the
+#: train slice preferred no-edge in exactly these cells, and the mask is
+#: identical whether picked at 1.5:1 or 2:1. Pooled effect with
+#: BRAIN_THR=0.10: train 53.6/53.2/53.2 → 55.1/55.0/55.0, OOS test
+#: 55.9/55.5/55.4 → 58.2/57.9/57.8 (1:1/1.5:1/2:1), abstentions 0.
+CELL_NO_EDGE: set[tuple[str, str]] = {
+    ("BNB", "tf5"), ("ETH", "tf2"), ("PAXG", "tf3"), ("PAXG", "tf4"),
+}
+
 SOURCE: dict[str, str] = {
     "tape": "tape-coherence",
     "tape-drift-fade": "tape-drift-fade",
@@ -223,8 +235,13 @@ FWD_THR = 0.05
 #: impulse tier: regime-state confidence bar (the old
 #: IMPULSE_RESCUE_MIN_CONF)
 IMP_THR = 0.15
-#: brain tier: consensus-strength bar
-BRAIN_THR = 0.25
+#: brain tier: consensus-strength bar. MEASURED 2026-12-09 on the 2,550
+#: captured real decision points (wr_sweep protocol: candidates picked on
+#: TRAIN, TEST read once out of sample): 0.25 → 0.10 lifted pooled train
+#: WR 53.6 → 55.1 and test WR 55.4 → 57.8 at 2:1 with abstentions still
+#: 0. A brain vote between 0.10 and 0.25 strength beat every tier below
+#: it on both splits, so the bar now admits it.
+BRAIN_THR = 0.10
 
 
 def resolve(e: dict) -> tuple[int, str, list]:
@@ -264,6 +281,11 @@ def resolve(e: dict) -> tuple[int, str, list]:
         _chain_name = CELL_CHAIN.get((str(cell[0]), str(cell[1])))
     order = tuple(e.get("order")
                   or CHAIN_ORDERS.get(_chain_name or DEFAULT_CHAIN, ORDER))
+    # the per-cell edge mask: on the four measured cells the edge tier
+    # does not get to decide (it pre-empts the stronger measured tiers
+    # below it at coin-flip accuracy — see CELL_NO_EDGE)
+    if isinstance(cell, tuple) and cell in CELL_NO_EDGE and "edge" in order:
+        order = tuple(t for t in order if t != "edge")
 
     for name in order:
         side = 0

@@ -2315,56 +2315,9 @@ class PredictionEngine:
             except Exception:
                 fin["p_correct"] = None
                 fin["calib_iso"] = {"source": "error", "p": None, "n": 0}
-            # ── THE WORTH-IT VERDICT on every card (user order 2026-11-29:
-            # "Add a blue box below buy sell signal telling me is that trade
-            # worth it or not ... on blue box I need proper reason"). It is
-            # computed here with the GRC's own measured inputs so the HERO
-            # card carries it continuously; the ▶ ANALYSE box recomputes it
-            # with the full recheck chain (4 brains × 2 rounds, offline
-            # agent, optional API) and the sealed-window comparison. It
-            # never withholds the call — it says whether to ACT on it.
-            try:
-                from .verdict import worth_the_trade as _worth_g
-                from .config import asset_issue_floor as _aif_g
-                _rc_g = self.regime_conflict(symbol, int(_dir_final or 0))
-                fin["regime_conflict"] = _rc_g
-                _lstats_g: dict = {}
-                try:
-                    _lstats_g = self.ledger.stats(symbol, tf) or {}
-                except Exception:
-                    _lstats_g = {}
-                _cyc_w = self.cycles.get((symbol, tf))
-                _exp_bps_g = (_lstats_g.get("exp_bps_recent")
-                              if int(_lstats_g.get("exp_n_recent") or 0) >= 20
-                              else _lstats_g.get("exp_bps"))
-                _exp_n_g = int(_lstats_g.get("exp_n_recent")
-                               if int(_lstats_g.get("exp_n_recent") or 0) >= 20
-                               else (_lstats_g.get("n") or 0))
-                fin["worth"] = _worth_g(
-                    direction=int(_dir_final or 0),
-                    confidence=float(fin.get("confidence") or 0.0),
-                    conf_floor=float(_aif_g(symbol)),
-                    ratio=2.0,
-                    p_correct=fin.get("p_correct"),
-                    p_correct_n=int(fin.get("calib_n") or 0),
-                    winrate=(fin.get("winrate")
-                             if isinstance(fin.get("winrate"),
-                                           (int, float)) else None),
-                    winrate_n=int(fin.get("winrate_n") or 0),
-                    exp_bps=_exp_bps_g, exp_n=_exp_n_g,
-                    gate_ok=bool(fin.get("gate_ok")),
-                    regime_conflict=_rc_g,
-                    trend_flip=fin.get("trend_flip"),
-                    impulse_rescue=fin.get("impulse_rescue"),
-                    forward_rescue=fin.get("forward_rescue"),
-                    locked_call=({"direction": int(getattr(_cyc_w, "direction",
-                                                           0) or 0)}
-                                 if _cyc_w is not None else None),
-                    levels_ok=True)
-            except Exception:
-                log.exception("worth-the-trade (grc) failed %s/%s",
-                              symbol, tf)
-                fin["worth"] = None
+            # (WORTH-IT verdict moved below — it now runs AFTER the
+            # final-chain publication so the blue box always quotes the
+            # confidence the card actually ships)
             pack = dict(pack)
             pack["direction"] = _dir_final
             pack["cci_adjusted_raw"] = pack["cci_adjusted"]
@@ -2581,6 +2534,57 @@ class PredictionEngine:
                     fin["published_chain_conf"] = round(
                         float(_fcal_f["confidence"]), 4)
                     fin["published_chain_snr"] = _fcal_f["snr"]
+                    # ── PUBLISH THE FUSED CALIBRATION AS THE NUMBER ────
+                    # (2026-12-09): the chain above is regenerated from
+                    # the score that actually ships — fusion rescales
+                    # cci_adjusted (pack["cci_adjusted"] = _beh["score"])
+                    # AFTER the original calibration ran — but the
+                    # published number still described the PRE-fusion
+                    # score. Live cells showed chain 0.789 beside a card
+                    # confidence 0.023 (BTC tf2): the panel auditing a
+                    # different number than the card printed. One number,
+                    # one owner: the regenerated calibration times the
+                    # documented bounded post-stages (emotion/micro
+                    # bands, calibration factor, advanced layer),
+                    # clipped to the calibration's own [0.02, 0.98] band
+                    # so no stack of dampers can collapse a fused setup
+                    # back into paralysis, and no boost can publish a
+                    # probability above 1.0.
+                    _post_f = (
+                        (1.0 + float(fin.get("emotion_band") or 0.0))
+                        * (1.0 + float(fin.get("micro_band") or 0.0))
+                        * float(fin.get("calibration_factor") or 1.0)
+                        * float(fin.get("adv_conf_mult") or 1.0))
+                    _new_f = float(_fcal_f["confidence"]) * _post_f
+                    if math.isfinite(_new_f):
+                        fin["confidence"] = round(
+                            max(0.02, min(0.98, _new_f)), 4)
+                        try:
+                            _thr_f = self.rl.issue_threshold(
+                                self._rl_state.get((symbol, tf), {})
+                                .get("ctx"))
+                            fin["issued"] = (
+                                float(fin["confidence"]) > _thr_f
+                                and float(fin["confidence"])
+                                > float(fin.get("asset_floor") or 0.0))
+                        except Exception:  # noqa: BLE001 — fall back to
+                            # the published floor rather than crash the
+                            # chain (the try is a guard, not a swallow)
+                            fin["issued"] = (
+                                float(fin["confidence"])
+                                > CONFIDENCE_FLOOR)
+                        # the isotonic map must read the number that
+                        # ships, not the pre-fusion one it was shown
+                        try:
+                            _cv_f = self.calib.apply(
+                                symbol, tf, fin["confidence"])
+                            fin["p_correct"] = _cv_f.get("p")
+                            fin["calib_iso"] = _cv_f
+                        except Exception:  # noqa: BLE001, S110 — the
+                            # published number stands without an isotonic
+                            # reading; a calibration outage must not
+                            # take the trade down with it
+                            pass
                     _gap = (float(_fcal_f["confidence"])
                             - float(fin.get("confidence") or 0.0))
                     if abs(_gap) > 0.02:
@@ -2640,6 +2644,60 @@ class PredictionEngine:
             except Exception:
                 log.exception("final chain regeneration failed %s|%s",
                               symbol, tf)
+            # ── THE WORTH-IT VERDICT on every card (user order 2026-11-29:
+            # "Add a blue box below buy sell signal telling me is that trade
+            # worth it or not ... on blue box I need proper reason"). It is
+            # computed here with the GRC's own measured inputs so the HERO
+            # card carries it continuously; the ▶ ANALYSE box recomputes it
+            # with the full recheck chain (4 brains × 2 rounds, offline
+            # agent, optional API) and the sealed-window comparison. It
+            # never withholds the call — it says whether to ACT on it.
+            # POSITION (2026-12-09): runs AFTER the final-chain publish
+            # above so every reason quotes the confidence the card ships
+            # (one number, one verdict — the box can never audit a stale
+            # pre-fusion value beside the published one).
+            try:
+                from .verdict import worth_the_trade as _worth_g
+                from .config import asset_issue_floor as _aif_g
+                _rc_g = self.regime_conflict(symbol, int(_dir_final or 0))
+                fin["regime_conflict"] = _rc_g
+                _lstats_g: dict = {}
+                try:
+                    _lstats_g = self.ledger.stats(symbol, tf) or {}
+                except Exception:
+                    _lstats_g = {}
+                _cyc_w = self.cycles.get((symbol, tf))
+                _exp_bps_g = (_lstats_g.get("exp_bps_recent")
+                              if int(_lstats_g.get("exp_n_recent") or 0) >= 20
+                              else _lstats_g.get("exp_bps"))
+                _exp_n_g = int(_lstats_g.get("exp_n_recent")
+                               if int(_lstats_g.get("exp_n_recent") or 0) >= 20
+                               else (_lstats_g.get("n") or 0))
+                fin["worth"] = _worth_g(
+                    direction=int(_dir_final or 0),
+                    confidence=float(fin.get("confidence") or 0.0),
+                    conf_floor=float(_aif_g(symbol)),
+                    ratio=2.0,
+                    p_correct=fin.get("p_correct"),
+                    p_correct_n=int(fin.get("calib_n") or 0),
+                    winrate=(fin.get("winrate")
+                             if isinstance(fin.get("winrate"),
+                                           (int, float)) else None),
+                    winrate_n=int(fin.get("winrate_n") or 0),
+                    exp_bps=_exp_bps_g, exp_n=_exp_n_g,
+                    gate_ok=bool(fin.get("gate_ok")),
+                    regime_conflict=_rc_g,
+                    trend_flip=fin.get("trend_flip"),
+                    impulse_rescue=fin.get("impulse_rescue"),
+                    forward_rescue=fin.get("forward_rescue"),
+                    locked_call=({"direction": int(getattr(_cyc_w, "direction",
+                                                           0) or 0)}
+                                 if _cyc_w is not None else None),
+                    levels_ok=True)
+            except Exception:
+                log.exception("worth-the-trade (grc) failed %s/%s",
+                              symbol, tf)
+                fin["worth"] = None
             results[tf] = {
                 "raw": raws[tf],
                 "adj": adj[tf],

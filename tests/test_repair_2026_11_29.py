@@ -458,18 +458,22 @@ def test_worth_it_box_calls_the_trade_and_justifies_it():
     assert w2["label"] == "NOT WORTH IT"
     assert any("break-even" in r["text"] for r in w2["reasons"])
 
-    # routing held by a regime disagreement = watch, not act
+    # routing held by a regime disagreement: continuous evidence, never
+    # a blocker (2026-12-09 rule — only measured negative EV blocks)
     w3 = worth_the_trade(
         direction=1, confidence=0.3, ratio=2.0,
         regime_conflict={"state": "IMPULSE_BEAR", "regime_conf": 0.2})
-    assert w3["worth"] is False
+    assert w3["worth"] is True
     assert any("HELD" in r["text"] for r in w3["reasons"])
+    assert any(r["kind"] == "against" for r in w3["reasons"])
 
-    # the fresh analysis contradicting the sealed window is a hard no
+    # the fresh analysis contradicting the sealed window sizes down the
+    # fresh side — it does not flip the box to "don't act"
     w4 = worth_the_trade(
         direction=1, confidence=0.3, ratio=2.0,
         locked_call={"direction": -1})
-    assert w4["worth"] is False
+    assert w4["worth"] is True
+    assert any(r["kind"] == "against" for r in w4["reasons"])
 
     # nothing measured yet: the payoff arithmetic carries it, honestly
     w5 = worth_the_trade(direction=1, ratio=2.0)
@@ -477,19 +481,22 @@ def test_worth_it_box_calls_the_trade_and_justifies_it():
     assert w5["why"]
     assert all(isinstance(r["text"], str) and r["text"] for r in w5["reasons"])
 
-    # an AI correction against the call counts against it
+    # an AI correction against the call is advisory evidence — it moves
+    # the score, it never withholds acting (2026-12-09 rule)
     w6 = worth_the_trade(
         direction=1, ratio=2.0,
         ai={"correction": {"direction": -1, "by": "gemini",
                            "reason": "the impulse is bearish"}})
-    assert w6["worth"] is False
+    assert w6["worth"] is True
+    assert any(r["kind"] == "against" for r in w6["reasons"])
 
-    # a whisper under the issue floor is not worth acting on — the call
-    # still ships and is graded; the box just says do not act
+    # a whisper under the issue floor: the call ships, the box sizes it
+    # down — the floor is a continuous weight, not a veto (2026-12-09)
     w7 = worth_the_trade(direction=1, confidence=0.01, conf_floor=0.15,
                          ratio=2.0)
-    assert w7["worth"] is False
+    assert w7["worth"] is True
     assert any("floor" in r["text"] for r in w7["reasons"])
+    assert any(r["kind"] == "against" for r in w7["reasons"])
 
 
 def test_worth_it_box_never_withholds_the_call():

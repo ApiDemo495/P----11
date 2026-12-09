@@ -257,6 +257,15 @@ def reconcile_card(symbol: str, tf: str, card: dict) -> dict:
 # expectancy, voter agreement, the 4-brain recheck, the AI review, and
 # whether routing is currently held. Nothing is invented; when nothing
 # measured exists yet, the box says so and leans on the arithmetic.
+#
+# BLOCKER RULE (2026-12-09, mission: eliminate low-confidence
+# paralysis): `worth` is False ONLY when (a) no side resolved — there
+# is no trade — or (b) measured net EV is strictly negative: the
+# calibrated win probability sits below this geometry's break-even, or
+# the lane's settled expectancy is negative. Confidence floors, regime
+# disagreement, geometry checks, AI corrections and sealed-window
+# conflicts are CONTINUOUS evidence against — they size the position,
+# they never flip the box to "don't act".
 # ═══════════════════════════════════════════════════════════════════════
 
 def worth_the_trade(*, direction: int, confidence: float = 0.0,
@@ -400,6 +409,9 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
              "weak fused score", 0.05)
 
     # ── 7. the AI review (advisory) ─────────────────────────────────────
+    # ADVISORY ONLY (2026-12-09): an agent's correction is evidence in
+    # the continuous score, never a blocker — only measured negative EV
+    # after fees may withhold ACTING on a shipped side.
     _ai = ai or {}
     _corr = _ai.get("correction") or {}
     if _corr and int(_corr.get("direction") or 0) not in (0, int(direction)):
@@ -408,36 +420,37 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
              f"{'BUY' if int(_corr['direction']) > 0 else 'SELL'} "
              f"({str(_corr.get('by') or 'agent')}: "
              f"{str(_corr.get('reason') or '')[:90]})", -0.20)
-        hard.append("the AI review corrects the call")
     elif _corr:
         _add("for", "the AI review concurs with this call", 0.05)
 
-    # ── 8. routing / integrity hard flags ───────────────────────────────
+    # ── 8. routing / integrity flags — CONTINUOUS, never vetoes ──────
+    # (2026-12-09 directive): the only blockers left are measured
+    # negative EV (calibrated p below break-even, negative settled
+    # expectancy). Confidence floors, regime disagreement, geometry and
+    # the sealed-window comparison all move the SCORE and the size the
+    # trader picks — they never flip a shipped side to "don't act".
     if conf_floor and float(confidence or 0.0) < float(conf_floor):
         _add("against",
              f"the call's confidence {float(confidence or 0.0):.3f} is under "
-             f"the asset's issue floor {float(conf_floor):.3f} — publish and "
-             f"grade it, but do not act on a whisper", -0.25)
-        hard.append("the call is under its issue floor")
+             f"the asset's issue floor {float(conf_floor):.3f} — size it "
+             f"down, the side still ships", -0.25)
     if regime_conflict:
         _add("against",
              f"routing is HELD — the 5-state chip reads "
              f"{regime_conflict.get('state')} while this call is "
-             f"{'BUY' if int(direction) > 0 else 'SELL'}; worth watching, "
-             f"not acting", -0.25)
-        hard.append("order routing is held by a regime disagreement")
+             f"{'BUY' if int(direction) > 0 else 'SELL'}; trade the side, "
+             f"route with care", -0.25)
     if not levels_ok:
-        _add("against", "the TP/SL pair does not pass the geometry check",
-             -0.30)
-        hard.append("levels fail the geometry check")
+        _add("against", "the TP/SL pair does not pass the geometry check — "
+             "the default ratio applies", -0.30)
     if not recheck_passed:
         _add("against",
              "the arithmetic recheck flagged items on this prediction",
              -0.10)
     if not gate_ok:
         _add("against",
-             "the call is below its issue floor — it is published and "
-             "graded but sized watch-only", -0.15)
+             "the call sits under its reference floor — published and "
+             "graded, sized down", -0.15)
     _lc = locked_call or {}
     if (_lc.get("direction") and int(_lc["direction"]) != int(direction)):
         _add("against",
@@ -445,9 +458,8 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
              f"{'BUY' if int(direction) > 0 else 'SELL'} while the sealed "
              f"window locked "
              f"{'BUY' if int(_lc['direction']) > 0 else 'SELL'} — the two "
-             f"disagree; take the sealed call or wait for the window",
+             f"disagree; prefer the sealed window's side when routing",
              -0.25)
-        hard.append("the fresh analysis contradicts the sealed window")
 
     worth = not hard
     why = (hard[0] if hard else
