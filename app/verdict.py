@@ -286,12 +286,17 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
                     ai: dict | None = None,
                     recheck_passed: bool = True,
                     locked_call: dict | None = None,
-                    levels_ok: bool = True) -> dict:
-    """Return ``{worth, label, score, why, reasons, breakeven}``.
+                    levels_ok: bool = True,
+                    sleeve_evidence: dict | None = None) -> dict:
+    """Return ``{worth, label, score, why, reasons, breakeven, route}``.
 
     ``worth`` is a recommendation to ACT, never a withheld call: the
     signal itself always ships and is always graded. Reasons are ordered
-    with the deciding one first.
+    with the deciding one first. ``route`` (Stage-2.4) says WHERE the
+    action goes when the directional edge is split: ``directional``
+    normally, a hedged / relative-value / inverse-vol sleeve instead of
+    an unhedged coin flip when confidence < 0.40 or the against-reasons
+    carry the case.
     """
     reasons: list[dict] = []
     hard: list[str] = []
@@ -466,9 +471,47 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
            next((r["text"] for r in reasons if r["kind"] == "for"),
                 "the payoff arithmetic is fine and nothing measured "
                 "argues against this side"))
+    # ── STAGE-2.4 SPLIT-EDGE ROUTING (subsystem-4A) ──────────────────
+    # A split directional edge — confidence below 0.40, or three-plus
+    # against-reasons whose weight outweighs the case FOR — is a coin
+    # flip unhedged. The side itself still ships and is graded
+    # (never-flat preserved); the ACTION routes to a sleeve: the
+    # measured asset sleeve when one is open, else relative-value when
+    # the spillover evidence is live, else the hedged route (a hedge is
+    # exactly what a split edge needs). `sleeve_evidence` is filled by
+    # the engine from sleeves.py / spillover.py / hedgefund.py.
+    route = {"kind": "directional", "sleeve": None, "why": ""}
+    if direction in (1, -1):
+        _n_ag = sum(1 for r in reasons if r.get("kind") == "against")
+        _w_ag = sum(float(r.get("weight") or 0.0) for r in reasons
+                    if r.get("kind") == "against")
+        _w_fo = sum(float(r.get("weight") or 0.0) for r in reasons
+                    if r.get("kind") == "for")
+        _split = (confidence < 0.40 or (_n_ag >= 3 and _w_ag >= _w_fo))
+        if _split:
+            _ev = sleeve_evidence or {}
+            _sug = _ev.get("asset_sleeve") or _ev.get("suggestion")
+            if not _sug and _ev.get("spillover_dir") in (1, -1) \
+                    and abs(float(_ev.get("spillover_score") or 0.0)) > 0.15:
+                _sug = "relative-value"
+            if not _sug and float(_ev.get("hedge_signal") or 0.0) != 0.0:
+                _sug = "hedged"
+            route = {
+                "kind": "sleeve",
+                "sleeve": str(_sug or "hedged"),
+                "why": (f"split edge — conf {confidence:.3f} "
+                        f"{'< 0.40' if confidence < 0.40 else 'in range'} "
+                        f"and {_n_ag} against-reason(s) weigh "
+                        f"{abs(_w_ag):.2f} vs {max(_w_fo, 0.0):.2f} for; "
+                        f"the direction still ships and is graded, but "
+                        f"the action routes to the "
+                        f"{_sug or 'hedged'} sleeve instead of an "
+                        f"unhedged coin flip"),
+            }
     return {"worth": bool(worth),
             "label": "WORTH IT" if worth else "NOT WORTH IT",
             "score": round(score, 4),
             "breakeven": breakeven,
             "why": why,
-            "reasons": reasons}
+            "reasons": reasons,
+            "route": route}

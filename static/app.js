@@ -983,7 +983,7 @@ function renderBranches() {
     <div class="kv"><span>σ (remaining)</span><b>${px(b.sigma)}</b></div>
     <div class="kv"><span>expectancy (barrier pair)</span><b class="${(b.ev_bps ?? 0) >= 0 ? "acc-up" : "acc-dn"}">${b.ev_bps != null ? `${b.ev_bps >= 0 ? "+" : ""}${fmt(b.ev_bps, 1)} bp` : "—"}</b></div>
     <div class="kv"><span>P(target) 95% interval</span><b>${b.ci_target ? `${Math.round(b.ci_target[0] * 100)}–${Math.round(b.ci_target[1] * 100)}%` : "—"}</b></div>
-    <div class="kv"><span>forecast audit (all windows)</span><b>${S.snap?.prob_audit?.n ? `n=${S.snap.prob_audit.n} · pred ${Math.round(S.snap.prob_audit.mean_predicted * 100)}% vs realised ${Math.round(S.snap.prob_audit.realised_tp_first * 100)}% · ${esc(S.snap.prob_audit.verdict || "")}` : "grading after settled windows"}</b></div>
+    <div class="kv"><span>forecast audit (all windows)</span><b>${(() => { const pa = S.snap?.prob_audit; const pf = pa?.post_fix; if (!pa?.n && !pf?.n) return "grading after settled windows"; const s = pf?.n ? pf : pa; const tag = pf?.n ? `post-fix n=${pf.n}` : `n=${pa.n}`; return `${tag} · pred ${Math.round((s.mean_predicted || 0) * 100)}% vs realised ${Math.round((s.realised_tp_first || 0) * 100)}% · ${esc(s.verdict || "")}`; })()}</b></div>
     <div class="kv"><span>basis</span><b>${b.method === "empirical-first-touch" ? `measured · n=${b.n} windows` : "approx · thin tape"}</b></div>
     <div class="kv"><span>time left</span><b>${Math.round(b.rem_s / 60)}m ${Math.round(b.rem_s % 60)}s</b></div>`;
   $("#branch-note").textContent = b.n
@@ -1641,7 +1641,7 @@ function worthBoxHtml(w) {
   return `<div class="worth-box ${w.worth ? "worth-yes" : "worth-no"}" style="grid-column:1/-1">
     <div class="worth-head">${w.worth ? "✅" : "⛔"} <b>${esc(w.label)}</b>
       ${w.breakeven != null ? `<span class="worth-be">break-even ${Math.round(w.breakeven * 100)}% wins</span>` : ""}
-      <span class="worth-be">score ${fx(w.score ?? 0, 2)}</span></div>
+      <span class="worth-be">score ${fx(w.score ?? 0, 2)}</span>${(w.route && w.route.kind === "sleeve") ? ` <span class="worth-be" title="${esc(String(w.route.why || ""))}">⚖ routes to ${esc(String(w.route.sleeve || "sleeve"))} sleeve</span>` : ""}</div>
     <div class="worth-why">${esc(w.why || "")}</div>
     ${reasons ? `<div class="worth-reasons">${reasons}</div>` : ""}
   </div>`;

@@ -1,0 +1,49 @@
+ETH tf1: 40 formulas
+  alive                 : 23 [3, 4, 5, 8, 11, 12, 13, 14, 15, 17, 22, 23, 24, 25, 26, 35, 36, 37, 38, 39, 40, 42, 44]
+  silent (live state)   : 16 [1, 2, 6, 7, 9, 10, 16, 18, 19, 20, 27, 31, 32, 33, 34, 43]
+  DEAD (should be none) : 1 [41]
+  duplicate pairs >= 0.85: 2
+    F12 ~ F36 corr +0.91 (RMET / TVF)
+    F13 ~ F40 corr -0.87 (DIQ / VLQ)
+
+ id name                                  n     mean       sd  verdict
+  1 RPIC                                900    0.000    0.000  silent (needs live state)
+  2 CDIF                                900    0.000    0.000  silent (needs live state)
+  3 PEM                                 900   -0.209    0.978  alive
+  4 SATD                                900   -0.008    0.716  alive
+  5 IRKG                                900    0.000    0.114  alive
+  6 SSBD                                900    0.000    0.000  silent (needs live state)
+  7 WRPP                                900    0.000    0.000  silent (needs live state)
+  8 RTDI                                900   -0.010    0.438  alive
+  9 CLDF                                900    0.000    0.000  silent (needs live state)
+ 10 DVDI                                900    0.000    0.000  silent (needs live state)
+ 11 MSRC                                900    0.288    0.138  alive
+ 12 RMET                                900    0.006    0.255  alive
+ 13 DIQ                                 900   -0.013    0.812  alive
+ 14 TCI                                 900    0.004    0.127  alive
+ 15 ARSI                                900   -0.003    0.214  alive
+ 16 ISA                                 900    0.000    0.000  silent (needs live state)
+ 17 VAD                                 900   -0.022    0.747  alive
+ 18 CCMDR                               900    0.000    0.000  silent (needs live state)
+ 19 PMTL                                900    0.000    0.000  silent (needs live state)
+ 20 DRHE                                900    0.000    0.000  silent (needs live state)
+ 22 BAPR                                900    0.003    0.173  alive
+ 23 SARD                                900    0.005    0.539  alive
+ 24 FBPS                                900   -0.004    0.514  alive
+ 25 TMDM                                900   -0.003    0.844  alive
+ 26 IFDS                                900    0.013    0.289  alive
+ 27 VCDP                                900    0.000    0.000  silent (needs live state)
+ 31 CLRE                                900    0.000    0.000  silent (needs live state)
+ 32 DBI                                 900    0.000    0.000  silent (needs live state)
+ 33 MPD                                 900    0.000    0.000  silent (needs live state)
+ 34 CWA                                 900    0.000    0.000  silent (needs live state)
+ 35 LNP                                 900    0.000    0.137  alive
+ 36 TVF                                 900    0.014    0.575  alive
+ 37 RPG                                 900    0.003    0.430  alive
+ 38 VRP                                 900    0.052    0.376  alive
+ 39 CTX                                 900   -0.009    0.753  alive
+ 40 VLQ                                 900    0.012    0.415  alive
+ 41 FND                                 900    0.000    0.000  SILENT — dead
+ 42 MDC                                 900   -0.021    0.301  alive
+ 43 CRC                                 900    0.000    0.000  silent (needs live state)
+ 44 HDG                                 900   -0.055    0.146  alive

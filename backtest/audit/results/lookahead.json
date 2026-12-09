@@ -2,16 +2,16 @@
  "symbol": "BTC",
  "tf": "tf1",
  "corrupt_from_bar": 2928863,
- "series_checked": 20,
+ "series_checked": 22,
  "decisions_checked": 30,
  "pass": true,
  "paxg": {
   "symbol": "PAXG",
   "tf": "tf1",
   "corrupt_from_bar": 7957,
-  "series_checked": 20,
+  "series_checked": 22,
   "decisions_checked": 8,
   "pass": true
  },
- "seconds": 200.1
+ "seconds": 237.7
 }

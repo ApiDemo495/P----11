@@ -104,6 +104,18 @@ DIRECTIONAL_FORMULAS: list[int] = [f for f in list(FORMULA_FUNCTIONS) if f != 20
 # says it actually is.
 SIGN_REVERSALS: dict[int, int] = {4: -1, 13: -1, 22: -1}
 
+# Stage-2.1 formula families for the Hurst-regime weight tilt (engine
+# cci.compute): momentum-confirming voters vs mean-reversion voters.
+# F4/F13/F22 appear as REVERSION because the fusion consumes them
+# through SIGN_REVERSALS — classify by the VOTE THE FUSION SEES, not
+# by the raw formula body.
+MOMENTUM_FIDS = frozenset({7, 11, 17, 19, 25, 36, 37, 40, 43, 44})
+REVERSION_FIDS = frozenset({3, 4, 12, 13, 15, 18, 22, 23, 24, 27, 31,
+                            41, 42})
+# Everything else (structure/volatility/cost) stays regime-neutral.
+FAMILY_TILT_TRENDING = (1.18, 0.78)    # (momentum, reversion) multipliers
+FAMILY_TILT_REVERTING = (0.78, 1.18)   # mirrored
+
 # intermediate key -> (ring name, maxlen) : pre-normalization scalars that feed
 # the rolling baselines referenced by the formulas themselves.
 _INTERMEDIATE_RINGS: dict[str, tuple[str, int]] = {

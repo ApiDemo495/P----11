@@ -195,6 +195,41 @@ def obi_series(tb: np.ndarray, v: np.ndarray, window: int) -> np.ndarray:
     return out
 
 
+def vpin_series(tb: np.ndarray, v: np.ndarray, window: int) -> np.ndarray:
+    """VPIN-family order-flow TOXICITY in [0, 1] (regime-only — never a
+    direction call).
+
+    Per-bar ``|2*taker_buy - vol| / vol`` — the two-sided fighting /
+    churn that a toxic tape prints — averaged over the trailing window:
+    heavy both-way flow pushes VPIN toward 1, clean one-sided flow sits
+    near 0.  Causal (rolling_mean, first window-1 entries NaN) so GATE 1
+    prefix equality holds.  Consumed by the engine's IS-fitted
+    ``tox_filter``: skip breakout entries when toxicity exceeds its
+    IS quantile (the false-breakout filter for choppy regimes).
+    """
+    net = 2.0 * np.nan_to_num(tb, nan=0.0) - np.nan_to_num(v, nan=0.0)
+    imb = np.abs(net) / np.where(np.abs(v) > 1e-12, np.abs(v), np.nan)
+    imb = np.clip(np.nan_to_num(imb, nan=0.0), 0.0, 1.0)
+    return rolling_mean(imb, window)
+
+
+def reynolds_series(tb: np.ndarray, v: np.ndarray, window: int) -> np.ndarray:
+    """Market Reynolds number (regime-only): the LAMINAR share of flow.
+
+    ``|sum(net flow)| / sum(|net flow|)`` over the trailing window —
+    1.0 = every bar pushed the same way (laminar, efficient transport),
+    -> 0 = heavy two-sided fighting that cancels itself (turbulent,
+    breakout-hostile).  Distinct from VPIN (mean per-bar churn): this
+    measures CROSS-BAR cancellation.  Causal rolling sums; consumed by
+    the engine's IS-fitted ``reyn_filter`` alongside the toxicity skip.
+    """
+    net = 2.0 * np.nan_to_num(tb, nan=0.0) - np.nan_to_num(v, nan=0.0)
+    num = np.abs(rolling_sum(net, window))
+    den = rolling_sum(np.abs(net), window)
+    out = num / np.where(den > 1e-12, den, np.nan)
+    return np.clip(np.nan_to_num(out, nan=0.0), 0.0, 1.0)
+
+
 def wick_sweep_series(o: np.ndarray, h: np.ndarray, l: np.ndarray,
                       c: np.ndarray, lookback: int, atr: np.ndarray) -> np.ndarray:
     """Wick-to-body liquidity-sweep rejection.
@@ -478,6 +513,8 @@ def build_series(tape, tf_minutes: int, *, frac_d: float,
     out["corr_break"] = corr_breakdown(c, ref, short=max(2, lane // 2),
                                        long=lane)
     out["kinetic"] = kinetic_energy(v, c, window=lane)
+    out["vpin"] = vpin_series(tb, v, window=lane)   # toxicity (filter)
+    out["reynolds"] = reynolds_series(tb, v, window=lane)  # laminar share
 
     # -- batch-2 directional (breakout / reversal / lead-lag / calendar) -
     out["donchian"] = donchian(c, h, l, window=max(8, 2 * lane))

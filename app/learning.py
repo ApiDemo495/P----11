@@ -54,6 +54,55 @@ from .config import (
 _EPOCH = deque
 
 
+class HedgeMW:
+    """Stage-2.7 EXP3-HEDGE multiplicative weights over formula ids
+    (subsystem-7) — replaces flat fid averaging with online
+    multiplicative-weights updates.
+
+    Every scored GRC grades ALL fids that spoke (full-information
+    Hedge): ``w_i ← w_i · exp(η · r_i)`` with r ∈ {0, 1}, renormalised
+    each update. An exploration floor (γ spread uniformly) keeps every
+    fid alive, and ``floor_n`` gates the OUTPUT: a fid with fewer than
+    ``floor_n`` scored windows reports factor 1.0 — unmeasured stays
+    neutral (honest cold start), and the factor is clamped to
+    [0.92, 1.08] so Hedge tilts the score, never hijacks it.
+    """
+
+    def __init__(self, eta: float = 0.30, gamma: float = 0.10,
+                 floor_n: int = 12, cap: float = 500) -> None:
+        self.eta = float(eta)
+        self.gamma = float(gamma)
+        self.floor_n = int(floor_n)
+        self.cap = int(cap)
+        self.w: dict[int, float] = {}
+        self.n: dict[int, int] = {}
+
+    def update(self, fid: int, correct: bool) -> None:
+        wi = self.w.get(fid, 1.0) * math.exp(
+            self.eta if correct else 0.0)
+        self.w[fid] = wi
+        self.n[fid] = min(self.n.get(fid, 0) + 1, self.cap)
+        # renormalise ALL weights to sum 1 (Hedge normalisation)
+        total = sum(self.w.values()) or 1.0
+        for k in list(self.w):
+            self.w[k] /= total
+
+    def factor(self, fid: int) -> float:
+        n = self.n.get(fid, 0)
+        if n < self.floor_n or not self.w:
+            return 1.0
+        k = len(self.w)
+        mix = (1.0 - self.gamma) * self.w.get(fid, 1.0 / k) \
+            + self.gamma / k
+        return round(max(0.92, min(1.08, mix * k)), 4)
+
+    def status(self) -> dict:
+        return {str(f): {"n": int(self.n.get(f, 0)),
+                         "w": round(self.w.get(f, 0.0), 4),
+                         "factor": self.factor(f)}
+                for f in sorted(self.n)}
+
+
 def _clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
 
@@ -228,6 +277,9 @@ class LearningSystem:
         # --- brain influence weights (per pair, renormalized across 4) ---
         self.brain_w: dict[tuple[str, str], list[float]] = {}
 
+        # --- Stage-2.7 Hedge multiplicative weights over fids (sub-7) ---
+        self.hedge = HedgeMW()
+
         # --- HMMs + Weibull ----------------------------------------------
         self.hmm: dict[tuple[str, str], HMM2] = {}
         self.weibull: dict[str, tuple[float, float]] = {}  # sym|tf|regime
@@ -273,6 +325,11 @@ class LearningSystem:
                     1 if s == move_sign else 0)
                 self._acc_ring(self.acc_sym, (fid, symbol), ACCURACY_ROLLING).append(
                     1 if s == move_sign else 0)
+                # STAGE-2.7 Hedge update (subsystem-7): every spoken
+                # fid is graded against the realised move — no lesson
+                # when the tape itself gave no direction.
+                if move_sign:
+                    self.hedge.update(fid, s == move_sign)
         # subsystem agreement contribution (feeds deep steps 8-11)
         final_sign = int(subsystems.get("final", 0) or 0)
         final_ok = move_sign != 0 and final_sign == move_sign
@@ -365,7 +422,9 @@ class LearningSystem:
         avg = sum(peers) / len(peers)
         if avg <= 1e-9:
             return 1.0
-        return _clamp(perf / avg, 0.5, 2.0)
+        # Stage-2.7: tilt by the Hedge multiplicative weight of this fid
+        # (1.0 until the fid has earned its floor_n graded windows).
+        return _clamp(perf / avg, 0.5, 2.0) * self.hedge.factor(fid)
 
     # ==================================================================
     # MACRO (every 15 GRCs)

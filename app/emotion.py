@@ -713,7 +713,18 @@ class EmotionSystem:
                 max(0.0, (_body / _rng) if _body < 0 else 0.0)
         _e4 = _streak * 0.35 + _accel * 0.45 + max(0.0, vol_z) * 0.8 + _wick * 1.2
         emos[4] = _ev(_e4, dead=0.8, gain=0.8)
-        dirs[4] = 1                       # contrarian: cascade lows bounce
+        # STAGE-2.3 CASCADE DEPLETION (subsystem-3): the bounce bet only
+        # fires when the flush is SPENT — while the cascade's magnitude
+        # is still building (or holding) the sellers are still feeding
+        # it, and the contrarian buy abstains instead of catching the
+        # falling knife.  Depletion = this pass's magnitude fading from
+        # the previous pass's (self._prev_emos survives across passes
+        # for this cell).  Cold start keeps the shipped direction.
+        _p4 = (self._prev_emos.get((ctx.symbol, ctx.tf)) or {}).get(4)
+        if _p4 is None or emos[4] < float(_p4) - 0.02:
+            dirs[4] = 1       # cascade depleted: lows bounce (shipped)
+        else:
+            dirs[4] = 0       # cascade still feeding: no side yet
 
         # ── E5 STARTLE SHOCK (Lee–Mykland, event) ─────────────────────
         _bp_terms = [abs(rets[i]) * abs(rets[i - 1])
@@ -812,6 +823,26 @@ class EmotionSystem:
             dirs[11] = 0
             zero_reasons["11"] = ("no peer cross-section in this window — "
                                   "herd synchronization cannot be measured")
+        # STAGE-2.3 HERD DIVERGENCE AT S/R (subsystem-3): the herd number
+        # is unsigned telemetry UNTIL a synchronized crowd is pressing
+        # INTO a swing edge of the recent range that price is failing to
+        # clear — that crowd is trapped at the level, not informed, so
+        # the channel takes the FADE side exactly there (and nowhere
+        # else).  All inputs are already-closed bars: last-40 swing
+        # edges, 5-bar drift vs its own noise scale (s30·√5).
+        if dirs[11] == 0 and "11" not in zero_reasons and move_dir:
+            _clx = cl[-40:] if len(cl) >= 40 else cl
+            if len(_clx) >= 20 and s30 > 1e-12:
+                _hi, _lo = max(_clx[:-1]), min(_clx[:-1])
+                _rng_px = max(_hi - _lo, 1e-12)
+                _d_edge = min(abs(live - _hi), abs(live - _lo))
+                _prox = max(0.0, 1.0 - _d_edge / max(0.5 * _rng_px, 1e-12))
+                _mv5 = ((cl[-1] - cl[-6]) / cl[-1]
+                        if len(cl) >= 6 and cl[-6] else 0.0)
+                _stall = abs(_mv5) < 0.35 * s30 * math.sqrt(5.0)
+                _herd_hot = abs(float(emos[11]) - 0.5) >= 0.15
+                if _herd_hot and _prox > 0.4 and _stall:
+                    dirs[11] = -int(move_dir)
 
         # ── E12 RANGE CHOP FATIGUE (event) ────────────────────────────
         # Kaufman ER decay: efficiency falling + level low = fatigue
@@ -1063,6 +1094,17 @@ class EmotionSystem:
             if eid == 21:
                 # the exhaustion channel gates its own participation
                 term *= (1.0 - 0.5 * emos[21])
+            elif eid in (1, 4):
+                # STAGE-2.3 ASYMMETRIC EXHAUSTION (subsystem-3): pain
+                # stretches burn out faster than pleasure stretches
+                # (prospect theory, λ≈2.25 — losses loom larger). An
+                # extreme panic/cascade print participates LESS in its
+                # contrarian bounce than an equally extreme greed print
+                # participates in its own fade (E6, below): the flush
+                # keeps feeding longer than the euphoria does.
+                term *= 1.0 - 0.45 * max(0.0, (emos[eid] - 0.70) / 0.30)
+            elif eid == 6:
+                term *= 1.0 - 0.25 * max(0.0, (emos[eid] - 0.75) / 0.25)
             cerc += term
             dev = abs(emos[eid] - CHANNELS[eid][3])
             wi_ei = w[i] * dev

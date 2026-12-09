@@ -250,6 +250,27 @@ def governor_vote(metacog_status: str, pillar_report: Any,
 WEIGHTS = {"flow": 0.32, "lead_lag": 0.28, "contrarian": 0.22,
            "governor": 0.18}
 
+#: STAGE-2.7 REGIME-CONDITIONED MIXTURE-OF-EXPERTS (subsystem-7):
+#: flat WEIGHTS is the uniform expert prior; each tape-regime state
+#: gets its own stacking so the board that knows the state can weight
+#: the agents that READ that state: impulses and squeeze breakouts
+#: let flow/lead-lag steer, a mean-reverting range lets the
+#: contrarian lead, and a liquidation shock lets the governor's risk
+#: read carry more of the consensus (it still gates via veto first).
+#: Unknown / NO_CLEAR_REGIME states fall back to the flat prior.
+MOE_WEIGHTS: dict[str, dict[str, float]] = {
+    "IMPULSE_BULL": {"flow": 0.34, "lead_lag": 0.32,
+                     "contrarian": 0.12, "governor": 0.22},
+    "IMPULSE_BEAR": {"flow": 0.34, "lead_lag": 0.32,
+                     "contrarian": 0.12, "governor": 0.22},
+    "VOLATILITY_SQUEEZE_BREAKOUT": {"flow": 0.36, "lead_lag": 0.30,
+                                    "contrarian": 0.10, "governor": 0.24},
+    "MEAN_REVERTING_RANGE": {"flow": 0.18, "lead_lag": 0.16,
+                             "contrarian": 0.44, "governor": 0.22},
+    "CHAOTIC_LIQUIDATION_SHOCK": {"flow": 0.24, "lead_lag": 0.16,
+                                  "contrarian": 0.30, "governor": 0.30},
+}
+
 
 class AgentCommittee:
     """Runs the four agents on every prediction and merges their votes.
@@ -285,8 +306,13 @@ class AgentCommittee:
             governor_vote(metacog_status, pillar_report, regime,
                           allows_capital=allows_capital),
         ]
-        total_w = sum(WEIGHTS[v.agent] for v in votes) or 1.0
-        consensus = sum(WEIGHTS[v.agent] * v.direction
+        # STAGE-2.7 MoE: stack the experts by the regime state this
+        # board is reading (unknown state -> flat prior, identical to
+        # the shipped behaviour).
+        wts = MOE_WEIGHTS.get(str((regime or {}).get("state") or ""),
+                              WEIGHTS)
+        total_w = sum(wts.get(v.agent, 0.0) for v in votes) or 1.0
+        consensus = sum(wts.get(v.agent, 0.0) * v.direction
                         for v in votes) / total_w
         # agreement: 1 − (spread of signed directions around consensus)
         spread = _mean([abs(v.direction - consensus) for v in votes])

@@ -1,21 +1,21 @@
 {
- "generated_at": "2026-12-09 12:53:44 UTC",
+ "generated_at": "2026-12-09 19:15:29 UTC",
  "lookahead": {
   "symbol": "BTC",
   "tf": "tf1",
   "corrupt_from_bar": 2928863,
-  "series_checked": 20,
+  "series_checked": 22,
   "decisions_checked": 30,
   "pass": true,
   "paxg": {
    "symbol": "PAXG",
    "tf": "tf1",
    "corrupt_from_bar": 7957,
-   "series_checked": 20,
+   "series_checked": 22,
    "decisions_checked": 8,
    "pass": true
   },
-  "seconds": 200.1
+  "seconds": 237.7
  },
  "gates": {
   "GATE_1_lookahead": true,
@@ -39,56 +39,56 @@
    "pass": false,
    "per_tf": {
     "tf1": {
-     "trades": 29511,
-     "ev": -0.17777,
-     "pf": 0.498,
-     "wr": 0.3361
+     "trades": 11948,
+     "ev": -0.15096,
+     "pf": 0.536,
+     "wr": 0.3425
     },
     "tf2": {
-     "trades": 17102,
-     "ev": -0.18505,
-     "pf": 0.505,
+     "trades": 7772,
+     "ev": -0.16611,
+     "pf": 0.529,
      "wr": 0.3369
     },
     "tf3": {
-     "trades": 26311,
-     "ev": -0.17669,
-     "pf": 0.526,
-     "wr": 0.3352
+     "trades": 10153,
+     "ev": -0.14104,
+     "pf": 0.581,
+     "wr": 0.3402
     },
     "tf4": {
-     "trades": 16347,
-     "ev": -0.17202,
-     "pf": 0.54,
-     "wr": 0.3407
+     "trades": 5970,
+     "ev": -0.13069,
+     "pf": 0.611,
+     "wr": 0.3494
     },
     "tf6": {
-     "trades": 11777,
-     "ev": -0.1657,
-     "pf": 0.555,
-     "wr": 0.3472
+     "trades": 4246,
+     "ev": -0.15553,
+     "pf": 0.562,
+     "wr": 0.3387
     }
    },
    "failing": {
     "tf1": {
-     "ev": -0.1777686510792586,
-     "pf": 0.49761182003627713
+     "ev": -0.15096358319383998,
+     "pf": 0.5364417551672302
     },
     "tf2": {
-     "ev": -0.1850529697696176,
-     "pf": 0.5053200524864925
+     "ev": -0.16610501453937213,
+     "pf": 0.5287558119032203
     },
     "tf3": {
-     "ev": -0.17669187955607923,
-     "pf": 0.5260554740158206
+     "ev": -0.14103647079680884,
+     "pf": 0.5806515167327644
     },
     "tf4": {
-     "ev": -0.17202273995228484,
-     "pf": 0.539961244796599
+     "ev": -0.13068793718592966,
+     "pf": 0.6109780794702021
     },
     "tf6": {
-     "ev": -0.1656993214740596,
-     "pf": 0.5548990399791187
+     "ev": -0.15552919194536036,
+     "pf": 0.5615876699947795
     }
    }
   },
@@ -107,44 +107,44 @@
  },
  "tf_pooled_oos": {
   "tf1": {
-   "trades": 29511,
-   "ev": -0.1777686510792586,
-   "pf": 0.49761182003627713,
-   "wr": 0.3360780725831046
+   "trades": 11948,
+   "ev": -0.15096358319383998,
+   "pf": 0.5364417551672302,
+   "wr": 0.34248409775694677
   },
   "tf2": {
-   "trades": 17102,
-   "ev": -0.1850529697696176,
-   "pf": 0.5053200524864925,
-   "wr": 0.3369196585194714
+   "trades": 7772,
+   "ev": -0.16610501453937213,
+   "pf": 0.5287558119032203,
+   "wr": 0.3368502316006176
   },
   "tf3": {
-   "trades": 26311,
-   "ev": -0.17669187955607923,
-   "pf": 0.5260554740158206,
-   "wr": 0.3351830033066018
+   "trades": 10153,
+   "ev": -0.14103647079680884,
+   "pf": 0.5806515167327644,
+   "wr": 0.3401950162513543
   },
   "tf4": {
-   "trades": 16347,
-   "ev": -0.17202273995228484,
-   "pf": 0.539961244796599,
-   "wr": 0.34067412980975104
+   "trades": 5970,
+   "ev": -0.13068793718592966,
+   "pf": 0.6109780794702021,
+   "wr": 0.3494137353433836
   },
   "tf6": {
-   "trades": 11777,
-   "ev": -0.1656993214740596,
-   "pf": 0.5548990399791187,
-   "wr": 0.34720217372845374
+   "trades": 4246,
+   "ev": -0.15552919194536036,
+   "pf": 0.5615876699947795,
+   "wr": 0.33867169100329725
   }
  },
  "rows_oos": [
   {
    "asset": "BTC",
    "tf": "tf1",
-   "trades": 11961,
-   "win_rate_pct": 34.04,
-   "net_ev": -0.1811,
-   "pf": 0.496,
+   "trades": 1759,
+   "win_rate_pct": 36.21,
+   "net_ev": -0.09069,
+   "pf": 0.662,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
@@ -152,9 +152,9 @@
    "max_hold_min": 320.0,
    "max_hold_x_tf": 8.0,
    "reasons": {
-    "TP": 3293,
-    "SL": 6945,
-    "TIME": 1723
+    "TP": 462,
+    "SL": 968,
+    "TIME": 329
    },
    "rr_set": [
     2.0
@@ -164,20 +164,20 @@
   {
    "asset": "ETH",
    "tf": "tf1",
-   "trades": 5173,
-   "win_rate_pct": 34.54,
-   "net_ev": -0.14119,
-   "pf": 0.568,
+   "trades": 1814,
+   "win_rate_pct": 35.83,
+   "net_ev": -0.0819,
+   "pf": 0.688,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
-   "all_win_min_pct": 0.02,
+   "all_win_min_pct": 0.12,
    "max_hold_min": 320.0,
    "max_hold_x_tf": 8.0,
    "reasons": {
-    "TP": 1520,
-    "SL": 3138,
-    "TIME": 515
+    "TP": 494,
+    "SL": 1035,
+    "TIME": 285
    },
    "rr_set": [
     2.0
@@ -187,10 +187,10 @@
   {
    "asset": "BNB",
    "tf": "tf1",
-   "trades": 11738,
-   "win_rate_pct": 33.69,
-   "net_ev": -0.19473,
-   "pf": 0.478,
+   "trades": 8002,
+   "win_rate_pct": 34.12,
+   "net_ev": -0.18288,
+   "pf": 0.496,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
@@ -198,9 +198,9 @@
    "max_hold_min": 320.0,
    "max_hold_x_tf": 8.0,
    "reasons": {
-    "TP": 3257,
-    "SL": 6846,
-    "TIME": 1635
+    "TP": 2246,
+    "SL": 4672,
+    "TIME": 1084
    },
    "rr_set": [
     2.0
@@ -210,20 +210,20 @@
   {
    "asset": "PAXG",
    "tf": "tf1",
-   "trades": 639,
-   "win_rate_pct": 16.43,
-   "net_ev": -0.10009,
-   "pf": 0.15,
+   "trades": 373,
+   "win_rate_pct": 20.11,
+   "net_ev": -0.08632,
+   "pf": 0.184,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
-   "all_win_min_pct": 0.13,
+   "all_win_min_pct": 0.01,
    "max_hold_min": 300.0,
    "max_hold_x_tf": 7.5,
    "reasons": {
-    "TP": 7,
-    "SL": 19,
-    "TIME": 613
+    "TP": 4,
+    "SL": 11,
+    "TIME": 358
    },
    "rr_set": [
     2.0
@@ -233,20 +233,20 @@
   {
    "asset": "BTC",
    "tf": "tf2",
-   "trades": 5196,
-   "win_rate_pct": 34.22,
-   "net_ev": -0.1863,
-   "pf": 0.51,
+   "trades": 660,
+   "win_rate_pct": 35.15,
+   "net_ev": -0.09167,
+   "pf": 0.669,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
-   "all_win_min_pct": 0.29,
-   "max_hold_min": 480.0,
-   "max_hold_x_tf": 8.0,
+   "all_win_min_pct": 0.64,
+   "max_hold_min": 240.0,
+   "max_hold_x_tf": 4.0,
    "reasons": {
-    "TP": 1631,
-    "SL": 3248,
-    "TIME": 317
+    "TP": 194,
+    "SL": 391,
+    "TIME": 75
    },
    "rr_set": [
     2.0
@@ -256,20 +256,20 @@
   {
    "asset": "ETH",
    "tf": "tf2",
-   "trades": 2480,
-   "win_rate_pct": 34.76,
-   "net_ev": -0.1314,
-   "pf": 0.601,
+   "trades": 862,
+   "win_rate_pct": 36.66,
+   "net_ev": -0.05638,
+   "pf": 0.781,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
    "all_win_min_pct": 0.25,
-   "max_hold_min": 480.0,
-   "max_hold_x_tf": 8.0,
+   "max_hold_min": 338.0,
+   "max_hold_x_tf": 5.63,
    "reasons": {
-    "TP": 800,
-    "SL": 1550,
-    "TIME": 130
+    "TP": 276,
+    "SL": 507,
+    "TIME": 79
    },
    "rr_set": [
     2.0
@@ -279,20 +279,20 @@
   {
    "asset": "BNB",
    "tf": "tf2",
-   "trades": 9141,
-   "win_rate_pct": 33.43,
-   "net_ev": -0.20118,
-   "pf": 0.484,
+   "trades": 6083,
+   "win_rate_pct": 33.32,
+   "net_ev": -0.19183,
+   "pf": 0.496,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
-   "all_win_min_pct": 0.09,
+   "all_win_min_pct": 0.34,
    "max_hold_min": 480.0,
    "max_hold_x_tf": 8.0,
    "reasons": {
-    "TP": 2790,
-    "SL": 5713,
-    "TIME": 638
+    "TP": 1850,
+    "SL": 3824,
+    "TIME": 409
    },
    "rr_set": [
     2.0
@@ -302,20 +302,20 @@
   {
    "asset": "PAXG",
    "tf": "tf2",
-   "trades": 285,
-   "win_rate_pct": 23.16,
-   "net_ev": -0.11179,
-   "pf": 0.203,
+   "trades": 167,
+   "win_rate_pct": 25.75,
+   "net_ev": -0.08949,
+   "pf": 0.262,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
-   "all_win_min_pct": 0.01,
+   "all_win_min_pct": 0.34,
    "max_hold_min": 480.0,
    "max_hold_x_tf": 8.0,
    "reasons": {
     "TP": 4,
-    "SL": 21,
-    "TIME": 260
+    "SL": 11,
+    "TIME": 152
    },
    "rr_set": [
     2.0
@@ -325,20 +325,20 @@
   {
    "asset": "BTC",
    "tf": "tf3",
-   "trades": 8557,
-   "win_rate_pct": 32.89,
-   "net_ev": -0.19938,
-   "pf": 0.493,
+   "trades": 1056,
+   "win_rate_pct": 32.58,
+   "net_ev": -0.10927,
+   "pf": 0.631,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
-   "all_win_min_pct": 0.08,
-   "max_hold_min": 1040.0,
-   "max_hold_x_tf": 8.0,
+   "all_win_min_pct": 0.13,
+   "max_hold_min": 520.0,
+   "max_hold_x_tf": 4.0,
    "reasons": {
-    "TP": 2745,
-    "SL": 5667,
-    "TIME": 145
+    "TP": 325,
+    "SL": 692,
+    "TIME": 39
    },
    "rr_set": [
     2.0
@@ -348,20 +348,20 @@
   {
    "asset": "ETH",
    "tf": "tf3",
-   "trades": 8939,
-   "win_rate_pct": 33.52,
-   "net_ev": -0.14358,
-   "pf": 0.579,
+   "trades": 3115,
+   "win_rate_pct": 33.58,
+   "net_ev": -0.09003,
+   "pf": 0.683,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
    "all_win_min_pct": 0.29,
-   "max_hold_min": 778.0,
-   "max_hold_x_tf": 5.98,
+   "max_hold_min": 557.0,
+   "max_hold_x_tf": 4.28,
    "reasons": {
-    "TP": 2927,
-    "SL": 5899,
-    "TIME": 113
+    "TP": 992,
+    "SL": 2039,
+    "TIME": 84
    },
    "rr_set": [
     2.0
@@ -371,20 +371,20 @@
   {
    "asset": "BNB",
    "tf": "tf3",
-   "trades": 8423,
-   "win_rate_pct": 34.39,
-   "net_ev": -0.19202,
-   "pf": 0.515,
+   "trades": 5693,
+   "win_rate_pct": 34.53,
+   "net_ev": -0.17838,
+   "pf": 0.534,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
-   "all_win_min_pct": 0.02,
-   "max_hold_min": 827.0,
-   "max_hold_x_tf": 6.36,
+   "all_win_min_pct": 0.09,
+   "max_hold_min": 650.0,
+   "max_hold_x_tf": 5.0,
    "reasons": {
-    "TP": 2841,
-    "SL": 5478,
-    "TIME": 104
+    "TP": 1923,
+    "SL": 3691,
+    "TIME": 79
    },
    "rr_set": [
     2.0
@@ -394,20 +394,20 @@
   {
    "asset": "PAXG",
    "tf": "tf3",
-   "trades": 392,
-   "win_rate_pct": 28.57,
-   "net_ev": -0.10707,
-   "pf": 0.273,
+   "trades": 289,
+   "win_rate_pct": 33.91,
+   "net_ev": -0.07133,
+   "pf": 0.44,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
-   "all_win_min_pct": 0.37,
+   "all_win_min_pct": 0.04,
    "max_hold_min": 1020.0,
    "max_hold_x_tf": 7.85,
    "reasons": {
-    "TP": 6,
-    "SL": 55,
-    "TIME": 331
+    "TP": 8,
+    "SL": 36,
+    "TIME": 245
    },
    "rr_set": [
     2.0
@@ -417,20 +417,20 @@
   {
    "asset": "BTC",
    "tf": "tf4",
-   "trades": 5330,
-   "win_rate_pct": 33.66,
-   "net_ev": -0.19231,
-   "pf": 0.511,
+   "trades": 541,
+   "win_rate_pct": 34.38,
+   "net_ev": -0.08804,
+   "pf": 0.698,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
-   "all_win_min_pct": 0.27,
-   "max_hold_min": 1952.0,
-   "max_hold_x_tf": 7.9,
+   "all_win_min_pct": 0.64,
+   "max_hold_min": 988.0,
+   "max_hold_x_tf": 4.0,
    "reasons": {
-    "TP": 1786,
-    "SL": 3524,
-    "TIME": 20
+    "TP": 183,
+    "SL": 354,
+    "TIME": 4
    },
    "rr_set": [
     2.0
@@ -440,10 +440,10 @@
   {
    "asset": "ETH",
    "tf": "tf4",
-   "trades": 5492,
-   "win_rate_pct": 34.03,
-   "net_ev": -0.13816,
-   "pf": 0.595,
+   "trades": 1776,
+   "win_rate_pct": 35.14,
+   "net_ev": -0.06867,
+   "pf": 0.753,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
@@ -451,9 +451,9 @@
    "max_hold_min": 988.0,
    "max_hold_x_tf": 4.0,
    "reasons": {
-    "TP": 1858,
-    "SL": 3617,
-    "TIME": 17
+    "TP": 619,
+    "SL": 1147,
+    "TIME": 10
    },
    "rr_set": [
     2.0
@@ -463,20 +463,20 @@
   {
    "asset": "BNB",
    "tf": "tf4",
-   "trades": 5300,
-   "win_rate_pct": 34.58,
-   "net_ev": -0.18941,
-   "pf": 0.522,
+   "trades": 3481,
+   "win_rate_pct": 35.08,
+   "net_ev": -0.17106,
+   "pf": 0.551,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
    "all_win_min_pct": 1.39,
-   "max_hold_min": 1200.0,
-   "max_hold_x_tf": 4.86,
+   "max_hold_min": 988.0,
+   "max_hold_x_tf": 4.0,
    "reasons": {
-    "TP": 1829,
-    "SL": 3454,
-    "TIME": 17
+    "TP": 1218,
+    "SL": 2255,
+    "TIME": 8
    },
    "rr_set": [
     2.0
@@ -486,10 +486,10 @@
   {
    "asset": "PAXG",
    "tf": "tf4",
-   "trades": 225,
-   "win_rate_pct": 32.44,
-   "net_ev": -0.10851,
-   "pf": 0.357,
+   "trades": 172,
+   "win_rate_pct": 31.98,
+   "net_ev": -0.08816,
+   "pf": 0.44,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
@@ -497,9 +497,9 @@
    "max_hold_min": 1920.0,
    "max_hold_x_tf": 7.77,
    "reasons": {
-    "TP": 9,
-    "SL": 56,
-    "TIME": 160
+    "TP": 12,
+    "SL": 40,
+    "TIME": 120
    },
    "rr_set": [
     2.0
@@ -509,10 +509,10 @@
   {
    "asset": "BTC",
    "tf": "tf6",
-   "trades": 3840,
-   "win_rate_pct": 34.9,
-   "net_ev": -0.17874,
-   "pf": 0.539,
+   "trades": 355,
+   "win_rate_pct": 31.83,
+   "net_ev": -0.11362,
+   "pf": 0.624,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
@@ -520,9 +520,9 @@
    "max_hold_min": 1440.0,
    "max_hold_x_tf": 4.0,
    "reasons": {
-    "TP": 1337,
-    "SL": 2496,
-    "TIME": 7
+    "TP": 111,
+    "SL": 242,
+    "TIME": 2
    },
    "rr_set": [
     2.0
@@ -532,10 +532,10 @@
   {
    "asset": "ETH",
    "tf": "tf6",
-   "trades": 3946,
-   "win_rate_pct": 34.69,
-   "net_ev": -0.13033,
-   "pf": 0.615,
+   "trades": 1192,
+   "win_rate_pct": 32.97,
+   "net_ev": -0.09257,
+   "pf": 0.68,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
@@ -543,9 +543,9 @@
    "max_hold_min": 1440.0,
    "max_hold_x_tf": 4.0,
    "reasons": {
-    "TP": 1366,
-    "SL": 2574,
-    "TIME": 6
+    "TP": 390,
+    "SL": 799,
+    "TIME": 3
    },
    "rr_set": [
     2.0
@@ -555,10 +555,10 @@
   {
    "asset": "BNB",
    "tf": "tf6",
-   "trades": 3841,
-   "win_rate_pct": 34.6,
-   "net_ev": -0.19173,
-   "pf": 0.52,
+   "trades": 2596,
+   "win_rate_pct": 34.44,
+   "net_ev": -0.19349,
+   "pf": 0.516,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
@@ -566,8 +566,8 @@
    "max_hold_min": 1440.0,
    "max_hold_x_tf": 4.0,
    "reasons": {
-    "TP": 1328,
-    "SL": 2512,
+    "TP": 893,
+    "SL": 1702,
     "TIME": 1
    },
    "rr_set": [
@@ -578,20 +578,20 @@
   {
    "asset": "PAXG",
    "tf": "tf6",
-   "trades": 150,
-   "win_rate_pct": 34.0,
-   "net_ev": -0.09581,
-   "pf": 0.468,
+   "trades": 103,
+   "win_rate_pct": 36.89,
+   "net_ev": -0.07195,
+   "pf": 0.524,
    "avg_rr": 2.0,
    "win_min_pct": 60.0,
    "win_max_pct": 60.0,
-   "all_win_min_pct": 0.57,
+   "all_win_min_pct": 0.14,
    "max_hold_min": 2880.0,
    "max_hold_x_tf": 8.0,
    "reasons": {
-    "TP": 11,
-    "SL": 45,
-    "TIME": 94
+    "TP": 5,
+    "SL": 32,
+    "TIME": 66
    },
    "rr_set": [
     2.0
@@ -625,6 +625,8 @@
     "hur_lo": 0.5240752699579384,
     "cap_tau": null,
     "ent_filter": null,
+    "tox_filter": 0.27757804232023775,
+    "reyn_filter": null,
     "align": false,
     "frac_d": 0.25,
     "ic": [
@@ -773,15 +775,15 @@
     "best_is_ev": -0.12116,
     "n_is": 42706,
     "n_oos": 18305,
-    "fit_seconds": 605.5
+    "fit_seconds": 599.3
    },
    "IS": {
     "asset": "BTC",
     "tf": "tf1",
-    "trades": 26073,
-    "win_rate_pct": 35.1,
-    "net_ev": -0.11723,
-    "pf": 0.589,
+    "trades": 14719,
+    "win_rate_pct": 35.45,
+    "net_ev": -0.10352,
+    "pf": 0.618,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
@@ -789,9 +791,9 @@
     "max_hold_min": 320.0,
     "max_hold_x_tf": 8.0,
     "reasons": {
-     "TP": 6551,
-     "SL": 14492,
-     "TIME": 5030
+     "TP": 3674,
+     "SL": 8169,
+     "TIME": 2876
     },
     "rr_set": [
      2.0
@@ -801,10 +803,10 @@
    "OOS": {
     "asset": "BTC",
     "tf": "tf1",
-    "trades": 11961,
-    "win_rate_pct": 34.04,
-    "net_ev": -0.1811,
-    "pf": 0.496,
+    "trades": 1759,
+    "win_rate_pct": 36.21,
+    "net_ev": -0.09069,
+    "pf": 0.662,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
@@ -812,16 +814,16 @@
     "max_hold_min": 320.0,
     "max_hold_x_tf": 8.0,
     "reasons": {
-     "TP": 3293,
-     "SL": 6945,
-     "TIME": 1723
+     "TP": 462,
+     "SL": 968,
+     "TIME": 329
     },
     "rr_set": [
      2.0
     ],
     "decisions": 18305
    },
-   "elapsed_s": 742.1
+   "elapsed_s": 702.1
   },
   "ETH:tf1": {
    "policy": {
@@ -848,6 +850,8 @@
     "hur_lo": 0.5395692680219523,
     "cap_tau": null,
     "ent_filter": 0.8927376486136672,
+    "tox_filter": 0.311882687198522,
+    "reyn_filter": null,
     "align": true,
     "frac_d": 0.25,
     "ic": [
@@ -996,25 +1000,25 @@
     "best_is_ev": -0.09418,
     "n_is": 42706,
     "n_oos": 18305,
-    "fit_seconds": 586.9
+    "fit_seconds": 621.0
    },
    "IS": {
     "asset": "ETH",
     "tf": "tf1",
-    "trades": 12355,
-    "win_rate_pct": 35.37,
-    "net_ev": -0.09835,
-    "pf": 0.648,
+    "trades": 6031,
+    "win_rate_pct": 35.65,
+    "net_ev": -0.07822,
+    "pf": 0.695,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.02,
+    "all_win_min_pct": 0.18,
     "max_hold_min": 320.0,
     "max_hold_x_tf": 8.0,
     "reasons": {
-     "TP": 3462,
-     "SL": 7169,
-     "TIME": 1724
+     "TP": 1649,
+     "SL": 3435,
+     "TIME": 947
     },
     "rr_set": [
      2.0
@@ -1024,27 +1028,27 @@
    "OOS": {
     "asset": "ETH",
     "tf": "tf1",
-    "trades": 5173,
-    "win_rate_pct": 34.54,
-    "net_ev": -0.14119,
-    "pf": 0.568,
+    "trades": 1814,
+    "win_rate_pct": 35.83,
+    "net_ev": -0.0819,
+    "pf": 0.688,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.02,
+    "all_win_min_pct": 0.12,
     "max_hold_min": 320.0,
     "max_hold_x_tf": 8.0,
     "reasons": {
-     "TP": 1520,
-     "SL": 3138,
-     "TIME": 515
+     "TP": 494,
+     "SL": 1035,
+     "TIME": 285
     },
     "rr_set": [
      2.0
     ],
     "decisions": 18305
    },
-   "elapsed_s": 694.0
+   "elapsed_s": 732.3
   },
   "BNB:tf1": {
    "policy": {
@@ -1071,6 +1075,8 @@
     "hur_lo": 0.5166334626089655,
     "cap_tau": null,
     "ent_filter": null,
+    "tox_filter": 0.42617846879766147,
+    "reyn_filter": null,
     "align": false,
     "frac_d": 0.75,
     "ic": [
@@ -1219,15 +1225,15 @@
     "best_is_ev": -0.10464,
     "n_is": 41689,
     "n_oos": 17869,
-    "fit_seconds": 576.1
+    "fit_seconds": 615.8
    },
    "IS": {
     "asset": "BNB",
     "tf": "tf1",
-    "trades": 25733,
-    "win_rate_pct": 35.75,
-    "net_ev": -0.10304,
-    "pf": 0.629,
+    "trades": 14461,
+    "win_rate_pct": 35.81,
+    "net_ev": -0.1049,
+    "pf": 0.628,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
@@ -1235,9 +1241,9 @@
     "max_hold_min": 320.0,
     "max_hold_x_tf": 8.0,
     "reasons": {
-     "TP": 6691,
-     "SL": 14284,
-     "TIME": 4758
+     "TP": 3820,
+     "SL": 8045,
+     "TIME": 2596
     },
     "rr_set": [
      2.0
@@ -1247,10 +1253,10 @@
    "OOS": {
     "asset": "BNB",
     "tf": "tf1",
-    "trades": 11738,
-    "win_rate_pct": 33.69,
-    "net_ev": -0.19473,
-    "pf": 0.478,
+    "trades": 8002,
+    "win_rate_pct": 34.12,
+    "net_ev": -0.18288,
+    "pf": 0.496,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
@@ -1258,16 +1264,16 @@
     "max_hold_min": 320.0,
     "max_hold_x_tf": 8.0,
     "reasons": {
-     "TP": 3257,
-     "SL": 6846,
-     "TIME": 1635
+     "TP": 2246,
+     "SL": 4672,
+     "TIME": 1084
     },
     "rr_set": [
      2.0
     ],
     "decisions": 17869
    },
-   "elapsed_s": 684.0
+   "elapsed_s": 733.6
   },
   "PAXG:tf1": {
    "policy": {
@@ -1294,6 +1300,8 @@
     "hur_lo": 0.56448690804789,
     "cap_tau": 0.35,
     "ent_filter": 0.8852130207431889,
+    "tox_filter": 0.16226978557170924,
+    "reyn_filter": 0.5896259071710035,
     "align": true,
     "frac_d": 0.25,
     "ic": [
@@ -1442,25 +1450,25 @@
     "best_is_ev": -0.07993,
     "n_is": 8683,
     "n_oos": 3977,
-    "fit_seconds": 23.0
+    "fit_seconds": 23.2
    },
    "IS": {
     "asset": "PAXG",
     "tf": "tf1",
-    "trades": 1437,
-    "win_rate_pct": 20.04,
-    "net_ev": -0.08436,
-    "pf": 0.157,
+    "trades": 967,
+    "win_rate_pct": 21.92,
+    "net_ev": -0.07368,
+    "pf": 0.201,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.01,
+    "all_win_min_pct": 0.04,
     "max_hold_min": 300.0,
     "max_hold_x_tf": 7.5,
     "reasons": {
-     "TP": 7,
-     "SL": 26,
-     "TIME": 1404
+     "TP": 6,
+     "SL": 15,
+     "TIME": 946
     },
     "rr_set": [
      2.0
@@ -1470,27 +1478,27 @@
    "OOS": {
     "asset": "PAXG",
     "tf": "tf1",
-    "trades": 639,
-    "win_rate_pct": 16.43,
-    "net_ev": -0.10009,
-    "pf": 0.15,
+    "trades": 373,
+    "win_rate_pct": 20.11,
+    "net_ev": -0.08632,
+    "pf": 0.184,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.13,
+    "all_win_min_pct": 0.01,
     "max_hold_min": 300.0,
     "max_hold_x_tf": 7.5,
     "reasons": {
-     "TP": 7,
-     "SL": 19,
-     "TIME": 613
+     "TP": 4,
+     "SL": 11,
+     "TIME": 358
     },
     "rr_set": [
      2.0
     ],
     "decisions": 3977
    },
-   "elapsed_s": 24.6
+   "elapsed_s": 24.8
   },
   "BTC:tf2": {
    "policy": {
@@ -1517,6 +1525,8 @@
     "hur_lo": 0.524440365671671,
     "cap_tau": null,
     "ent_filter": null,
+    "tox_filter": 0.27878030280213956,
+    "reyn_filter": null,
     "align": true,
     "frac_d": 0.25,
     "ic": [
@@ -1665,15 +1675,15 @@
     "best_is_ev": -0.12205,
     "n_is": 28471,
     "n_oos": 12203,
-    "fit_seconds": 489.8
+    "fit_seconds": 531.6
    },
    "IS": {
     "asset": "BTC",
     "tf": "tf2",
-    "trades": 11768,
-    "win_rate_pct": 34.79,
-    "net_ev": -0.11494,
-    "pf": 0.622,
+    "trades": 6217,
+    "win_rate_pct": 35.42,
+    "net_ev": -0.09312,
+    "pf": 0.671,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
@@ -1681,9 +1691,9 @@
     "max_hold_min": 480.0,
     "max_hold_x_tf": 8.0,
     "reasons": {
-     "TP": 3573,
-     "SL": 7138,
-     "TIME": 1057
+     "TP": 1885,
+     "SL": 3703,
+     "TIME": 629
     },
     "rr_set": [
      2.0
@@ -1693,27 +1703,27 @@
    "OOS": {
     "asset": "BTC",
     "tf": "tf2",
-    "trades": 5196,
-    "win_rate_pct": 34.22,
-    "net_ev": -0.1863,
-    "pf": 0.51,
+    "trades": 660,
+    "win_rate_pct": 35.15,
+    "net_ev": -0.09167,
+    "pf": 0.669,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.29,
-    "max_hold_min": 480.0,
-    "max_hold_x_tf": 8.0,
+    "all_win_min_pct": 0.64,
+    "max_hold_min": 240.0,
+    "max_hold_x_tf": 4.0,
     "reasons": {
-     "TP": 1631,
-     "SL": 3248,
-     "TIME": 317
+     "TP": 194,
+     "SL": 391,
+     "TIME": 75
     },
     "rr_set": [
      2.0
     ],
     "decisions": 12203
    },
-   "elapsed_s": 597.3
+   "elapsed_s": 647.2
   },
   "ETH:tf2": {
    "policy": {
@@ -1740,6 +1750,8 @@
     "hur_lo": 0.5398491848176213,
     "cap_tau": null,
     "ent_filter": 0.8284219708501221,
+    "tox_filter": 0.3116293869718599,
+    "reyn_filter": null,
     "align": true,
     "frac_d": 0.25,
     "ic": [
@@ -1888,25 +1900,25 @@
     "best_is_ev": -0.10024,
     "n_is": 28471,
     "n_oos": 12203,
-    "fit_seconds": 464.8
+    "fit_seconds": 500.2
    },
    "IS": {
     "asset": "ETH",
     "tf": "tf2",
-    "trades": 6369,
-    "win_rate_pct": 35.14,
-    "net_ev": -0.09889,
-    "pf": 0.659,
+    "trades": 2869,
+    "win_rate_pct": 35.76,
+    "net_ev": -0.07188,
+    "pf": 0.727,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.01,
+    "all_win_min_pct": 0.41,
     "max_hold_min": 480.0,
     "max_hold_x_tf": 8.0,
     "reasons": {
-     "TP": 1942,
-     "SL": 3895,
-     "TIME": 532
+     "TP": 873,
+     "SL": 1714,
+     "TIME": 282
     },
     "rr_set": [
      2.0
@@ -1916,27 +1928,27 @@
    "OOS": {
     "asset": "ETH",
     "tf": "tf2",
-    "trades": 2480,
-    "win_rate_pct": 34.76,
-    "net_ev": -0.1314,
-    "pf": 0.601,
+    "trades": 862,
+    "win_rate_pct": 36.66,
+    "net_ev": -0.05638,
+    "pf": 0.781,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
     "all_win_min_pct": 0.25,
-    "max_hold_min": 480.0,
-    "max_hold_x_tf": 8.0,
+    "max_hold_min": 338.0,
+    "max_hold_x_tf": 5.63,
     "reasons": {
-     "TP": 800,
-     "SL": 1550,
-     "TIME": 130
+     "TP": 276,
+     "SL": 507,
+     "TIME": 79
     },
     "rr_set": [
      2.0
     ],
     "decisions": 12203
    },
-   "elapsed_s": 576.1
+   "elapsed_s": 612.8
   },
   "BNB:tf2": {
    "policy": {
@@ -1963,6 +1975,8 @@
     "hur_lo": 0.5170294104111754,
     "cap_tau": null,
     "ent_filter": null,
+    "tox_filter": 0.4278815560469714,
+    "reyn_filter": null,
     "align": false,
     "frac_d": 0.5,
     "ic": [
@@ -2111,15 +2125,15 @@
     "best_is_ev": -0.09478,
     "n_is": 27793,
     "n_oos": 11913,
-    "fit_seconds": 483.0
+    "fit_seconds": 518.4
    },
    "IS": {
     "asset": "BNB",
     "tf": "tf2",
-    "trades": 19987,
-    "win_rate_pct": 35.41,
-    "net_ev": -0.09998,
-    "pf": 0.655,
+    "trades": 10988,
+    "win_rate_pct": 35.36,
+    "net_ev": -0.10295,
+    "pf": 0.651,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
@@ -2127,9 +2141,9 @@
     "max_hold_min": 480.0,
     "max_hold_x_tf": 8.0,
     "reasons": {
-     "TP": 5963,
-     "SL": 11937,
-     "TIME": 2087
+     "TP": 3335,
+     "SL": 6582,
+     "TIME": 1071
     },
     "rr_set": [
      2.0
@@ -2139,27 +2153,27 @@
    "OOS": {
     "asset": "BNB",
     "tf": "tf2",
-    "trades": 9141,
-    "win_rate_pct": 33.43,
-    "net_ev": -0.20118,
-    "pf": 0.484,
+    "trades": 6083,
+    "win_rate_pct": 33.32,
+    "net_ev": -0.19183,
+    "pf": 0.496,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.09,
+    "all_win_min_pct": 0.34,
     "max_hold_min": 480.0,
     "max_hold_x_tf": 8.0,
     "reasons": {
-     "TP": 2790,
-     "SL": 5713,
-     "TIME": 638
+     "TP": 1850,
+     "SL": 3824,
+     "TIME": 409
     },
     "rr_set": [
      2.0
     ],
     "decisions": 11913
    },
-   "elapsed_s": 584.8
+   "elapsed_s": 624.8
   },
   "PAXG:tf2": {
    "policy": {
@@ -2186,6 +2200,8 @@
     "hur_lo": 0.5643701358437869,
     "cap_tau": null,
     "ent_filter": 0.8516788441924219,
+    "tox_filter": 0.11882864498626589,
+    "reyn_filter": null,
     "align": true,
     "frac_d": 0.25,
     "ic": [
@@ -2334,25 +2350,25 @@
     "best_is_ev": -0.07516,
     "n_is": 4342,
     "n_oos": 1988,
-    "fit_seconds": 13.6
+    "fit_seconds": 14.5
    },
    "IS": {
     "asset": "PAXG",
     "tf": "tf2",
-    "trades": 564,
-    "win_rate_pct": 29.43,
-    "net_ev": -0.07263,
-    "pf": 0.317,
+    "trades": 405,
+    "win_rate_pct": 30.86,
+    "net_ev": -0.07046,
+    "pf": 0.307,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.1,
+    "all_win_min_pct": 0.05,
     "max_hold_min": 480.0,
     "max_hold_x_tf": 8.0,
     "reasons": {
-     "TP": 6,
-     "SL": 26,
-     "TIME": 532
+     "TP": 2,
+     "SL": 17,
+     "TIME": 386
     },
     "rr_set": [
      2.0
@@ -2362,27 +2378,27 @@
    "OOS": {
     "asset": "PAXG",
     "tf": "tf2",
-    "trades": 285,
-    "win_rate_pct": 23.16,
-    "net_ev": -0.11179,
-    "pf": 0.203,
+    "trades": 167,
+    "win_rate_pct": 25.75,
+    "net_ev": -0.08949,
+    "pf": 0.262,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.01,
+    "all_win_min_pct": 0.34,
     "max_hold_min": 480.0,
     "max_hold_x_tf": 8.0,
     "reasons": {
      "TP": 4,
-     "SL": 21,
-     "TIME": 260
+     "SL": 11,
+     "TIME": 152
     },
     "rr_set": [
      2.0
     ],
     "decisions": 1988
    },
-   "elapsed_s": 14.8
+   "elapsed_s": 15.7
   },
   "BTC:tf3": {
    "policy": {
@@ -2409,6 +2425,8 @@
     "hur_lo": 0.5503906903798473,
     "cap_tau": null,
     "ent_filter": null,
+    "tox_filter": 0.28112377087236384,
+    "reyn_filter": null,
     "align": false,
     "frac_d": 0.25,
     "ic": [
@@ -2557,25 +2575,25 @@
     "best_is_ev": -0.12184,
     "n_is": 26281,
     "n_oos": 11264,
-    "fit_seconds": 111.2
+    "fit_seconds": 125.4
    },
    "IS": {
     "asset": "BTC",
     "tf": "tf3",
-    "trades": 18598,
-    "win_rate_pct": 33.57,
-    "net_ev": -0.12063,
-    "pf": 0.618,
+    "trades": 10058,
+    "win_rate_pct": 33.76,
+    "net_ev": -0.10353,
+    "pf": 0.653,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.01,
-    "max_hold_min": 1040.0,
-    "max_hold_x_tf": 8.0,
+    "all_win_min_pct": 0.23,
+    "max_hold_min": 744.0,
+    "max_hold_x_tf": 5.72,
     "reasons": {
-     "TP": 5984,
-     "SL": 12159,
-     "TIME": 455
+     "TP": 3226,
+     "SL": 6555,
+     "TIME": 277
     },
     "rr_set": [
      2.0
@@ -2585,27 +2603,27 @@
    "OOS": {
     "asset": "BTC",
     "tf": "tf3",
-    "trades": 8557,
-    "win_rate_pct": 32.89,
-    "net_ev": -0.19938,
-    "pf": 0.493,
+    "trades": 1056,
+    "win_rate_pct": 32.58,
+    "net_ev": -0.10927,
+    "pf": 0.631,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.08,
-    "max_hold_min": 1040.0,
-    "max_hold_x_tf": 8.0,
+    "all_win_min_pct": 0.13,
+    "max_hold_min": 520.0,
+    "max_hold_x_tf": 4.0,
     "reasons": {
-     "TP": 2745,
-     "SL": 5667,
-     "TIME": 145
+     "TP": 325,
+     "SL": 692,
+     "TIME": 39
     },
     "rr_set": [
      2.0
     ],
     "decisions": 11264
    },
-   "elapsed_s": 215.3
+   "elapsed_s": 237.5
   },
   "ETH:tf3": {
    "policy": {
@@ -2632,6 +2650,8 @@
     "hur_lo": 0.5632129795802941,
     "cap_tau": null,
     "ent_filter": null,
+    "tox_filter": 0.31341127489711373,
+    "reyn_filter": null,
     "align": false,
     "frac_d": 0.75,
     "ic": [
@@ -2780,15 +2800,15 @@
     "best_is_ev": -0.09569,
     "n_is": 26281,
     "n_oos": 11264,
-    "fit_seconds": 107.7
+    "fit_seconds": 121.2
    },
    "IS": {
     "asset": "ETH",
     "tf": "tf3",
-    "trades": 19609,
-    "win_rate_pct": 33.91,
-    "net_ev": -0.10012,
-    "pf": 0.665,
+    "trades": 10643,
+    "win_rate_pct": 33.58,
+    "net_ev": -0.08469,
+    "pf": 0.699,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
@@ -2796,9 +2816,9 @@
     "max_hold_min": 1021.0,
     "max_hold_x_tf": 7.85,
     "reasons": {
-     "TP": 6421,
-     "SL": 12831,
-     "TIME": 357
+     "TP": 3443,
+     "SL": 7009,
+     "TIME": 191
     },
     "rr_set": [
      2.0
@@ -2808,27 +2828,27 @@
    "OOS": {
     "asset": "ETH",
     "tf": "tf3",
-    "trades": 8939,
-    "win_rate_pct": 33.52,
-    "net_ev": -0.14358,
-    "pf": 0.579,
+    "trades": 3115,
+    "win_rate_pct": 33.58,
+    "net_ev": -0.09003,
+    "pf": 0.683,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
     "all_win_min_pct": 0.29,
-    "max_hold_min": 778.0,
-    "max_hold_x_tf": 5.98,
+    "max_hold_min": 557.0,
+    "max_hold_x_tf": 4.28,
     "reasons": {
-     "TP": 2927,
-     "SL": 5899,
-     "TIME": 113
+     "TP": 992,
+     "SL": 2039,
+     "TIME": 84
     },
     "rr_set": [
      2.0
     ],
     "decisions": 11264
    },
-   "elapsed_s": 220.3
+   "elapsed_s": 237.0
   },
   "BNB:tf3": {
    "policy": {
@@ -2855,6 +2875,8 @@
     "hur_lo": 0.5432970179705039,
     "cap_tau": null,
     "ent_filter": null,
+    "tox_filter": 0.42834082236692594,
+    "reyn_filter": null,
     "align": false,
     "frac_d": 0.25,
     "ic": [
@@ -3003,25 +3025,25 @@
     "best_is_ev": -0.09488,
     "n_is": 25655,
     "n_oos": 10996,
-    "fit_seconds": 105.0
+    "fit_seconds": 119.2
    },
    "IS": {
     "asset": "BNB",
     "tf": "tf3",
-    "trades": 18122,
-    "win_rate_pct": 34.87,
-    "net_ev": -0.09701,
-    "pf": 0.677,
+    "trades": 9934,
+    "win_rate_pct": 34.63,
+    "net_ev": -0.10296,
+    "pf": 0.663,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.27,
-    "max_hold_min": 1040.0,
-    "max_hold_x_tf": 8.0,
+    "all_win_min_pct": 0.63,
+    "max_hold_min": 622.0,
+    "max_hold_x_tf": 4.78,
     "reasons": {
-     "TP": 6052,
-     "SL": 11634,
-     "TIME": 436
+     "TP": 3314,
+     "SL": 6415,
+     "TIME": 205
     },
     "rr_set": [
      2.0
@@ -3031,27 +3053,27 @@
    "OOS": {
     "asset": "BNB",
     "tf": "tf3",
-    "trades": 8423,
-    "win_rate_pct": 34.39,
-    "net_ev": -0.19202,
-    "pf": 0.515,
+    "trades": 5693,
+    "win_rate_pct": 34.53,
+    "net_ev": -0.17838,
+    "pf": 0.534,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.02,
-    "max_hold_min": 827.0,
-    "max_hold_x_tf": 6.36,
+    "all_win_min_pct": 0.09,
+    "max_hold_min": 650.0,
+    "max_hold_x_tf": 5.0,
     "reasons": {
-     "TP": 2841,
-     "SL": 5478,
-     "TIME": 104
+     "TP": 1923,
+     "SL": 3691,
+     "TIME": 79
     },
     "rr_set": [
      2.0
     ],
     "decisions": 10996
    },
-   "elapsed_s": 206.5
+   "elapsed_s": 231.8
   },
   "PAXG:tf3": {
    "policy": {
@@ -3078,6 +3100,8 @@
     "hur_lo": 0.5805135965316006,
     "cap_tau": 0.35,
     "ent_filter": null,
+    "tox_filter": 0.11882864498626589,
+    "reyn_filter": null,
     "align": false,
     "frac_d": 0.25,
     "ic": [
@@ -3226,15 +3250,15 @@
     "best_is_ev": -0.06032,
     "n_is": 4342,
     "n_oos": 1988,
-    "fit_seconds": 2.3
+    "fit_seconds": 2.5
    },
    "IS": {
     "asset": "PAXG",
     "tf": "tf3",
-    "trades": 865,
-    "win_rate_pct": 33.18,
-    "net_ev": -0.06292,
-    "pf": 0.447,
+    "trades": 704,
+    "win_rate_pct": 35.8,
+    "net_ev": -0.06446,
+    "pf": 0.462,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
@@ -3242,9 +3266,9 @@
     "max_hold_min": 1020.0,
     "max_hold_x_tf": 7.85,
     "reasons": {
-     "TP": 15,
-     "SL": 83,
-     "TIME": 767
+     "TP": 16,
+     "SL": 84,
+     "TIME": 604
     },
     "rr_set": [
      2.0
@@ -3254,27 +3278,27 @@
    "OOS": {
     "asset": "PAXG",
     "tf": "tf3",
-    "trades": 392,
-    "win_rate_pct": 28.57,
-    "net_ev": -0.10707,
-    "pf": 0.273,
+    "trades": 289,
+    "win_rate_pct": 33.91,
+    "net_ev": -0.07133,
+    "pf": 0.44,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.37,
+    "all_win_min_pct": 0.04,
     "max_hold_min": 1020.0,
     "max_hold_x_tf": 7.85,
     "reasons": {
-     "TP": 6,
-     "SL": 55,
-     "TIME": 331
+     "TP": 8,
+     "SL": 36,
+     "TIME": 245
     },
     "rr_set": [
      2.0
     ],
     "decisions": 1988
    },
-   "elapsed_s": 3.6
+   "elapsed_s": 4.1
   },
   "BTC:tf4": {
    "policy": {
@@ -3301,6 +3325,8 @@
     "hur_lo": 0.5611746984431157,
     "cap_tau": null,
     "ent_filter": null,
+    "tox_filter": 0.2819939862346646,
+    "reyn_filter": null,
     "align": false,
     "frac_d": 0.25,
     "ic": [
@@ -3449,15 +3475,15 @@
     "best_is_ev": -0.11536,
     "n_is": 13831,
     "n_oos": 5928,
-    "fit_seconds": 79.7
+    "fit_seconds": 89.7
    },
    "IS": {
     "asset": "BTC",
     "tf": "tf4",
-    "trades": 12229,
-    "win_rate_pct": 33.59,
-    "net_ev": -0.11809,
-    "pf": 0.629,
+    "trades": 6339,
+    "win_rate_pct": 33.63,
+    "net_ev": -0.10138,
+    "pf": 0.664,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
@@ -3465,9 +3491,9 @@
     "max_hold_min": 1976.0,
     "max_hold_x_tf": 8.0,
     "reasons": {
-     "TP": 4079,
-     "SL": 8093,
-     "TIME": 57
+     "TP": 2113,
+     "SL": 4189,
+     "TIME": 37
     },
     "rr_set": [
      2.0
@@ -3477,27 +3503,27 @@
    "OOS": {
     "asset": "BTC",
     "tf": "tf4",
-    "trades": 5330,
-    "win_rate_pct": 33.66,
-    "net_ev": -0.19231,
-    "pf": 0.511,
+    "trades": 541,
+    "win_rate_pct": 34.38,
+    "net_ev": -0.08804,
+    "pf": 0.698,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.27,
-    "max_hold_min": 1952.0,
-    "max_hold_x_tf": 7.9,
+    "all_win_min_pct": 0.64,
+    "max_hold_min": 988.0,
+    "max_hold_x_tf": 4.0,
     "reasons": {
-     "TP": 1786,
-     "SL": 3524,
-     "TIME": 20
+     "TP": 183,
+     "SL": 354,
+     "TIME": 4
     },
     "rr_set": [
      2.0
     ],
     "decisions": 5928
    },
-   "elapsed_s": 186.6
+   "elapsed_s": 208.3
   },
   "ETH:tf4": {
    "policy": {
@@ -3524,6 +3550,8 @@
     "hur_lo": 0.5723236601393485,
     "cap_tau": 0.35,
     "ent_filter": null,
+    "tox_filter": 0.3136585316588246,
+    "reyn_filter": null,
     "align": false,
     "frac_d": 0.25,
     "ic": [
@@ -3672,25 +3700,25 @@
     "best_is_ev": -0.08934,
     "n_is": 13831,
     "n_oos": 5928,
-    "fit_seconds": 76.2
+    "fit_seconds": 86.2
    },
    "IS": {
     "asset": "ETH",
     "tf": "tf4",
-    "trades": 12605,
-    "win_rate_pct": 34.44,
-    "net_ev": -0.09166,
-    "pf": 0.692,
+    "trades": 6543,
+    "win_rate_pct": 34.08,
+    "net_ev": -0.0745,
+    "pf": 0.732,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.33,
-    "max_hold_min": 1491.0,
-    "max_hold_x_tf": 6.04,
+    "all_win_min_pct": 4.61,
+    "max_hold_min": 988.0,
+    "max_hold_x_tf": 4.0,
     "reasons": {
-     "TP": 4310,
-     "SL": 8243,
-     "TIME": 52
+     "TP": 2220,
+     "SL": 4303,
+     "TIME": 20
     },
     "rr_set": [
      2.0
@@ -3700,10 +3728,10 @@
    "OOS": {
     "asset": "ETH",
     "tf": "tf4",
-    "trades": 5492,
-    "win_rate_pct": 34.03,
-    "net_ev": -0.13816,
-    "pf": 0.595,
+    "trades": 1776,
+    "win_rate_pct": 35.14,
+    "net_ev": -0.06867,
+    "pf": 0.753,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
@@ -3711,16 +3739,16 @@
     "max_hold_min": 988.0,
     "max_hold_x_tf": 4.0,
     "reasons": {
-     "TP": 1858,
-     "SL": 3617,
-     "TIME": 17
+     "TP": 619,
+     "SL": 1147,
+     "TIME": 10
     },
     "rr_set": [
      2.0
     ],
     "decisions": 5928
    },
-   "elapsed_s": 184.6
+   "elapsed_s": 210.5
   },
   "BNB:tf4": {
    "policy": {
@@ -3747,6 +3775,8 @@
     "hur_lo": 0.5535924946380427,
     "cap_tau": 0.35,
     "ent_filter": null,
+    "tox_filter": 0.4287433892131221,
+    "reyn_filter": null,
     "align": false,
     "frac_d": 0.75,
     "ic": [
@@ -3895,25 +3925,25 @@
     "best_is_ev": -0.10311,
     "n_is": 13501,
     "n_oos": 5788,
-    "fit_seconds": 76.3
+    "fit_seconds": 86.4
    },
    "IS": {
     "asset": "BNB",
     "tf": "tf4",
-    "trades": 11950,
-    "win_rate_pct": 34.39,
-    "net_ev": -0.09992,
-    "pf": 0.673,
+    "trades": 6254,
+    "win_rate_pct": 34.86,
+    "net_ev": -0.09864,
+    "pf": 0.679,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.7,
-    "max_hold_min": 1881.0,
-    "max_hold_x_tf": 7.62,
+    "all_win_min_pct": 9.56,
+    "max_hold_min": 1333.0,
+    "max_hold_x_tf": 5.4,
     "reasons": {
-     "TP": 4084,
-     "SL": 7817,
-     "TIME": 49
+     "TP": 2173,
+     "SL": 4069,
+     "TIME": 12
     },
     "rr_set": [
      2.0
@@ -3923,27 +3953,27 @@
    "OOS": {
     "asset": "BNB",
     "tf": "tf4",
-    "trades": 5300,
-    "win_rate_pct": 34.58,
-    "net_ev": -0.18941,
-    "pf": 0.522,
+    "trades": 3481,
+    "win_rate_pct": 35.08,
+    "net_ev": -0.17106,
+    "pf": 0.551,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
     "all_win_min_pct": 1.39,
-    "max_hold_min": 1200.0,
-    "max_hold_x_tf": 4.86,
+    "max_hold_min": 988.0,
+    "max_hold_x_tf": 4.0,
     "reasons": {
-     "TP": 1829,
-     "SL": 3454,
-     "TIME": 17
+     "TP": 1218,
+     "SL": 2255,
+     "TIME": 8
     },
     "rr_set": [
      2.0
     ],
     "decisions": 5788
    },
-   "elapsed_s": 179.8
+   "elapsed_s": 201.4
   },
   "PAXG:tf4": {
    "policy": {
@@ -3970,6 +4000,8 @@
     "hur_lo": 0.5867646135957783,
     "cap_tau": 0.25,
     "ent_filter": null,
+    "tox_filter": 0.1569136024611879,
+    "reyn_filter": null,
     "align": false,
     "frac_d": 0.5,
     "ic": [
@@ -4118,25 +4150,25 @@
     "best_is_ev": -0.05745,
     "n_is": 2171,
     "n_oos": 994,
-    "fit_seconds": 1.5
+    "fit_seconds": 1.8
    },
    "IS": {
     "asset": "PAXG",
     "tf": "tf4",
-    "trades": 459,
-    "win_rate_pct": 36.6,
-    "net_ev": -0.0507,
-    "pf": 0.604,
+    "trades": 410,
+    "win_rate_pct": 37.8,
+    "net_ev": -0.04778,
+    "pf": 0.632,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.12,
+    "all_win_min_pct": 0.21,
     "max_hold_min": 1920.0,
     "max_hold_x_tf": 7.77,
     "reasons": {
-     "TP": 23,
-     "SL": 78,
-     "TIME": 358
+     "TP": 20,
+     "SL": 69,
+     "TIME": 321
     },
     "rr_set": [
      2.0
@@ -4146,10 +4178,10 @@
    "OOS": {
     "asset": "PAXG",
     "tf": "tf4",
-    "trades": 225,
-    "win_rate_pct": 32.44,
-    "net_ev": -0.10851,
-    "pf": 0.357,
+    "trades": 172,
+    "win_rate_pct": 31.98,
+    "net_ev": -0.08816,
+    "pf": 0.44,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
@@ -4157,16 +4189,16 @@
     "max_hold_min": 1920.0,
     "max_hold_x_tf": 7.77,
     "reasons": {
-     "TP": 9,
-     "SL": 56,
-     "TIME": 160
+     "TP": 12,
+     "SL": 40,
+     "TIME": 120
     },
     "rr_set": [
      2.0
     ],
     "decisions": 994
    },
-   "elapsed_s": 2.8
+   "elapsed_s": 3.3
   },
   "BTC:tf6": {
    "policy": {
@@ -4193,6 +4225,8 @@
     "hur_lo": 0.5653241274133671,
     "cap_tau": null,
     "ent_filter": null,
+    "tox_filter": 0.28295222031026945,
+    "reyn_filter": null,
     "align": false,
     "frac_d": 0.25,
     "ic": [
@@ -4341,25 +4375,25 @@
     "best_is_ev": -0.11572,
     "n_is": 9488,
     "n_oos": 4068,
-    "fit_seconds": 67.3
+    "fit_seconds": 78.4
    },
    "IS": {
     "asset": "BTC",
     "tf": "tf6",
-    "trades": 8934,
-    "win_rate_pct": 33.62,
-    "net_ev": -0.11891,
-    "pf": 0.628,
+    "trades": 4541,
+    "win_rate_pct": 33.25,
+    "net_ev": -0.10606,
+    "pf": 0.652,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
     "all_win_min_pct": 1.03,
-    "max_hold_min": 1539.0,
-    "max_hold_x_tf": 4.28,
+    "max_hold_min": 1440.0,
+    "max_hold_x_tf": 4.0,
     "reasons": {
-     "TP": 2990,
-     "SL": 5921,
-     "TIME": 23
+     "TP": 1501,
+     "SL": 3024,
+     "TIME": 16
     },
     "rr_set": [
      2.0
@@ -4369,10 +4403,10 @@
    "OOS": {
     "asset": "BTC",
     "tf": "tf6",
-    "trades": 3840,
-    "win_rate_pct": 34.9,
-    "net_ev": -0.17874,
-    "pf": 0.539,
+    "trades": 355,
+    "win_rate_pct": 31.83,
+    "net_ev": -0.11362,
+    "pf": 0.624,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
@@ -4380,16 +4414,16 @@
     "max_hold_min": 1440.0,
     "max_hold_x_tf": 4.0,
     "reasons": {
-     "TP": 1337,
-     "SL": 2496,
-     "TIME": 7
+     "TP": 111,
+     "SL": 242,
+     "TIME": 2
     },
     "rr_set": [
      2.0
     ],
     "decisions": 4068
    },
-   "elapsed_s": 181.8
+   "elapsed_s": 210.5
   },
   "ETH:tf6": {
    "policy": {
@@ -4416,6 +4450,8 @@
     "hur_lo": 0.5766012702779343,
     "cap_tau": null,
     "ent_filter": null,
+    "tox_filter": 0.3144584475628411,
+    "reyn_filter": null,
     "align": false,
     "frac_d": 0.25,
     "ic": [
@@ -4564,15 +4600,15 @@
     "best_is_ev": -0.07815,
     "n_is": 9488,
     "n_oos": 4068,
-    "fit_seconds": 66.8
+    "fit_seconds": 68.6
    },
    "IS": {
     "asset": "ETH",
     "tf": "tf6",
-    "trades": 9105,
-    "win_rate_pct": 34.54,
-    "net_ev": -0.08899,
-    "pf": 0.7,
+    "trades": 4650,
+    "win_rate_pct": 34.41,
+    "net_ev": -0.07252,
+    "pf": 0.74,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
@@ -4580,9 +4616,9 @@
     "max_hold_min": 1440.0,
     "max_hold_x_tf": 4.0,
     "reasons": {
-     "TP": 3143,
-     "SL": 5952,
-     "TIME": 10
+     "TP": 1598,
+     "SL": 3047,
+     "TIME": 5
     },
     "rr_set": [
      2.0
@@ -4592,10 +4628,10 @@
    "OOS": {
     "asset": "ETH",
     "tf": "tf6",
-    "trades": 3946,
-    "win_rate_pct": 34.69,
-    "net_ev": -0.13033,
-    "pf": 0.615,
+    "trades": 1192,
+    "win_rate_pct": 32.97,
+    "net_ev": -0.09257,
+    "pf": 0.68,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
@@ -4603,16 +4639,16 @@
     "max_hold_min": 1440.0,
     "max_hold_x_tf": 4.0,
     "reasons": {
-     "TP": 1366,
-     "SL": 2574,
-     "TIME": 6
+     "TP": 390,
+     "SL": 799,
+     "TIME": 3
     },
     "rr_set": [
      2.0
     ],
     "decisions": 4068
    },
-   "elapsed_s": 180.1
+   "elapsed_s": 191.0
   },
   "BNB:tf6": {
    "policy": {
@@ -4639,6 +4675,8 @@
     "hur_lo": 0.5579959239898029,
     "cap_tau": null,
     "ent_filter": null,
+    "tox_filter": 0.5095241117978003,
+    "reyn_filter": 0.07499888794968523,
     "align": false,
     "frac_d": 0.25,
     "ic": [
@@ -4787,25 +4825,25 @@
     "best_is_ev": -0.10712,
     "n_is": 9262,
     "n_oos": 3971,
-    "fit_seconds": 69.9
+    "fit_seconds": 71.2
    },
    "IS": {
     "asset": "BNB",
     "tf": "tf6",
-    "trades": 8788,
-    "win_rate_pct": 34.41,
-    "net_ev": -0.10031,
-    "pf": 0.673,
+    "trades": 4322,
+    "win_rate_pct": 35.79,
+    "net_ev": -0.09127,
+    "pf": 0.702,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 2.87,
-    "max_hold_min": 2064.0,
-    "max_hold_x_tf": 5.73,
+    "all_win_min_pct": 0.0,
+    "max_hold_min": 1143.0,
+    "max_hold_x_tf": 3.18,
     "reasons": {
-     "TP": 3014,
-     "SL": 5758,
-     "TIME": 16
+     "TP": 1547,
+     "SL": 2772,
+     "TIME": 3
     },
     "rr_set": [
      2.0
@@ -4815,10 +4853,10 @@
    "OOS": {
     "asset": "BNB",
     "tf": "tf6",
-    "trades": 3841,
-    "win_rate_pct": 34.6,
-    "net_ev": -0.19173,
-    "pf": 0.52,
+    "trades": 2596,
+    "win_rate_pct": 34.44,
+    "net_ev": -0.19349,
+    "pf": 0.516,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
@@ -4826,8 +4864,8 @@
     "max_hold_min": 1440.0,
     "max_hold_x_tf": 4.0,
     "reasons": {
-     "TP": 1328,
-     "SL": 2512,
+     "TP": 893,
+     "SL": 1702,
      "TIME": 1
     },
     "rr_set": [
@@ -4835,7 +4873,7 @@
     ],
     "decisions": 3971
    },
-   "elapsed_s": 180.3
+   "elapsed_s": 187.6
   },
   "PAXG:tf6": {
    "policy": {
@@ -4862,6 +4900,8 @@
     "hur_lo": 0.5842573542117963,
     "cap_tau": null,
     "ent_filter": null,
+    "tox_filter": 0.15520207894268054,
+    "reyn_filter": 0.2625826198011406,
     "align": false,
     "frac_d": 0.25,
     "ic": [
@@ -5010,15 +5050,15 @@
     "best_is_ev": -0.03682,
     "n_is": 1448,
     "n_oos": 662,
-    "fit_seconds": 1.2
+    "fit_seconds": 1.3
    },
    "IS": {
     "asset": "PAXG",
     "tf": "tf6",
-    "trades": 319,
-    "win_rate_pct": 39.81,
-    "net_ev": -0.03027,
-    "pf": 0.78,
+    "trades": 254,
+    "win_rate_pct": 40.94,
+    "net_ev": -0.01743,
+    "pf": 0.866,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
@@ -5026,9 +5066,9 @@
     "max_hold_min": 2880.0,
     "max_hold_x_tf": 8.0,
     "reasons": {
-     "TP": 31,
-     "SL": 73,
-     "TIME": 215
+     "TP": 26,
+     "SL": 60,
+     "TIME": 168
     },
     "rr_set": [
      2.0
@@ -5038,27 +5078,27 @@
    "OOS": {
     "asset": "PAXG",
     "tf": "tf6",
-    "trades": 150,
-    "win_rate_pct": 34.0,
-    "net_ev": -0.09581,
-    "pf": 0.468,
+    "trades": 103,
+    "win_rate_pct": 36.89,
+    "net_ev": -0.07195,
+    "pf": 0.524,
     "avg_rr": 2.0,
     "win_min_pct": 60.0,
     "win_max_pct": 60.0,
-    "all_win_min_pct": 0.57,
+    "all_win_min_pct": 0.14,
     "max_hold_min": 2880.0,
     "max_hold_x_tf": 8.0,
     "reasons": {
-     "TP": 11,
-     "SL": 45,
-     "TIME": 94
+     "TP": 5,
+     "SL": 32,
+     "TIME": 66
     },
     "rr_set": [
      2.0
     ],
     "decisions": 662
    },
-   "elapsed_s": 2.4
+   "elapsed_s": 2.6
   }
  },
  "all_pass": false

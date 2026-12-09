@@ -64,6 +64,8 @@ class CellFeatures:
     dirs: dict[str, np.ndarray]      # name -> int8[D]  (+1/-1 forced)
     ent: np.ndarray                  # entropy at decisions (float64[D])
     hur: np.ndarray                  # hurst at decisions
+    tox: np.ndarray                  # VPIN-family toxicity at decisions
+    reyn: np.ndarray                 # laminar flow share at decisions
     atr_pct: np.ndarray              # lane ATR / close at decisions
     pctl: np.ndarray                 # ATR percentile (causal) at decisions
     # full-tape arrays the executor needs (references, not copies)
@@ -163,6 +165,8 @@ def collect_cell(symbol: str, tf: str, *, retained: dict[str, list[str]],
                                              dtype=np.float32)
     ent = np.asarray(est["entropy"][decisions], dtype=np.float64)
     hur = np.asarray(est["hurst"][decisions], dtype=np.float64)
+    tox = np.asarray(est["vpin"][decisions], dtype=np.float64)
+    reyn = np.asarray(est["reynolds"][decisions], dtype=np.float64)
     atr_pct = np.asarray(atr_pct_full[decisions], dtype=np.float64)
     pctl = np.asarray(pctl_full[decisions], dtype=np.float64)
     # NaN-safe regime keys
@@ -290,7 +294,8 @@ def collect_cell(symbol: str, tf: str, *, retained: dict[str, list[str]],
 
     return CellFeatures(
         symbol=symbol, tf=tf, decisions=decisions, cut=cut,
-        vals=vals, dirs=dirs, ent=ent, hur=hur, atr_pct=atr_pct, pctl=pctl,
+        vals=vals, dirs=dirs, ent=ent, hur=hur, tox=tox, reyn=reyn,
+        atr_pct=atr_pct, pctl=pctl,
         atr_pct_full=atr_pct_full, pctl_full=pctl_full,
         vol_scale_full=vol_scale_full, frac_d=float(frac_d),
         tf_minutes=tf_minutes, bar_minutes=bar_minutes, warmup=warmup)
@@ -414,6 +419,8 @@ class Policy:
     hur_lo: float                         # IS Q40(hurst)    — mean-rev key
     cap_tau: float | None                 # fee-share threshold -> 3x cap
     ent_filter: float | None              # tf1/tf2 skip if entropy > thr
+    tox_filter: float | None              # skip if VPIN toxicity > thr
+    reyn_filter: float | None             # skip if laminar share < thr
     align: bool                           # tf1/tf2 with-trend filter
     frac_d: float
     ic: list[float] = field(default_factory=list)
@@ -531,6 +538,8 @@ def calibrate(cell: CellFeatures, *, subsample: int = 2) -> tuple[Policy, dict]:
     # regime thresholds from IS ent/hur quantiles (Q60/Q40 keys)
     ent_is = cell.ent[is_mask]
     hur_is = cell.hur[is_mask]
+    tox_is = cell.tox[is_mask & np.isfinite(cell.tox)]
+    reyn_is = cell.reyn[is_mask & np.isfinite(cell.reyn)]
     if ent_is.size:
         ent_hi = float(np.quantile(ent_is, 0.60))
         ent_lo = float(np.quantile(ent_is, 0.40))
@@ -540,6 +549,10 @@ def calibrate(cell: CellFeatures, *, subsample: int = 2) -> tuple[Policy, dict]:
         ent_hi, ent_lo, hur_hi, hur_lo = 1e9, -1e9, 1.0, 0.0
     ent_qs = {q: float(np.quantile(ent_is, q)) for q in (0.5, 0.7)
               if ent_is.size}
+    tox_qs = {q: float(np.quantile(tox_is, q)) for q in (0.5, 0.7)
+              if tox_is.size}
+    reyn_qs = {q: float(np.quantile(reyn_is, q)) for q in (0.1, 0.3)
+               if reyn_is.size}
 
     # ---- grid over policy knobs (subsampled IS replay) -----------------
     short_lane = cell.tf_minutes <= 60
@@ -616,6 +629,37 @@ def calibrate(cell: CellFeatures, *, subsample: int = 2) -> tuple[Policy, dict]:
             best_bias_ev, best_bias = res_b["ev"], float(b)
     w = w.copy()
     w[0] = best_bias
+    # STAGE-2.2 TOXICITY FILTER (subsystem-2, false-breakout filter for
+    # choppy regimes): scan the VPIN-family toxicity skip IS-only on the
+    # final weights+bias (3 replays — orthogonal to the main grid, so
+    # calibration cost stays ~1x): skip entries whose trailing order-flow
+    # toxicity exceeds the IS quantile.  Default None = grid keeps the
+    # shipped behaviour when the filter never pays on IS.
+    tox_thr_fit = None
+    reyn_thr_fit = None
+    best_tox_ev = best_bias_ev
+    sc_final = score_base + best_bias
+    dd_f = np.where(sc_final > 0, 1,
+                    np.where(sc_final < 0, -1, 1)).astype(np.int8)
+    # option pairs: shipped (None,None) is the baseline the scan must
+    # beat; toxicity quantiles; toxicity + laminar-flow floor stacked.
+    tox_opts: list[tuple[float | None, float | None]] = []
+    for tq in (0.5, 0.7):
+        if tox_qs.get(tq) is not None:
+            tox_opts.append((float(tox_qs[tq]), None))
+    if tox_qs.get(0.7) is not None and reyn_qs.get(0.3) is not None:
+        tox_opts.append((float(tox_qs[0.7]), float(reyn_qs[0.3])))
+    for thr, rthr in tox_opts:
+        res_t = _replay_is(
+            cell, tape, dd_f, sc_final, is_mask=is_mask, stride=2,
+            rr_mode=cfgb["rr_mode"], rr_fixed=cfgb["rr_fixed"],
+            ent_hi=ent_hi, ent_lo=ent_lo, hur_hi=hur_hi, hur_lo=hur_lo,
+            atr_mult=cfgb["atr_mult"], cap_tau=cfgb["tau"],
+            ent_filter=cfgb.get("ent_thr"), align=cfgb["align"],
+            mom_lane=mom_lane, tox_filter=thr, reyn_filter=rthr)
+        if res_t["ev"] > best_tox_ev:
+            best_tox_ev = res_t["ev"]
+            tox_thr_fit, reyn_thr_fit = thr, rthr
     nf = float(np.nanmedian(
         atr_series(tape.h, tape.l, tape.c, 14)[:cell.cut]
         / tape.c[:cell.cut]))
@@ -631,6 +675,8 @@ def calibrate(cell: CellFeatures, *, subsample: int = 2) -> tuple[Policy, dict]:
         ent_hi=ent_hi, ent_lo=ent_lo, hur_hi=hur_hi, hur_lo=hur_lo,
         cap_tau=cfgb["tau"],
         ent_filter=cfgb["ent_thr"],
+        tox_filter=tox_thr_fit,
+        reyn_filter=reyn_thr_fit,
         align=bool(cfgb["align"]),
         frac_d=frac_d,
         ic=[round(float(x), 5) for x in ic],
@@ -695,6 +741,8 @@ def replay_trades(cell: CellFeatures, tape, dirs: np.ndarray,
     atr_mult = knobs["atr_mult"]
     cap_tau = knobs["cap_tau"]
     ent_filter = knobs.get("ent_filter")
+    tox_filter = knobs.get("tox_filter")
+    reyn_filter = knobs.get("reyn_filter")
     align = knobs.get("align", False)
     mom_lane = knobs.get("mom_lane")
     from .barriers import MIN_TP_OVER_RT, round_trip_frac
@@ -710,6 +758,12 @@ def replay_trades(cell: CellFeatures, tape, dirs: np.ndarray,
             continue
         if ent_filter is not None and cell.ent[j] > ent_filter:
             continue                                   # mandated filter
+        if (tox_filter is not None and np.isfinite(cell.tox[j])
+                and cell.tox[j] > tox_filter):
+            continue                    # toxic chop: false-breakout filter
+        if (reyn_filter is not None and np.isfinite(cell.reyn[j])
+                and cell.reyn[j] < reyn_filter):
+            continue      # turbulent (non-laminar) flow: breakout-hostile
         if align and mom_lane is not None and np.isfinite(mom_lane[j]):
             if dirs[j] * np.sign(mom_lane[j]) < 0:
                 continue                               # with-trend only
@@ -747,7 +801,9 @@ def _replay_is(cell: CellFeatures, tape, dirs: np.ndarray, score,
                rr_fixed: float, ent_hi: float, ent_lo: float,
                hur_hi: float, hur_lo: float, atr_mult: float,
                cap_tau: float | None, ent_filter: float | None,
-               align: bool, mom_lane: np.ndarray) -> dict:
+               align: bool, mom_lane: np.ndarray,
+               tox_filter: float | None = None,
+               reyn_filter: float | None = None) -> dict:
     from .barriers import round_trip_frac
     nf = float(np.nanmedian(
         atr_series(tape.h, tape.l, tape.c, 14)[:cell.cut]
@@ -755,7 +811,8 @@ def _replay_is(cell: CellFeatures, tape, dirs: np.ndarray, score,
     knobs = dict(rr_mode=rr_mode, rr_fixed=rr_fixed, ent_hi=ent_hi,
                  ent_lo=ent_lo, hur_hi=hur_hi, hur_lo=hur_lo,
                  atr_mult=atr_mult, noise_floor=nf, cap_tau=cap_tau,
-                 ent_filter=ent_filter, align=align, mom_lane=mom_lane)
+                 ent_filter=ent_filter, align=align, mom_lane=mom_lane,
+                 tox_filter=tox_filter, reyn_filter=reyn_filter)
     trades = replay_trades(cell, tape, dirs, mask=is_mask, stride=stride,
                            knobs=knobs, assert_gates=False)
     stats = summarise(trades, cell.tf_minutes)
@@ -799,6 +856,8 @@ def run_split(cell: CellFeatures, policy: Policy, *, split: str,
                  hur_hi=policy.hur_hi, hur_lo=policy.hur_lo,
                  atr_mult=policy.atr_mult, noise_floor=policy.noise_floor,
                  cap_tau=policy.cap_tau, ent_filter=policy.ent_filter,
+                 tox_filter=getattr(policy, "tox_filter", None),
+                 reyn_filter=getattr(policy, "reyn_filter", None),
                  align=policy.align, mom_lane=mom_lane)
     trades = replay_trades(cell, tape, dirs, mask=mask, stride=stride,
                            knobs=knobs, assert_gates=True)
