@@ -160,7 +160,8 @@ def _recheck_prediction(*, direction: int, conf: float, floor: float,
                         ratio, lock_dir: int, tfs_computed: int,
                         exp_bps=None, exp_n: int = 0,
                         exp_bps_all=None, exp_n_all: int = 0,
-                        exp_sd=None, pa_conflict: bool = False) -> dict:
+                        exp_sd=None, pa_conflict: bool = False,
+                        asymmetric_ok: bool = False) -> dict:
     """The analysis RECHECK — correctness is hard, opinion is graded.
 
     It used to be a flat AND of seven checks, so a single soft
@@ -218,10 +219,19 @@ def _recheck_prediction(*, direction: int, conf: float, floor: float,
          "risk disclosed, side retained" if pa_conflict else
          "no strong context-gated conflict"), 0.0, hard=False)
 
+    # ASYMMETRIC TIER GEOMETRY (user order 2026-12-10): when the
+    # abstention gate selected a sub-1:1 rung (tight TP / structural
+    # SL, net-EV positive), the recheck accepts R in [0.25, 1.0) for
+    # THIS card.  OFF/default keeps the strict 1:1–4:1 contract.
+    _ratio_min = 0.25 if (asymmetric_ok and float(ratio or 0.0) < 1.0) \
+        else 1.0
     ratio_ok = bool(levels_ok and ratio is not None
-                    and 1.0 <= float(ratio) <= 4.0)
+                    and _ratio_min <= float(ratio) <= 4.0)
     add("preview levels valid", ratio_ok,
-        (f"input TP:SL ratio {ratio}; minimum is 1:1 and compliant geometry is preserved"
+        (f"input TP:SL ratio {ratio}; "
+         + ("asymmetric tier geometry (>= 0.25:1, net-EV checked)"
+            if _ratio_min < 1.0 else
+            "minimum is 1:1 and compliant geometry is preserved")
          if ratio is not None else "no levels"), 0.0, hard=True)
 
     conf_credit = (min(1.0, max(0.0, conf) / floor) if floor > 0 else 0.0)
@@ -448,7 +458,8 @@ def _trend_evidence(symbol: str, tf: str, side: int) -> dict:
         return {}
 
 
-def _reside_published_geometry(card: dict, side: int) -> dict:
+def _reside_published_geometry(card: dict, side: int, *,
+                               allow_asymmetric: bool = False) -> dict:
     """Mirror a card's frozen geometry onto the side it is ABOUT to print.
 
     THE LAST LINK IN THE WRONG-SIDE TP CHAIN (2026-11-29). ``reconcile_card``
@@ -597,6 +608,12 @@ def _reside_published_geometry(card: dict, side: int) -> dict:
     # display repair.
     try:
         from .levels import floor_rr as _frr
+        if allow_asymmetric:
+            # ASYMMETRIC TIER GEOMETRY (user order 2026-12-10): the
+            # abstention gate selected a sub-1:1 rung for this cell —
+            # the 1:1 display floor must not raise it back (OFF mode
+            # never sets the flag, so the default path is untouched).
+            _frr = lambda *_a, **_k: None
         _flo = _frr({"entry": entry, "tp": card.get("tp"),
                      "sl": card.get("sl"), "direction": side}, side)
         if _flo and _flo.get("rr_normalized_from") is not None:
@@ -621,7 +638,9 @@ def _reside_published_geometry(card: dict, side: int) -> dict:
             _ce = float(can.get("entry") or entry)
             _ch = float(can.get("horizon_tp"))
             _cs = float(can.get("sl"))
-            if _ce > 0 and abs(_ce - _cs) > 0 and abs(_ch - _ce) < abs(_ce - _cs):
+            if (not allow_asymmetric) and _ce > 0 \
+                    and abs(_ce - _cs) > 0 \
+                    and abs(_ch - _ce) < abs(_ce - _cs):
                 can = dict(can)
                 can["horizon_tp"] = round(_ce + side * abs(_ce - _cs), 8)
                 can["rr_normalized_from"] = round(
@@ -2815,7 +2834,8 @@ class PredictionEngine:
                                                                 tf),
                     abstention_enabled=bool(_tgate_g.get("enabled")),
                     tier=str(_tgate_g.get("tier") or "easy"),
-                    calibrated_p=_tgate_g.get("p"))
+                    calibrated_p=_tgate_g.get("p"),
+                    calibrated_n=int(_tgate_g.get("base_n") or 0))
                 _w_g = fin.get("worth") or {}
                 if _tgate_g.get("enabled"):
                     _w_g["abstention"] = {
@@ -3984,7 +4004,7 @@ class PredictionEngine:
     def _tier_gate(self, symbol: str, tf: str, conf, *,
                    entry=None, sl=None, direction=None,
                    round_trip_bps: float | None = None,
-                   pop: bool = False) -> dict:
+                   pop: bool = False, vpin: float | None = None) -> dict:
         """Calibrated gate for one card — ON mode only.
 
         Returns {enabled, tier, target, p, p_source, geometry, passed}.
@@ -3999,7 +4019,12 @@ class PredictionEngine:
             return {"enabled": False, "tier": tier}
         from .calib import calibrated_win_prob
         from .mandate_cfg import tier_label, tier_target
-        from .rr_geometry import project_p_at_r, tier_geometry
+        from .rr_geometry import (
+            TIER_CONFLUENCE_MIN_TARGET,
+            VPIN_MAX_TIER,
+            project_p_at_r,
+            tier_geometry,
+        )
         target = tier_target(tier)
         label = tier_label(tier)
         base = calibrated_win_prob(symbol, tf, 2.0, conf)
@@ -4049,22 +4074,103 @@ class PredictionEngine:
                     # never pass on a geometry that cannot exist
                     out["infeasible"] = True
                     out["reason"] = geom.get("reason")
+        # ── MULTI-TF CONFLUENCE + VPIN TOXICITY (user order
+        # 2026-12-10): hard(80%)/extreme(90%) additionally require the
+        # tf1-tf3 trend consensus on THIS side and low VPIN toxicity
+        # when the tape carries an aggressor split (vpin=None → honest
+        # unavailable, never an invented value).  Same rule in
+        # backtest/tier_wf — the receipt and the live gate agree.
+        out["confluence"] = None
+        if (target >= TIER_CONFLUENCE_MIN_TARGET
+                and out.get("geometry")
+                and out["geometry"].get("feasible")
+                and int(direction or 0) in (-1, 1)
+                and not out.get("infeasible")):
+            cc = self._tier_confluence(symbol, int(direction))
+            vp_ok = True
+            vp_note = "vpin unavailable on this tape"
+            if vpin is not None:
+                try:
+                    vp_ok = float(vpin) <= VPIN_MAX_TIER
+                    vp_note = (f"vpin {float(vpin):.3f} "
+                               f"(max {VPIN_MAX_TIER})")
+                except (TypeError, ValueError):
+                    vp_ok = True
+            out["confluence"] = {"tf1_tf3": cc, "vpin": vpin,
+                                 "vpin_ok": vp_ok, "vpin_note": vp_note}
+            if not cc.get("ok") or not vp_ok:
+                out["confluence_failed"] = True
+                out["reason"] = (
+                    (f"multi-TF alignment required for {label}: "
+                     + str(cc.get("why") or "tf1-tf3 disagree"))
+                    if not cc.get("ok") else
+                    (f"VPIN toxicity {float(vpin):.3f} > "
+                     f"{VPIN_MAX_TIER}"))
         out["passed"] = (not out.get("infeasible")
+                         and not out.get("confluence_failed")
                          and out.get("p") is not None
                          and float(out["p"]) >= target)
         if out["passed"]:
             self._tier_rr[(symbol, tf)] = float(out.get("r_selected")
                                                 or 2.0)
-            # arrival bookkeeping: the hazard ring the forecaster reads
+            # arrival bookkeeping: the hazard ring the forecaster reads.
+            # DEDUPE (pending defect): site1+site2 both fire inside one
+            # analyse run — one arrival per 60s window, never a pair.
             try:
-                self.hist.ring(self.hist.tf_key(symbol, tf,
-                                                "tier_arrival"),
-                               500).append(time.time())
+                _ring = self.hist.ring(self.hist.tf_key(symbol, tf,
+                                                        "tier_arrival"),
+                                       500)
+                _now = time.time()
+                _last = _ring[-1] if len(_ring) else None
+                if _last is None or _now - float(_last) > 60.0:
+                    _ring.append(_now)
             except Exception:  # noqa: BLE001, S110 — history advisory
                 pass
         else:
             self._tier_rr[(symbol, tf)] = 2.0
         return out
+
+    def _tier_confluence(self, symbol: str, direction: int) -> dict:
+        """tf1+tf2+tf3 trend consensus from the latest finalized calls.
+
+        The agree gate reads `self._last_dirs` — the newest finalized
+        direction per (symbol, tf) stamped by the display pass — for
+        the three trend timeframes.  All three must be non-flat, fresh
+        (< 12h), unanimous and on the trade's side.
+        """
+        from .config import TF_ORDER
+        from .rr_geometry import TIER_CONFLUENCE_TFS
+        now = time.time()
+        dirs: dict[str, int] = {}
+        for tf2 in TIER_CONFLUENCE_TFS:
+            if tf2 not in TF_ORDER:
+                continue
+            rec = self._last_dirs.get((symbol, tf2))
+            if not rec:
+                return {"ok": False, "dirs": dirs,
+                        "why": f"no finalized {tf2} call yet"}
+            try:
+                ts, d = float(rec[0]), int(rec[1] or 0)
+            except (TypeError, ValueError, IndexError):
+                return {"ok": False, "dirs": dirs,
+                        "why": f"unreadable {tf2} direction record"}
+            if now - ts > 12 * 3600:
+                return {"ok": False, "dirs": dirs,
+                        "why": (f"{tf2} call is stale "
+                                f"({round((now - ts) / 3600, 1)}h old)")}
+            dirs[tf2] = d
+        if not dirs:
+            return {"ok": False, "dirs": dirs, "why": "no timeframes"}
+        if any(v == 0 for v in dirs.values()):
+            return {"ok": False, "dirs": dirs,
+                    "why": f"a timeframe is flat ({dirs})"}
+        if len(set(dirs.values())) != 1:
+            return {"ok": False, "dirs": dirs,
+                    "why": f"tf1-tf3 disagree ({dirs})"}
+        if direction not in (-1, 1) or set(dirs.values()) != {direction}:
+            return {"ok": False, "dirs": dirs,
+                    "why": "tf1-tf3 consensus opposes this side"}
+        return {"ok": True, "dirs": dirs, "why": "tf1-tf3 agree"}
 
     def _tier_forecast(self, symbol: str, tf: str, *, gate: dict,
                        direction=None, conf=None, price=None,
@@ -4079,8 +4185,57 @@ class PredictionEngine:
         except Exception:  # noqa: BLE001
             ts = []
         from itertools import pairwise
-        gaps = [round(b - a, 2) for a, b in pairwise(ts) if b >= a]
+        # The ring stores wall-clock epochs (seconds); the hazard needs
+        # gaps in THIS timeframe's bars — the old seconds-as-bars read
+        # inflated every countdown to nonsense (part of the forecaster
+        # defect the user reported).
+        gaps = [round((b - a) / (tfm * 60.0), 3)
+                for a, b in pairwise(ts) if b >= a]
         wait = wait_quantiles(gaps)
+        # Cross-asset radar (user order 2026-12-10): scan the whole
+        # cell matrix for the earliest qualifying (symbol, tf) at THIS
+        # tier.  p is the calibrated base-geometry (2:1) number — no
+        # entry/stop exists for cells that have not been analysed, so
+        # the uniform comparison is the base probability vs the tier
+        # floor.  Non-ready cells quote their own hazard p50.
+        cells: list = []
+        try:
+            from .calib import calibrated_win_prob as _cwp_r
+            from .config import SYMBOL_ORDER
+            from .config import TF_ORDER as _TFs_r
+            _tgt_r = float(gate.get("target") or 0.0)
+            for s2 in SYMBOL_ORDER:
+                for tf2 in _TFs_r:
+                    rr2 = self.last_result.get((s2, tf2)) or {}
+                    conf2 = rr2.get("confidence")
+                    if conf2 is None:
+                        continue
+                    try:
+                        p2 = _cwp_r(s2, tf2, 2.0, conf2).get("p")
+                    except Exception:  # noqa: BLE001
+                        p2 = None
+                    ready = p2 is not None and p2 >= _tgt_r
+                    tfm2 = float((TIMEFRAMES.get(tf2)
+                                  or {}).get("minutes") or 60)
+                    eta: float | None = 0.0 if ready else None
+                    if not ready:
+                        try:
+                            ts2 = [float(x) for x in self.hist.ring(
+                                self.hist.tf_key(s2, tf2,
+                                                 "tier_arrival"), 500)]
+                        except Exception:  # noqa: BLE001
+                            ts2 = []
+                        g2 = [round((b - a) / (tfm2 * 60.0), 3)
+                              for a, b in pairwise(ts2) if b >= a]
+                        w2 = wait_quantiles(g2)
+                        eta = round(float(w2.get("p50_bars") or 0.0)
+                                    * tfm2, 1)
+                    cells.append({"symbol": s2, "tf": tf2,
+                                  "ready": bool(ready),
+                                  "p": p2, "target": _tgt_r,
+                                  "eta_minutes": eta})
+        except Exception:  # noqa: BLE001
+            cells = []
         px = None
         try:
             if price:
@@ -4113,7 +4268,7 @@ class PredictionEngine:
             direction=int(direction or 0),
             session_state=None, tape_state=tape,
             tier=gate.get("tier"), target=gate.get("target"),
-            calibrated_p=gate.get("p"))
+            calibrated_p=gate.get("p"), cells=cells)
 
     def start_analyse(self, symbol: str, tf: str = "tf1",
                       source: str = "manual",
@@ -4945,10 +5100,22 @@ class PredictionEngine:
             # geometry that can reach the tier floor and publish THAT
             # pair instead of the fixed 2:1 when it differs.  ON-mode
             # only — OFF keeps the canonical 2:1 contract untouched.
+            # VPIN toxicity for the hard/extreme confluence leg: the
+            # micro panel already computed it when the tape carries an
+            # aggressor split; absent → None (honest, never invented).
+            _vpin_w: float | None = None
+            try:
+                _mic_w = res.get("micro")
+                if isinstance(_mic_w, dict) \
+                        and _mic_w.get("vpin") is not None:
+                    _vpin_w = float(_mic_w["vpin"])
+            except (TypeError, ValueError):
+                _vpin_w = None
             _tgate2 = self._tier_gate(
                 symbol, tf, float(conf or 0.0),
                 entry=entry_used, sl=_pub_sl,
-                direction=int(direction or 0), pop=True)
+                direction=int(direction or 0), pop=True,
+                vpin=_vpin_w)
             if (_tgate2.get("enabled") and _tgate2.get("passed")
                     and (_tgate2.get("geometry") or {}).get("feasible")):
                 _r_sel2 = float(_tgate2["geometry"]["r"])
@@ -4989,7 +5156,10 @@ class PredictionEngine:
                 pa_conflict=bool(
                     _pa.get("strong") and _pa.get("direction")
                     and direction
-                    and int(_pa.get("direction")) != int(direction)))
+                    and int(_pa.get("direction")) != int(direction)),
+                asymmetric_ok=bool(
+                    _tgate2.get("enabled") and _tgate2.get("passed")
+                    and float(_ratio_canonical or 2.0) < 1.0))
             await self._emit_stage(
                 job, "recheck", "done" if recheck["passed"] else "blocked",
                 _t_re, time.time(), recheck["verdict"],
@@ -5249,7 +5419,8 @@ class PredictionEngine:
                                                                 tf),
                     abstention_enabled=bool(_tgate2.get("enabled")),
                     tier=str(_tgate2.get("tier") or "easy"),
-                    calibrated_p=_tgate2.get("p"))
+                    calibrated_p=_tgate2.get("p"),
+                    calibrated_n=int(_tgate2.get("base_n") or 0))
                 _w2 = final.get("worth") or {}
                 if _tgate2.get("enabled"):
                     _w2["abstention"] = {
@@ -11020,7 +11191,10 @@ class PredictionEngine:
                     if d.get("flip_pending_levels"):
                         try:
                             _reside_published_geometry(
-                                d, int(d.get("direction") or 0))
+                                d, int(d.get("direction") or 0),
+                                allow_asymmetric=float(
+                                    self._tier_rr.get(
+                                        (symbol, tf), 2.0)) < 1.0)
                         except Exception:
                             log.exception(
                                 "flip-level resolution failed for %s|%s",
@@ -11082,7 +11256,14 @@ class PredictionEngine:
                         # preserved; the measured stop never moves.
                         try:
                             from .levels import floor_rr as _rrfloor
-                            _lv_floored = _rrfloor(lv, _lv_side) or lv
+                            if float(self._tier_rr.get(
+                                    (symbol, tf), 2.0)) < 1.0:
+                                # asymmetric tier geometry selected —
+                                # never raise the target back to 1:1
+                                _lv_floored = lv
+                            else:
+                                _lv_floored = (_rrfloor(lv, _lv_side)
+                                               or lv)
                         except Exception:
                             _lv_floored = lv
                         if (float(_lv_floored["tp"]) != float(lv["tp"])):

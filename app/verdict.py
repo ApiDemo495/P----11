@@ -281,6 +281,7 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
                     abstention_enabled: bool = False,
                     tier: str = "easy",
                     calibrated_p: float | None = None,
+                    calibrated_n: int = 0,
                     regime_conflict: dict | None = None,
                     trend_flip: dict | None = None,
                     impulse_rescue: dict | None = None,
@@ -393,7 +394,36 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
                 if round_trip_bps else "") + ")", 0.15)
 
     # ── 2. measured win probability (calibrated, settled ledger) ────────
-    if p_correct is not None and int(p_correct_n or 0) >= 30:
+    # ABSTENTION ON (user order 2026-12-10, asymmetric geometry): the
+    # binding probability is the TIER gate's number — Wilson-LCB'd at
+    # the SELECTED geometry (tier lane or edge carry-over projection)
+    # and already net-EV-checked by rr_geometry.tier_geometry — not the
+    # generic isotonic p_correct, which is modelled at 2:1 and would
+    # false-trigger the break-even hard block against a tight target
+    # (break-even at R=0.45 is ~79% while the same cell clears its
+    # tier floor there).  OFF mode never reaches this branch.
+    if abstention_enabled and calibrated_p is not None:
+        _p_ev = float(calibrated_p)
+        if breakeven is not None:
+            if _p_ev >= breakeven:
+                _add("for",
+                     f"the tier gate's calibrated win probability is "
+                     f"{100 * _p_ev:.1%} at the published geometry — "
+                     f"above the {100 * breakeven:.1f}% break-even "
+                     f"(net EV positive after fees)", 0.30)
+            else:
+                _add("against",
+                     f"the tier gate's calibrated win probability is "
+                     f"{100 * _p_ev:.1%} — BELOW the "
+                     f"{100 * breakeven:.1f}% break-even at the "
+                     f"published geometry", -0.30)
+                hard.append("calibrated win probability is below break-even")
+        else:
+            _add("info",
+                 f"tier-gate calibrated win probability {100 * _p_ev:.1%} "
+                 f"(Wilson LCB at the selected geometry, n="
+                 f"{int(calibrated_n or 0)})", 0.0)
+    elif p_correct is not None and int(p_correct_n or 0) >= 30:
         if breakeven is not None and float(p_correct) >= breakeven + 0.03:
             _add("for",
                  f"the calibrated win probability is {100 * float(p_correct):.1f}% "

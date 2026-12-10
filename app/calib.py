@@ -352,6 +352,8 @@ class TierCalibrator:
         self._lock = threading.RLock()
         self._lanes: dict[str, list[list[float]]] = {}
         self._fits: dict[str, dict] = {}
+        self._seeded = False
+        self._seed_rows = 0
         self.load()
 
     @staticmethod
@@ -359,6 +361,7 @@ class TierCalibrator:
         return f"{symbol}|{tf}|R{_rr_bucket(r)}"
 
     def load(self) -> None:
+        seeded_store = False
         try:
             with open(self.path) as f:
                 raw = json.load(f)
@@ -368,15 +371,67 @@ class TierCalibrator:
                                         for a, b in v][-MAX_SAMPLES:]
                                for k, v in lanes.items()
                                if isinstance(v, list)}
+            seeded_store = bool(raw.get("seeded")) \
+                if isinstance(raw, dict) else False
         except (OSError, ValueError, TypeError, KeyError):
             self._lanes = {}
+        # COLD START (user order 2026-12-10): a fresh deploy's live
+        # store is EMPTY, so every tier answer would be "Calibration
+        # insufficient" until 30 live rows settle per lane — days of
+        # silence on bar 1.  Merge the walk-forward OOS backtest rows
+        # as the baseline (hierarchical pooling + Wilson LCB shrink
+        # thin lanes toward the pooled fits); live observes continue
+        # updating online on top.  A store that already carries the
+        # seeded flag holds the merged rows — never merge twice.
+        if not seeded_store:
+            self._merge_seed()
         self._refit_all()
+
+    def _merge_seed(self) -> None:
+        """Pre-seed lanes from `backtest/tier_wf.py`'s OOS settled rows.
+
+        The artifact `backtest/results/tier_calibration_seed.json` is
+        written by the walk-forward receipt run and keyed exactly like
+        this store (`symbol|tf|R<bucket>`).  Seed rows go UNDER any
+        live rows (most recent kept by the MAX_SAMPLES cap), so online
+        observation always wins the tail.  Only the LIVE default store
+        auto-merges; explicit `path=` callers (tests) stay isolated
+        unless they set `TIER_SEED_PATH`.
+        """
+        default_store = (self.path == TIER_STORE)
+        env_path = os.environ.get("TIER_SEED_PATH")
+        if env_path:
+            path = env_path
+        elif default_store:
+            path = os.path.join(os.path.dirname(os.path.dirname(
+                os.path.abspath(__file__))),
+                "backtest", "results", "tier_calibration_seed.json")
+        else:
+            return
+        try:
+            with open(path) as f:
+                raw = json.load(f)
+            lanes = raw.get("lanes") if isinstance(raw, dict) else None
+            if not isinstance(lanes, dict) or not lanes:
+                return
+            seed = {str(k): [[float(a), float(b)] for a, b in v]
+                    for k, v in lanes.items() if isinstance(v, list)}
+        except (OSError, ValueError, TypeError, KeyError):
+            return
+        merged: dict[str, list] = {k: [list(r) for r in v]
+                                   for k, v in seed.items()}
+        for k, rows in self._lanes.items():
+            merged.setdefault(k, []).extend(rows)
+        self._lanes = {k: rows[-MAX_SAMPLES:] for k, rows in merged.items()}
+        self._seeded = True
+        self._seed_rows = sum(len(v) for v in seed.values())
 
     def save(self) -> bool:
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
             with open(self.path, "w") as f:
-                json.dump({"lanes": self._lanes}, f)
+                json.dump({"lanes": self._lanes,
+                           "seeded": bool(self._seeded)}, f)
             return True
         except (OSError, TypeError, ValueError):
             return False
@@ -434,7 +489,11 @@ class TierCalibrator:
                 f = self._fits.get(key)
                 if f:
                     return f, src
-            # suffix pools for keys we never fitted individually
+            # suffix pools for keys we never fitted individually —
+            # hierarchical: this (tf, R_bucket) across cells (the
+            # bucket-scoped parent fit; runE's whole-store rung is
+            # deliberately NOT here — it pre-empted the cell-specific
+            # isotonic map and smeared every gate)
             for suffix, src in ((base, "tier-lane"),
                                 (f"|{tf}", "tier-pooled-tf")):
                 rows = self._pooled(suffix)

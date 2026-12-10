@@ -111,7 +111,12 @@ def run_asset(sym: str, data_root: str) -> dict:
     from app.calib import Calibrator, TierCalibrator, calibrated_win_prob
     from app.horizon import wait_quantiles
     from app.moves_risk import risk_block
-    from app.rr_geometry import project_p_at_r, tier_geometry
+    from app.rr_geometry import (
+        TIER_CONFLUENCE_MIN_TARGET,
+        TIER_CONFLUENCE_TFS,
+        project_p_at_r,
+        tier_geometry,
+    )
     from backtest.per_tf_real import load_bars
     from backtest.predictor import AppPredictor
     from backtest.slice import DataSlice
@@ -184,18 +189,30 @@ def run_asset(sym: str, data_root: str) -> dict:
     acc: dict[str, dict] = {}
     for m in MODES:
         acc[m] = {"taken": [], "waits": [], "fc": [], "slots": 0,
-                  "warmup": 0}
+                  "warmup": 0, "infeasible": 0, "conf_blocked": 0,
+                  "lane_required": 0}
     n_off_settles = 0
     censored: dict[str, int] = {m: 0 for m in MODES}
+    seed_rows: list[dict] = []   # cold-start seed (walk OOS outcomes)
     t_start = time.time()
 
     for tf, W in TF_W.items():
         last_take: dict[str, int | None] = {m: None for m in MODES}
-        pending_fc: dict[str, list[tuple[int, float, float]]] = {
-            m: [] for m in MODES}
+        pending_fc: dict[str, list[tuple]] = {m: [] for m in MODES}
+        atr_seen: list[float] = []   # ATR median for vol-scaled hazard
+        # HAZARD IS PER-TF (receipt runC: pooling tf1..tf5 gaps into
+        # one fit mixed 40-bar and 360-bar scales — p90 covered ~26%).
+        # The forecast for THIS timeframe's next take may only use
+        # THIS timeframe's inter-arrival history.
+        waits_tf: dict[str, list[float]] = {m: [] for m in MODES}
         t = t0
         while t + W + 1 < len(bars):
             call = published_call(t, tf)
+            try:
+                if float(call.get("atr") or 0.0) > 0:
+                    atr_seen.append(float(call["atr"]))
+            except (TypeError, ValueError):
+                pass
             side = call["direction"]
             if side not in (1, -1):
                 side = 1 if call["conf"] >= 0 else -1   # never flat
@@ -229,9 +246,13 @@ def run_asset(sym: str, data_root: str) -> dict:
             bps_off -= rt
             if last_take["off"] is not None:
                 acc["off"]["waits"].append(t - last_take["off"])
+                waits_tf["off"].append(t - last_take["off"])
             acc["off"]["taken"].append(
                 {"train": train, "win": win_off, "bps": bps_off,
-                 "r": 2.0, "p": None, "warmup": False})
+                 "r": 2.0, "p": None, "warmup": False,
+                 "tf": tf, "conf": conf})
+            seed_rows.append({"tf": tf, "r": 2.0, "conf": conf,
+                              "win": bool(win_off), "warmup": False})
             last_take["off"] = t
             mem_c.observe(sym, tf, conf, bool(win_off))   # pure 2:1 lane
             n_off_settles += 1
@@ -251,6 +272,8 @@ def run_asset(sym: str, data_root: str) -> dict:
                     geom = tier_geometry(
                         stop_bps=stop_bps, round_trip_bps=rt,
                         p_base=p_base, r_base=2.0, target=target)
+                    if not geom.get("feasible"):
+                        acc[m]["infeasible"] += 1
                     if geom.get("feasible"):
                         r_sel = float(geom["r"])
                         cand = calibrated_win_prob(
@@ -263,34 +286,86 @@ def run_asset(sym: str, data_root: str) -> dict:
                         else:
                             p_gate = project_p_at_r(p_base, 2.0, r_sel)
                         take = p_gate is not None and p_gate >= target
+                        # MULTI-TF CONFLUENCE + VPIN (parity with the
+                        # live gate, user order 2026-12-10): hard/
+                        # extreme need tf1-tf3 unanimous on this side.
+                        # VPIN: no aggressor split in this pack → None
+                        # → the toxicity leg is honestly unavailable
+                        # on both sides of the contract.
+                        # hard/extreme additionally need the tf1-tf3
+                        # confluence (lane-LCB when the bucket has
+                        # evidence, else the margin-paid projection —
+                        # runC contract; the lane-only rule of runD-G
+                        # either starved gated n or lost precision)
+                        if (take
+                                and target >= TIER_CONFLUENCE_MIN_TARGET):
+                            for tf_c in TIER_CONFLUENCE_TFS:
+                                if tf_c not in TF_W:
+                                    continue
+                                d_c = published_call(
+                                    t, tf_c)["direction"]
+                                if d_c != side:
+                                    take = False
+                                    acc[m]["conf_blocked"] += 1
+                                    break
                 if take:
                     win, bps, _ = settle(entry, side, sl_d, r_sel, path)
                     bps -= rt
                     if last_take[m] is not None:
                         gap = t - last_take[m]
                         acc[m]["waits"].append(gap)
-                        # resolve the oldest pending forecast against
-                        # the realized wait (forecaster accuracy)
-                        if pending_fc[m]:
-                            w_t, p50, p90 = pending_fc[m].pop(0)
-                            actual = t - w_t
-                            acc[m]["fc"].append(
-                                {"actual": actual, "p50": p50,
-                                 "p90": p90})
+                        waits_tf[m].append(gap)
+                    # resolve EVERY pending forecast against this take:
+                    # one pending is appended per WAIT slot but takes
+                    # are rarer — popping only one per take let old
+                    # forecasts resolve cycles later (actuals inflated
+                    # past every p90; pooled coverage ~21%).
+                    while pending_fc[m]:
+                        (w_t, p50, p90, w_conf, w_n, w_atr,
+                         w_src, w_slot) = pending_fc[m].pop(0)
+                        actual = t - w_t
+                        acc[m]["fc"].append(
+                            {"actual": actual, "p50": p50,
+                             "p90": p90, "conf": w_conf,
+                             "n_at_record": w_n,
+                             "atr_ratio": round(w_atr, 3),
+                             "source": w_src, "slot": w_slot,
+                             "tf": tf})
                     acc[m]["taken"].append(
                         {"train": train, "win": win, "bps": bps,
-                         "r": r_sel, "p": p_gate, "warmup": warm})
+                         "r": r_sel, "p": p_gate, "warmup": warm,
+                         "tf": tf, "conf": conf})
+                    seed_rows.append({"tf": tf, "r": r_sel,
+                                      "conf": conf, "win": bool(win),
+                                      "warmup": warm})
                     if warm:
                         acc[m]["warmup"] += 1
                     last_take[m] = t
                     mem_t.observe(sym, tf, r_sel, conf, bool(win))
                 else:
                     # WAIT — ask the forecaster what it would say now
-                    gaps = acc[m]["waits"]
-                    fc = wait_quantiles(gaps)
+                    # (THIS tf's gaps only — see waits_tf)
+                    gaps = waits_tf[m]
+                    # volatility-scaled hazard: wait x median_ATR /
+                    # current_ATR (user order 2026-12-10)
+                    _atr_ratio = 1.0
+                    try:
+                        _cur_atr = float(call.get("atr") or 0.0)
+                        _seen = [a for a in atr_seen if a > 0]
+                        if _cur_atr > 0 and _seen:
+                            _med_atr = _q(_seen, 0.5)
+                            if _med_atr:
+                                _atr_ratio = _med_atr / _cur_atr
+                    except (TypeError, ValueError):
+                        _atr_ratio = 1.0
+                    fc = wait_quantiles(gaps, atr_ratio=_atr_ratio)
                     pending_fc[m].append(
                         (t, float(fc.get("p50_bars") or 0.0),
-                         float(fc.get("p90_bars") or 0.0)))
+                         float(fc.get("p90_bars") or 0.0), conf,
+                         int(fc.get("samples") or 0),
+                         float(fc.get("atr_ratio") or 1.0),
+                         str(fc.get("source") or ""),
+                         W))
             t += W
         # forecasts still pending when this tf's walk ended are
         # censored (right-tracked waits) — reported honestly
@@ -331,10 +406,19 @@ def run_asset(sym: str, data_root: str) -> dict:
             "fc_censored": censored[m],
             "test": test,
             "waits": waits,
+            "fc_rows": fcs,
+            "r_hist": {str(r): sum(1 for x in rows
+                                   if abs(float(x.get("r") or 0)
+                                          - float(r)) < 1e-9)
+                       for r in sorted({float(x.get("r") or 0)
+                                        for x in rows})},
+            "infeasible": acc[m]["infeasible"],
+            "conf_blocked": acc[m]["conf_blocked"],
+            "lane_required": acc[m]["lane_required"],
         }
     return {"sym": sym, "modes": out_modes,
             "wall_s": round(time.time() - t_start, 1),
-            "n_off_settles": n_off_settles}
+            "n_off_settles": n_off_settles, "seed_rows": seed_rows}
 
 
 # ─────────────────────────── aggregation + report ────────────────────
@@ -386,7 +470,8 @@ def write_report(out: dict, results: list[dict], wall: float) -> None:
                             "cannot answer (counted separately); the "
                             "gate never passes on raw confidence")},
                "agg": out, "per_asset": [
-                   {k: v for k, v in r.items() if k != "modes"}
+                   {k: v for k, v in r.items()
+                if k not in ("modes", "seed_rows")}
                    | {"modes": {m: {kk: vv for kk, vv in mm.items()
                                     if kk not in ("test", "waits")}
                                 for m, mm in r["modes"].items()}}
@@ -459,6 +544,34 @@ def main() -> None:
     out = agg(results)
     wall = time.time() - t0
     write_report(out, results, wall)
+    # ── COLD-START SEED (user order 2026-12-10) ─────────────────────
+    # Every settled walk row is OOS relative to its own formation, so
+    # the whole walk IS the walk-forward backtest result the live
+    # TierCalibrator must be pre-seeded with.  Keyed exactly like the
+    # live store (`symbol|tf|R<bucket>`); app/calib merges this file
+    # under live rows at boot — bar-1 answers instead of days of
+    # "Calibration insufficient".
+    from app.calib import _rr_bucket
+    _lanes: dict[str, list] = {}
+    _n_seed = 0
+    for r in results:
+        for sr in r.get("seed_rows") or []:
+            key = f"{r['sym']}|{sr['tf']}|R{_rr_bucket(sr['r'])}"
+            _lanes.setdefault(key, []).append(
+                [round(float(sr["conf"]), 4),
+                 1.0 if sr["win"] else 0.0])
+            _n_seed += 1
+    _seed_path = os.path.join(OUT_DIR, "tier_calibration_seed.json")
+    with open(_seed_path, "w") as fh:
+        json.dump({"lanes": _lanes,
+                   "meta": {"source": "backtest/tier_wf walk-forward",
+                            "rows": _n_seed,
+                            "lanes_n": len(_lanes),
+                            "note": ("settled OOS walk rows; merged "
+                                     "under live rows by "
+                                     "app/calib.TierCalibrator.load")}},
+                  fh, indent=1)
+    print("wrote", _seed_path, f"({_n_seed} rows, {len(_lanes)} lanes)")
     print(f"\ntier_wf wall {wall:.0f}s")
     for m in MODES:
         mm = out["modes"][m]

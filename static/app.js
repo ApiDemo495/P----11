@@ -1652,14 +1652,33 @@ function tierWaitHtml(w) {
     const side = (w.label || "").includes("WAIT") && f.trigger_long_price != null
       ? `long ${num(f.trigger_long_price)} / short ${num(f.trigger_short_price)}` : num(f.trigger_price);
     trig = `price trigger ${side}` + (f.trigger_eta_minutes != null
-      ? ` · ~${Math.round(f.trigger_eta_minutes)}m at 1.28σ first-passage` : "");
+      ? ` · ~${Math.round(f.trigger_eta_minutes)}m first-passage`
+        + (f.trigger_eta_ou_minutes != null
+          ? ` (OU τ≈(P*−P0)²/σ² ${Math.round(f.trigger_eta_ou_minutes)}m)` : "")
+      : "");
   } else if (f.tape_state || f.session_state) {
     trig = `regime trigger ${esc(String(f.tape_state || f.session_state))}`;
   }
   const cat = f.catalyst && f.catalyst.utc
     ? `next catalyst: ${esc((f.catalyst.kinds || []).join(" + "))} at ${esc(f.catalyst.utc)}${f.catalyst_blended ? " (blended into the window)" : ""}`
     : "";
-  const haz = f.hazard ? `<span class="tw-dim">hazard p50 ${num(f.hazard.p50_bars)} bars / p90 ${num(f.hazard.p90_bars)} · ${esc(String(f.hazard.source || ""))}</span>` : "";
+  const haz = f.hazard ? `<span class="tw-dim">hazard p50 ${num(f.hazard.p50_bars)} bars / p90 ${num(f.hazard.p90_bars)} · ${esc(String(f.hazard.source || ""))}${f.hazard.atr_ratio != null && f.hazard.atr_ratio !== 1 ? ` · ATR×${num(f.hazard.atr_ratio)}` : ""}</span>` : "";
+  // CROSS-ASSET RADAR (user order 2026-12-10): which (symbol, tf)
+  // unlocks the selected tier earliest across the whole cell matrix.
+  let radar = "";
+  const rd = f.radar;
+  if (rd && Array.isArray(rd.rows) && rd.rows.length) {
+    const rows = rd.rows.slice(0, 3).map(r => {
+      const nm = `${r.symbol} ${r.tf}`;
+      if (r.ready) return `<b>${esc(nm)}</b> ✓ ${r.p != null ? Math.round(r.p * 100) + "%" : ""}`;
+      return `${esc(nm)} ~${Math.round(r.eta_minutes || 0)}m${r.p != null ? ` (${Math.round(r.p * 100)}%)` : ""}`;
+    }).join(" · ");
+    const early = rd.earliest;
+    const earlyTxt = early
+      ? `<b>${esc(`${early.symbol} ${early.tf}`)}</b>${early.ready ? " — ready now" : ` · ~${Math.round(early.eta_minutes || 0)}m`}`
+      : "—";
+    radar = `<div class="tw-row tw-radar">earliest unlock for this tier: ${earlyTxt}<span class="tw-dim"> — ${rows}</span></div>`;
+  }
   return `<div class="tier-wait-card" role="status">
     <div class="tw-head">⏳ ${esc(f.status)}${a.tier_label ? ` — waiting for ${esc(a.tier_label)} (${Math.round((tgt || 0) * 100)}% WR)` : ""}</div>
     <div class="tw-row">Current WR: <b>${curTxt}</b> — ${waitTxt}</div>
@@ -1667,6 +1686,7 @@ function tierWaitHtml(w) {
     <div class="tw-row tw-dim">window ${esc(f.expected_at_utc || "—")} → high-certainty by ${esc(f.high_certainty_by_utc || "—")}${f.expected_minutes_hazard != null ? ` · hazard p50 ${esc(String(f.expected_minutes_hazard))}m` : ""}</div>
     ${trig ? `<div class="tw-row">${trig}</div>` : ""}
     ${cat ? `<div class="tw-row">${cat}</div>` : ""}
+    ${radar ? `<div class="tw-row">${radar}</div>` : ""}
     <div class="tw-row">${haz}</div>
   </div>`;
 }

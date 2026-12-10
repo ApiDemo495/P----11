@@ -624,17 +624,45 @@ def race_summary() -> dict[str, Any]:
 # backtest/tier_wf.py reports the realized out-of-sample WR per tier so
 # the promise and the outcome stay comparable.
 #
-# Ladder rule: candidates run widest-first (R_base, then 3, 2, 1.5,
-# 1.25, 1.0 — never below RR_MIN=1.0, the standing "RR never below
-# one" doctrine).  The FIRST rung whose p_est clears the tier floor
-# AND whose breakeven (fees included) is beaten by it wins — i.e. the
-# widest geometry that still keeps the trade both promising and
-# net-EV-positive.  If no rung does, the gate refuses honestly instead
-# of loosening the floor.
+# Ladder rule (user order 2026-12-10 — ASYMMETRIC SEARCH): candidates
+# run widest-first over `R ∈ [0.25, 0.35, 0.50, 0.65, 0.80, 1.0, 1.3,
+# 1.5, 2.0]` — a tight TP with a structural SL beyond micro-vol noise —
+# whenever net EV after fees is strictly positive (their example:
+# 0.85 × 0.45 − 0.15 × 1.0 = +0.2325R).  This explicitly REVERSES the
+# earlier R≥1 floor for the WR-tier path: R≥1 alone produced
+# ok_ok/hard/extreme at 50.0/50.0/53.8% against 70/80/90 targets while
+# the same cells cleared their floors at a tight target.  The FIRST rung
+# whose p_est clears the tier floor AND whose breakeven (fees included)
+# is beaten by it wins — i.e. the widest geometry that still keeps the
+# trade both promising and net-EV-positive.  If no rung does, the gate
+# refuses honestly instead of loosening the floor.  The default/OFF
+# 1:1 floor (levels.floor_rr, user order 2026-11-29) is untouched.
 
-R_LADDER: tuple[float, ...] = (3.0, 2.0, 1.5, 1.25, 1.0)
-RR_MIN_TIER = 1.0
+R_LADDER: tuple[float, ...] = (2.0, 1.5, 1.3, 1.0, 0.8, 0.65, 0.5,
+                               0.35, 0.25)
+#: Asymmetric floor for the tier ladder only (default/OFF keeps 1:1).
+RR_MIN_TIER = 0.25
 
+#: MULTI-TF CONFLUENCE + VPIN TOXICITY (user order 2026-12-10): the
+#: hard (80%) and extreme (90%) tiers additionally require the tf1-tf3
+#: trend/regime consensus on the trade's side and low VPIN toxicity.
+#: Shared by the live gate (app/engine._tier_gate) and the walk-forward
+#: receipt (backtest/tier_wf) so both sides enforce the same rule.
+TIER_CONFLUENCE_MIN_TARGET = 0.80
+TIER_CONFLUENCE_TFS: tuple[str, ...] = ("tf1", "tf2", "tf3")
+#: VPIN above this on cells that carry an aggressor split = toxic flow
+#: (informed dominance) — hard/extreme refuse.  Cells without a taker
+#: split report vpin=None and pass this leg honestly (never invented).
+VPIN_MAX_TIER = 0.35
+
+
+#: Analytic/prior haircut applied whenever the answer comes from the
+#: PROJECTION (no tier-lane evidence at the selected geometry yet) —
+#: the `TIER_PRIOR_MARGIN` doctrine from app/calib, wired at the point
+#: the projection is produced.  Receipt runB: projected takes realized
+#: ~3-7pp below their quoted p (ok_ok 69.6 vs 70, hard 68 vs 80), so
+#: the prior odds carry an explicit margin until a lane measures them.
+PROJECTION_PRIOR_MARGIN = 0.03
 
 #: Share of the base-geometry edge carried to a tighter geometry.
 #: The first walk-forward receipt (backtest/results/tier_wf.md)
@@ -667,7 +695,8 @@ def project_p_at_r(p_base: float, r_base: float, r: float) -> float:
     if abs(r - r_base) < 1e-9:
         return round(p_base, 4)
     edge = (p_base - 1.0 / (1.0 + r_base)) * EDGE_TRANSFER
-    return round(min(max(1.0 / (1.0 + r) + edge, 0.0), 1.0), 4)
+    p = 1.0 / (1.0 + r) + edge - PROJECTION_PRIOR_MARGIN
+    return round(min(max(p, 0.0), 1.0), 4)
 
 
 def tier_geometry(*, stop_bps: float, round_trip_bps: float,

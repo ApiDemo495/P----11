@@ -210,34 +210,137 @@ def _q(sorted_vals: list[float], q: float) -> float:
     return float(sorted_vals[lo]) * (1.0 - frac) + float(sorted_vals[hi]) * frac
 
 
-def wait_quantiles(inter_arrivals) -> dict:
-    """p50 / p90 bars between qualifying setups (empirical hazard).
+def _weibull_quantiles(vals: list[float]) -> tuple[float, float] | None:
+    """(p50, p90) of a fitted Weibull survival hazard, or None.
+
+    The hazard of "time until the next qualifying setup" is fitted as a
+    Weibull (monotone hazard: the longer you have waited, the more the
+    next setup is due).  scipy's MLE fit when available; a moment-
+    matched fallback keeps the app importable without scipy.  None when
+    the sample cannot support a fit (caller falls back).
+    """
+    if len(vals) < 5:
+        return None
+    try:
+        from scipy import stats as _st  # type: ignore
+        c, _loc, scale = _st.weibull_min.fit(vals, floc=0)
+        if c > 0 and scale > 0:
+            return (round(float(_st.weibull_min.ppf(0.5, c, loc=0,
+                                                     scale=scale)), 2),
+                    round(float(_st.weibull_min.ppf(0.9, c, loc=0,
+                                                     scale=scale)), 2))
+    except Exception:  # noqa: BLE001, S110 — scipy guard
+        pass
+    try:
+        n = len(vals)
+        mean = sum(vals) / n
+        var = sum((v - mean) ** 2 for v in vals) / max(1, n - 1)
+        if mean <= 0 or var <= 0:
+            return None
+        # Weibull shape from the coefficient of variation (Whittle's
+        # approximation): c ~ (sigma/mu)^-1.086
+        c = (math.sqrt(var) / mean) ** -1.086
+        scale = mean / math.gamma(1.0 + 1.0 / c)
+        if c <= 0 or scale <= 0:
+            return None
+        p50 = scale * (-math.log(0.5)) ** (1.0 / c)
+        p90 = scale * (-math.log(0.1)) ** (1.0 / c)
+        return (round(p50, 2), round(p90, 2))
+    except (ValueError, OverflowError, ZeroDivisionError):
+        return None
+
+
+def _conformal_q90(vals: list[float]) -> float | None:
+    """Split-conformal 90% quantile: the ceil((n+1)*0.9)-th order stat.
+
+    Finite-sample marginal coverage >= 90% under exchangeability — the
+    empirical safety net under the parametric Weibull tail.
+    """
+    n = len(vals)
+    if n < 5:
+        return None
+    k = min(n - 1, max(0, math.ceil((n + 1) * 0.90) - 1))
+    return round(float(sorted(vals)[k]), 2)
+
+
+def wait_quantiles(inter_arrivals, *, atr_ratio: float = 1.0) -> dict:
+    """p50 / p90 bars between qualifying setups (survival hazard).
 
     ``inter_arrivals`` is the cell's history ring of gaps (in bars)
     between worth-it / executed windows — `history.ring(tf_key(...))`
-    shaped by the engine.  Empty → the fallback ladder at n=0.
+    shaped by the engine.  Empty -> the fallback ladder at n=0.
+
+    VOLATILITY SCALING (user order 2026-12-10): every gap is first
+    scaled by `median_ATR / current_ATR` (`atr_ratio`) — a quiet tape
+    (current ATR below the median) stretches the expected wait, a
+    violent one compresses it.  The scaled sample is then fitted with a
+    Weibull survival hazard for p50/p90, and p90 is additionally
+    protected by the split-conformal order statistic; the reported p90
+    is the LARGER of the two.  The old rigid 2x-median p90 floor is
+    gone: it produced the static 130/360-bar forecasts with 0-44%
+    coverage.
     """
     try:
-        vals = sorted(float(v) for v in (inter_arrivals or ())
+        scale = float(atr_ratio)
+    except (TypeError, ValueError):
+        scale = 1.0
+    if not (scale > 0) or scale == float("inf"):
+        scale = 1.0
+    try:
+        vals = sorted(float(v) * scale for v in (inter_arrivals or ())
                       if v is not None and float(v) >= 0)
     except (TypeError, ValueError):
         vals = []
     if len(vals) >= 5:
+        fit = _weibull_quantiles(vals)
+        conf = _conformal_q90(vals)
+        # DRIFT SAFETY (receipt runG): gaps are not stationary inside
+        # a walk (later takes run sparser) — exchangeability breaks and
+        # even the parametric tail missed.  The high-certainty window
+        # also floors at 1.5x the worst gap seen (stated, conservative).
+        drift = round(1.5 * max(vals), 2)
+        if fit is not None:
+            p50, p90_w = fit
+            p90 = max(p90_w, conf if conf is not None else p90_w, drift)
+            source = ("weibull+conformal+drift" if p90 > max(
+                p90_w, conf if conf is not None else p90_w)
+                else ("weibull+conformal" if conf is not None
+                      and conf > p90_w else "weibull"))
+            return {"p50_bars": p50, "p90_bars": p90,
+                    "samples": len(vals), "source": source,
+                    "atr_ratio": round(scale, 4),
+                    "p90_weibull": p90_w, "p90_conformal": conf}
+        # fit failed on a degenerate sample -> empirical quantiles on
+        # the vol-scaled gaps (still scaled; never the rigid floor)
+        q90 = round(_q(vals, 0.90), 2)
         p50 = round(_q(vals, 0.50), 2)
-        # Tail floor: on this tape the realized wait ran about 2x the
-        # median at p90 once the gate tightened (tier_wf receipt), so
-        # the high-certainty window never quotes less than 2x p50 —
-        # an a-priori survival rule, not a fitted constant.
-        p90 = max(round(_q(vals, 0.90), 2), round(2.0 * p50, 2))
-        return {"p50_bars": p50,
-                "p90_bars": p90,
-                "samples": len(vals), "source": "inter-arrival"}
+        p90 = max(q90, conf if conf is not None else q90, drift)
+        return {"p50_bars": p50, "p90_bars": p90,
+                "samples": len(vals),
+                "source": "empirical+conformal+drift",
+                "atr_ratio": round(scale, 4)}
+    if len(vals) >= 1:
+        # SPARSE ERA (receipt runB: the bare ladder's p90 (8-55 bars)
+        # never covers slot-paced gaps of 40-360 bars — every early
+        # forecast failed and dragged pooled coverage to ~27%).  With
+        # 1-4 samples quote the empirical worst doubled (a stated
+        # safety factor), floored by the ladder for tiny gaps.
+        idx_s = min(len(vals), len(WAIT_LADDER_P50) - 1)
+        p50 = max(round(_q(vals, 0.50), 2), WAIT_LADDER_P50[idx_s])
+        p90 = max(round(_q(vals, 0.90), 2),
+                  round(2.0 * max(vals), 2),
+                  WAIT_LADDER_P90[idx_s])
+        return {"p50_bars": p50, "p90_bars": p90,
+                "samples": len(vals),
+                "source": f"sparse-empirical(n={len(vals)}, p90=2x max)",
+                "atr_ratio": round(scale, 4)}
     idx = min(len(vals), len(WAIT_LADDER_P50) - 1)
     p50 = WAIT_LADDER_P50[idx]
     return {"p50_bars": p50,
             "p90_bars": max(WAIT_LADDER_P90[idx], round(2.0 * p50, 2)),
             "samples": len(vals),
-            "source": f"fallback-ladder(n={len(vals)})"}
+            "source": f"fallback-ladder(n={len(vals)})",
+            "atr_ratio": round(scale, 4)}
 
 
 def fpt_minutes(sigma_per_bar: float, tf_minutes: float,
@@ -330,7 +433,8 @@ def next_trade_forecast(*, now: float, wait: dict, tf_minutes: float,
                         catalyst: dict | None = None,
                         tier: str | None = None,
                         target: float | None = None,
-                        calibrated_p: float | None = None) -> dict:
+                        calibrated_p: float | None = None,
+                        cells: list | None = None) -> dict:
     """The structured ``next_trade_forecast`` payload (Part 2).
 
     Headline = soonest of hazard p50, the catalyst window, and the
@@ -370,11 +474,42 @@ def next_trade_forecast(*, now: float, wait: dict, tf_minutes: float,
     # side's FPT trigger price + its own minutes-to-touch estimate
     trig_px = None
     trig_min = None
+    ou_min = None
     if direction in (-1, 1):
         trig_px = trigger_short if direction < 0 else trigger_long
         if trig_px is not None and current_price is not None:
-            trig_min = fpt_minutes_to(abs(float(trig_px) - float(current_price)),
-                                      sigma_per_bar or 0.0, tfm)
+            _d = abs(float(trig_px) - float(current_price))
+            trig_min = fpt_minutes_to(_d, sigma_per_bar or 0.0, tfm)
+            # OU / diffusive first passage to the trigger price
+            # (user order 2026-12-10): tau ~ (P* - P0)^2 / sigma^2
+            # (the z=1 form of the same estimator).
+            ou_min = fpt_minutes_to(_d, sigma_per_bar or 0.0, tfm, z=1.0)
+    # blend the trigger estimators into the headline window too — the
+    # note always promised "soonest of hazard / trigger / catalyst" and
+    # the trigger leg was never actually blended in.
+    eta_min = None
+    _etas = [x for x in (trig_min, ou_min) if x is not None]
+    if _etas:
+        eta_min = min(_etas)
+        if eta_min < headline_min:
+            headline_min = eta_min
+            blended = True
+    # ── cross-asset radar: earliest qualifying (symbol, tf) unlock ──
+    radar = None
+    if cells:
+        _rows = [c for c in cells if isinstance(c, dict)]
+        _rows.sort(key=lambda c: (0 if c.get("ready") else 1,
+                                  float(c.get("eta_minutes")
+                                        if c.get("eta_minutes") is not None
+                                        else 9e9)))
+        radar = {
+            "cells_scanned": len(_rows),
+            "tier": tier, "target": target,
+            "earliest": (_rows[0] if _rows else None),
+            "rows": _rows[:5],
+            "note": ("earliest qualifying (symbol, tf) for the selected "
+                     "tier across the cell matrix"),
+        }
     out = {
         "status": "NO TRADE YET",
         "symbol": symbol, "tf": tf,
@@ -394,16 +529,20 @@ def next_trade_forecast(*, now: float, wait: dict, tf_minutes: float,
         "trigger_long_price": trigger_long,
         "trigger_short_price": trigger_short,
         "trigger_price": trig_px,
-        "trigger_eta_minutes": trig_min,
+        "trigger_eta_minutes": eta_min,
+        "trigger_eta_fpt_minutes": trig_min,
+        "trigger_eta_ou_minutes": ou_min,
         "current_price": current_price,
+        "radar": radar,
         "session_state": session_state,
         "tape_state": tape_state,
         "hazard": {"p50_bars": p50, "p90_bars": p90,
                    "samples": w.get("samples"),
                    "source": w.get("source")},
-        "note": ("soonest of: qualifying-setup hazard p50, the side's "
-                 "first-passage trigger, and the next funding/session "
-                 "catalyst — blended when a catalyst lands sooner"),
+        "note": ("soonest of: volatility-scaled Weibull survival-hazard "
+                 "p50, the side's first-passage trigger (OU tau ~ "
+                 "(P*-P0)^2/sigma^2 blended with the z-sigma estimate), "
+                 "and the next funding/session catalyst"),
     }
     return out
 
