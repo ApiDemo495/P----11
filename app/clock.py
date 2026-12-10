@@ -176,3 +176,41 @@ class MasterClock:
                 self.last_error = f"GRC handler failed: {exc!r}"
                 log.exception("GRC handler failed")
             self.handler_ms = round((time.perf_counter() - t0) * 1000, 1)
+
+
+def next_catalyst(now: float | None = None) -> dict:
+    """Next scheduled market catalyst (funding resets + session opens).
+
+    Funding resets land every 8 h at 00/08/16 UTC on perpetual venues,
+    and those same instants open the Tokyo / London / New York
+    sessions — so the scheduled calendar is the 8-hour boundary grid.
+    This is the only *scheduled* event source the app has (events.py
+    measures regime CHANGE reactively; there is no news calendar), and
+    the forecaster blends it in only when it lands sooner than the
+    inter-arrival hazard estimate.
+    """
+    import datetime as _dt
+    import time as _time
+    ts = float(now if now is not None else _time.time())
+    try:
+        now_dt = _dt.datetime.fromtimestamp(ts, _dt.UTC)
+    except (OverflowError, OSError, ValueError):
+        return {"utc": "", "minutes": None, "kinds": [],
+                "note": "clock unavailable"}
+    # next 8h boundary strictly ahead
+    minutes_to_boundary = (480 - (now_dt.hour * 60 + now_dt.minute
+                                  + now_dt.second / 60.0)) % 480
+    if minutes_to_boundary <= 0:
+        minutes_to_boundary = 480.0
+    next_ts = ts + minutes_to_boundary * 60.0
+    nxt = _dt.datetime.fromtimestamp(next_ts, _dt.UTC)
+    session = {0: "Tokyo", 8: "London", 16: "New York"}.get(
+        nxt.hour, "Tokyo")
+    return {
+        "utc": nxt.strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "minutes": round(minutes_to_boundary, 1),
+        "kinds": ["funding-reset", f"session-open:{session.lower()}"],
+        "funding_reset": True,
+        "session": session,
+        "source": "8h boundary grid (00/08/16 UTC)",
+    }

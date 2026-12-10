@@ -46,6 +46,8 @@
     <div class="toolbar-actions">
       <button id="btn-analyse" class="btn-analyse" title="Run analysis for the selected asset and its selected prediction window">▶ ANALYSE <span id="analyse-sym">BTC</span></button>
       <button id="auto-chip" class="btn-analyse btn-auto" title="AUTO-PREDICT is manual by default. Toggle on only if you want scheduled refreshes.">AUTO: OFF</button>
+      <button id="abst-chip" class="btn-analyse btn-abst off" title="Abstention gate — OFF (default): continuous trading, every evaluation cycle takes a trade. ON: probability-gated WR tiers on the CALIBRATED win rate (never raw confidence); held cards get the Next-Trade Window forecast.">Abstention: OFF [Continuous]</button>
+      <span id="tier-pills" class="seg tier-pills hidden" aria-label="WR tier floors"><span class="seg-lbl">WR TIER</span></span>
       <button id="btn-binance" class="btn-analyse" title="Optional Binance integration. Exchange contract availability, legal order filters, keys and explicit arming are required before any order can be routed.">⬢ CONNECT BINANCE</button>
     </div>
     <div class="toolbar-status">

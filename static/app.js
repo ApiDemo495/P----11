@@ -1632,6 +1632,50 @@ function _checkName(n) {
     return "how many subsystems agree with this call";
   return s.replace(/_/g, " ");
 }
+function tierWaitHtml(w) {
+  // THE FUTURE TRADE WINDOW FORECASTER (feature 2026-12-10): a held
+  // card must say when to come back — countdown, timestamp window,
+  // price/regime trigger or next catalyst — not just "no".
+  const a = w.abstention || {};
+  const f = w.forecast || {};
+  if (!f || !f.status) return "";
+  const cur = a.calibrated_win_prob;
+  const tgt = a.target;
+  const curTxt = cur != null ? (cur * 100).toFixed(1) + "%" : "not measured";
+  const waitTxt = (cur != null && tgt != null)
+    ? `Waiting for ${esc(a.tier_label || a.tier || "?")} (${Math.round(tgt * 100)}% WR)`
+    : "calibration pending — raw confidence is never compared to a tier floor";
+  const hiBy = f.high_certainty_by_utc || "";
+  const hiHm = hiBy.length >= 16 ? hiBy.slice(11, 16) + " UTC" : "—";
+  let trig = "";
+  if (f.trigger_price != null) {
+    const side = (w.label || "").includes("WAIT") && f.trigger_long_price != null
+      ? `long ${num(f.trigger_long_price)} / short ${num(f.trigger_short_price)}` : num(f.trigger_price);
+    trig = `price trigger ${side}` + (f.trigger_eta_minutes != null
+      ? ` · ~${Math.round(f.trigger_eta_minutes)}m at 1.28σ first-passage` : "");
+  } else if (f.tape_state || f.session_state) {
+    trig = `regime trigger ${esc(String(f.tape_state || f.session_state))}`;
+  }
+  const cat = f.catalyst && f.catalyst.utc
+    ? `next catalyst: ${esc((f.catalyst.kinds || []).join(" + "))} at ${esc(f.catalyst.utc)}${f.catalyst_blended ? " (blended into the window)" : ""}`
+    : "";
+  const haz = f.hazard ? `<span class="tw-dim">hazard p50 ${num(f.hazard.p50_bars)} bars / p90 ${num(f.hazard.p90_bars)} · ${esc(String(f.hazard.source || ""))}</span>` : "";
+  return `<div class="tier-wait-card" role="status">
+    <div class="tw-head">⏳ ${esc(f.status)}${a.tier_label ? ` — waiting for ${esc(a.tier_label)} (${Math.round((tgt || 0) * 100)}% WR)` : ""}</div>
+    <div class="tw-row">Current WR: <b>${curTxt}</b> — ${waitTxt}</div>
+    <div class="tw-row">Expected Trade Window: <b>${esc(f.countdown || "—")}</b> · High-certainty window by <b>${esc(hiHm)}</b></div>
+    <div class="tw-row tw-dim">window ${esc(f.expected_at_utc || "—")} → high-certainty by ${esc(f.high_certainty_by_utc || "—")}${f.expected_minutes_hazard != null ? ` · hazard p50 ${esc(String(f.expected_minutes_hazard))}m` : ""}</div>
+    ${trig ? `<div class="tw-row">${trig}</div>` : ""}
+    ${cat ? `<div class="tw-row">${cat}</div>` : ""}
+    <div class="tw-row">${haz}</div>
+  </div>`;
+}
+function tierPassBadge(w) {
+  const a = w.abstention || {};
+  if (!a.enabled || !a.passed) return "";
+  const cur = a.calibrated_win_prob;
+  return `<span class="tier-pass-badge" title="${esc(String(a.p_source || "calibrated"))}">tier ${esc(a.tier_label || a.tier || "")} ✓ ${cur != null ? (cur * 100).toFixed(1) + "% ≥ " + Math.round((a.target || 0) * 100) + "%" : ""}</span>`;
+}
 function worthBoxHtml(w) {
   if (!w || !w.label) return "";
   const reasons = (w.reasons || []).map(x =>
@@ -1639,12 +1683,12 @@ function worthBoxHtml(w) {
     `${x.kind === "for" ? "▲" : x.kind === "against" ? "▼" : "·"} ` +
     `${esc(x.text)}</div>`).join("");
   return `<div class="worth-box ${w.worth ? "worth-yes" : "worth-no"}" style="grid-column:1/-1">
-    <div class="worth-head">${w.worth ? "✅" : "⛔"} <b>${esc(w.label)}</b>
+    <div class="worth-head">${w.worth ? "✅" : "⛔"} <b>${esc(w.label)}</b>${tierPassBadge(w)}
       ${w.breakeven != null ? `<span class="worth-be">break-even ${Math.round(w.breakeven * 100)}% wins</span>` : ""}
       <span class="worth-be">score ${fx(w.score ?? 0, 2)}</span>${(w.route && w.route.kind === "sleeve") ? ` <span class="worth-be" title="${esc(String(w.route.why || ""))}">⚖ routes to ${esc(String(w.route.sleeve || "sleeve"))} sleeve</span>` : ""}</div>
     <div class="worth-why">${esc(w.why || "")}</div>
     ${reasons ? `<div class="worth-reasons">${reasons}</div>` : ""}
-  </div>`;
+  </div>${tierWaitHtml(w)}`;
 }
 function renderHero() {
   const tf = S.focusTf;
@@ -2346,6 +2390,66 @@ function bindAutoChip() {
   loadAutoPredict();
 }
 
+/* ═══════ ABSTENTION TOGGLE + 5 WR TIER PILLS (feature 2026-12-10) ═══ */
+const WR_TIERS = [
+  { id: "easy", label: "Easy", wr: 50 },
+  { id: "normal", label: "Normal", wr: 60 },
+  { id: "ok_ok", label: "OK OK", wr: 70 },
+  { id: "hard", label: "Hard", wr: 80 },
+  { id: "extreme", label: "Extreme", wr: 90 },
+];
+function renderTierPills() {
+  const box = $("#tier-pills");
+  if (!box) return;
+  const on = S.abstention === true;
+  box.classList.toggle("hidden", !on);
+  if (!on) { box.innerHTML = '<span class="seg-lbl">WR TIER</span>'; return; }
+  box.innerHTML = '<span class="seg-lbl">WR TIER</span>' + WR_TIERS.map(t =>
+    `<button class="tier-pill ${S.tier === t.id ? "active" : ""}" data-tier="${t.id}"
+       title="${t.label} tier — the CALIBRATED win probability must clear ${t.wr}% before a trade is taken (WAIT otherwise).">${t.label} <span class="tp-wr">· ${t.wr}% WR</span></button>`).join("");
+  box.querySelectorAll(".tier-pill").forEach(b => b.addEventListener("click", async () => {
+    S.tier = b.dataset.tier || "easy";
+    try { localStorage.setItem("abstTier", S.tier); } catch (e) { /* private */ }
+    renderTierPills();
+    const t = WR_TIERS.find(x => x.id === S.tier);
+    toast(`WR tier: ${t ? t.label : S.tier} — calibrated floor ${t ? t.wr : "?"}%`, "ok");
+    try {
+      await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" },
+                                   body: JSON.stringify({ abstention_tier: S.tier }) });
+    } catch (e) { /* settings mirror is best-effort */ }
+  }));
+}
+function bindAbstention() {
+  try { S.abstention = localStorage.getItem("abstention") === "1"; } catch (e) { S.abstention = false; }
+  try { S.tier = localStorage.getItem("abstTier") || "easy"; } catch (e) { S.tier = "easy"; }
+  const paint = () => {
+    const chip = $("#abst-chip");
+    if (chip) {
+      chip.textContent = S.abstention ? "Abstention: ON [WR Gate]" : "Abstention: OFF [Continuous]";
+      chip.className = "btn-analyse btn-abst " + (S.abstention ? "on" : "off");
+      chip.title = S.abstention
+        ? "ON — probability-gated WR tiers on the CALIBRATED win rate. Held cards show the Next-Trade Window forecast. Click for continuous mode."
+        : "OFF (default) — continuous trading: every evaluation cycle takes a trade. Click to arm the WR-tier gate.";
+    }
+    renderTierPills();
+  };
+  const chip = $("#abst-chip");
+  if (chip) chip.addEventListener("click", async () => {
+    S.abstention = !(S.abstention === true);
+    try { localStorage.setItem("abstention", S.abstention ? "1" : "0"); } catch (e) { /* private */ }
+    paint();
+    toast(S.abstention
+      ? "Abstention ON — WR-tier gate active (calibrated probability, never raw confidence)"
+      : "Abstention OFF — continuous mode, every cycle takes a trade", "ok");
+    try {
+      await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" },
+                                   body: JSON.stringify({ abstention_enabled: S.abstention,
+                                                          abstention_tier: S.tier || "easy" }) });
+    } catch (e) { /* settings mirror is best-effort */ }
+  });
+  paint();
+}
+
 /* ═══════ chart source: OWN charts ⇄ TradingView (proper toggle) ═══════ */
 const TV_SYMS = { BTC: "BINANCE:BTCUSDT", SOL: "BINANCE:SOLUSDT",
                   ETH: "BINANCE:ETHUSDT", BNB: "BINANCE:BNBUSDT" };
@@ -2474,7 +2578,8 @@ function bindAnalyse() {
       const cellKey = `${sym}|${S.focusTf}`;
       S.analyseReqIds = S.analyseReqIds || {};
       S.analyseReqIds[cellKey] = reqId;
-      const r = await api(`/api/analyse/${sym}?tf=${S.focusTf}&request_id=${encodeURIComponent(reqId)}`, { method: "POST" });
+      const abstQ = `&abstention=${S.abstention ? 1 : 0}&tier=${encodeURIComponent(S.tier || "easy")}`;
+      const r = await api(`/api/analyse/${sym}?tf=${S.focusTf}&request_id=${encodeURIComponent(reqId)}${abstQ}`, { method: "POST" });
       if (!r.ok) { toast(r.error || "analysis unavailable", "err"); b.disabled = false; return; }
       // show the panel on the dashboard immediately — timestamps anchor
       // to the button press (started_at comes from the server)
@@ -6446,7 +6551,7 @@ window.addEventListener("unhandledrejection", e => {
     const tf = localStorage.getItem("focusTf");
     if (tf && TF.includes(tf)) S.focusTf = tf;
   } catch (e) { /* private mode */ }
-  buildRail(); buildTabs(); buildToolbar(); buildQuads(); bindGlobal(); bindAnalyse(); bindAutoChip(); loadCells(); bindChartSrc(); bindTrading(); bindDemoSync(); bindRiskCalc(); syncAnalyseButton(); bindAllTf(); renderDashboardMode();
+  buildRail(); buildTabs(); buildToolbar(); buildQuads(); bindGlobal(); bindAnalyse(); bindAutoChip(); bindAbstention(); loadCells(); bindChartSrc(); bindTrading(); bindDemoSync(); bindRiskCalc(); syncAnalyseButton(); bindAllTf(); renderDashboardMode();
   connectWS();
   api("/api/snapshot").then(applySnapshot).catch(() => {});
   // REST safety net lives in the single master setInterval below (H-2)

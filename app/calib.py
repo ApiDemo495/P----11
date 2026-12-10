@@ -270,6 +270,234 @@ class Calibrator:
         }
 
 
+# ═════════════════════════════════════════════════════════════════════
+# WR TIER GATE (feature: abstention toggle, 2026-12-10)
+#
+# The five tier buttons (mandate_cfg.WR_TIERS) compare a CALIBRATED
+# win probability against floors of 0.50–0.90.  Two rules make that
+# comparison honest:
+#
+#   1. NEVER raw confidence.  `calibrated_win_prob()` walks a fixed
+#      ladder: the R:R-conditioned TierCalibrator fit if its lane has
+#      enough settled rows, else the (symbol, tf) isotonic map the app
+#      already ships, else None — and None means WAIT with an honest
+#      "calibration insufficient" note, never a silent pass.
+#   2. A LOWER-CONFIDENCE-BOUND margin sits on top of whichever fit
+#      answers (Wilson bound at z=1.0 ≈ 68% one-sided), so a 40-row
+#      lane quoting 0.90 is reported at ~0.83 until the evidence
+#      earns the number.  Fees are NOT haircut out of the probability
+#      (a TP-first touch either happens or it does not); they enter
+#      the gate through the geometry's net-EV check in
+#      rr_geometry.tier_geometry() (breakeven_win_rate includes the
+#      round trip).
+# ═════════════════════════════════════════════════════════════════════
+
+TIER_STORE = os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "data", "tier_calibration.json")
+TIER_MIN_SAMPLES = 30        # rows before a Tier lane is trusted
+TIER_LCB_Z = 1.645           # one-sided ~95% Wilson safety margin
+# Walk-forward receipt (backtest/results/tier_wf.md, first run): at
+# z=1.0 the isotonic point still ran ~5-7pp hot against realized OOS
+# wins, so every tier above Easy borrowed confidence it had not earned.
+# z=1.645 widens the margin until the evidence earns the number.
+TIER_PRIOR_MARGIN = 0.03     # haircut when only analytic/prior odds exist
+
+
+def wilson_lcb(wins: float, n: float, z: float = TIER_LCB_Z) -> float:
+    """Wilson score lower bound for a (possibly fractional) count.
+
+    Conservative stand-in for a confidence interval: a lane with few
+    rows reports a materially lower number than its point estimate,
+    and the margin shrinks as n grows.  Clamped to [0, 1].
+    """
+    try:
+        n = float(n)
+        p = float(wins) / n if n > 0 else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+    if n <= 0:
+        return 0.0
+    p = min(max(p, 0.0), 1.0)
+    z2 = z * z
+    denom = 1.0 + z2 / n
+    centre = p + z2 / (2.0 * n)
+    rad = z * math.sqrt(p * (1.0 - p) / n + z2 / (4.0 * n * n))
+    return round(min(max((centre - rad) / denom, 0.0), 1.0), 4)
+
+
+def _rr_bucket(r) -> str:
+    """R:R lane bucket: exact to 2dp, with sub-1:1 folded together."""
+    try:
+        rr = float(r)
+    except (TypeError, ValueError):
+        rr = 2.0
+    if rr < 1.0:
+        return "lt1"
+    return f"{round(rr, 2):g}"
+
+
+class TierCalibrator:
+    """R:R-conditioned second-stage calibrator for the WR tier gate.
+
+    Lanes are keyed ``symbol|tf|R<bucket>`` with a fallback chain
+    (lane → symbol|tf pooled across R → *|tf → *|*) so a thin
+    geometry never invents precision: the first fit with enough rows
+    answers, and `fit_for` reports which rung it used.  Each fit is
+    the same isotonic map as `Calibrator`, then `apply` reports the
+    Wilson LCB of the fitted rate — the number the tier buttons read.
+    """
+
+    def __init__(self, path: str | None = None) -> None:
+        self.path = path or TIER_STORE
+        self._lock = threading.RLock()
+        self._lanes: dict[str, list[list[float]]] = {}
+        self._fits: dict[str, dict] = {}
+        self.load()
+
+    @staticmethod
+    def _key(symbol: str, tf: str, r) -> str:
+        return f"{symbol}|{tf}|R{_rr_bucket(r)}"
+
+    def load(self) -> None:
+        try:
+            with open(self.path) as f:
+                raw = json.load(f)
+            lanes = raw.get("lanes") if isinstance(raw, dict) else None
+            if isinstance(lanes, dict):
+                self._lanes = {str(k): [[float(a), float(b)]
+                                        for a, b in v][-MAX_SAMPLES:]
+                               for k, v in lanes.items()
+                               if isinstance(v, list)}
+        except (OSError, ValueError, TypeError, KeyError):
+            self._lanes = {}
+        self._refit_all()
+
+    def save(self) -> bool:
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            with open(self.path, "w") as f:
+                json.dump({"lanes": self._lanes}, f)
+            return True
+        except (OSError, TypeError, ValueError):
+            return False
+
+    def _pooled(self, suffix: str) -> list[list[float]]:
+        rows: list[list[float]] = []
+        for k, v in self._lanes.items():
+            if k.endswith(suffix):
+                rows.extend(v)
+        return rows
+
+    @staticmethod
+    def _fit(rows: list[list[float]]) -> dict | None:
+        if len(rows) < TIER_MIN_SAMPLES:
+            return None
+        kx, ky = isotonic_fit([r[0] for r in rows], [r[1] for r in rows])
+        if not kx:
+            return None
+        return {"kx": kx, "ky": ky, "n": len(rows),
+                "base_rate": float(sum(r[1] for r in rows) / len(rows))}
+
+    def _refit_all(self) -> None:
+        with self._lock:
+            self._fits = {}
+            for key in list(self._lanes):
+                f = self._fit(self._lanes[key])
+                if f:
+                    self._fits[key] = f
+
+    def observe(self, symbol: str, tf: str, r, conf, won) -> None:
+        """One settled (geometry, confidence, outcome) sample."""
+        try:
+            c = float(conf)
+        except (TypeError, ValueError):
+            return
+        if not (0.0 < c <= 1.0):
+            return
+        key = self._key(symbol, tf, r)
+        with self._lock:
+            lane = self._lanes.setdefault(key, [])
+            lane.append([round(c, 4), 1.0 if won else 0.0])
+            if len(lane) > MAX_SAMPLES:
+                del lane[:len(lane) - MAX_SAMPLES]
+            f = self._fit(lane)
+            if f:
+                self._fits[key] = f
+
+    def fit_for(self, symbol: str, tf: str, r) -> tuple[dict | None, str]:
+        base = f"|{tf}|R{_rr_bucket(r)}"
+        with self._lock:
+            for key, src in ((self._key(symbol, tf, r), "tier-lane"),
+                             (f"{symbol}|{tf}", "tier-pooled-r"),
+                             (f"*|{tf}", "tier-pooled-tf"),
+                             ("*|*", "tier-pooled")):
+                f = self._fits.get(key)
+                if f:
+                    return f, src
+            # suffix pools for keys we never fitted individually
+            for suffix, src in ((base, "tier-lane"),
+                                (f"|{tf}", "tier-pooled-tf")):
+                rows = self._pooled(suffix)
+                f = self._fit(rows)
+                if f:
+                    return f, src
+        return None, "insufficient"
+
+
+def calibrated_win_prob(symbol: str, tf: str, r, conf, *,
+                        calib: Calibrator | None = None,
+                        tier_calib: TierCalibrator | None = None) -> dict:
+    """The number the tier buttons read — calibrated, LCB'd, or None.
+
+    Ladder (first rung with evidence answers):
+      1. TierCalibrator fit at this R:R geometry (isotonic + Wilson LCB);
+      2. the shipped (symbol, tf) isotonic `p_correct` + Wilson LCB;
+      3. None — the caller must WAIT with an honest insufficient note
+         (raw confidence is NEVER compared to a tier floor).
+    """
+    try:
+        c = float(conf)
+    except (TypeError, ValueError):
+        return {"p": None, "source": "no-confidence", "n": 0}
+    tc = tier_calib if tier_calib is not None else tier_calibrator()
+    try:
+        fit, src = tc.fit_for(symbol, tf, r)
+    except Exception:  # noqa: BLE001 — calibration outage → conservative
+        fit, src = None, "tier-error"
+    if fit:
+        p_iso = isotonic_apply(fit["kx"], fit["ky"],
+                               min(max(c, 0.0), 1.0))
+        p = wilson_lcb(p_iso * fit["n"], fit["n"])
+        return {"p": p, "source": src, "n": int(fit["n"]),
+                "point": round(float(min(max(p_iso, 0.0), 1.0)), 4),
+                "raw": round(c, 4)}
+    # fall back to the app's shipped isotonic map (confidence → P(win))
+    try:
+        base = (calib if calib is not None else calibrator()
+                ).apply(symbol, tf, c)
+    except Exception:  # noqa: BLE001
+        base = {"p": None, "source": "error", "n": 0}
+    if base.get("p") is not None and int(base.get("n") or 0) >= 30:
+        n = int(base["n"])
+        p = wilson_lcb(float(base["p"]) * n, n)
+        return {"p": p, "source": f"isotonic-lcb:{base.get('source')}",
+                "n": n, "point": float(base["p"]), "raw": round(c, 4)}
+    return {"p": None,
+            "source": str(base.get("source") or "insufficient"),
+            "n": int(base.get("n") or 0), "raw": round(c, 4)}
+
+
+_tier_default: TierCalibrator | None = None
+
+
+def tier_calibrator() -> TierCalibrator:
+    """Process-wide tier calibrator (engine + API share this one)."""
+    global _tier_default
+    if _tier_default is None:
+        _tier_default = TierCalibrator()
+    return _tier_default
+
+
 _default: Calibrator | None = None
 
 

@@ -606,3 +606,108 @@ def race_summary() -> dict[str, Any]:
                     "the resolved and time-out books and leaves the total at "
                     "-0.82R. Published as a label, sized at zero."),
     }
+
+
+# ── TIER GEOMETRY (feature: abstention toggle, 2026-12-10) ────────────
+# The five WR-tier buttons need "the probability of this geometry",
+# and the mission allows — only in ON mode — selecting a net-EV-positive
+# geometry that makes an ambitious floor reachable.  The model is the
+# same arithmetic `lane_search` already publishes:
+#
+#       fair share at ratio R  = 1/(1+R)          (no-edge race)
+#       edge at the shipped geometry = p_base − 1/(1+R_base)   (measured)
+#       p_est(R) = 1/(1+R) + edge                (edge carried over)
+#
+# p_base is the CALIBRATED (Wilson-LCB'd) win probability at the shipped
+# R:R pair, so the projection can only ever shrink from an already
+# conservative number.  This is a stated model, not a measurement:
+# backtest/tier_wf.py reports the realized out-of-sample WR per tier so
+# the promise and the outcome stay comparable.
+#
+# Ladder rule: candidates run widest-first (R_base, then 3, 2, 1.5,
+# 1.25, 1.0 — never below RR_MIN=1.0, the standing "RR never below
+# one" doctrine).  The FIRST rung whose p_est clears the tier floor
+# AND whose breakeven (fees included) is beaten by it wins — i.e. the
+# widest geometry that still keeps the trade both promising and
+# net-EV-positive.  If no rung does, the gate refuses honestly instead
+# of loosening the floor.
+
+R_LADDER: tuple[float, ...] = (3.0, 2.0, 1.5, 1.25, 1.0)
+RR_MIN_TIER = 1.0
+
+
+#: Share of the base-geometry edge carried to a tighter geometry.
+#: The first walk-forward receipt (backtest/results/tier_wf.md)
+#: measured realized OOS wins roughly FLAT across R while the full
+#: carry-over model projected +10-17pp at tighter targets — so the
+#: projection keeps only half the modeled edge as a stated, validated
+#: conservatism.  Raising this re-opens the overstatement the receipt
+#: caught; lower it only with a new receipt that justifies it.
+EDGE_TRANSFER = 0.5
+
+
+def project_p_at_r(p_base: float, r_base: float, r: float) -> float:
+    """Win-probability projection from geometry ``r_base`` to ``r``.
+
+    ``p_est(r) = 1/(1+r) + EDGE_TRANSFER·(p_base − 1/(1+r_base))`` —
+    the fair race share at the new ratio plus a DAMPENED share of the
+    edge measured at the base ratio (the ``1/(1+R) + edge`` form
+    `lane_search` uses, scaled by :data:`EDGE_TRANSFER`).  Clamped to
+    [0, 1]; identical ratios return ``p_base`` untouched.
+    """
+    try:
+        p_base = float(p_base)
+        r_base = float(r_base)
+        r = float(r)
+    except (TypeError, ValueError):
+        return 0.0
+    if r <= 0 or r_base <= 0:
+        return 0.0
+    p_base = min(max(p_base, 0.0), 1.0)
+    if abs(r - r_base) < 1e-9:
+        return round(p_base, 4)
+    edge = (p_base - 1.0 / (1.0 + r_base)) * EDGE_TRANSFER
+    return round(min(max(1.0 / (1.0 + r) + edge, 0.0), 1.0), 4)
+
+
+def tier_geometry(*, stop_bps: float, round_trip_bps: float,
+                  p_base: float, r_base: float, target: float,
+                  r_min: float = RR_MIN_TIER) -> dict[str, Any]:
+    """Widest R:R whose projected probability clears the tier AND beats
+    the fee-inclusive breakeven (net EV > 0).  ``feasible: False`` when
+    no rung does — the caller then WAITs with the honest note rather
+    than pretending a geometry exists.
+    """
+    try:
+        stop_bps = float(stop_bps)
+        round_trip_bps = float(round_trip_bps)
+        p_base = float(p_base)
+        r_base = float(r_base)
+        target = float(target)
+    except (TypeError, ValueError):
+        return {"feasible": False, "reason": "bad geometry inputs",
+                "r": None, "p_est": None}
+    ladder = [r_base] + [r for r in R_LADDER
+                         if r_min <= r < r_base - 1e-9]
+    best_ev: dict[str, Any] | None = None
+    for r in ladder:
+        p = project_p_at_r(p_base, r_base, r)
+        be = breakeven_win_rate(stop_bps, r * stop_bps, round_trip_bps)
+        ev = p - be
+        if best_ev is None or ev > float(best_ev.get("ev") or -9e9):
+            best_ev = {"r": r, "p_est": p, "breakeven": be,
+                       "ev": round(ev, 4)}
+        if p >= target and ev > 0:
+            return {"feasible": True, "r": r, "p_est": p,
+                    "breakeven": be, "ev": round(ev, 4),
+                    "r_base": r_base, "p_base": round(p_base, 4),
+                    "note": (f"geometry kept at shipped {r_base:g}:1"
+                             if abs(r - r_base) < 1e-9 else
+                             f"tighter target {r:g}:1 selected to make "
+                             f"{target:.0%} reachable, still net-EV")}
+    return {"feasible": False, "r": None, "p_est": None,
+            "r_base": r_base, "p_base": round(p_base, 4),
+            "target": target, "best": best_ev,
+            "reason": ("no net-EV-positive geometry: no R:R ladder "
+                       "rung both clears the tier floor and beats the "
+                       "fee breakeven")}

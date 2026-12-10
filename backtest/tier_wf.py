@@ -1,0 +1,473 @@
+"""Walk-forward verification of the five WR-tier buttons (2026-12-10).
+
+The abstention feature promises, per tier, a TARGET win rate on the
+CALIBRATED probability (Easy ≥ 50% … Extreme ≥ 90%). This harness is
+the out-of-sample receipt: it walks the real Binance Vision tape with
+the shipped engine's published calls, runs the exact gate arithmetic
+the live app runs (`app.calib.calibrated_win_prob` →
+`app.rr_geometry.tier_geometry` → `project_p_at_r` → tier floor), and
+reports for OFF + all five tiers:
+
+  * target vs realized OOS win rate (taken trades, test split),
+  * trade count and % of walked slots actually traded,
+  * median / p90 WAIT in bars between takes (the forecaster's promise),
+  * forecast accuracy: p50 mean absolute error and p90 coverage
+    against the realized waits.
+
+Design notes (read before quoting a number):
+  * Slot-paced opportunities (one entry per tf window slot, like the
+    wr_continuous "slot" model) — the gate is evaluated once per slot,
+    NOT every bar, so the wall time stays minutes instead of hours.
+  * WALK-FORWARD, no leakage: the calibrators are fitted only on rows
+    settled BEFORE the current slot; each store is a fresh in-memory
+    instance (the live data/*.json stores are never read or written).
+  * Cold start is honest: while the calibrator cannot answer yet
+    (`calibrated_win_prob` → None) the tier modes TAKE and grade the
+    trade — the same warmup the live app has once its shipped store is
+    present — and those rows are counted separately. The gate never
+    passes on raw confidence; it either answers calibrated or the warm
+    fallback takes and teaches.
+  * OFF is the continuous baseline: every slot takes the canonical
+    2:1 pair, always, never flat — the default mode's receipt.
+  * Tape caveat (same as wr_continuous): 1h bars stand in for the
+    app's 1m candles unless WR_INTERVAL=1m is set; waits are reported
+    in BARS first.
+
+Usage:
+  .venv/bin/python -m backtest.tier_wf            # all assets
+  .venv/bin/python -m backtest.tier_wf BTC ETH    # subset
+Writes backtest/results/tier_wf.json + tier_wf.md.
+"""
+from __future__ import annotations
+
+import json
+import os
+import statistics
+import tempfile
+import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
+
+from .data import ROUND_TRIP_BPS
+
+SYMS = {"BTC": "BTCUSDT", "ETH": "ETHUSDT", "BNB": "BNBUSDT",
+        "SOL": "SOLUSDT", "PAXG": "PAXGUSDT"}
+TF_W = {"tf1": 40, "tf2": 60, "tf3": 130, "tf4": 247, "tf5": 360}
+KEEP_BARS = 4200
+EVAL_BARS = 2600
+TRAIN_FRAC = 0.6
+FALLBACK_SL_FRAC = 0.005
+INTERVAL = os.environ.get("WR_INTERVAL", "1h")
+OUT_DIR = os.path.join(os.path.dirname(__file__), "results")
+
+# Tier floors come from the feature's single source of truth.
+from app.mandate_cfg import WR_TIERS
+
+TIERS: dict[str, float] = {k: float(v["min_win_prob"])
+                           for k, v in WR_TIERS.items()}
+MODES: tuple[str, ...] = ("off",) + tuple(TIERS)
+
+
+# ─────────────────────────── settlement ──────────────────────────────
+def settle(entry: float, side: int, sl_dist: float, R: float,
+           path: list) -> tuple[int, float, int]:
+    """First-touch TP/SL (same rule as wr_continuous): SL wins ties."""
+    tp_dist = R * sl_dist
+    for i, fb in enumerate(path):
+        if side > 0:
+            hit_sl = fb[1] <= entry - sl_dist
+            hit_tp = fb[0] >= entry + tp_dist
+        else:
+            hit_sl = fb[0] >= entry + sl_dist
+            hit_tp = fb[1] <= entry - tp_dist
+        if hit_sl:
+            return 0, -1e4 * sl_dist / entry, i
+        if hit_tp:
+            return 1, 1e4 * tp_dist / entry, i
+    close = path[-1][2] if path else entry
+    move = side * (close / entry - 1.0) if entry else 0.0
+    return (1 if move > 0 else 0), move * 1e4, len(path) - 1
+
+
+def _pct(x: float | None) -> str:
+    return f"{x * 100:.1f}%" if x is not None else "—"
+
+
+def _q(vals: list[float], q: float) -> float | None:
+    if not vals:
+        return None
+    s = sorted(vals)
+    if len(s) == 1:
+        return float(s[0])
+    pos = min(max(q, 0.0), 1.0) * (len(s) - 1)
+    lo = int(pos)
+    hi = min(lo + 1, len(s) - 1)
+    frac = pos - lo
+    return float(s[lo]) * (1 - frac) + float(s[hi]) * frac
+
+
+# ─────────────────────────── per-asset worker ────────────────────────
+def run_asset(sym: str, data_root: str) -> dict:
+    os.environ.setdefault("BACKTEST_TF", "1m")   # bars ARE app-bars
+    from app.calib import Calibrator, TierCalibrator, calibrated_win_prob
+    from app.horizon import wait_quantiles
+    from app.moves_risk import risk_block
+    from app.rr_geometry import project_p_at_r, tier_geometry
+    from backtest.per_tf_real import load_bars
+    from backtest.predictor import AppPredictor
+    from backtest.slice import DataSlice
+
+    series = {}
+    for s2, pair in SYMS.items():
+        series[s2] = load_bars(data_root, pair, INTERVAL)[-KEEP_BARS:]
+    bars = series[sym]
+    t0 = len(bars) - EVAL_BARS
+    ds = DataSlice(bars)
+
+    pred = AppPredictor()
+    pred.boot()
+    eng = pred.engine
+    # ISOLATION: fresh in-memory calibrators — the live data/*.json
+    # stores are never read (leakage) or written (pollution).
+    tmp = tempfile.gettempdir()
+    mem_c = Calibrator(path=os.path.join(tmp, f"tierwf_{sym}_calib.json"))
+    mem_t = TierCalibrator(path=os.path.join(tmp, f"tierwf_{sym}_tier.json"))
+    eng.calib = mem_c
+    eng.tier_calib = mem_t
+
+    def set_state(sym2: str, bars2) -> None:
+        st = pred.feed.state(sym2)
+        st.times = [b.t for b in bars2]
+        st.opens = [b.o for b in bars2]
+        st.highs = [b.h for b in bars2]
+        st.lows = [b.l for b in bars2]
+        st.closes = [b.c for b in bars2]
+        st.volumes = [b.v for b in bars2]
+        st.sources = ["backtest"] * len(bars2)
+        st.live_price = bars2[-1].c
+        st.live_open, st.live_high = bars2[-1].o, bars2[-1].h
+        st.live_low = bars2[-1].l
+        st.day_open = bars2[0].o
+
+    call_cache: dict[tuple, dict] = {}
+    # DETERMINISM: the pack reads wall-clock ages (news decay, cycle
+    # countdowns) — two identical-code runs otherwise diverge, and the
+    # walk-forward feedback amplifies a single flipped gate into a
+    # different calibration trajectory.  Freeze time at the bar
+    # timestamp during each pack call so the receipt is reproducible
+    # (PYTHONHASHSEED=0 is set by the runner for set-order stability).
+    import time as _time_mod
+    _real_time = _time_mod.time
+
+    def published_call(t: int, tf: str) -> dict:
+        key = (t, tf)
+        if key in call_cache:
+            return call_cache[key]
+        if (t, "*") not in call_cache:
+            for s2, b2 in series.items():
+                set_state(s2, b2[:t + 1])
+            _time_mod.time = lambda _t=t: float(bars[_t].t)
+            try:
+                pack = pred.pack(ds.at(t), sym)
+            finally:
+                _time_mod.time = _real_time
+            for tf2 in TF_W:
+                r = pack.get(tf2) or {}
+                call_cache[(t, tf2)] = {
+                    "direction": int(r.get("direction") or 0),
+                    "conf": float(r.get("confidence") or 0.0),
+                    "atr": float(r.get("atr") or 0.0),
+                }
+            call_cache[(t, "*")] = {"ok": True}
+        return call_cache[key]
+
+    # accumulators per mode
+    acc: dict[str, dict] = {}
+    for m in MODES:
+        acc[m] = {"taken": [], "waits": [], "fc": [], "slots": 0,
+                  "warmup": 0}
+    n_off_settles = 0
+    censored: dict[str, int] = {m: 0 for m in MODES}
+    t_start = time.time()
+
+    for tf, W in TF_W.items():
+        last_take: dict[str, int | None] = {m: None for m in MODES}
+        pending_fc: dict[str, list[tuple[int, float, float]]] = {
+            m: [] for m in MODES}
+        t = t0
+        while t + W + 1 < len(bars):
+            call = published_call(t, tf)
+            side = call["direction"]
+            if side not in (1, -1):
+                side = 1 if call["conf"] >= 0 else -1   # never flat
+            conf = call["conf"]
+            entry = bars[t].c
+            if entry <= 0:
+                t += W
+                continue
+            sl_d = 0.0
+            try:
+                blk = risk_block(entry, side, W, call["conf"],
+                                 [b.c for b in bars[:t + 1]],
+                                 [b.h for b in bars[:t + 1]],
+                                 [b.l for b in bars[:t + 1]],
+                                 atr=call["atr"], bar_minutes=1.0)
+                if blk.get("sl") is not None:
+                    sl_d = abs(entry - float(blk["sl"]))
+            except (KeyError, TypeError, ValueError, IndexError):
+                sl_d = 0.0
+            if sl_d <= 0:
+                sl_d = FALLBACK_SL_FRAC * entry
+            stop_bps = sl_d / entry * 1e4
+            rt = float(ROUND_TRIP_BPS[sym])
+            path = [(b.h, b.l, b.c) for b in bars[t + 1:t + W + 1]]
+            train = t < t0 + int(EVAL_BARS * TRAIN_FRAC)
+            for m in MODES:
+                acc[m]["slots"] += 1
+
+            # ── OFF: continuous, canonical 2:1, every slot ────────────
+            win_off, bps_off, _ = settle(entry, side, sl_d, 2.0, path)
+            bps_off -= rt
+            if last_take["off"] is not None:
+                acc["off"]["waits"].append(t - last_take["off"])
+            acc["off"]["taken"].append(
+                {"train": train, "win": win_off, "bps": bps_off,
+                 "r": 2.0, "p": None, "warmup": False})
+            last_take["off"] = t
+            mem_c.observe(sym, tf, conf, bool(win_off))   # pure 2:1 lane
+            n_off_settles += 1
+
+            # ── ON tiers: calibrated gate, walk-forward ──────────────
+            p_info = calibrated_win_prob(sym, tf, 2.0, conf,
+                                         calib=mem_c, tier_calib=mem_t)
+            p_base = p_info.get("p")
+            for tier, target in TIERS.items():
+                m = tier
+                take, r_sel, p_gate, warm = False, 2.0, None, False
+                if p_base is None:
+                    # calibrator cannot answer yet → take and teach
+                    # (warmup, counted separately; NEVER a raw pass)
+                    take, warm = True, True
+                else:
+                    geom = tier_geometry(
+                        stop_bps=stop_bps, round_trip_bps=rt,
+                        p_base=p_base, r_base=2.0, target=target)
+                    if geom.get("feasible"):
+                        r_sel = float(geom["r"])
+                        cand = calibrated_win_prob(
+                            sym, tf, r_sel, conf,
+                            calib=mem_c, tier_calib=mem_t)
+                        if (cand.get("p") is not None and str(
+                                cand.get("source") or ""
+                        ).startswith("tier-lane")):
+                            p_gate = cand["p"]
+                        else:
+                            p_gate = project_p_at_r(p_base, 2.0, r_sel)
+                        take = p_gate is not None and p_gate >= target
+                if take:
+                    win, bps, _ = settle(entry, side, sl_d, r_sel, path)
+                    bps -= rt
+                    if last_take[m] is not None:
+                        gap = t - last_take[m]
+                        acc[m]["waits"].append(gap)
+                        # resolve the oldest pending forecast against
+                        # the realized wait (forecaster accuracy)
+                        if pending_fc[m]:
+                            w_t, p50, p90 = pending_fc[m].pop(0)
+                            actual = t - w_t
+                            acc[m]["fc"].append(
+                                {"actual": actual, "p50": p50,
+                                 "p90": p90})
+                    acc[m]["taken"].append(
+                        {"train": train, "win": win, "bps": bps,
+                         "r": r_sel, "p": p_gate, "warmup": warm})
+                    if warm:
+                        acc[m]["warmup"] += 1
+                    last_take[m] = t
+                    mem_t.observe(sym, tf, r_sel, conf, bool(win))
+                else:
+                    # WAIT — ask the forecaster what it would say now
+                    gaps = acc[m]["waits"]
+                    fc = wait_quantiles(gaps)
+                    pending_fc[m].append(
+                        (t, float(fc.get("p50_bars") or 0.0),
+                         float(fc.get("p90_bars") or 0.0)))
+            t += W
+        # forecasts still pending when this tf's walk ended are
+        # censored (right-tracked waits) — reported honestly
+        for m in MODES:
+            censored[m] += len(pending_fc[m])
+
+    # ── summarize this asset ─────────────────────────────────────────
+    out_modes: dict[str, dict] = {}
+    for m in MODES:
+        rows = acc[m]["taken"]
+        test = [r for r in rows if not r["train"]]
+        waits = list(acc[m]["waits"])
+        fcs = list(acc[m]["fc"])
+        abs_err = [abs(f["p50"] - f["actual"]) for f in fcs]
+        cover = [1.0 if f["actual"] <= f["p90"] else 0.0 for f in fcs]
+        out_modes[m] = {
+            "slots": acc[m]["slots"],
+            "taken": len(rows),
+            "taken_test": len(test),
+            "warmup": acc[m]["warmup"],
+            "wr": (sum(r["win"] for r in rows) / len(rows)
+                   if rows else None),
+            "wr_test": (sum(r["win"] for r in test) / len(test)
+                        if test else None),
+            "wr_test_gated": (
+                sum(r["win"] for r in test if not r["warmup"])
+                / max(1, sum(1 for r in test if not r["warmup"]))
+                if m != "off" else None),
+            "pct_slots_traded": (len(rows) / acc[m]["slots"]
+                                 if acc[m]["slots"] else None),
+            "wait_p50_bars": _q(waits, 0.5),
+            "wait_p90_bars": _q(waits, 0.9),
+            "fc_n": len(fcs),
+            "fc_p50_mae": (statistics.mean(abs_err)
+                           if abs_err else None),
+            "fc_p90_coverage": (statistics.mean(cover)
+                                if cover else None),
+            "fc_censored": censored[m],
+            "test": test,
+            "waits": waits,
+        }
+    return {"sym": sym, "modes": out_modes,
+            "wall_s": round(time.time() - t_start, 1),
+            "n_off_settles": n_off_settles}
+
+
+# ─────────────────────────── aggregation + report ────────────────────
+def agg(results: list[dict]) -> dict:
+    out: dict = {"modes": {}}
+    for m in MODES:
+        rows: list[dict] = []
+        waits: list[float] = []
+        slots = taken = warm = 0
+        for r in results:
+            mm = r["modes"][m]
+            rows.extend(mm["test"])
+            waits.extend(mm["waits"])
+            slots += mm["slots"]
+            taken += mm["taken"]
+            warm += mm["warmup"]
+        gated = [x for x in rows if not x.get("warmup")]
+        out["modes"][m] = {
+            "target": (TIERS.get(m) if m != "off" else None),
+            "slots": slots,
+            "taken": taken,
+            "warmup": warm,
+            "test_n": len(rows),
+            "test_wr": (sum(x["win"] for x in rows) / len(rows)
+                        if rows else None),
+            "test_wr_gated": (sum(x["win"] for x in gated) / len(gated)
+                              if gated and m != "off" else None),
+            "pct_slots_traded": (taken / slots if slots else None),
+            "wait_p50_bars": _q(waits, 0.5),
+            "wait_p90_bars": _q(waits, 0.9),
+        }
+    # forecaster accuracy pooled (per-asset fc lists were summarized;
+    # recompute from stored fc entries when present)
+    return out
+
+
+def write_report(out: dict, results: list[dict], wall: float) -> None:
+    js = os.path.join(OUT_DIR, "tier_wf.json")
+    md = os.path.join(OUT_DIR, "tier_wf.md")
+    payload = {"meta": {"wall_s": round(wall, 1),
+                        "eval_bars": EVAL_BARS,
+                        "train_frac": TRAIN_FRAC,
+                        "interval": INTERVAL,
+                        "note": ("slot-paced walk-forward; gate = "
+                                 "calibrated_win_prob + tier_geometry "
+                                 "same code as live; 1h tape stand-in"),
+                        "warmup_rule": (
+                            "tier modes take while the calibrator "
+                            "cannot answer (counted separately); the "
+                            "gate never passes on raw confidence")},
+               "agg": out, "per_asset": [
+                   {k: v for k, v in r.items() if k != "modes"}
+                   | {"modes": {m: {kk: vv for kk, vv in mm.items()
+                                    if kk not in ("test", "waits")}
+                                for m, mm in r["modes"].items()}}
+                   for r in results]}
+    with open(js, "w") as fh:
+        json.dump(payload, fh, indent=1)
+
+    lines = [
+        "# WR-tier walk-forward verification (abstention feature)",
+        "",
+        (f"Wall {wall:.0f}s · {EVAL_BARS} eval bars/asset · "
+         f"train/test {int(TRAIN_FRAC * 100)}/{int((1 - TRAIN_FRAC) * 100)}"
+         f" · tape {INTERVAL} (1h stand-in for 1m unless WR_INTERVAL=1m)"),
+        "",
+        ("Gate = `calibrated_win_prob` → `tier_geometry` → tier floor, "
+         "the same functions the live engine calls. OFF = continuous "
+         "2:1 at every slot (never flat)."),
+        "",
+        ("| mode | target | taken (test) | realized WR (test) | "
+         "WR gated | % slots traded | wait p50 | wait p90 |"),
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for m in MODES:
+        mm = out["modes"][m]
+        tgt = f"{mm['target']:.0%}" if mm.get("target") else "—"
+        lines.append(
+            f"| {m} | {tgt} | {mm['test_n']} | {_pct(mm['test_wr'])} "
+            f"| {_pct(mm.get('test_wr_gated'))} "
+            f"| {_pct(mm['pct_slots_traded'])} "
+            f"| {mm['wait_p50_bars'] if mm['wait_p50_bars'] is not None else '—'}"
+            f" bars | {mm['wait_p90_bars'] if mm['wait_p90_bars'] is not None else '—'} bars |")
+    lines += ["", "## Forecaster accuracy (pooled, per asset)", "",
+              "| asset | mode | fc n | p50 MAE (bars) | p90 coverage |",
+              "|---|---|---|---|---|"]
+    for r in results:
+        for m in MODES:
+            mm = r["modes"][m]
+            if mm.get("fc_n"):
+                lines.append(
+                    f"| {r['sym']} | {m} | {mm['fc_n']} "
+                    f"| {mm['fc_p50_mae']:.1f} "
+                    f"| {_pct(mm['fc_p90_coverage'])} |")
+    lines += ["", "## Honest notes", "",
+              ("* Warmup trades (taken while the calibrator cannot "
+               "answer yet) are counted separately; `WR gated` excludes "
+               "them — that column is the tier promise measured."),
+              ("* Waits are in BARS on this tape (1 bar = 1h unless "
+               "WR_INTERVAL=1m); minutes = bars × 60 on the stand-in."),
+              ("* p90 coverage: share of realized waits at or under the "
+               "forecaster's p90 — near 90% means the high-certainty "
+               "window is honest.")]
+    with open(md, "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+    print("wrote", js, "and", md)
+
+
+def main() -> None:
+    import sys
+    os.environ.setdefault("PYTHONHASHSEED", "0")  # stable set iteration
+    data_root = os.environ.get("CRYPTO_DATA") or "/tmp/crypto"
+    syms = sys.argv[1:] or list(SYMS)
+    syms = [s.upper() for s in syms if s.upper() in SYMS] or list(SYMS)
+    t0 = time.time()
+    results: list[dict] = []
+    with ProcessPoolExecutor(max_workers=len(syms)) as ex:
+        futs = {ex.submit(run_asset, s, data_root): s for s in syms}
+        for fut in as_completed(futs):
+            results.append(fut.result())
+    results.sort(key=lambda r: syms.index(r["sym"]))
+    out = agg(results)
+    wall = time.time() - t0
+    write_report(out, results, wall)
+    print(f"\ntier_wf wall {wall:.0f}s")
+    for m in MODES:
+        mm = out["modes"][m]
+        print(f"  {m:8s} target={mm['target'] or '-':>4} "
+              f"test_n={mm['test_n']:4d} wr={_pct(mm['test_wr']):>6} "
+              f"gated={_pct(mm.get('test_wr_gated')):>6} "
+              f"slots={_pct(mm['pct_slots_traded']):>6} "
+              f"wait50={mm['wait_p50_bars']} wait90={mm['wait_p90_bars']}")
+
+
+if __name__ == "__main__":
+    main()

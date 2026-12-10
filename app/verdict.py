@@ -278,6 +278,9 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
                     exp_bps: float | None = None, exp_n: int = 0,
                     strength: float | None = None,
                     gate_ok: bool = True,
+                    abstention_enabled: bool = False,
+                    tier: str = "easy",
+                    calibrated_p: float | None = None,
                     regime_conflict: dict | None = None,
                     trend_flip: dict | None = None,
                     impulse_rescue: dict | None = None,
@@ -313,6 +316,60 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
                 "why": "no side was resolved — there is no trade to take",
                 "reasons": [{"kind": "against",
                              "text": "the analysis resolved no side"}]}
+
+    # ── WR TIER GATE (abstention ON, feature 2026-12-10) ───────────────
+    # ON mode compares the CALIBRATED win probability (never raw
+    # confidence — app/calib.calibrated_win_prob) against the tier
+    # floor BEFORE any other label: a below-floor card is always WAIT
+    # so the Future Trade Window Forecaster owns the message.  OFF mode
+    # never reaches here — the continuous doctrine (only measured
+    # negative EV blocks) is untouched.  Passing the tier does NOT
+    # bypass the EV / break-even blockers further down.
+    _abst: dict | None = None
+    if abstention_enabled:
+        from .mandate_cfg import tier_label, tier_target
+        _tgt = tier_target(tier)
+        _lab = tier_label(tier)
+        if calibrated_p is None:
+            return {
+                "worth": False,
+                "label": "WAIT — TIER FILTER",
+                "score": 0.0,
+                "breakeven": None,
+                "why": ("Calibration insufficient — no settled lane for "
+                         "this cell yet (raw confidence is never compared "
+                         "to a tier floor)"),
+                "reasons": [{"kind": "against",
+                             "text": "calibration insufficient — WAIT"}],
+                "detail": "tier gate · forecaster armed",
+                "abstention": {"enabled": True, "tier": str(tier),
+                               "tier_label": _lab, "target": _tgt,
+                               "calibrated_win_prob": None,
+                               "passed": False,
+                               "source": "insufficient"},
+            }
+        if float(calibrated_p) < _tgt:
+            _why = (f"Calibrated WR {float(calibrated_p):.1%} "
+                    f"< {_lab} ({_tgt:.0%})")
+            return {
+                "worth": False,
+                "label": "WAIT — TIER FILTER",
+                "score": 0.0,
+                "breakeven": None,
+                "why": _why,
+                "reasons": [{"kind": "against", "text": _why}],
+                "detail": "tier gate · forecaster armed",
+                "abstention": {"enabled": True, "tier": str(tier),
+                               "tier_label": _lab, "target": _tgt,
+                               "calibrated_win_prob": round(
+                                   float(calibrated_p), 4),
+                               "passed": False,
+                               "source": "tier-gate"},
+            }
+        _abst = {"enabled": True, "tier": str(tier), "tier_label": _lab,
+                 "target": _tgt, "calibrated_win_prob": round(
+                     float(calibrated_p), 4),
+                 "passed": True, "source": "tier-gate"}
 
     # ── 1. payoff arithmetic: what win rate does this trade even need? ──
     breakeven = None
@@ -508,10 +565,13 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
                         f"{_sug or 'hedged'} sleeve instead of an "
                         f"unhedged coin flip"),
             }
-    return {"worth": bool(worth),
-            "label": "WORTH IT" if worth else "NOT WORTH IT",
-            "score": round(score, 4),
-            "breakeven": breakeven,
-            "why": why,
-            "reasons": reasons,
-            "route": route}
+    result = {"worth": bool(worth),
+              "label": "WORTH IT" if worth else "NOT WORTH IT",
+              "score": round(score, 4),
+              "breakeven": breakeven,
+              "why": why,
+              "reasons": reasons,
+              "route": route}
+    if _abst is not None:
+        result["abstention"] = _abst
+    return result

@@ -827,6 +827,15 @@ class PredictionEngine:
         # ledger's own settled rows (app/calib.py)
         from .calib import calibrator
         self.calib = calibrator()
+        # WR-TIER GATE (abstention feature 2026-12-10): the R:R-
+        # conditioned calibrator the tier buttons read, the per-cell
+        # context stashed by start_analyse, and the geometry each cell's
+        # last passed gate selected (so settlement observes the SAME
+        # ratio the trade ran at).  OFF by default — continuous mode.
+        from .calib import tier_calibrator
+        self.tier_calib = tier_calibrator()
+        self._analyse_ctx: dict = {}
+        self._tier_rr: dict = {}
         # optional Binance execution (disabled unless the user enables
         # + arms it in Settings — see app/trading.py safety doctrine)
         from .trading import Trader
@@ -2765,6 +2774,10 @@ class PredictionEngine:
                 from .verdict import worth_the_trade as _worth_g
                 _rc_g = self.regime_conflict(symbol, int(_dir_final or 0))
                 fin["regime_conflict"] = _rc_g
+                # WR-tier gate (card side — settings-driven; the
+                # request context is consumed by the execution side)
+                _tgate_g = self._tier_gate(
+                    symbol, tf, float(fin.get("confidence") or 0.0))
                 _lstats_g: dict = {}
                 try:
                     _lstats_g = self.ledger.stats(symbol, tf) or {}
@@ -2799,7 +2812,30 @@ class PredictionEngine:
                                  if _cyc_w is not None else None),
                     levels_ok=True,
                     sleeve_evidence=self._sleeve_route_evidence(symbol,
-                                                                tf))
+                                                                tf),
+                    abstention_enabled=bool(_tgate_g.get("enabled")),
+                    tier=str(_tgate_g.get("tier") or "easy"),
+                    calibrated_p=_tgate_g.get("p"))
+                _w_g = fin.get("worth") or {}
+                if _tgate_g.get("enabled"):
+                    _w_g["abstention"] = {
+                        **(_w_g.get("abstention") or {}),
+                        **{k: _tgate_g.get(k) for k in
+                           ("tier", "tier_label", "target", "p",
+                            "p_source", "p_base", "base_source",
+                            "geometry", "passed", "reason",
+                            "r_selected")}}
+                    if not _tgate_g.get("passed"):
+                        try:
+                            _w_g["forecast"] = self._tier_forecast(
+                                symbol, tf, gate=_tgate_g,
+                                direction=int(_dir_final or 0),
+                                conf=float(fin.get("confidence") or 0.0),
+                                sigma=sigma_cur)
+                        except Exception:
+                            log.exception("tier forecast failed %s/%s",
+                                         symbol, tf)
+                    fin["worth"] = _w_g
             except Exception:
                 log.exception("worth-the-trade (grc) failed %s/%s",
                               symbol, tf)
@@ -3928,13 +3964,171 @@ class PredictionEngine:
     ANALYSE_STAGES = ("formulas", "emotions", "physics", "news", "hedge",
                       "brain_recheck", "ai_review", "recheck", "final")
 
+    # ── WR-TIER GATE + FORECASTER (abstention feature, 2026-12-10) ──
+    def _tier_ctx(self, symbol: str, tf: str, pop: bool = False) -> tuple:
+        """Resolve (enabled, tier) for this cell: the per-request context
+        stashed by start_analyse wins when present (the UI's toggle +
+        pill travel with the POST), else the live settings."""
+        ctx = None
+        if pop:
+            ctx = self._analyse_ctx.pop((symbol, tf), None)
+        s = getattr(getattr(self, "agents", None), "settings", None) or {}
+        if isinstance(ctx, dict) and ctx.get("abstention") is not None:
+            enabled = bool(ctx.get("abstention"))
+        else:
+            enabled = bool(s.get("abstention_enabled", False))
+        tier = str((ctx or {}).get("tier") or s.get("abstention_tier")
+                   or "easy").lower()
+        return enabled, tier
+
+    def _tier_gate(self, symbol: str, tf: str, conf, *,
+                   entry=None, sl=None, direction=None,
+                   round_trip_bps: float | None = None,
+                   pop: bool = False) -> dict:
+        """Calibrated gate for one card — ON mode only.
+
+        Returns {enabled, tier, target, p, p_source, geometry, passed}.
+        OFF → {"enabled": False} (the continuous path is untouched).
+        p is ALWAYS the calibrated number: TierCalibrator lane at the
+        selected geometry when it has evidence, else the shipped
+        isotonic p_correct + Wilson LCB, else None → WAIT with the
+        honest insufficient note (raw confidence is never compared).
+        """
+        enabled, tier = self._tier_ctx(symbol, tf, pop=pop)
+        if not enabled:
+            return {"enabled": False, "tier": tier}
+        from .calib import calibrated_win_prob
+        from .mandate_cfg import tier_label, tier_target
+        from .rr_geometry import project_p_at_r, tier_geometry
+        target = tier_target(tier)
+        label = tier_label(tier)
+        base = calibrated_win_prob(symbol, tf, 2.0, conf)
+        p_base = base.get("p")
+        out: dict = {"enabled": True, "tier": tier, "tier_label": label,
+                     "target": target, "p_base": p_base,
+                     "base_source": base.get("source"),
+                     "base_n": base.get("n"),
+                     "p": p_base, "p_source": base.get("source"),
+                     "p_r": 2.0, "geometry": None, "passed": False,
+                     "r_selected": 2.0}
+        if p_base is None:
+            out["reason"] = "calibration insufficient — no settled lane"
+            return out
+        if entry and sl and direction in (-1, 1) and float(entry) > 0:
+            try:
+                stop_bps = abs(float(entry) - float(sl)) / float(entry) * 1e4
+            except (TypeError, ValueError, ZeroDivisionError):
+                stop_bps = 0.0
+            if stop_bps > 0:
+                rt = round_trip_bps
+                if not rt:
+                    from .horizon import asset_rt as _art
+                    rt = _art(symbol)
+                geom = tier_geometry(stop_bps=stop_bps,
+                                     round_trip_bps=float(rt or 0.0),
+                                     p_base=p_base, r_base=2.0,
+                                     target=target)
+                out["geometry"] = geom
+                if geom.get("feasible"):
+                    r_sel = float(geom["r"])
+                    out["r_selected"] = r_sel
+                    # a directly fitted lane at the selected geometry
+                    # beats the projection (better data, same LCB rule)
+                    cand = calibrated_win_prob(symbol, tf, r_sel, conf)
+                    if (cand.get("p") is not None and str(
+                            cand.get("source") or "").startswith("tier-lane")):
+                        out["p"] = cand["p"]
+                        out["p_source"] = cand["source"]
+                        out["p_r"] = r_sel
+                    else:
+                        out["p"] = project_p_at_r(p_base, 2.0, r_sel)
+                        out["p_source"] = "projected-lcb (edge carry-over)"
+                        out["p_r"] = r_sel
+                else:
+                    # no rung both clears the floor and beats fees —
+                    # never pass on a geometry that cannot exist
+                    out["infeasible"] = True
+                    out["reason"] = geom.get("reason")
+        out["passed"] = (not out.get("infeasible")
+                         and out.get("p") is not None
+                         and float(out["p"]) >= target)
+        if out["passed"]:
+            self._tier_rr[(symbol, tf)] = float(out.get("r_selected")
+                                                or 2.0)
+            # arrival bookkeeping: the hazard ring the forecaster reads
+            try:
+                self.hist.ring(self.hist.tf_key(symbol, tf,
+                                                "tier_arrival"),
+                               500).append(time.time())
+            except Exception:  # noqa: BLE001, S110 — history advisory
+                pass
+        else:
+            self._tier_rr[(symbol, tf)] = 2.0
+        return out
+
+    def _tier_forecast(self, symbol: str, tf: str, *, gate: dict,
+                       direction=None, conf=None, price=None,
+                       sigma=None) -> dict:
+        """The Future Trade Window Forecaster payload for a held card."""
+        from .config import TIMEFRAMES
+        from .horizon import fpt_trigger_price, next_trade_forecast, wait_quantiles
+        tfm = float((TIMEFRAMES.get(tf) or {}).get("minutes") or 60)
+        try:
+            ts = [float(x) for x in self.hist.ring(
+                self.hist.tf_key(symbol, tf, "tier_arrival"), 500)]
+        except Exception:  # noqa: BLE001
+            ts = []
+        from itertools import pairwise
+        gaps = [round(b - a, 2) for a, b in pairwise(ts) if b >= a]
+        wait = wait_quantiles(gaps)
+        px = None
+        try:
+            if price:
+                px = float(price)
+            elif entry := getattr(self, "_tier_entry", None):
+                px = float(entry)
+        except (TypeError, ValueError):
+            px = None
+        sig = None
+        try:
+            if sigma:
+                sig = float(sigma)
+        except (TypeError, ValueError):
+            sig = None
+        t_long = t_short = None
+        if px and sig:
+            mins = float(wait.get("p50_bars") or 0.0) * tfm
+            t_long = fpt_trigger_price(px, sig, tfm, mins, True)
+            t_short = fpt_trigger_price(px, sig, tfm, mins, False)
+        tape = None
+        try:
+            tape = str((getattr(self, "_tape_regime_last", None)
+                        or {}).get("state") or "") or None
+        except Exception:  # noqa: BLE001
+            tape = None
+        return next_trade_forecast(
+            now=time.time(), wait=wait, tf_minutes=tfm,
+            symbol=symbol, tf=tf, current_price=px, sigma_per_bar=sig,
+            trigger_long=t_long, trigger_short=t_short,
+            direction=int(direction or 0),
+            session_state=None, tape_state=tape,
+            tier=gate.get("tier"), target=gate.get("target"),
+            calibrated_p=gate.get("p"))
+
     def start_analyse(self, symbol: str, tf: str = "tf1",
                       source: str = "manual",
-                      request_id: str | None = None) -> dict:
+                      request_id: str | None = None,
+                      abstention: bool | None = None,
+                      tier: str | None = None) -> dict:
         if symbol not in SYMBOL_ORDER:
             return {"ok": False, "error": "unknown symbol"}
         if tf not in TF_ORDER:
             return {"ok": False, "error": "unknown timeframe"}
+        # WR-tier gate context for THIS request (the UI's toggle and
+        # tier pill travel with the POST; absent → live settings).
+        # Consumed by the execution-side worth check below.
+        self._analyse_ctx[(symbol, tf)] = {
+            "abstention": abstention, "tier": tier}
         # HOLD POLICY — per-cell ANALYSE timer (user requirement): one
         # click arms a tf-minute (22/44/130/247) background timer on
         # THIS (asset, tf) only.  While it runs the app refuses any
@@ -3955,7 +4149,6 @@ class PredictionEngine:
                             f"{TIMEFRAMES[tf]['minutes']}-minute analysis "
                             f"window — retry when the countdown ends; other "
                             f"cells are unaffected")}
-        _locks.start(symbol, tf)
         # §1.1 stamping: every analyse_* event carries {asset, timeframe,
         # request_id} so the UI can atomically discard superseded work.
         # Latest-wins: a newer request_id for the same cell replaces the
@@ -3982,6 +4175,11 @@ class PredictionEngine:
                     "started_at": None,
                     "stages": list(self.ANALYSE_STAGES),
                     "request_id": rid}
+        # Arm the per-cell window NOW — the job is actually starting.
+        # (Queued requests must NOT pre-arm their own lock: the old
+        # order locked the cell at ENQUEUE, so the drain refused every
+        # queued item with cell_locked and the queue could never run.)
+        _locks.start(symbol, tf)
         self.analyse_job = {
             "symbol": symbol, "tf": tf, "source": source,
             "started_at": time.time(), "stages": [],
@@ -4004,10 +4202,18 @@ class PredictionEngine:
                     and self.analyse_job.get("tf") == tf):
                 continue
             try:
-                self.start_analyse(
+                res = self.start_analyse(
                     symbol, tf, source="queued",
                     request_id=self._analyse_reqids.get((symbol, tf)))
-                return
+                if isinstance(res, dict) and res.get("ok"):
+                    return
+                # refused (cell locked by a newer manual run, unknown
+                # cell, …): drain the NEXT item instead of stranding
+                # the whole queue behind one refusal
+                log.warning("queued analyse refused for %s|%s: %s",
+                            symbol, tf,
+                            (res or {}).get("error") if isinstance(res, dict)
+                            else res)
             except Exception:
                 log.exception("queued analyse failed for %s|%s", symbol, tf)
 
@@ -4735,6 +4941,24 @@ class PredictionEngine:
                         final_floor = {"rr_before_floor": round(
                             _old_tp_dist / _stop_dist, 4)}
             _ratio_canonical = (2.0 if _pub_tp and _pub_sl else ratio_used)
+            # ── WR-TIER GATE (abstention ON): pick the widest net-EV
+            # geometry that can reach the tier floor and publish THAT
+            # pair instead of the fixed 2:1 when it differs.  ON-mode
+            # only — OFF keeps the canonical 2:1 contract untouched.
+            _tgate2 = self._tier_gate(
+                symbol, tf, float(conf or 0.0),
+                entry=entry_used, sl=_pub_sl,
+                direction=int(direction or 0), pop=True)
+            if (_tgate2.get("enabled") and _tgate2.get("passed")
+                    and (_tgate2.get("geometry") or {}).get("feasible")):
+                _r_sel2 = float(_tgate2["geometry"]["r"])
+                if (_pub_sl and entry_used and direction in (-1, 1)
+                        and abs(_r_sel2 - _ratio_canonical) > 1e-9):
+                    _sd2 = abs(float(entry_used) - float(_pub_sl))
+                    _pub_tp = round(float(entry_used)
+                                    + int(direction) * _r_sel2 * _sd2, 6)
+                    _ratio_canonical = _r_sel2
+                    _tgate2["published_rr"] = _r_sel2
             from .levels import valid as _lv_valid
             _levels_ok = bool(_lv_valid({
                 "entry": entry_used, "tp": _pub_tp, "sl": _pub_sl,
@@ -5022,7 +5246,33 @@ class PredictionEngine:
                     locked_call=locked_call,
                     levels_ok=bool(_levels_ok),
                     sleeve_evidence=self._sleeve_route_evidence(symbol,
-                                                                tf))
+                                                                tf),
+                    abstention_enabled=bool(_tgate2.get("enabled")),
+                    tier=str(_tgate2.get("tier") or "easy"),
+                    calibrated_p=_tgate2.get("p"))
+                _w2 = final.get("worth") or {}
+                if _tgate2.get("enabled"):
+                    _w2["abstention"] = {
+                        **(_w2.get("abstention") or {}),
+                        **{k: _tgate2.get(k) for k in
+                           ("tier", "tier_label", "target", "p",
+                            "p_source", "p_base", "base_source",
+                            "geometry", "passed", "reason",
+                            "r_selected", "published_rr")}}
+                    if not _tgate2.get("passed"):
+                        try:
+                            _w2["forecast"] = self._tier_forecast(
+                                symbol, tf, gate=_tgate2,
+                                direction=int(direction or 0),
+                                conf=float(conf or 0.0),
+                                price=entry_used,
+                                sigma=(res.get("sigma_cur")
+                                       if isinstance(res, dict)
+                                       else None))
+                        except Exception:
+                            log.exception("tier forecast failed %s/%s",
+                                         symbol, tf)
+                    final["worth"] = _w2
             except Exception:
                 log.exception("worth-the-trade failed %s/%s", symbol, tf)
                 final["worth"] = {"worth": None, "label": "",
@@ -8735,6 +8985,16 @@ class PredictionEngine:
                 if (not _row.get("seeded")) and _row.get("result") in ("win", "loss"):
                     self.calib.observe(symbol, tf, _row.get("conf"),
                                        _row.get("result") == "win")
+                    # WR-tier lane: same settled row, observed against
+                    # the geometry the passed gate actually ran at
+                    try:
+                        self.tier_calib.observe(
+                            symbol, tf,
+                            self._tier_rr.get((symbol, tf), 2.0),
+                            _row.get("conf"),
+                            _row.get("result") == "win")
+                    except Exception:  # noqa: BLE001, S110
+                        pass
                     _clk = getattr(self, "_calib_saved_at", 0.0)
                     if time.time() - _clk > 120:
                         self._calib_saved_at = time.time()

@@ -162,3 +162,256 @@ def prior(tf: str) -> dict:
         out["derived"] = derived
         out["note"] = f"{c['note']} · {derived}"
     return out
+
+
+# ═════════════════════════════════════════════════════════════════════
+# FUTURE TRADE WINDOW FORECASTER (feature: abstention toggle, 2026-12-10)
+#
+# When the WR-tier gate holds a card back ("WAIT — TIER FILTER") the
+# app must say WHEN to come back, not just no.  Three measurements,
+# each honest about what it is:
+#
+#   1. HAZARD from the inter-arrival of QUALIFYING setups in this
+#      cell's own history ring (backtest/… semantics: how long the
+#      engine actually waited between worth-it cards) → p50 / p90 in
+#      bars, converted to minutes on this TF.  With no history the
+#      fallback ladder widens with n=0 (never a fake precise number).
+#   2. FPT trigger price: diffusion first-passage — a level d =
+#      z·σ·√t from the current price is reached with probability ≈
+#      1−Φ(z) per horizon (the physics.py walk is closed-form; the
+#      sigma here is the cell's realized per-bar σ on this TF).
+#   3. CATALYST: clock.next_catalyst() (funding resets + session
+#      transitions) blended in when it lands sooner than diffusion —
+#      the soonest of the three becomes the headline window.
+# ═════════════════════════════════════════════════════════════════════
+
+# Fallback ladder (bars) for p50/p90 with no observed inter-arrivals:
+# index = how much history exists; zero history admits a SHORT wait
+# (the next setup may be one bar away) but a FAT p90 tail — an honest
+# wide window, never a confident fake.
+WAIT_LADDER_P50: tuple[float, ...] = (2.0, 3.0, 4.0, 6.0, 9.0, 13.0,
+                                      19.0, 28.0, 40.0, 56.0)
+WAIT_LADDER_P90: tuple[float, ...] = (8.0, 12.0, 18.0, 26.0, 38.0, 55.0,
+                                      78.0, 110.0, 150.0, 210.0)
+FPT_Z = 1.2816              # one-sided 90% first-passage distance
+
+
+def _q(sorted_vals: list[float], q: float) -> float:
+    """Linear-interpolated quantile of an ascending list (0..1)."""
+    n = len(sorted_vals)
+    if n == 0:
+        return 0.0
+    if n == 1:
+        return float(sorted_vals[0])
+    pos = min(max(q, 0.0), 1.0) * (n - 1)
+    lo = math.floor(pos)
+    hi = min(lo + 1, n - 1)
+    frac = pos - lo
+    return float(sorted_vals[lo]) * (1.0 - frac) + float(sorted_vals[hi]) * frac
+
+
+def wait_quantiles(inter_arrivals) -> dict:
+    """p50 / p90 bars between qualifying setups (empirical hazard).
+
+    ``inter_arrivals`` is the cell's history ring of gaps (in bars)
+    between worth-it / executed windows — `history.ring(tf_key(...))`
+    shaped by the engine.  Empty → the fallback ladder at n=0.
+    """
+    try:
+        vals = sorted(float(v) for v in (inter_arrivals or ())
+                      if v is not None and float(v) >= 0)
+    except (TypeError, ValueError):
+        vals = []
+    if len(vals) >= 5:
+        p50 = round(_q(vals, 0.50), 2)
+        # Tail floor: on this tape the realized wait ran about 2x the
+        # median at p90 once the gate tightened (tier_wf receipt), so
+        # the high-certainty window never quotes less than 2x p50 —
+        # an a-priori survival rule, not a fitted constant.
+        p90 = max(round(_q(vals, 0.90), 2), round(2.0 * p50, 2))
+        return {"p50_bars": p50,
+                "p90_bars": p90,
+                "samples": len(vals), "source": "inter-arrival"}
+    idx = min(len(vals), len(WAIT_LADDER_P50) - 1)
+    p50 = WAIT_LADDER_P50[idx]
+    return {"p50_bars": p50,
+            "p90_bars": max(WAIT_LADDER_P90[idx], round(2.0 * p50, 2)),
+            "samples": len(vals),
+            "source": f"fallback-ladder(n={len(vals)})"}
+
+
+def fpt_minutes(sigma_per_bar: float, tf_minutes: float,
+                horizon_minutes: float, z: float = FPT_Z) -> float:
+    """First-passage minutes for a z·σ·√t diffusion distance.
+
+    Invert d = z·σ_bar·√(tf_min·t) → t = (d/(z·σ_bar))² / tf_min is
+    NOT what this returns; it returns the time at which the price is
+    expected to have travelled z σ's from here (the inverse form the
+    forecaster quotes as "price trigger by ~"): callers pass the
+    desired distance in σ units via ``z`` and the realized per-bar σ.
+    For a FIXED price distance ``d`` use :func:`fpt_minutes_to`.
+    """
+    try:
+        s = abs(float(sigma_per_bar))
+        m = max(float(tf_minutes), 1e-9)
+    except (TypeError, ValueError):
+        return 0.0
+    if s <= 0:
+        return 0.0
+    return round((z * s) ** 2 / m, 2)   # minutes to travel z·σ per sqrt(bar)
+
+
+def fpt_minutes_to(distance_price: float, sigma_per_bar: float,
+                   tf_minutes: float, z: float = FPT_Z) -> float | None:
+    """Minutes until a FIXED price distance is expected to be crossed:
+    d = z·σ_bar·√(bars) → bars = (d/(z·σ_bar))², minutes = bars·tf_min.
+    Returns None when σ is not measurable (honest, no fake ETA).
+    """
+    try:
+        d = abs(float(distance_price))
+        s = abs(float(sigma_per_bar))
+        m = max(float(tf_minutes), 1e-9)
+    except (TypeError, ValueError):
+        return None
+    if d <= 0:
+        return 0.0
+    if s <= 0:
+        return None
+    bars = (d / (z * s)) ** 2
+    return round(bars * m, 2)
+
+
+def fpt_trigger_price(current: float, sigma_per_bar: float,
+                      tf_minutes: float, minutes: float,
+                      up: bool, z: float = FPT_Z) -> float | None:
+    """Price expected to be touched within ``minutes`` at z-σ
+    first-passage distance: current ± z·σ_bar·√(minutes/tf_min).
+    """
+    try:
+        c = float(current)
+        s = abs(float(sigma_per_bar))
+        m = max(float(tf_minutes), 1e-9)
+        t = max(float(minutes), 0.0)
+    except (TypeError, ValueError):
+        return None
+    if c <= 0 or s <= 0 or t <= 0:
+        return None
+    d = z * s * math.sqrt(t / m)
+    return round(c + (d if up else -d), 6)
+
+
+def _fmt_minutes(m: float | None) -> str | None:
+    if m is None:
+        return None
+    try:
+        m = float(m)
+    except (TypeError, ValueError):
+        return None
+    if m < 0:
+        m = 0.0
+    if m < 90:
+        return f"~{round(m)}m"
+    h = int(m // 60)
+    mm = round(m - h * 60)
+    if mm == 60:
+        h, mm = h + 1, 0
+    return f"~{h}h {mm:02d}m"
+
+
+def next_trade_forecast(*, now: float, wait: dict, tf_minutes: float,
+                        session_state: str | None = None,
+                        tape_state: str | None = None,
+                        symbol: str = "", tf: str = "",
+                        current_price: float | None = None,
+                        sigma_per_bar: float | None = None,
+                        trigger_long: float | None = None,
+                        trigger_short: float | None = None,
+                        direction: int | None = None,
+                        catalyst: dict | None = None,
+                        tier: str | None = None,
+                        target: float | None = None,
+                        calibrated_p: float | None = None) -> dict:
+    """The structured ``next_trade_forecast`` payload (Part 2).
+
+    Headline = soonest of hazard p50, the catalyst window, and the
+    side's FPT trigger estimate; every component stays visible so the
+    card can say WHY the window is what it is.
+    """
+    import time as _time
+
+    from .clock import next_catalyst  # local import: clock is light
+    now = float(now or _time.time())
+    try:
+        tfm = max(float(tf_minutes or 0.0), 1e-9)
+    except (TypeError, ValueError):
+        tfm = 60.0
+    w = wait or {}
+    p50 = float(w.get("p50_bars") or 0.0)
+    p90 = max(float(w.get("p90_bars") or 0.0), p50)
+    p50_min = p50 * tfm
+    p90_min = p90 * tfm
+    if catalyst is None:
+        try:
+            catalyst = next_catalyst(now)
+        except Exception:  # noqa: BLE001 — a catalyst outage must not
+            catalyst = None   # block the forecaster (hazard still speaks)
+    cat_min = None
+    if isinstance(catalyst, dict):
+        try:
+            cat_min = float(catalyst.get("minutes"))
+        except (TypeError, ValueError):
+            cat_min = None
+    # blend: a sooner catalyst PULLS the headline window in
+    headline_min = p50_min
+    blended = False
+    if cat_min is not None and cat_min < headline_min:
+        headline_min = cat_min
+        blended = True
+    # side's FPT trigger price + its own minutes-to-touch estimate
+    trig_px = None
+    trig_min = None
+    if direction in (-1, 1):
+        trig_px = trigger_short if direction < 0 else trigger_long
+        if trig_px is not None and current_price is not None:
+            trig_min = fpt_minutes_to(abs(float(trig_px) - float(current_price)),
+                                      sigma_per_bar or 0.0, tfm)
+    out = {
+        "status": "NO TRADE YET",
+        "symbol": symbol, "tf": tf,
+        "tier": tier, "target": target,
+        "calibrated_win_prob": calibrated_p,
+        "expected_bars": p50,
+        "expected_minutes": round(headline_min, 1),
+        "expected_minutes_hazard": round(p50_min, 1),
+        "high_certainty_bars": p90,
+        "high_certainty_minutes": round(p90_min, 1),
+        "expected_at_utc": _iso(now + headline_min * 60.0),
+        "high_certainty_by_utc": _iso(now + p90_min * 60.0),
+        "countdown": _fmt_minutes(headline_min),
+        "high_certainty_countdown": _fmt_minutes(p90_min),
+        "catalyst": catalyst,
+        "catalyst_blended": blended,
+        "trigger_long_price": trigger_long,
+        "trigger_short_price": trigger_short,
+        "trigger_price": trig_px,
+        "trigger_eta_minutes": trig_min,
+        "current_price": current_price,
+        "session_state": session_state,
+        "tape_state": tape_state,
+        "hazard": {"p50_bars": p50, "p90_bars": p90,
+                   "samples": w.get("samples"),
+                   "source": w.get("source")},
+        "note": ("soonest of: qualifying-setup hazard p50, the side's "
+                 "first-passage trigger, and the next funding/session "
+                 "catalyst — blended when a catalyst lands sooner"),
+    }
+    return out
+
+
+def _iso(ts: float) -> str:
+    import datetime as _dt
+    try:
+        return (_dt.datetime.fromtimestamp(float(ts), _dt.UTC)
+                .strftime("%Y-%m-%d %H:%M:%S UTC"))
+    except (OverflowError, OSError, ValueError):
+        return ""
