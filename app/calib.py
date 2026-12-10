@@ -283,9 +283,10 @@ class Calibrator:
 #      already ships, else None — and None means WAIT with an honest
 #      "calibration insufficient" note, never a silent pass.
 #   2. A LOWER-CONFIDENCE-BOUND margin sits on top of whichever fit
-#      answers (Wilson bound at z=1.0 ≈ 68% one-sided), so a 40-row
-#      lane quoting 0.90 is reported at ~0.83 until the evidence
-#      earns the number.  Fees are NOT haircut out of the probability
+#      answers (Wilson z=1.645 ≈ 95% one-sided; z=2.05 ≈ 98% for
+#      ok/hard/extreme — final precision pass), MINUS the measured
+#      out-of-fold upper-tail bias Δ(p), so a 40-row lane quoting
+#      0.90 is reported at ~0.80 until the evidence earns the number.  Fees are NOT haircut out of the probability
 #      (a TP-first touch either happens or it does not); they enter
 #      the gate through the geometry's net-EV check in
 #      rr_geometry.tier_geometry() (breakeven_win_rate includes the
@@ -325,6 +326,217 @@ def wilson_lcb(wins: float, n: float, z: float = TIER_LCB_Z) -> float:
     return round(min(max((centre - rad) / denom, 0.0), 1.0), 4)
 
 
+#: FINAL PRECISION PASS (user order 2026-12-10): the upper tail ran
+#: 5-12pp hot because an in-sample isotonic map overfits its own
+#: sparse top decile (live quoted 0.9723 where OOS realized ~0.80).
+#: Three surgical corrections, all measured out-of-fold:
+#:   1. every fit reports an OOF upper-tail bias Δ(p) for p >= 0.70,
+#:      subtracted before the tier gate ever sees the number (a runT
+#:      trial lowered the line to 0.60 — it starved easy/normal take
+#:      density, collapsed wait coverage to 73.8% and moved no tier
+#:      WR up, so the ordered 0.70 stands);
+#:   2. ok/hard/extreme gate on a stricter Wilson bound (z = 2.05,
+#:      ~98% one-sided) while easy/normal keep z = 1.645;
+#:   3. thin (symbol, tf) lanes stop fragmenting to n = 5 — the
+#:      hierarchical rung pools the whole (r_bucket, regime_family)
+#:      bin at N >= 200 before any tf-wide pool is consulted.
+TIER_LCB_Z_STRICT = 2.05         # ok_ok / hard / extreme (~98% one-sided)
+BUCKET_POOL_MIN = 200            # (r_bucket, regime) pooled-bin minimum
+BETA_MIN_ROWS = 200              # Beta calibration only on pooled bins
+OOF_MIN_ROWS = 40                # below this, no OOF claims are made
+OOF_FOLDS = 5                    # blocked (chronological) folds
+DELTA_MIN_BIN = 8                # OOF samples before a decile speaks
+OOF_UPPER_P = 0.70               # bias is measured in the upper deciles
+                                # (ordered; runT's 0.60 trial regressed
+                                # density + coverage — see header note)
+
+
+def lcb_z_for_target(target) -> float:
+    """Wilson z for a tier floor: strict above Easy/Normal."""
+    try:
+        t = float(target)
+    except (TypeError, ValueError):
+        return TIER_LCB_Z
+    return TIER_LCB_Z_STRICT if t >= 0.70 - 1e-9 else TIER_LCB_Z
+
+
+def _solve3(a: list[list[float]], b: list[float]) -> list[float] | None:
+    """Gaussian elimination with partial pivoting (3x3); None if singular."""
+    m = [row[:] + [b[i]] for i, row in enumerate(a)]
+    n = 3
+    for col in range(n):
+        piv = max(range(col, n), key=lambda r: abs(m[r][col]))
+        if abs(m[piv][col]) < 1e-12:
+            return None
+        m[col], m[piv] = m[piv], m[col]
+        for r in range(n):
+            if r == col:
+                continue
+            f = m[r][col] / m[col][col]
+            for c in range(col, n + 1):
+                m[r][c] -= f * m[col][c]
+    try:
+        return [m[i][n] / m[i][i] for i in range(n)]
+    except ZeroDivisionError:
+        return None
+
+
+def _beta_fit(rows: list, iters: int = 15) -> tuple[float, float, float] | None:
+    """3-parameter Beta calibration (log s, log(1-s), intercept) by IRLS.
+
+    Smooth, monotone-by-construction alternative to the stepwise PAVA
+    map: eta = b0 + b1·log(s) + b2·log(1−s), fitted binomially.  Any
+    non-monotone or divergent solution is REFUSED (returns None) — the
+    isotonic map then carries the fit alone; a bad smooth map must
+    never degrade an honest step function.
+    """
+    xs: list[tuple[float, float]] = []
+    ys: list[float] = []
+    for r in rows:
+        try:
+            s = min(max(float(r[0]), 1e-4), 1 - 1e-4)
+            y = 1.0 if float(r[1]) else 0.0
+        except (TypeError, ValueError, IndexError):
+            return None
+        xs.append((math.log(s), math.log(1.0 - s)))
+        ys.append(y)
+    n = len(xs)
+    # availability (N >= 200) is gated by the callers; folds train on
+    # ~80% of a pooled bin, so the fit itself only needs OOF_MIN_ROWS
+    if n < OOF_MIN_ROWS:
+        return None
+    my = min(max(sum(ys) / n, 1e-3), 1 - 1e-3)
+    beta = [math.log(my / (1.0 - my)), 0.0, 0.0]
+    for _ in range(iters):
+        h = [[0.0] * 3 for _ in range(3)]
+        g = [0.0] * 3
+        for (f1, f2), y in zip(xs, ys):
+            eta = min(max(beta[0] + beta[1] * f1 + beta[2] * f2, -30.0), 30.0)
+            p = 1.0 / (1.0 + math.exp(-eta))
+            w = max(p * (1.0 - p), 1e-8)
+            resid = y - p
+            phi = (1.0, f1, f2)
+            for i in range(3):
+                g[i] += phi[i] * resid
+                for j in range(3):
+                    h[i][j] += w * phi[i] * phi[j]
+        for i in range(3):
+            h[i][i] += 1e-6
+        step = _solve3(h, g)
+        if step is None:
+            return None
+        beta = [beta[i] + step[i] for i in range(3)]
+        if max(abs(x) for x in beta) > 30.0:
+            # separation: the binomial MLE does not exist (coefficients
+            # run away) — refuse rather than ship a diverged map
+            return None
+        if max(abs(x) for x in step) < 1e-8:
+            break
+    b0, b1, b2 = beta
+    if not all(math.isfinite(v) for v in (b0, b1, b2)):
+        return None
+    if b1 < 0.0 or b2 > 0.0:          # non-monotone in s -> refuse
+        return None
+    if max(abs(b0), abs(b1), abs(b2)) > 30.0:
+        return None
+    return (b0, b1, b2)
+
+
+def _beta_apply(params: tuple[float, float, float], s: float) -> float:
+    b0, b1, b2 = params
+    s = min(max(float(s), 1e-4), 1 - 1e-4)
+    eta = min(max(b0 + b1 * math.log(s) + b2 * math.log(1.0 - s),
+                  -30.0), 30.0)
+    return 1.0 / (1.0 + math.exp(-eta))
+
+
+def _upper_deltas(ps: list[float], ys: list[float]) -> list[tuple]:
+    """OOF upper-tail optimism Δ(p) = max(0, p̂ − realized), p ≥ 0.70.
+
+    Per-decile when the fold evidence supports it (≥ DELTA_MIN_BIN
+    samples), pooled across the upper region otherwise; no claim when
+    the sample cannot back one (returns [] → the gate loses nothing
+    but its correction).
+    """
+    deltas: list[tuple] = []
+    for lo, hi in ((0.70, 0.80), (0.80, 0.90), (0.90, 1.01)):
+        idx = [i for i, p in enumerate(ps) if lo <= p < hi]
+        if len(idx) >= DELTA_MIN_BIN:
+            mp = sum(ps[i] for i in idx) / len(idx)
+            my = sum(ys[i] for i in idx) / len(idx)
+            if mp > my:
+                deltas.append((lo, hi, round(mp - my, 4)))
+    if not deltas:
+        idx = [i for i, p in enumerate(ps) if p >= OOF_UPPER_P]
+        if len(idx) >= DELTA_MIN_BIN:
+            mp = sum(ps[i] for i in idx) / len(idx)
+            my = sum(ys[i] for i in idx) / len(idx)
+            if mp > my:
+                deltas.append((OOF_UPPER_P, 1.01, round(mp - my, 4)))
+    return deltas
+
+
+def _delta_at(deltas, p: float) -> float:
+    for lo, hi, d in deltas or ():
+        if lo <= p < hi:
+            return float(d)
+    return 0.0
+
+
+def _oof_assess(rows: list, *, allow_beta: bool
+                ) -> tuple[float, list[tuple], tuple | None]:
+    """Blocked k-fold out-of-fold assessment of a fit on `rows`.
+
+    Returns (w_beta, deltas, beta_params): every row is scored by a
+    map that never saw it (walk-forward order preserved — folds are
+    contiguous blocks, never shuffled), the Beta/isotonic blend weight
+    comes from OOF Brier (the smoother map earns its weight only by
+    predicting held-out rows better), and the upper-tail bias is
+    measured on those same held-out predictions.
+    """
+    n = len(rows)
+    if n < OOF_MIN_ROWS:
+        return 0.0, [], None
+    beta_full = _beta_fit(rows) if (allow_beta and n >= BETA_MIN_ROWS) \
+        else None
+    k = OOF_FOLDS
+    chunk = n // k
+    if chunk < 4:
+        return 0.0, [], None
+    p_iso: list[float] = []
+    p_beta: list[float] = []
+    ys: list[float] = []
+    beta_ok = beta_full is not None
+    for i in range(k):
+        lo = i * chunk
+        hi = n if i == k - 1 else (i + 1) * chunk
+        te, tr = rows[lo:hi], rows[:lo] + rows[hi:]
+        if not te or len(tr) < 10:
+            return 0.0, [], None
+        kx, ky = isotonic_fit([r[0] for r in tr], [r[1] for r in tr])
+        bf = _beta_fit(tr) if beta_ok else None
+        if beta_ok and bf is None:
+            beta_ok = False
+        for r in te:
+            s = min(max(float(r[0]), 1e-4), 1 - 1e-4)
+            p_iso.append(isotonic_apply(kx, ky, s))
+            p_beta.append(_beta_apply(bf, s) if bf else 0.0)
+            ys.append(1.0 if r[1] else 0.0)
+    w = 0.0
+    if beta_ok and len(p_beta) == len(ys):
+        b_iso = sum((a - y) ** 2 for a, y in zip(p_iso, ys)) / len(ys)
+        b_beta = sum((a - y) ** 2 for a, y in zip(p_beta, ys)) / len(ys)
+        denom = b_iso + b_beta
+        w = (b_iso / denom) if denom > 1e-12 else 0.5
+        w = min(max(w, 0.0), 1.0)
+        blended = [w * b + (1.0 - w) * a for a, b in zip(p_iso, p_beta)]
+    else:
+        beta_ok = False
+        blended = p_iso
+    deltas = _upper_deltas(blended, ys)
+    return (w, deltas, beta_full if beta_ok else None)
+
+
 def _rr_bucket(r) -> str:
     """R:R lane bucket: exact to 2dp, with sub-1:1 folded together."""
     try:
@@ -334,6 +546,17 @@ def _rr_bucket(r) -> str:
     if rr < 1.0:
         return "lt1"
     return f"{round(rr, 2):g}"
+
+
+def _tier_row(r) -> list | None:
+    """Parse a stored tier row: [conf, win] or [conf, win, regime]."""
+    try:
+        out: list = [round(float(r[0]), 4), 1.0 if float(r[1]) else 0.0]
+        if len(r) > 2 and r[2] is not None and str(r[2]):
+            out.append(str(r[2]))
+        return out
+    except (TypeError, ValueError, IndexError):
+        return None
 
 
 class TierCalibrator:
@@ -354,6 +577,12 @@ class TierCalibrator:
         self._fits: dict[str, dict] = {}
         self._seeded = False
         self._seed_rows = 0
+        # rev-stamped pool-fit cache + throttled OOF assessment cache
+        # (the OOF/Beta pass is too expensive to redo on every observe;
+        #  it refreshes when a bin grows by ≥20% or ≥20 rows)
+        self._rev = 0
+        self._pcache: dict[tuple, tuple] = {}
+        self._assess: dict[tuple, tuple] = {}
         self.load()
 
     @staticmethod
@@ -367,10 +596,14 @@ class TierCalibrator:
                 raw = json.load(f)
             lanes = raw.get("lanes") if isinstance(raw, dict) else None
             if isinstance(lanes, dict):
-                self._lanes = {str(k): [[float(a), float(b)]
-                                        for a, b in v][-MAX_SAMPLES:]
-                               for k, v in lanes.items()
-                               if isinstance(v, list)}
+                parsed: dict[str, list] = {}
+                for k, v in lanes.items():
+                    if not isinstance(v, list):
+                        continue
+                    rows = [x for x in (_tier_row(r) for r in v) if x]
+                    if rows:
+                        parsed[str(k)] = rows[-MAX_SAMPLES:]
+                self._lanes = parsed
             seeded_store = bool(raw.get("seeded")) \
                 if isinstance(raw, dict) else False
         except (OSError, ValueError, TypeError, KeyError):
@@ -414,8 +647,13 @@ class TierCalibrator:
             lanes = raw.get("lanes") if isinstance(raw, dict) else None
             if not isinstance(lanes, dict) or not lanes:
                 return
-            seed = {str(k): [[float(a), float(b)] for a, b in v]
-                    for k, v in lanes.items() if isinstance(v, list)}
+            seed: dict[str, list] = {}
+            for k, v in lanes.items():
+                if not isinstance(v, list):
+                    continue
+                srows = [x for x in (_tier_row(r) for r in v) if x]
+                if srows:
+                    seed[str(k)] = srows
         except (OSError, ValueError, TypeError, KeyError):
             return
         merged: dict[str, list] = {k: [list(r) for r in v]
@@ -461,8 +699,14 @@ class TierCalibrator:
                 if f:
                     self._fits[key] = f
 
-    def observe(self, symbol: str, tf: str, r, conf, won) -> None:
-        """One settled (geometry, confidence, outcome) sample."""
+    def observe(self, symbol: str, tf: str, r, conf, won, *,
+                fam: str | None = None) -> None:
+        """One settled (geometry, confidence, outcome) sample.
+
+        ``fam`` tags the row's regime family (trend | range) so the
+        (r_bucket, regime_family) pool can filter; rows without one
+        stay honest as "unknown" and only ever join the unfiltered bin.
+        """
         try:
             c = float(conf)
         except (TypeError, ValueError):
@@ -470,65 +714,158 @@ class TierCalibrator:
         if not (0.0 < c <= 1.0):
             return
         key = self._key(symbol, tf, r)
+        row: list = [round(c, 4), 1.0 if won else 0.0]
+        if fam:
+            row.append(str(fam))
         with self._lock:
             lane = self._lanes.setdefault(key, [])
-            lane.append([round(c, 4), 1.0 if won else 0.0])
+            lane.append(row)
             if len(lane) > MAX_SAMPLES:
                 del lane[:len(lane) - MAX_SAMPLES]
+            self._rev += 1
             f = self._fit(lane)
             if f:
                 self._fits[key] = f
 
-    def fit_for(self, symbol: str, tf: str, r) -> tuple[dict | None, str]:
-        base = f"|{tf}|R{_rr_bucket(r)}"
+    def _pooled_fit(self, tag: tuple, rows: list) -> dict | None:
+        """Rev-cached isotonic on a pooled row set (fit_for hot path)."""
+        hit = self._pcache.get(tag)
+        if hit is not None and hit[0] == self._rev:
+            return hit[1]
+        f = self._fit(rows)
+        self._pcache[tag] = (self._rev, f)
+        return f
+
+    def _serve(self, key: tuple, fit: dict, src: str,
+               rows: list) -> tuple[dict, str]:
+        """Attach the throttled OOF assessment (blend weight + Δ).
+
+        The blocked-fold pass is too expensive to redo on every
+        observe; it refreshes on first use and whenever the bin grows
+        by ≥20% or ≥20 rows (both thresholds depend only on row
+        counts, so the walk-forward receipt stays deterministic).
+        """
+        n = len(rows)
+        hit = self._assess.get(key)
+        if (hit is None or n < hit[0]
+                or n - hit[0] >= max(20, int(0.2 * max(hit[0], 1)))):
+            w, deltas, beta = _oof_assess(
+                rows, allow_beta=(n >= BETA_MIN_ROWS))
+            hit = (n, w, deltas, beta)
+            self._assess[key] = hit
+        out = dict(fit)
+        out.update({"w_beta": hit[1], "deltas": hit[2],
+                    "beta": hit[3]})
+        return out, src
+
+    def fit_for(self, symbol: str, tf: str, r, *,
+                regime: str | None = None) -> tuple[dict | None, str]:
+        bucket = _rr_bucket(r)
+        base = f"|{tf}|R{bucket}"
         with self._lock:
-            for key, src in ((self._key(symbol, tf, r), "tier-lane"),
-                             (f"{symbol}|{tf}", "tier-pooled-r"),
-                             (f"*|{tf}", "tier-pooled-tf"),
-                             ("*|*", "tier-pooled")):
-                f = self._fits.get(key)
+            # SUB-1:1 rungs (r < 1) answer ONLY from the N≥200
+            # bucket (final precision pass, receipt-measured): thin
+            # sub-1 lanes (n=30–60) quoted ≥0.70 realized 37–56%
+            # while the pooled N≥200 bin realized 70–100% — an n=30
+            # fragment cannot certify a sub-1 geometry, which is the
+            # exact doctrine the N≥200 bin exists for.  r≥1 keeps
+            # its lanes (r2.0 lanes measured honest at 80–100%).
+            if bucket == "lt1":
+                pass  # fall through to the N≥200 bucket below
+            else:
+                # 1. the cell's own fitted rungs — the exact lane is
+                #    never preempted (runE's whole-store lesson)
+                for key, src in ((self._key(symbol, tf, r), "tier-lane"),
+                                 (f"{symbol}|{tf}", "tier-pooled-r"),
+                                 (f"*|{tf}", "tier-pooled-tf"),
+                                 ("*|*", "tier-pooled")):
+                    f = self._fits.get(key)
+                    if f:
+                        return self._serve(key, f, src,
+                                           self._lanes.get(key) or [])
+                # 2. this (tf, R_bucket) across cells — bucket-scoped
+                #    parent; the whole-store rung stays OUT (runE)
+                rows = self._pooled(base)
+                f = self._pooled_fit(("suf", base), rows)
                 if f:
-                    return f, src
-            # suffix pools for keys we never fitted individually —
-            # hierarchical: this (tf, R_bucket) across cells (the
-            # bucket-scoped parent fit; runE's whole-store rung is
-            # deliberately NOT here — it pre-empted the cell-specific
-            # isotonic map and smeared every gate)
-            for suffix, src in ((base, "tier-lane"),
-                                (f"|{tf}", "tier-pooled-tf")):
-                rows = self._pooled(suffix)
-                f = self._fit(rows)
-                if f:
-                    return f, src
+                    return self._serve(("suf", base), f, "tier-lane",
+                                       rows)
+            # 3. THE N≥200 BIN (final precision pass): the whole
+            #    (r_bucket, regime_family) pool — rescues tf3-5 cells
+            #    whose lane AND tf-bucket both starve below n=30
+            #    (measured n=5).  A regime-filtered bin is used only
+            #    when it itself reaches N≥200; otherwise the honest
+            #    unfiltered bucket answers.
+            rows_b = self._pooled(f"|R{bucket}")
+            if rows_b:
+                use, tag = rows_b, ("bucket", bucket, "*")
+                if regime:
+                    rf = [row for row in rows_b
+                          if len(row) > 2 and str(row[2]) == str(regime)]
+                    if len(rf) >= BETA_MIN_ROWS:
+                        use, tag = rf, ("bucket", bucket, str(regime))
+                if len(use) >= BUCKET_POOL_MIN:
+                    f = self._pooled_fit(tag, use)
+                    if f:
+                        return self._serve(tag, f, "tier-bucket", use)
+            # 4. tf-wide suffix pool
+            rows = self._pooled(f"|{tf}")
+            f = self._pooled_fit(("suf", f"|{tf}"), rows)
+            if f:
+                return self._serve(("suf", f"|{tf}"), f,
+                                   "tier-pooled-tf", rows)
         return None, "insufficient"
 
 
 def calibrated_win_prob(symbol: str, tf: str, r, conf, *,
                         calib: Calibrator | None = None,
-                        tier_calib: TierCalibrator | None = None) -> dict:
+                        tier_calib: TierCalibrator | None = None,
+                        target: float | None = None,
+                        regime: str | None = None) -> dict:
     """The number the tier buttons read — calibrated, LCB'd, or None.
 
     Ladder (first rung with evidence answers):
-      1. TierCalibrator fit at this R:R geometry (isotonic + Wilson LCB);
+      1. TierCalibrator fit at this R:R geometry — isotonic, blended
+         with the OOF-validated Beta map when the bin is pooled
+         (N≥200), MINUS the measured out-of-fold upper-tail bias
+         Δ(p), then Wilson-LCB'd (z=2.05 for ok/hard/extreme when
+         `target` says so, z=1.645 otherwise);
       2. the shipped (symbol, tf) isotonic `p_correct` + Wilson LCB;
       3. None — the caller must WAIT with an honest insufficient note
          (raw confidence is NEVER compared to a tier floor).
+
+    `regime` (trend | range) selects the regime-filtered N≥200 bin
+    when it exists on its own; otherwise the unfiltered bucket pool
+    answers.  The payload always carries `point` (de-biased, pre-LCB),
+    `bias_delta` and `lcb_z` so the receipt can audit every step.
     """
     try:
         c = float(conf)
     except (TypeError, ValueError):
         return {"p": None, "source": "no-confidence", "n": 0}
+    z = lcb_z_for_target(target)
     tc = tier_calib if tier_calib is not None else tier_calibrator()
     try:
-        fit, src = tc.fit_for(symbol, tf, r)
+        fit, src = tc.fit_for(symbol, tf, r, regime=regime)
     except Exception:  # noqa: BLE001 — calibration outage → conservative
         fit, src = None, "tier-error"
     if fit:
-        p_iso = isotonic_apply(fit["kx"], fit["ky"],
-                               min(max(c, 0.0), 1.0))
-        p = wilson_lcb(p_iso * fit["n"], fit["n"])
+        s = min(max(c, 0.0), 1.0)
+        p_iso = isotonic_apply(fit["kx"], fit["ky"], s)
+        p_blend = float(p_iso)
+        w = float(fit.get("w_beta") or 0.0)
+        beta = fit.get("beta")
+        if beta and w > 0.0 and math.isfinite(p_blend):
+            p_blend = (w * _beta_apply(beta, s)
+                       + (1.0 - w) * p_blend)
+        if not math.isfinite(p_blend):
+            p_blend = float(p_iso)
+        delta = _delta_at(fit.get("deltas"), p_blend)
+        point = max(0.0, min(1.0, p_blend - delta))
+        p = wilson_lcb(point * fit["n"], fit["n"], z)
         return {"p": p, "source": src, "n": int(fit["n"]),
-                "point": round(float(min(max(p_iso, 0.0), 1.0)), 4),
+                "point": round(point, 4),
+                "bias_delta": round(delta, 4), "lcb_z": z,
                 "raw": round(c, 4)}
     # fall back to the app's shipped isotonic map (confidence → P(win))
     try:
@@ -538,9 +875,10 @@ def calibrated_win_prob(symbol: str, tf: str, r, conf, *,
         base = {"p": None, "source": "error", "n": 0}
     if base.get("p") is not None and int(base.get("n") or 0) >= 30:
         n = int(base["n"])
-        p = wilson_lcb(float(base["p"]) * n, n)
+        p = wilson_lcb(float(base["p"]) * n, n, z)
         return {"p": p, "source": f"isotonic-lcb:{base.get('source')}",
-                "n": n, "point": float(base["p"]), "raw": round(c, 4)}
+                "n": n, "point": float(base["p"]), "lcb_z": z,
+                "raw": round(c, 4)}
     return {"p": None,
             "source": str(base.get("source") or "insufficient"),
             "n": int(base.get("n") or 0), "raw": round(c, 4)}

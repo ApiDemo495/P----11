@@ -502,6 +502,17 @@ def _gate_stub(monkeypatch, p=0.85):
         def tf_key(symbol, tf, name):
             return f"{symbol}:{tf}:{name}"
     eng.hist = _Hist()
+    # minimal feed stub — the sub-1:1 tail filter reads closes only
+    # when a tight rung is selected; default tape is smooth/laminar
+    class _FeedState:
+        def __init__(self, closes):
+            self.closes = closes
+    class _Feed:
+        def __init__(self):
+            self.closes = [100.0 + i for i in range(60)]
+        def state(self, symbol):
+            return _FeedState(self.closes)
+    eng.feed = _Feed()
     return eng, PredictionEngine
 
 
@@ -636,3 +647,284 @@ def test_next_trade_forecast_radar_orders_earliest_unlock():
     assert fc2["trigger_eta_ou_minutes"] is not None
     assert (fc2["trigger_eta_ou_minutes"]
             >= (fc2["trigger_eta_fpt_minutes"] or 0))
+
+
+# ── FINAL PRECISION PASS: OOF tail calibration + sparse p90 ──────────
+def test_lcb_z_is_strict_for_ok_hard_extreme():
+    from app.calib import TIER_LCB_Z, TIER_LCB_Z_STRICT, lcb_z_for_target, wilson_lcb
+    assert TIER_LCB_Z_STRICT == 2.05
+    assert lcb_z_for_target(0.70) == 2.05
+    assert lcb_z_for_target(0.80) == 2.05
+    assert lcb_z_for_target(0.90) == 2.05
+    assert lcb_z_for_target(0.60) == TIER_LCB_Z == 1.645
+    assert lcb_z_for_target(0.50) == 1.645
+    assert lcb_z_for_target(None) == 1.645
+    # the strict bound really is tighter on the same evidence
+    assert wilson_lcb(0.9 * 100, 100, 2.05) < \
+        wilson_lcb(0.9 * 100, 100, 1.645)
+
+
+def test_sparse_wait_padding_for_small_n_and_slow_tape():
+    from app.horizon import wait_quantiles
+    gaps14 = [40, 80, 120, 60, 200, 90, 150, 70, 110, 130,
+              55, 95, 140, 85]
+    w14 = wait_quantiles(gaps14)
+    assert w14["samples"] == 14
+    assert "sparse" in w14["source"]           # n<15 padded
+    assert w14["p90_bars"] > max(gaps14)       # widened, not clipped
+    # n >= 15 keeps the untouched behavior (already at target)
+    w15 = wait_quantiles(gaps14 + [100])
+    assert w15["samples"] == 15
+    assert "sparse" not in w15["source"]
+    # slow tape (atr<0.85) gets the extra 1.20x buffer: same gaps,
+    # p90 ratio = 0.5 (vol scaling) x 1.2 (drift buffer) = 0.60
+    w_slow = wait_quantiles(gaps14, atr_ratio=0.5)
+    ratio = w_slow["p90_bars"] / w14["p90_bars"]
+    assert abs(ratio - 0.60) < 0.02
+    # padding only widens — the conformal floor still holds
+    if w14.get("p90_conformal") is not None:
+        assert w14["p90_bars"] >= w14["p90_conformal"]
+
+
+def test_reynolds_regime_and_regime_family():
+    from app.rr_geometry import regime_family, reynolds_regime
+    smooth = [100.0 + i for i in range(60)]
+    r1 = reynolds_regime(smooth)
+    assert r1["ok"] is True and r1["regime"] == "laminar"
+    choppy = [100.0 + (2.0 if i % 2 else -2.0) for i in range(60)]
+    r2 = reynolds_regime(choppy)
+    assert r2["ok"] is False and r2["regime"] == "turbulent"
+    r3 = reynolds_regime([1.0, 2.0])
+    assert r3["ok"] is None and r3["regime"] == "unknown"
+    assert regime_family(smooth) == "trend"
+    assert regime_family(choppy) == "range"
+    assert regime_family([1.0, 2.0]) == "unknown"
+
+
+def test_oof_upper_tail_bias_is_measured_and_subtracted():
+    import os
+    import tempfile
+
+    from app.calib import TierCalibrator, _delta_at, _upper_deltas, calibrated_win_prob
+    # pure measurement units
+    deltas = _upper_deltas([0.95] * 10, [1.0] * 7 + [0.0] * 3)
+    assert deltas and deltas[0][0] == 0.9 and deltas[0][2] == 0.25
+    assert _delta_at(deltas, 0.92) == 0.25
+    assert _delta_at(deltas, 0.75) == 0.0
+    assert _upper_deltas([0.95] * 10, [1.0] * 10) == []  # honest tail
+    # end to end: an overfit top decile (isotonic ties sort to the
+    # wins) must come back de-biased — measured OOF, subtracted
+    tmp = tempfile.mkdtemp()
+    tc = TierCalibrator(path=os.path.join(tmp, "t.json"))
+    # r=2.0 (sub-1 rungs now serve only from the N≥200 bucket)
+    for i in range(60):
+        tc.observe("BTC", "tf1", 2.0, 0.92, i % 5 < 3)  # 60% wins at .92
+    for i in range(60):
+        tc.observe("BTC", "tf1", 2.0, 0.60, i % 2 == 0)
+    out = calibrated_win_prob("BTC", "tf1", 2.0, 0.92, tier_calib=tc)
+    assert out["p"] is not None
+    assert out["bias_delta"] > 0.1
+    assert out["point"] < 0.92          # never the raw optimistic number
+    assert out["lcb_z"] == 1.645
+    out_s = calibrated_win_prob("BTC", "tf1", 2.0, 0.92,
+                                tier_calib=tc, target=0.80)
+    assert out_s["lcb_z"] == 2.05 and out_s["p"] <= out["p"]
+
+
+def test_bucket_pool_n200_serves_starved_lanes_with_regime_filter():
+    import os
+    import tempfile
+
+    from app.calib import BUCKET_POOL_MIN, TierCalibrator
+    assert BUCKET_POOL_MIN == 200
+    tmp = tempfile.mkdtemp()
+    tc = TierCalibrator(path=os.path.join(tmp, "t.json"))
+    # bucket Rlt1 lives ONLY in other timeframes (>=30 rows each so
+    # their own lanes fit, but never the requesting cell's tf) …
+    for sym, tf, n, fam in (("BTC", "tf1", 150, "trend"),
+                            ("ETH", "tf2", 150, "trend"),
+                            ("BNB", "tf3", 50, "range")):
+        for i in range(n):
+            tc.observe(sym, tf, 0.5, 0.5 + (i % 5) * 0.08,
+                       i % 2 == 0, fam=fam)
+    # … and the requesting cell's own lane stays starved (<30)
+    for i in range(25):
+        tc.observe("SOL", "tf5", 0.5, 0.6, i % 3 == 0, fam="range")
+    fit, src = tc.fit_for("SOL", "tf5", 0.5)
+    assert fit is not None and src == "tier-bucket"
+    assert fit["n"] >= BUCKET_POOL_MIN          # never n=5 fragmentation
+    # regime-filtered bin answers only when IT reaches N>=200
+    fit_t, src_t = tc.fit_for("SOL", "tf5", 0.5, regime="trend")
+    assert src_t == "tier-bucket" and fit_t["n"] == 300
+    fit_r, src_r = tc.fit_for("SOL", "tf5", 0.5, regime="range")
+    # range rows = 50+25 < 200 → the honest UNFILTERED bucket (375)
+    assert src_r == "tier-bucket" and fit_r["n"] == 375
+
+
+def test_sub1_tail_filter_blocks_turbulent_tight_hard_takes(monkeypatch):
+    import time as _t
+
+    import app.calib as calib_mod
+    from app.engine import PredictionEngine
+    eng, _ = _gate_stub(monkeypatch, p=0.85)
+    # base at 2:1 quotes 0.70 (< hard floor) so tier_geometry must
+    # select a TIGHT sub-1 rung (0.5R); the geometry-level cand then
+    # answers 0.85 — engaging the 3-layer tail filter at r=0.5
+    monkeypatch.setattr(
+        calib_mod, "calibrated_win_prob",
+        lambda *a, **k: {"p": (0.70 if float(a[2] if len(a) > 2
+                                             else k.get("r", 2.0)) == 2.0
+                               else 0.85),
+                         "source": "tier-lane", "n": 99})
+    now = _t.time()
+    eng._last_dirs = {(("BTC"), "tf1"): (now, 1),
+                      ("BTC", "tf2"): (now, 1),
+                      ("BTC", "tf3"): (now, 1)}
+    kw = {"entry": 100.0, "sl": 96.0, "direction": 1,
+          "round_trip_bps": 30.0, "pop": True}
+
+    def _g(tier):
+        eng._analyse_ctx[("BTC", "tf1")] = {"abstention": True,
+                                            "tier": tier}
+        return PredictionEngine._tier_gate(eng, "BTC", "tf1", 0.9, **kw)
+
+    # turbulent chop → the laminar leg refuses the tight rung
+    eng.feed.closes = [100.0 + (2.0 if i % 2 else -2.0)
+                       for i in range(60)]
+    out = _g("hard")
+    assert out.get("geometry", {}).get("feasible")
+    assert float(out.get("r_selected") or 2.0) <= 0.55   # tight rung
+    assert out.get("sub1") and out["sub1"]["laminar_ok"] is False
+    assert out.get("passed") is False
+    assert out.get("confluence_failed") is True
+    assert "flow regime" in (out.get("reason") or "")
+    # smooth laminar tape → the same take passes every layer
+    eng.feed.closes = [100.0 + i for i in range(60)]
+    out2 = _g("hard")
+    assert out2.get("sub1", {}).get("laminar_ok") is True
+    assert out2.get("passed") is True
+    # easy tier never reaches the sub-1 tail filter
+    out3 = _g("easy")
+    assert out3.get("sub1") is None and out3.get("passed") is True
+
+
+def test_easy_normal_ladder_locked_to_070_bands():
+    """Receipt rule: easy/normal gate only on rungs in [0.70, 1.5].
+
+    Their pooled r2.0-identity and sub-0.70 sources realized ≈50–55%
+    against 0.50–0.66 quotes (runs S/T + runL taken_rows) — below the
+    50/60 floors — so the ladder for target ≤0.65 excludes identity
+    and tight rungs; ok/hard/extreme keep the full ladder.
+    """
+    from app.rr_geometry import tier_geometry
+    kw = {"stop_bps": 100, "round_trip_bps": 20}
+    # easy: identity excluded → widest allowed rung answers
+    g = tier_geometry(p_base=0.75, r_base=2.0, target=0.50,
+                      r_min=0.70, r_max=1.5, **kw)
+    assert g["feasible"] and 0.70 <= g["r"] <= 1.5
+    # without the cap the same inputs would gate at identity
+    g2 = tier_geometry(p_base=0.75, r_base=2.0, target=0.50, **kw)
+    assert g2["feasible"] and g2["r"] == 2.0
+    # weak normal cell: nothing in [0.70, 0.8] clears 0.60 → honest
+    # infeasible (sub-0.70 rungs are locked out for this tier)
+    g3 = tier_geometry(p_base=0.45, r_base=2.0, target=0.60,
+                       r_min=0.70, r_max=0.8, **kw)
+    assert g3["feasible"] is False
+    # strong normal cell caps at 0.8 — never identity, r1.3 or r1.5
+    # (identity/1.3/1.5 realized ≈50–57% for normal across runs
+    # S/U/V while its measured r0.8 bucket realizes 68.4%)
+    g5 = tier_geometry(p_base=0.75, r_base=2.0, target=0.60,
+                       r_min=0.70, r_max=0.8, **kw)
+    assert g5["feasible"] and g5["r"] == 0.8
+    # ok locks to the SINGLE rung r0.5 (its measured lt1 bucket is
+    # the only source clearing the 70 floor: identity r2.0 pooled
+    # n46 @66.5; r_max=1.5 starved gated n to 7 in runW) — hard and
+    # extreme keep the full ladder (identity realizes 80–100%)
+    from app.rr_geometry import TIER_LADDER_LOCK
+    assert TIER_LADDER_LOCK[0.70] == (0.5, 0.5)
+    assert 0.80 not in TIER_LADDER_LOCK and 0.90 not in TIER_LADDER_LOCK
+    g6 = tier_geometry(p_base=0.95, r_base=2.0, target=0.70,
+                       r_min=0.5, r_max=0.5, **kw)
+    assert g6["feasible"] and g6["r"] == 0.5
+    # identity stays available for hard (not in the lock)
+    g7 = tier_geometry(p_base=0.90, r_base=2.0, target=0.80, **kw)
+    assert g7["feasible"] and g7["r"] == 2.0
+    # ok keeps the full ladder incl. identity under z=2.05 + Δ
+    g4 = tier_geometry(p_base=0.85, r_base=2.0, target=0.70, **kw)
+    assert g4["feasible"] and g4["r"] == 2.0
+
+
+def test_projection_selection_bias_and_fair_share_units():
+    from app.rr_geometry import fair_share_r, projection_target_bias
+    # receipt-measured Δ on carry-over probabilities (runs K+L+Q
+    # taken_rows, psrc=projected): ok −14pp / hard −23pp / extreme
+    # −6…−50pp hot against realized; easy carries NO key (its r≥1.0
+    # carry-over clears its floor), normal's 0.27 sits ABOVE its
+    # locked rung's maximum carry-over (0.859−0.60=0.259) so that
+    # quote-blind projection can never clear 0.60 and the tier gates
+    # on the measured N≥200 bucket only (pooled 67.3%)
+    assert projection_target_bias(0.60) == 0.27
+    # ok's 0.30 sits above its locked r0.5 rung's maximum carry-over
+    # (0.97 − 0.30 = 0.67 < 0.70): ok's sub-1 projection realized
+    # 60.6% at raw ≈0.83 (runL n33) vs its measured bucket 75–100%
+    assert projection_target_bias(0.70) == 0.30
+    assert projection_target_bias(0.80) == 0.23
+    assert projection_target_bias(0.90) == 0.10
+    assert projection_target_bias(0.50) == 0.0
+    assert projection_target_bias(None) == 0.0
+    # the blocking arithmetic: no sub-1 carry-over can reach ok's floor
+    from app.rr_geometry import project_p_at_r
+    assert project_p_at_r(1.0, 2.0, 0.5) - 0.30 < 0.70
+    # model-free fair-share teaching rung: widest r with 1/(1+r)≥target
+    assert fair_share_r(0.70) == 0.35
+    assert fair_share_r(0.80) == 0.25
+    assert fair_share_r(0.90) == 0.25   # no rung clears 0.90 → r_min
+    assert fair_share_r(0.50) == 1.0
+
+
+def test_engine_projection_carries_the_bias_before_gating(monkeypatch):
+    # p_base 0.75 < 0.80 floor → geometry selects a tight rung; with
+    # no lane/bucket evidence the projection quotes ~0.844 — the
+    # selection-bias Δ (0.23) must pull it below the floor so the
+    # take waits for measured evidence instead of passing hot.
+    eng, _ = _gate_stub(monkeypatch, p=0.75)
+    import app.calib as calib_mod
+    import app.rr_geometry as rr_geom
+    monkeypatch.setattr(
+        calib_mod, "calibrated_win_prob",
+        lambda *a, **k: {"p": 0.75,
+                         "source": "projected-lcb (edge)",
+                         "n": 99},
+        raising=False)
+    monkeypatch.setattr(
+        rr_geom, "tier_geometry",
+        lambda **kw: {"feasible": True, "r": 0.5,
+                      "r_base": 2.0, "reason": None},
+        raising=False)
+    import app.engine as eng_mod
+    eng._analyse_ctx[("ETH", "tf1")] = {"abstention": True,
+                                        "tier": "hard"}
+    kw = {"entry": 100.0, "sl": 96.0, "direction": 1,
+          "round_trip_bps": 30.0, "pop": True}
+    out = eng_mod.PredictionEngine._tier_gate(eng, "ETH", "tf1", 0.9,
+                                              **kw)
+    assert out.get("proj_bias") == 0.23
+    assert out.get("p") is not None and out["p"] < 0.80
+    assert out.get("passed") is False
+
+
+def test_sparse_pad_constant_is_receipt_calibrated():
+    import math
+
+    from app.horizon import SPARSE_VAR_C, _sparse_pad
+    assert SPARSE_VAR_C == 6.0
+    p9, tagged = _sparse_pad(100.0, 9, 1.0)
+    assert tagged
+    want = 100.0 * math.exp(1.2815515655446004 * math.sqrt(6.0 / 9.0))
+    assert math.isclose(p9, want, rel_tol=1e-4)   # 2dp rounding
+    # slow tape (atr<0.85) stacks the 1.20x buffer on top
+    p9s, tagged_s = _sparse_pad(100.0, 9, 0.5)
+    assert tagged_s and math.isclose(p9s, p9 * 1.2, rel_tol=1e-4)
+    # n ≥ 15 stays untouched (the 84.7% band must not move)
+    p15, tagged15 = _sparse_pad(100.0, 15, 1.0)
+    assert not tagged15 and p15 == 100.0

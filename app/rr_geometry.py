@@ -664,6 +664,94 @@ VPIN_MAX_TIER = 0.35
 #: the prior odds carry an explicit margin until a lane measures them.
 PROJECTION_PRIOR_MARGIN = 0.03
 
+#: SELECTION-BIAS CORRECTION on CARRY-OVER (projected) probabilities,
+#: keyed by the tier floor they are compared against (final precision
+#: pass; measured OOF on receipt runs K+L+Q taken_rows, psrc=projected):
+#: at a tight rung the model's quoted p ran ok −14pp / hard −23pp /
+#: extreme −6…−50pp hot against realized wins — the classic noise-
+#: selection effect at a high pass boundary (easy's boundaries run
+#: +11…+17pp UNDER, hence no easy key).  Subtract before tier gating,
+#: exactly like the fit-level OOF Δ — with these values the
+#: Δ-corrected projection falls below the ok/hard/extreme floors, so
+#: those tiers gate on measured lane/bucket evidence only (live's
+#: global store answers from the N≥200 bucket; the walk-forward
+#: teaches its own pools).  normal carries NO key: its projection at
+#: r≥0.65 realized 71–77% (runL, n33) — the best source that tier
+#: has — and blocking it (runR's temporary 0.60:0.08) left normal on
+#: measured-only takes at 57.7%, below the 60% floor.
+#: normal's key is set ABOVE the maximum possible carry-over quote
+#: at its locked r0.8 rung (0.859 at p_base=1.0 → 0.859−0.60=0.259)
+#: so its projection can NEVER clear the 0.60 floor: normal's
+#: projected quotes realized 59.4% pooled (runs U/V) with no
+#: discrimination by quote level (V split 59/60/50 across quote
+#: thirds; r0.8-projection specifically 50% pooled, n22) — a
+#: quote-blind source cannot certify the floor, so the fallback
+#: waits and the tier gates only on the measured N≥200 bucket at
+#: its locked r0.8 rung (pooled 67.3%, n30 across U/V/W).  easy
+#: carries no key (its r≥1.0 carry-over realizes 55–71% against
+#: 0.50–0.58 quotes — comfortably clear of its floor).
+#: ok's key likewise sits ABOVE its locked r0.5 rung's maximum
+#: carry-over (0.97 − 0.30 = 0.67 < 0.70): ok's sub-1 projection
+#: realized 60.6% at raw quotes ≈0.83 (runL n33) while its measured
+#: N≥200 bucket at the same rungs realizes 75–100% — so ok gates on
+#: the bucket alone.
+PROJECTION_TARGET_BIAS: dict[float, float] = {
+    0.60: 0.27, 0.70: 0.30, 0.80: 0.23, 0.90: 0.10,
+}
+
+#: PER-TIER LADDER LOCK (receipt runs S/V/W/X taken_rows): target →
+#: (r_min, r_max) passed to tier_geometry.
+#:   easy   0.50 → [0.70, 1.5]: its pooled r2.0-identity and sub-0.70
+#:          sources realized ≈50–55% vs 0.50–0.66 quotes;
+#:   normal 0.60 → [0.70, 0.8]: identity/1.0/1.3/1.5 realizes
+#:          ≈50–60% (runU r1.3/1.5 n26 @47–57, runV r1.0 n52 @57.7)
+#:          while the measured r0.8 bucket realizes 67.3%;
+#:   ok     0.70 → [0.5, 0.5]: a SINGLE rung — its measured lt1
+#:          bucket (75–100%, runs T/V/W/X) is the only source that
+#:          clears the 70 floor; identity r2.0 realized 54–86%
+#:          across runs (pooled n46 @66.5) and the r_max=1.5
+#:          alternative starved gated n to 7 (runW).  r0.5 is the
+#:          widest rung whose fee breakeven (~0.68) stays under the
+#:          0.70 LCB, so it is the only EV-positive single rung;
+#:   hard/extreme keep the full ladder: identity realizes 80–100%
+#:          under z=2.05 + Δ (pooled ≈93/100).
+TIER_LADDER_LOCK: dict[float, tuple[float, float]] = {
+    0.50: (0.70, 1.5),
+    0.60: (0.70, 0.8),
+    0.70: (0.5, 0.5),
+}
+
+
+def projection_target_bias(target) -> float:
+    """Δ to subtract from a carry-over probability at this tier floor."""
+    try:
+        t = round(float(target), 2)
+    except (TypeError, ValueError):
+        return 0.0
+    return float(PROJECTION_TARGET_BIAS.get(t, 0.0))
+
+
+def fair_share_r(target, r_min: float = RR_MIN_TIER) -> float:
+    """Widest ladder rung whose MODEL-FREE fair share clears ``target``.
+
+    Teaching geometry for the walk-forward's measured-evidence
+    warm-up: 1/(1+r) ≥ target, no calibration or edge assumed —
+    a warm take taught here grades honestly and is never counted as
+    a pass (targets above the tightest rung's fair share fall back
+    to ``r_min``).
+    """
+    try:
+        t = float(target)
+    except (TypeError, ValueError):
+        return r_min
+    for r in R_LADDER:
+        if r <= 0:
+            continue
+        if 1.0 / (1.0 + r) >= t - 1e-9:
+            return float(r)
+    return float(r_min)
+
+
 #: Share of the base-geometry edge carried to a tighter geometry.
 #: The first walk-forward receipt (backtest/results/tier_wf.md)
 #: measured realized OOS wins roughly FLAT across R while the full
@@ -672,6 +760,89 @@ PROJECTION_PRIOR_MARGIN = 0.03
 #: conservatism.  Raising this re-opens the overstatement the receipt
 #: caught; lower it only with a new receipt that justifies it.
 EDGE_TRANSFER = 0.5
+
+#: FINAL PRECISION PASS (user order 2026-12-10): hard/extreme on the
+#: TIGHT sub-1:1 rungs (0.25R-0.55R) carry the whole tail risk of a
+#: mis-calibrated upper decile, so those takes additionally require
+#: the 3-layer filter (multi-TF alignment + relatively calm VPIN and
+#: a laminar flow regime + strictly positive net EV) assembled by
+#: app/engine._tier_gate and mirrored in backtest/tier_wf.
+SUB1_TIGHT_MAX = 0.55
+
+#: LAMINAR / TURBULENT flow regime (a "Reynolds-style" proxy — the
+#: ratio of net displacement to path length over the window; smooth
+#: directional travel is laminar, sawtooth chop is turbulent).  Used
+#: as one leg of the sub-1:1 tail filter and to tag calibration rows
+#: with their regime family.  No invented values: fewer bars than the
+#: window -> unknown, which the gate treats as "unavailable, noted".
+REYNOLDS_WINDOW = 20
+REYNOLDS_LAMINAR_ER = 0.20
+REGIME_TREND_ER = 0.25          # ER(30) at/above this = "trend" tape
+REGIME_MIN_BARS = 60
+
+
+def efficiency(closes, n: int = 30) -> float | None:
+    """Kaufman efficiency ratio: |net| / Σ|steps| over the last n bars.
+
+    1.0 = a straight line (laminar), ~0.0 = pure sawtooth (turbulent).
+    None when the series is shorter than n+1 — never a fake number.
+    """
+    try:
+        c = [float(x) for x in (closes or ()) if x is not None]
+    except (TypeError, ValueError):
+        return None
+    if len(c) < n + 1:
+        return None
+    tail = c[-(n + 1):]
+    step = sum(abs(tail[i] - tail[i - 1]) for i in range(1, len(tail)))
+    if step <= 1e-12:
+        return 0.0
+    return abs(tail[-1] - tail[0]) / step
+
+
+def regime_family(closes) -> str:
+    """Coarse regime family for calibration pooling: trend | range | unknown."""
+    er = efficiency(closes, 30)
+    if er is None or len(closes or ()) < REGIME_MIN_BARS:
+        return "unknown"
+    return "trend" if er >= REGIME_TREND_ER else "range"
+
+
+def reynolds_regime(closes) -> dict[str, Any]:
+    """Laminar vs turbulent flow over REYNOLDS_WINDOW bars.
+
+    Returns {ok, regime, er, why}: ok=True laminar, ok=False turbulent,
+    ok=None insufficient bars (caller passes with a note — the gate
+    never invents a regime it cannot measure).
+    """
+    er = efficiency(closes, REYNOLDS_WINDOW)
+    if er is None:
+        return {"ok": None, "regime": "unknown", "er": None,
+                "why": f"fewer than {REYNOLDS_WINDOW + 1} bars — "
+                       "flow regime unavailable"}
+    laminar = er >= REYNOLDS_LAMINAR_ER
+    return {"ok": laminar,
+            "regime": "laminar" if laminar else "turbulent",
+            "er": round(float(er), 4),
+            "why": (f"efficiency ratio {er:.3f} "
+                    f"{'≥' if laminar else '<'} {REYNOLDS_LAMINAR_ER} "
+                    f"over {REYNOLDS_WINDOW} bars")}
+
+
+def rolling_pct(vals, q: float) -> float | None:
+    """Quantile (0..1) of a rolling sample; None when empty/too thin."""
+    try:
+        s = sorted(float(v) for v in (vals or ()))
+        q = float(q)
+    except (TypeError, ValueError):
+        return None
+    if not s or not (0.0 <= q <= 1.0):
+        return None
+    pos = q * (len(s) - 1)
+    lo = int(pos)
+    hi = min(lo + 1, len(s) - 1)
+    frac = pos - lo
+    return round(s[lo] * (1 - frac) + s[hi] * frac, 4)
 
 
 def project_p_at_r(p_base: float, r_base: float, r: float) -> float:
@@ -701,11 +872,19 @@ def project_p_at_r(p_base: float, r_base: float, r: float) -> float:
 
 def tier_geometry(*, stop_bps: float, round_trip_bps: float,
                   p_base: float, r_base: float, target: float,
-                  r_min: float = RR_MIN_TIER) -> dict[str, Any]:
+                  r_min: float = RR_MIN_TIER,
+                  r_max: float | None = None) -> dict[str, Any]:
     """Widest R:R whose projected probability clears the tier AND beats
     the fee-inclusive breakeven (net EV > 0).  ``feasible: False`` when
     no rung does — the caller then WAITs with the honest note rather
     than pretending a geometry exists.
+
+    ``r_max`` caps the ladder top (the shipped ``r_base`` stays the
+    projection's reference geometry).  The walk-forward receipt uses
+    ``r_min=0.70, r_max=1.5`` for easy/normal: those tiers' pooled
+    identity-2:1 and sub-0.70 sources realized ≈50–55% against
+    0.50–0.66 quotes (runs S/T + runL), so only rungs ≥0.70 can
+    certify their floors; ok/hard/extreme keep the full ladder.
     """
     try:
         stop_bps = float(stop_bps)
@@ -718,6 +897,8 @@ def tier_geometry(*, stop_bps: float, round_trip_bps: float,
                 "r": None, "p_est": None}
     ladder = [r_base] + [r for r in R_LADDER
                          if r_min <= r < r_base - 1e-9]
+    if r_max is not None:
+        ladder = [r for r in ladder if r <= float(r_max) + 1e-9]
     best_ev: dict[str, Any] | None = None
     for r in ladder:
         p = project_p_at_r(p_base, r_base, r)

@@ -112,9 +112,16 @@ def run_asset(sym: str, data_root: str) -> dict:
     from app.horizon import wait_quantiles
     from app.moves_risk import risk_block
     from app.rr_geometry import (
+        SUB1_TIGHT_MAX,
         TIER_CONFLUENCE_MIN_TARGET,
         TIER_CONFLUENCE_TFS,
+        TIER_LADDER_LOCK,
+        breakeven_win_rate,
+        fair_share_r,
         project_p_at_r,
+        projection_target_bias,
+        regime_family,
+        reynolds_regime,
         tier_geometry,
     )
     from backtest.per_tf_real import load_bars
@@ -190,7 +197,8 @@ def run_asset(sym: str, data_root: str) -> dict:
     for m in MODES:
         acc[m] = {"taken": [], "waits": [], "fc": [], "slots": 0,
                   "warmup": 0, "infeasible": 0, "conf_blocked": 0,
-                  "lane_required": 0}
+                  "lane_required": 0, "sub1_blocked": 0,
+                  "ev_blocked": 0}
     n_off_settles = 0
     censored: dict[str, int] = {m: 0 for m in MODES}
     seed_rows: list[dict] = []   # cold-start seed (walk OOS outcomes)
@@ -237,6 +245,12 @@ def run_asset(sym: str, data_root: str) -> dict:
             stop_bps = sl_d / entry * 1e4
             rt = float(ROUND_TRIP_BPS[sym])
             path = [(b.h, b.l, b.c) for b in bars[t + 1:t + W + 1]]
+            # PAST closes only (never the forward path): regime family
+            # for the (r_bucket, regime) pool + the laminar leg of the
+            # sub-1:1 tail filter — both measured on what the gate can
+            # actually see at formation time.
+            closes_past = [b.c for b in bars[max(0, t - 59):t + 1]]
+            fam = regime_family(closes_past)
             train = t < t0 + int(EVAL_BARS * TRAIN_FRAC)
             for m in MODES:
                 acc[m]["slots"] += 1
@@ -252,62 +266,152 @@ def run_asset(sym: str, data_root: str) -> dict:
                  "r": 2.0, "p": None, "warmup": False,
                  "tf": tf, "conf": conf})
             seed_rows.append({"tf": tf, "r": 2.0, "conf": conf,
-                              "win": bool(win_off), "warmup": False})
+                              "win": bool(win_off), "warmup": False,
+                              "fam": fam})
             last_take["off"] = t
             mem_c.observe(sym, tf, conf, bool(win_off))   # pure 2:1 lane
             n_off_settles += 1
 
             # ── ON tiers: calibrated gate, walk-forward ──────────────
-            p_info = calibrated_win_prob(sym, tf, 2.0, conf,
-                                         calib=mem_c, tier_calib=mem_t)
-            p_base = p_info.get("p")
             for tier, target in TIERS.items():
                 m = tier
                 take, r_sel, p_gate, warm = False, 2.0, None, False
+                gate_src = "none"
+                # per-tier z (ok/hard/extreme = 2.05) + regime pool
+                p_info = calibrated_win_prob(
+                    sym, tf, 2.0, conf, calib=mem_c, tier_calib=mem_t,
+                    target=target, regime=fam)
+                p_base = p_info.get("p")
                 if p_base is None:
                     # calibrator cannot answer yet → take and teach
                     # (warmup, counted separately; NEVER a raw pass)
                     take, warm = True, True
+                    gate_src = "warmup"
                 else:
+                    # PER-TIER LADDER LOCK (rr_geometry docstring):
+                    # easy/normal/ok are receipt-capped away from the
+                    # rungs whose pooled realization sits below their
+                    # floors (identity/sub-0.70 ≈50–65%); hard and
+                    # extreme keep the full ladder (identity realizes
+                    # 80–100% under z=2.05 + Δ).
+                    _lock = TIER_LADDER_LOCK.get(round(float(target),
+                                                       2))
+                    _lad = ({"r_min": _lock[0], "r_max": _lock[1]}
+                            if _lock else {})
                     geom = tier_geometry(
                         stop_bps=stop_bps, round_trip_bps=rt,
-                        p_base=p_base, r_base=2.0, target=target)
+                        p_base=p_base, r_base=2.0, target=target,
+                        **_lad)
                     if not geom.get("feasible"):
                         acc[m]["infeasible"] += 1
-                    if geom.get("feasible"):
-                        r_sel = float(geom["r"])
+                    r_sel = (float(geom["r"])
+                             if geom.get("feasible") else None)
+                    r_fair = (fair_share_r(target)
+                              if target >= 0.70 else None)
+                    cand = None
+                    if r_sel is not None:
                         cand = calibrated_win_prob(
                             sym, tf, r_sel, conf,
-                            calib=mem_c, tier_calib=mem_t)
-                        if (cand.get("p") is not None and str(
+                            calib=mem_c, tier_calib=mem_t,
+                            target=target, regime=fam)
+                        if not (cand.get("p") is not None and str(
                                 cand.get("source") or ""
-                        ).startswith("tier-lane")):
-                            p_gate = cand["p"]
-                        else:
-                            p_gate = project_p_at_r(p_base, 2.0, r_sel)
-                        take = p_gate is not None and p_gate >= target
-                        # MULTI-TF CONFLUENCE + VPIN (parity with the
-                        # live gate, user order 2026-12-10): hard/
-                        # extreme need tf1-tf3 unanimous on this side.
-                        # VPIN: no aggressor split in this pack → None
-                        # → the toxicity leg is honestly unavailable
-                        # on both sides of the contract.
-                        # hard/extreme additionally need the tf1-tf3
-                        # confluence (lane-LCB when the bucket has
-                        # evidence, else the margin-paid projection —
-                        # runC contract; the lane-only rule of runD-G
-                        # either starved gated n or lost precision)
-                        if (take
-                                and target >= TIER_CONFLUENCE_MIN_TARGET):
-                            for tf_c in TIER_CONFLUENCE_TFS:
-                                if tf_c not in TF_W:
-                                    continue
-                                d_c = published_call(
-                                    t, tf_c)["direction"]
-                                if d_c != side:
-                                    take = False
-                                    acc[m]["conf_blocked"] += 1
-                                    break
+                        ).startswith(("tier-lane", "tier-bucket"))):
+                            cand = None
+                    if (cand is None and r_fair is not None
+                            and r_sel != r_fair):
+                        # MEASURED-EVIDENCE HOP (runR receipt): the
+                        # widest model rung has no lane/bucket here
+                        # (thin R1/R0.8 pools; the Δ-blocked
+                        # projection cannot clear ok/hard/extreme), so
+                        # querying it while teaching the fair-share
+                        # rung starved gated n to 9/2/1 — hop the
+                        # QUERY to the rung the warm-up teaches and
+                        # both sides of the evidence share one pool.
+                        r_sel = r_fair
+                        cand = calibrated_win_prob(
+                            sym, tf, r_sel, conf,
+                            calib=mem_c, tier_calib=mem_t,
+                            target=target, regime=fam)
+                        if not (cand.get("p") is not None and str(
+                                cand.get("source") or ""
+                        ).startswith(("tier-lane", "tier-bucket"))):
+                            cand = None
+                    if cand is not None:
+                        p_gate = cand["p"]
+                        gate_src = str(cand.get("source") or "")
+                    elif r_sel is not None:
+                        p_gate = project_p_at_r(p_base, 2.0, r_sel)
+                        gate_src = "projected"
+                        if r_sel < 2.0 - 1e-9 and p_gate is not None:
+                            # selection-bias Δ on the carry-over
+                            # (PROJECTION_TARGET_BIAS), subtracted
+                            # before tier gating — receipt-measured
+                            # on walk-forward projected takes
+                            bias = projection_target_bias(target)
+                            if bias:
+                                p_gate = max(0.0, p_gate - bias)
+                    take = p_gate is not None and p_gate >= target
+                    if take:
+                        # LAYER-3 NET-EV FLOOR: a measured LCB at a
+                        # fair-share rung can clear the tier floor
+                        # while still sitting under the fee-inclusive
+                        # breakeven — strictly positive EV after fees
+                        # is required on the p that actually gates.
+                        be = breakeven_win_rate(
+                            stop_bps, r_sel * stop_bps, rt)
+                        if p_gate <= be:
+                            take = False
+                            acc[m]["ev_blocked"] += 1
+                    # MULTI-TF CONFLUENCE + VPIN (parity with the
+                    # live gate, user order 2026-12-10): hard/
+                    # extreme need tf1-tf3 unanimous on this side.
+                    # VPIN: no aggressor split in this pack → None
+                    # → the toxicity leg is honestly unavailable
+                    # on both sides of the contract.
+                    # hard/extreme additionally need the tf1-tf3
+                    # confluence (lane-LCB when the bucket has
+                    # evidence, else the margin-paid projection —
+                    # runC contract; the lane-only rule of runD-G
+                    # either starved gated n or lost precision)
+                    if (take
+                            and target >= TIER_CONFLUENCE_MIN_TARGET):
+                        for tf_c in TIER_CONFLUENCE_TFS:
+                            if tf_c not in TF_W:
+                                continue
+                            d_c = published_call(
+                                t, tf_c)["direction"]
+                            if d_c != side:
+                                take = False
+                                acc[m]["conf_blocked"] += 1
+                                break
+                        # 3-LAYER SUB-1:1 TAIL FILTER (parity with
+                        # app/engine._tier_gate): tight rungs need
+                        # layer 2's laminar flow regime — VPIN has
+                        # no aggressor split in this pack (None →
+                        # note/pass, never invented); layer 3 is the
+                        # EV floor above, measured on the gating p.
+                        if take and r_sel <= SUB1_TIGHT_MAX + 1e-9:
+                            flow = reynolds_regime(closes_past)
+                            if flow.get("ok") is False:
+                                take = False
+                                acc[m]["sub1_blocked"] += 1
+                # MEASURED-EVIDENCE WARM-UP (final precision pass):
+                # after the projection's selection-bias Δ, ok/hard/
+                # extreme clear only on lane/bucket evidence — a slot
+                # whose pool has none yet TEACHES at the model-free
+                # fair-share rung (warm, never a pass) until the pool
+                # can answer.  The hop above makes the query and the
+                # teaching share the same rung, so this loop BOUNDS
+                # at lane N≈30 instead of running warm forever.
+                if (not take and not warm and target >= 0.70
+                        and not gate_src.startswith(
+                            ("tier-lane", "tier-bucket"))):
+                    take, warm = True, True
+                    if r_sel is None:
+                        r_sel = fair_share_r(target)
+                    p_gate = None
+                    gate_src = "warmup-fair"
                 if take:
                     win, bps, _ = settle(entry, side, sl_d, r_sel, path)
                     bps -= rt
@@ -334,10 +438,10 @@ def run_asset(sym: str, data_root: str) -> dict:
                     acc[m]["taken"].append(
                         {"train": train, "win": win, "bps": bps,
                          "r": r_sel, "p": p_gate, "warmup": warm,
-                         "tf": tf, "conf": conf})
+                         "tf": tf, "conf": conf, "psrc": gate_src})
                     seed_rows.append({"tf": tf, "r": r_sel,
                                       "conf": conf, "win": bool(win),
-                                      "warmup": warm})
+                                      "warmup": warm, "fam": fam})
                     if warm:
                         acc[m]["warmup"] += 1
                     last_take[m] = t
@@ -415,6 +519,12 @@ def run_asset(sym: str, data_root: str) -> dict:
             "infeasible": acc[m]["infeasible"],
             "conf_blocked": acc[m]["conf_blocked"],
             "lane_required": acc[m]["lane_required"],
+            "sub1_blocked": acc[m]["sub1_blocked"],
+            "ev_blocked": acc[m]["ev_blocked"],
+            # audit rows (final precision pass): gated test takes with
+            # the quoted p and WHICH rung answered — survive the
+            # test/waits strip so p-vs-realized can be diagnosed
+            "taken_rows": [r for r in test if not r.get("warmup")],
         }
     return {"sym": sym, "modes": out_modes,
             "wall_s": round(time.time() - t_start, 1),
@@ -557,9 +667,11 @@ def main() -> None:
     for r in results:
         for sr in r.get("seed_rows") or []:
             key = f"{r['sym']}|{sr['tf']}|R{_rr_bucket(sr['r'])}"
-            _lanes.setdefault(key, []).append(
-                [round(float(sr["conf"]), 4),
-                 1.0 if sr["win"] else 0.0])
+            _row = [round(float(sr["conf"]), 4),
+                    1.0 if sr["win"] else 0.0]
+            if sr.get("fam"):
+                _row.append(str(sr["fam"]))   # regime family tag
+            _lanes.setdefault(key, []).append(_row)
             _n_seed += 1
     _seed_path = os.path.join(OUT_DIR, "tier_calibration_seed.json")
     with open(_seed_path, "w") as fh:

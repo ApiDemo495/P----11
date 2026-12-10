@@ -2844,7 +2844,8 @@ class PredictionEngine:
                            ("tier", "tier_label", "target", "p",
                             "p_source", "p_base", "base_source",
                             "geometry", "passed", "reason",
-                            "r_selected")}}
+                            "r_selected", "confluence", "sub1",
+                            "lcb_z", "bias_delta")}}
                     if not _tgate_g.get("passed"):
                         try:
                             _w_g["forecast"] = self._tier_forecast(
@@ -4020,19 +4021,37 @@ class PredictionEngine:
         from .calib import calibrated_win_prob
         from .mandate_cfg import tier_label, tier_target
         from .rr_geometry import (
+            SUB1_TIGHT_MAX,
             TIER_CONFLUENCE_MIN_TARGET,
+            TIER_LADDER_LOCK,
             VPIN_MAX_TIER,
+            breakeven_win_rate,
+            fair_share_r,
             project_p_at_r,
+            projection_target_bias,
+            regime_family,
+            reynolds_regime,
+            rolling_pct,
             tier_geometry,
         )
         target = tier_target(tier)
         label = tier_label(tier)
-        base = calibrated_win_prob(symbol, tf, 2.0, conf)
+        # regime family for the (r_bucket, regime) N≥200 pool —
+        # honest "unknown" when this cell's history is too thin
+        fam: str | None = None
+        try:
+            fam = regime_family(self.feed.state(symbol).closes[-60:])
+        except Exception:  # noqa: BLE001 — advisory, never gating
+            fam = None
+        base = calibrated_win_prob(symbol, tf, 2.0, conf,
+                                   target=target, regime=fam)
         p_base = base.get("p")
         out: dict = {"enabled": True, "tier": tier, "tier_label": label,
                      "target": target, "p_base": p_base,
                      "base_source": base.get("source"),
                      "base_n": base.get("n"),
+                     "lcb_z": base.get("lcb_z"),
+                     "bias_delta": base.get("bias_delta"),
                      "p": p_base, "p_source": base.get("source"),
                      "p_r": 2.0, "geometry": None, "passed": False,
                      "r_selected": 2.0}
@@ -4049,31 +4068,101 @@ class PredictionEngine:
                 if not rt:
                     from .horizon import asset_rt as _art
                     rt = _art(symbol)
+                # PER-TIER LADDER LOCK (rr_geometry.TIER_LADDER_LOCK):
+                # easy/normal/ok are receipt-capped away from rungs
+                # whose pooled realization sits below their floors
+                # (identity / sub-0.70 ≈ 50–65%); hard and extreme
+                # keep the full ladder (identity realizes 80–100%
+                # under z=2.05 + Δ).
+                _lock = TIER_LADDER_LOCK.get(round(float(target), 2))
+                _lad = ({"r_min": _lock[0], "r_max": _lock[1]}
+                        if _lock else {})
                 geom = tier_geometry(stop_bps=stop_bps,
                                      round_trip_bps=float(rt or 0.0),
                                      p_base=p_base, r_base=2.0,
-                                     target=target)
+                                     target=target, **_lad)
                 out["geometry"] = geom
-                if geom.get("feasible"):
-                    r_sel = float(geom["r"])
+                r_sel = (float(geom["r"])
+                         if geom.get("feasible") else None)
+                r_fair = (fair_share_r(target)
+                          if target >= 0.70 else None)
+                cand = None
+                if r_sel is not None:
                     out["r_selected"] = r_sel
                     # a directly fitted lane at the selected geometry
-                    # beats the projection (better data, same LCB rule)
-                    cand = calibrated_win_prob(symbol, tf, r_sel, conf)
-                    if (cand.get("p") is not None and str(
-                            cand.get("source") or "").startswith("tier-lane")):
-                        out["p"] = cand["p"]
-                        out["p_source"] = cand["source"]
-                        out["p_r"] = r_sel
-                    else:
-                        out["p"] = project_p_at_r(p_base, 2.0, r_sel)
-                        out["p_source"] = "projected-lcb (edge carry-over)"
-                        out["p_r"] = r_sel
-                else:
-                    # no rung both clears the floor and beats fees —
-                    # never pass on a geometry that cannot exist
+                    # beats the projection (best data, same LCB rule)
+                    cand = calibrated_win_prob(symbol, tf, r_sel, conf,
+                                               target=target,
+                                               regime=fam)
+                    if not (cand.get("p") is not None and str(
+                            cand.get("source") or "").startswith(
+                                ("tier-lane", "tier-bucket"))):
+                        cand = None
+                if (cand is None and r_fair is not None
+                        and r_sel != r_fair):
+                    # MEASURED-EVIDENCE HOP (parity with tier_wf): the
+                    # widest model rung has no lane/bucket evidence
+                    # here — query the fair-share rung the pools can
+                    # actually answer so the live gate and the
+                    # receipt share one geometry.
+                    r_sel = r_fair
+                    out["r_selected"] = r_sel
+                    cand = calibrated_win_prob(symbol, tf, r_sel, conf,
+                                               target=target,
+                                               regime=fam)
+                    if not (cand.get("p") is not None and str(
+                            cand.get("source") or "").startswith(
+                                ("tier-lane", "tier-bucket"))):
+                        cand = None
+                if cand is not None:
+                    out["p"] = cand["p"]
+                    out["p_source"] = cand["source"]
+                    out["p_r"] = r_sel
+                elif r_sel is not None:
+                    p_proj = project_p_at_r(p_base, 2.0, r_sel)
+                    if r_sel < 2.0 - 1e-9 and p_proj is not None:
+                        # selection-bias Δ on the carry-over
+                        # (PROJECTION_TARGET_BIAS, receipt-measured
+                        # on walk-forward projected takes) — the
+                        # fit-level Δ already lives inside p_base;
+                        # this corrects the projection's own
+                        # optimism at tight rungs before gating
+                        bias = projection_target_bias(target)
+                        if bias:
+                            p_proj = max(0.0, p_proj - bias)
+                            out["proj_bias"] = bias
+                    out["p"] = p_proj
+                    out["p_source"] = "projected-lcb (edge carry-over)"
+                    out["p_r"] = r_sel
+                if (not geom.get("feasible")
+                        and out.get("p") is None):
+                    # no rung clears the floor and beats fees, and no
+                    # measured lane answered — never pass on a
+                    # geometry that cannot exist
                     out["infeasible"] = True
                     out["reason"] = geom.get("reason")
+                if out.get("p") is not None and r_sel is not None:
+                    # LAYER-3 NET-EV FLOOR: strictly positive EV after
+                    # fees on the p that actually gates (the fair-
+                    # share rung sits near breakeven — an LCB above
+                    # the tier floor can still be a losing quote).
+                    try:
+                        _be = breakeven_win_rate(
+                            stop_bps, r_sel * stop_bps,
+                            float(rt or 0.0))
+                        _ev_net = float(out["p"]) - _be
+                    except (TypeError, ValueError, ZeroDivisionError):
+                        _ev_net, _be = None, None
+                    out["ev_net"] = (round(_ev_net, 4)
+                                     if _ev_net is not None else None)
+                    if _ev_net is not None and _ev_net <= 0.0:
+                        out["ev_failed"] = True
+                        out["ev_breakeven"] = _be
+                        if not out.get("reason"):
+                            out["reason"] = (
+                                f"net EV not positive at {r_sel:g}R "
+                                f"(p {float(out['p']):.3f} <= "
+                                f"breakeven {_be:.3f})")
         # ── MULTI-TF CONFLUENCE + VPIN TOXICITY (user order
         # 2026-12-10): hard(80%)/extreme(90%) additionally require the
         # tf1-tf3 trend consensus on THIS side and low VPIN toxicity
@@ -4081,9 +4170,9 @@ class PredictionEngine:
         # unavailable, never an invented value).  Same rule in
         # backtest/tier_wf — the receipt and the live gate agree.
         out["confluence"] = None
+        out["sub1"] = None
         if (target >= TIER_CONFLUENCE_MIN_TARGET
-                and out.get("geometry")
-                and out["geometry"].get("feasible")
+                and out.get("p") is not None
                 and int(direction or 0) in (-1, 1)
                 and not out.get("infeasible")):
             cc = self._tier_confluence(symbol, int(direction))
@@ -4098,16 +4187,85 @@ class PredictionEngine:
                     vp_ok = True
             out["confluence"] = {"tf1_tf3": cc, "vpin": vpin,
                                  "vpin_ok": vp_ok, "vpin_note": vp_note}
-            if not cc.get("ok") or not vp_ok:
+            fail: str | None = None
+            if not cc.get("ok"):
+                fail = (f"multi-TF alignment required for {label}: "
+                        + str(cc.get("why") or "tf1-tf3 disagree"))
+            elif not vp_ok:
+                fail = (f"VPIN toxicity {float(vpin):.3f} > "
+                        f"{VPIN_MAX_TIER}")
+            # ── 3-LAYER SUB-1:1 TAIL FILTER (final precision pass,
+            # user order 2026-12-10): hard/extreme taking at a TIGHT
+            # rung (0.25R-0.55R) additionally needs (2) VPIN below its
+            # own rolling 60th percentile AND a laminar flow regime
+            # (Reynolds-style efficiency proxy), and (3) strictly
+            # positive net EV after fees — layer (1) is the tf1-tf3
+            # alignment above.  Unmeasurable legs pass WITH A NOTE —
+            # never an invented value (same doctrine as vpin=None).
+            r_sel_g = float(out.get("r_selected") or 2.0)
+            if r_sel_g <= SUB1_TIGHT_MAX + 1e-9:
+                vp_rel_ok = True
+                vp_rel_note = "vpin rolling p60 unavailable"
+                vp_p60 = None
+                if vpin is not None:
+                    try:
+                        _vh = getattr(self, "_vpin_hist", None)
+                        if _vh is None:
+                            _vh = {}
+                            self._vpin_hist = _vh
+                        _dq = _vh.setdefault((symbol, tf),
+                                             deque(maxlen=120))
+                        _dq.append(float(vpin))
+                        if len(_dq) >= 20:
+                            vp_p60 = rolling_pct(list(_dq), 0.60)
+                            if vp_p60 is not None:
+                                vp_rel_ok = float(vpin) < vp_p60
+                                vp_rel_note = (
+                                    f"vpin {float(vpin):.3f} vs its "
+                                    f"rolling p60 {vp_p60:.3f}")
+                        else:
+                            vp_rel_note = (
+                                f"rolling vpin n={len(_dq)} < 20 — "
+                                "p60 leg unavailable")
+                    except Exception:  # noqa: BLE001 — advisory leg
+                        vp_rel_ok = True
+                flow = {"ok": None, "regime": "unknown",
+                        "why": "no closes on this engine"}
+                try:
+                    flow = reynolds_regime(
+                        self.feed.state(symbol).closes[-40:])
+                except Exception:  # noqa: BLE001, S110 — advisory leg
+                    pass
+                lam_ok = (True if flow.get("ok") is None
+                          else bool(flow.get("ok")))
+                ev = out.get("ev_net")
+                if ev is None:
+                    ev = (out.get("geometry") or {}).get("ev")
+                try:
+                    ev_ok = ev is None or float(ev) > 0.0
+                except (TypeError, ValueError):
+                    ev_ok = True
+                out["sub1"] = {"r": r_sel_g, "vpin_p60": vp_p60,
+                               "vpin_rel_ok": vp_rel_ok,
+                               "vpin_note": vp_rel_note,
+                               "reynolds": flow, "laminar_ok": lam_ok,
+                               "ev": ev, "ev_ok": ev_ok}
+                if not (vp_rel_ok and lam_ok and ev_ok):
+                    fail = fail or (
+                        f"sub-1:1 tail filter for {label} at "
+                        f"{r_sel_g:g}R — "
+                        + ("; ".join(x for x in (
+                            None if vp_rel_ok else vp_rel_note,
+                            None if lam_ok else
+                            f"flow regime {flow.get('regime')}",
+                            None if ev_ok else f"net EV {ev} ≤ 0",
+                        ) if x)))
+            if fail:
                 out["confluence_failed"] = True
-                out["reason"] = (
-                    (f"multi-TF alignment required for {label}: "
-                     + str(cc.get("why") or "tf1-tf3 disagree"))
-                    if not cc.get("ok") else
-                    (f"VPIN toxicity {float(vpin):.3f} > "
-                     f"{VPIN_MAX_TIER}"))
+                out["reason"] = fail
         out["passed"] = (not out.get("infeasible")
                          and not out.get("confluence_failed")
+                         and not out.get("ev_failed")
                          and out.get("p") is not None
                          and float(out["p"]) >= target)
         if out["passed"]:
@@ -4211,7 +4369,8 @@ class PredictionEngine:
                     if conf2 is None:
                         continue
                     try:
-                        p2 = _cwp_r(s2, tf2, 2.0, conf2).get("p")
+                        p2 = _cwp_r(s2, tf2, 2.0, conf2,
+                                    target=_tgt_r).get("p")
                     except Exception:  # noqa: BLE001
                         p2 = None
                     ready = p2 is not None and p2 >= _tgt_r
@@ -5429,7 +5588,9 @@ class PredictionEngine:
                            ("tier", "tier_label", "target", "p",
                             "p_source", "p_base", "base_source",
                             "geometry", "passed", "reason",
-                            "r_selected", "published_rr")}}
+                            "r_selected", "published_rr",
+                            "confluence", "sub1", "lcb_z",
+                            "bias_delta")}}
                     if not _tgate2.get("passed"):
                         try:
                             _w2["forecast"] = self._tier_forecast(
@@ -9159,11 +9320,13 @@ class PredictionEngine:
                     # WR-tier lane: same settled row, observed against
                     # the geometry the passed gate actually ran at
                     try:
+                        from .rr_geometry import regime_family as _rf
                         self.tier_calib.observe(
                             symbol, tf,
                             self._tier_rr.get((symbol, tf), 2.0),
                             _row.get("conf"),
-                            _row.get("result") == "win")
+                            _row.get("result") == "win",
+                            fam=_rf(self.feed.state(symbol).closes[-60:]))
                     except Exception:  # noqa: BLE001, S110
                         pass
                     _clk = getattr(self, "_calib_saved_at", 0.0)

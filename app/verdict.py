@@ -419,10 +419,17 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
                      f"published geometry", -0.30)
                 hard.append("calibrated win probability is below break-even")
         else:
+            from .calib import lcb_z_for_target as _lcz
+            try:
+                _z = _lcz(tier_target(tier))
+            except Exception:  # noqa: BLE001 — text only, never gating
+                _z = None
             _add("info",
                  f"tier-gate calibrated win probability {100 * _p_ev:.1%} "
-                 f"(Wilson LCB at the selected geometry, n="
-                 f"{int(calibrated_n or 0)})", 0.0)
+                 + (f"(OOF-debiased Wilson LCB z={_z:g}, "
+                    if _z is not None else "(Wilson LCB, ")
+                 + "at the selected geometry, n="
+                 + f"{int(calibrated_n or 0)})", 0.0)
     elif p_correct is not None and int(p_correct_n or 0) >= 30:
         if breakeven is not None and float(p_correct) >= breakeven + 0.03:
             _add("for",
