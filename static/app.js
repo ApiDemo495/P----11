@@ -1662,7 +1662,7 @@ function tierWaitHtml(w) {
   const cat = f.catalyst && f.catalyst.utc
     ? `next catalyst: ${esc((f.catalyst.kinds || []).join(" + "))} at ${esc(f.catalyst.utc)}${f.catalyst_blended ? " (blended into the window)" : ""}`
     : "";
-  const haz = f.hazard ? `<span class="tw-dim">hazard p50 ${num(f.hazard.p50_bars)} bars / p90 ${num(f.hazard.p90_bars)} · ${esc(String(f.hazard.source || ""))}${f.hazard.atr_ratio != null && f.hazard.atr_ratio !== 1 ? ` · ATR×${num(f.hazard.atr_ratio)}` : ""}</span>` : "";
+  const haz = f.hazard ? `<span class="tw-dim">hazard p50 ${num(f.hazard.p50_bars)} bars / p90 ${num(f.hazard.p90_bars)} / p95 ${num(f.hazard.p95_bars)} · ${esc(String(f.hazard.source || ""))}${f.hazard.atr_ratio != null && f.hazard.atr_ratio !== 1 ? ` · ATR×${num(f.hazard.atr_ratio)}` : ""}</span>` : "";
   // CROSS-ASSET RADAR (user order 2026-12-10): which (symbol, tf)
   // unlocks the selected tier earliest across the whole cell matrix.
   let radar = "";
@@ -1677,13 +1677,13 @@ function tierWaitHtml(w) {
     const earlyTxt = early
       ? `<b>${esc(`${early.symbol} ${early.tf}`)}</b>${early.ready ? " — ready now" : ` · ~${Math.round(early.eta_minutes || 0)}m`}`
       : "—";
-    radar = `<div class="tw-row tw-radar">earliest unlock for this tier: ${earlyTxt}<span class="tw-dim"> — ${rows}</span></div>`;
+    radar = `<div class="tw-row tw-radar">earliest across all 25 cells: ${earlyTxt}<span class="tw-dim"> — ${rows}</span></div>`;
   }
   return `<div class="tier-wait-card" role="status">
     <div class="tw-head">⏳ ${esc(f.status)}${a.tier_label ? ` — waiting for ${esc(a.tier_label)} (${Math.round((tgt || 0) * 100)}% WR)` : ""}</div>
     <div class="tw-row">Current WR: <b>${curTxt}</b> — ${waitTxt}</div>
-    <div class="tw-row">Expected Trade Window: <b>${esc(f.countdown || "—")}</b> · High-certainty window by <b>${esc(hiHm)}</b></div>
-    <div class="tw-row tw-dim">window ${esc(f.expected_at_utc || "—")} → high-certainty by ${esc(f.high_certainty_by_utc || "—")}${f.expected_minutes_hazard != null ? ` · hazard p50 ${esc(String(f.expected_minutes_hazard))}m` : ""}</div>
+    <div class="tw-row">Expected Trade Window: <b>${esc(f.countdown || "—")}</b> · 95% high-certainty by <b>${esc(hiHm)}</b></div>
+    <div class="tw-row tw-dim">window ${esc(f.expected_at_utc || "—")} → 95% high-certainty by ${esc(f.high_certainty_by_utc || "—")}${f.expected_minutes_hazard != null ? ` · hazard p50 ${esc(String(f.expected_minutes_hazard))}m` : ""}</div>
     ${trig ? `<div class="tw-row">${trig}</div>` : ""}
     ${cat ? `<div class="tw-row">${cat}</div>` : ""}
     ${radar ? `<div class="tw-row">${radar}</div>` : ""}

@@ -855,6 +855,10 @@ class PredictionEngine:
         self.tier_calib = tier_calibrator()
         self._analyse_ctx: dict = {}
         self._tier_rr: dict = {}
+        # composite edge score S of the last passed tier gate per
+        # (symbol, tf) — carried to settlement so the empirical
+        # cutoff's walk rows store the same score the gate ranked on
+        self._tier_s: dict = {}
         # optional Binance execution (disabled unless the user enables
         # + arms it in Settings — see app/trading.py safety doctrine)
         from .trading import Trader
@@ -2835,7 +2839,9 @@ class PredictionEngine:
                     abstention_enabled=bool(_tgate_g.get("enabled")),
                     tier=str(_tgate_g.get("tier") or "easy"),
                     calibrated_p=_tgate_g.get("p"),
-                    calibrated_n=int(_tgate_g.get("base_n") or 0))
+                    calibrated_n=int(_tgate_g.get("base_n") or 0),
+                    cutoff_pass=_tgate_g.get("cutoff_passed"),
+                    cutoff=_tgate_g.get("cutoff"))
                 _w_g = fin.get("worth") or {}
                 if _tgate_g.get("enabled"):
                     _w_g["abstention"] = {
@@ -4002,6 +4008,25 @@ class PredictionEngine:
                    or "easy").lower()
         return enabled, tier
 
+    def _tier_win_record(self, symbol: str, tf: str, won: bool) -> None:
+        """One settled live outcome for the online WR-tier controller.
+
+        Feeds learning.TierWinController's rolling per-tier window —
+        the self-correcting leg that tightens τ / steps R_T down when
+        a tier's realized live WR dips below its button.  OFF mode
+        records nothing (continuous has no tier to correct).
+        """
+        try:
+            enabled, tier = self._tier_ctx(symbol, tf)
+            if not enabled:
+                return
+            ctl = getattr(getattr(self, "learning", None),
+                          "tier_win", None)
+            if ctl is not None:
+                ctl.record(tier, bool(won))
+        except Exception:  # noqa: BLE001, S110 — advisory telemetry
+            pass
+
     def _tier_gate(self, symbol: str, tf: str, conf, *,
                    entry=None, sl=None, direction=None,
                    round_trip_bps: float | None = None,
@@ -4015,27 +4040,31 @@ class PredictionEngine:
         isotonic p_correct + Wilson LCB, else None → WAIT with the
         honest insufficient note (raw confidence is never compared).
         """
+        if not hasattr(self, "_tier_s"):
+            # fixtures build engines via __new__ — keep the composite
+            # score carrier lazily initialized like other gate state
+            self._tier_s = {}
         enabled, tier = self._tier_ctx(symbol, tf, pop=pop)
         if not enabled:
             return {"enabled": False, "tier": tier}
-        from .calib import calibrated_win_prob
+        from .calib import calibrated_win_prob, tier_calibrator
         from .mandate_cfg import tier_label, tier_target
         from .rr_geometry import (
             SUB1_TIGHT_MAX,
             TIER_CONFLUENCE_MIN_TARGET,
-            TIER_LADDER_LOCK,
             VPIN_MAX_TIER,
             breakeven_win_rate,
             fair_share_r,
             project_p_at_r,
-            projection_target_bias,
             regime_family,
             reynolds_regime,
             rolling_pct,
             tier_geometry,
+            tier_rungs,
         )
         target = tier_target(tier)
         label = tier_label(tier)
+        rungs = tier_rungs(target)
         # regime family for the (r_bucket, regime) N≥200 pool —
         # honest "unknown" when this cell's history is too thin
         fam: str | None = None
@@ -4058,6 +4087,45 @@ class PredictionEngine:
         if p_base is None:
             out["reason"] = "calibration insufficient — no settled lane"
             return out
+        # ── CLOSED-LOOP EMPIRICAL CUTOFF (mandate 2026-12-10) ──────
+        # The PRIMARY floor check is the solved (τ_T, R_T), not the
+        # isotonic quote: conf ≥ τ ∧ R ≤ R_T on the walk-verified
+        # threshold (+2.5pp held-out margin).  The live self-
+        # correcting controller (learning.TierWinController) tightens
+        # τ and steps R_T down while the rolling live WR sits below
+        # the floor.  cutoff None (rows cannot back a solve) falls
+        # back to the legacy calibrated-p floor check below.
+        cutoff = None
+        cutoff_applied = None
+        if rungs is not None:
+            tc = getattr(self, "tier_calib", None) or tier_calibrator()
+            try:
+                cutoff = tc.cutoff_for(target, rungs,
+                                       sym=symbol, tf=tf)
+            except Exception:  # noqa: BLE001 — solver outage → legacy
+                cutoff = None
+            if cutoff:
+                ctl = getattr(getattr(self, "learning", None),
+                              "tier_win", None)
+                adj = (ctl.adjustment(tier, target)
+                       if ctl is not None else
+                       {"active": False, "steps": 0, "tau_add": 0.0,
+                        "rung_skip": 0, "why": "no controller"})
+                tau_eff = min(0.99, float(cutoff["tau"])
+                              + float(adj.get("tau_add") or 0.0))
+                # step R_T down the ladder (tight→wide) by rung_skip
+                ladder_asc = sorted(float(x) for x in rungs)
+                try:
+                    idx = ladder_asc.index(float(cutoff["r_max"]))
+                except ValueError:
+                    idx = len(ladder_asc) - 1
+                idx = min(len(ladder_asc) - 1,
+                          idx + int(adj.get("rung_skip") or 0))
+                cutoff_applied = dict(cutoff)
+                cutoff_applied["tau"] = round(tau_eff, 4)
+                cutoff_applied["r_max"] = ladder_asc[idx]
+                cutoff_applied["controller"] = adj
+                out["cutoff"] = cutoff_applied
         if entry and sl and direction in (-1, 1) and float(entry) > 0:
             try:
                 stop_bps = abs(float(entry) - float(sl)) / float(entry) * 1e4
@@ -4068,19 +4136,23 @@ class PredictionEngine:
                 if not rt:
                     from .horizon import asset_rt as _art
                     rt = _art(symbol)
-                # PER-TIER LADDER LOCK (rr_geometry.TIER_LADDER_LOCK):
-                # easy/normal/ok are receipt-capped away from rungs
-                # whose pooled realization sits below their floors
-                # (identity / sub-0.70 ≈ 50–65%); hard and extreme
-                # keep the full ladder (identity realizes 80–100%
-                # under z=2.05 + Δ).
-                _lock = TIER_LADDER_LOCK.get(round(float(target), 2))
-                _lad = ({"r_min": _lock[0], "r_max": _lock[1]}
-                        if _lock else {})
-                geom = tier_geometry(stop_bps=stop_bps,
-                                     round_trip_bps=float(rt or 0.0),
-                                     p_base=p_base, r_base=2.0,
-                                     target=target, **_lad)
+                # CLOSED-LOOP LADDER: the tier trades only its own
+                # rungs (rr_geometry.TIER_R_RUNGS), capped at the
+                # solved cutoff's R_T (controller-adjusted above).
+                _lad = ({"r_max": float(cutoff_applied["r_max"])}
+                        if cutoff_applied else {})
+                geom = tier_geometry(
+                    stop_bps=stop_bps,
+                    round_trip_bps=float(rt or 0.0),
+                    # structure tiers: the solved empirical cutoff IS
+                    # the floor — geometry certifies fee clearance
+                    # only (a p ≥ target projection would reject the
+                    # sub-0.25R rungs the mandate requires)
+                    p_base=(None if target >=
+                            TIER_CONFLUENCE_MIN_TARGET else p_base),
+                    r_base=2.0, target=target, **_lad)
+                if geom.get("fee_clear"):
+                    out["fee_clear"] = geom["fee_clear"]
                 out["geometry"] = geom
                 r_sel = (float(geom["r"])
                          if geom.get("feasible") else None)
@@ -4119,19 +4191,13 @@ class PredictionEngine:
                     out["p_source"] = cand["source"]
                     out["p_r"] = r_sel
                 elif r_sel is not None:
-                    p_proj = project_p_at_r(p_base, 2.0, r_sel)
-                    if r_sel < 2.0 - 1e-9 and p_proj is not None:
-                        # selection-bias Δ on the carry-over
-                        # (PROJECTION_TARGET_BIAS, receipt-measured
-                        # on walk-forward projected takes) — the
-                        # fit-level Δ already lives inside p_base;
-                        # this corrects the projection's own
-                        # optimism at tight rungs before gating
-                        bias = projection_target_bias(target)
-                        if bias:
-                            p_proj = max(0.0, p_proj - bias)
-                            out["proj_bias"] = bias
-                    out["p"] = p_proj
+                    # raw carry-over (no per-tier bias): the closed-
+                    # loop empirical cutoff replaces the old parametric
+                    # selection-bias subtraction as the instrument
+                    # that keeps hot projections from certifying a
+                    # floor — the mandate gates on score ≥ τ, not on
+                    # a de-biased quote.
+                    out["p"] = project_p_at_r(p_base, 2.0, r_sel)
                     out["p_source"] = "projected-lcb (edge carry-over)"
                     out["p_r"] = r_sel
                 if (not geom.get("feasible")
@@ -4142,10 +4208,15 @@ class PredictionEngine:
                     out["infeasible"] = True
                     out["reason"] = geom.get("reason")
                 if out.get("p") is not None and r_sel is not None:
-                    # LAYER-3 NET-EV FLOOR: strictly positive EV after
-                    # fees on the p that actually gates (the fair-
-                    # share rung sits near breakeven — an LCB above
-                    # the tier floor can still be a losing quote).
+                    # NET-EV FLOOR for Easy/Normal/OK (mandate):
+                    # strictly positive EV after fees on the p that
+                    # actually gates.  Hard/Extreme are certified by
+                    # the fee-clearance rule inside tier_geometry
+                    # (TP > 2.2 × round trip) instead — at R ≤ 0.40
+                    # the fee-inclusive breakeven outruns any
+                    # quotable p, so the EV floor would refuse every
+                    # sub-0.25R rung the mandate unlocks.  ev_net is
+                    # still reported for all tiers as telemetry.
                     try:
                         _be = breakeven_win_rate(
                             stop_bps, r_sel * stop_bps,
@@ -4155,7 +4226,8 @@ class PredictionEngine:
                         _ev_net, _be = None, None
                     out["ev_net"] = (round(_ev_net, 4)
                                      if _ev_net is not None else None)
-                    if _ev_net is not None and _ev_net <= 0.0:
+                    if (target < TIER_CONFLUENCE_MIN_TARGET
+                            and _ev_net is not None and _ev_net <= 0.0):
                         out["ev_failed"] = True
                         out["ev_breakeven"] = _be
                         if not out.get("reason"):
@@ -4171,6 +4243,7 @@ class PredictionEngine:
         # backtest/tier_wf — the receipt and the live gate agree.
         out["confluence"] = None
         out["sub1"] = None
+        out["align"] = None
         if (target >= TIER_CONFLUENCE_MIN_TARGET
                 and out.get("p") is not None
                 and int(direction or 0) in (-1, 1)
@@ -4186,14 +4259,34 @@ class PredictionEngine:
                 except (TypeError, ValueError):
                     vp_ok = True
             out["confluence"] = {"tf1_tf3": cc, "vpin": vpin,
-                                 "vpin_ok": vp_ok, "vpin_note": vp_note}
+                                 "vpin_ok": vp_ok, "vpin_note": vp_note,
+                                 "tf1_tf3_required":
+                                     target < 0.90 - 1e-9}
             fail: str | None = None
-            if not cc.get("ok"):
+            # mandate item 2: HARD = tf1-tf3 same-sign MTF alignment;
+            # EXTREME = top-decile MTF + low VPIN (its structure leg
+            # is the align block below — tf1-tf3 unanimity is NOT in
+            # extreme's contract, and forcing it starves the tier's
+            # gated set to ~2 takes/walk)
+            if target < 0.90 - 1e-9 and not cc.get("ok"):
                 fail = (f"multi-TF alignment required for {label}: "
                         + str(cc.get("why") or "tf1-tf3 disagree"))
-            elif not vp_ok:
+            if fail is None and not vp_ok:
                 fail = (f"VPIN toxicity {float(vpin):.3f} > "
                         f"{VPIN_MAX_TIER}")
+            # ── EXTREME: TOP-DECILE multi-TF alignment (mandate
+            # 2026-12-10): the share of FRESH sibling timeframes on
+            # this side must sit at/above the cell's own alignment
+            # history's top decile (n < ALIGN_MIN_HISTORY →
+            # unanimous-on-available; never an invented percentile).
+            if fail is None and target >= 0.90 - 1e-9:
+                out["align"] = self._tier_align_topdec(
+                    symbol, int(direction))
+                if not out["align"].get("ok"):
+                    fail = ("extreme requires top-decile multi-TF "
+                            "alignment: "
+                            + str(out["align"].get("why") or
+                                  "alignment below the top decile"))
             # ── 3-LAYER SUB-1:1 TAIL FILTER (final precision pass,
             # user order 2026-12-10): hard/extreme taking at a TIGHT
             # rung (0.25R-0.55R) additionally needs (2) VPIN below its
@@ -4242,7 +4335,14 @@ class PredictionEngine:
                 if ev is None:
                     ev = (out.get("geometry") or {}).get("ev")
                 try:
-                    ev_ok = ev is None or float(ev) > 0.0
+                    if target >= TIER_CONFLUENCE_MIN_TARGET:
+                        # hard/extreme certify net positivity via the
+                        # fee-clearance rule inside tier_geometry
+                        # (TP > 2.2 × round trip) — the EV leg would
+                        # refuse every sub-0.25R rung by construction
+                        ev_ok = True
+                    else:
+                        ev_ok = ev is None or float(ev) > 0.0
                 except (TypeError, ValueError):
                     ev_ok = True
                 out["sub1"] = {"r": r_sel_g, "vpin_p60": vp_p60,
@@ -4263,14 +4363,50 @@ class PredictionEngine:
             if fail:
                 out["confluence_failed"] = True
                 out["reason"] = fail
+        # FLOOR VERDICT: the solved empirical cutoff (score ≥ τ ∧
+        # R ≤ R_T) when one exists; otherwise the legacy calibrated-p
+        # floor check (cold store — never raw confidence).
+        # COMPOSITE EDGE SCORE S (mandate item 1): the rank the
+        # empirical cutoff was solved on — the confidence composite
+        # (isotonic × Wilson LCB).  Structure (tf1-tf3 unanimity,
+        # top-decile alignment, VPIN) is enforced as GATE FILTERS
+        # below — on the receipt walk its rank factors measured
+        # anti-correlated (structure-clean realized 76-84% vs pooled
+        # 85.7% at extreme), so weighting the rank by them would
+        # select the worst rows.
+        _s = round(min(max(float(conf or 0.0), 0.0), 1.0), 4)
+        out["score_s"] = _s
+        if cutoff_applied is not None:
+            _score_ok = float(out["score_s"]) >= float(
+                cutoff_applied["tau"]) - 1e-12
+            _r_ok = (out.get("r_selected") is not None
+                     and float(out["r_selected"]) <= float(
+                         cutoff_applied["r_max"]) + 1e-9
+                     and bool((out.get("geometry") or {}).get(
+                         "feasible")))
+            out["cutoff_passed"] = bool(_score_ok and _r_ok)
+            if not out["cutoff_passed"] and not out.get("reason"):
+                out["reason"] = (
+                    f"empirical cutoff not met (score "
+                    f"{float(out['score_s']):.3f} < τ "
+                    f"{cutoff_applied['tau']:.3f} or R > "
+                    f"{cutoff_applied['r_max']:g})"
+                    if not _score_ok else
+                    f"no ladder rung ≤ R_T {cutoff_applied['r_max']:g} "
+                    f"available for this geometry")
+            _floor_ok = out["cutoff_passed"]
+        else:
+            out["cutoff_passed"] = None
+            _floor_ok = (out.get("p") is not None
+                         and float(out["p"]) >= target)
         out["passed"] = (not out.get("infeasible")
                          and not out.get("confluence_failed")
                          and not out.get("ev_failed")
-                         and out.get("p") is not None
-                         and float(out["p"]) >= target)
+                         and _floor_ok)
         if out["passed"]:
             self._tier_rr[(symbol, tf)] = float(out.get("r_selected")
                                                 or 2.0)
+            self._tier_s[(symbol, tf)] = out.get("score_s")
             # arrival bookkeeping: the hazard ring the forecaster reads.
             # DEDUPE (pending defect): site1+site2 both fire inside one
             # analyse run — one arrival per 60s window, never a pair.
@@ -4286,6 +4422,7 @@ class PredictionEngine:
                 pass
         else:
             self._tier_rr[(symbol, tf)] = 2.0
+            self._tier_s[(symbol, tf)] = None
         return out
 
     def _tier_confluence(self, symbol: str, direction: int) -> dict:
@@ -4329,6 +4466,70 @@ class PredictionEngine:
             return {"ok": False, "dirs": dirs,
                     "why": "tf1-tf3 consensus opposes this side"}
         return {"ok": True, "dirs": dirs, "why": "tf1-tf3 agree"}
+
+    def _tier_align_topdec(self, symbol: str, direction: int) -> dict:
+        """Extreme's TOP-DECILE multi-TF alignment leg.
+
+        Score = share of fresh (≤12h, non-flat) sibling timeframes
+        whose finalized direction is the trade's side.  With ≥
+        ALIGN_MIN_HISTORY prior scores on this cell the leg passes
+        when the current score reaches the rolling ALIGN_TOP_DECILE
+        quantile of its own history; thinner history demands
+        unanimity on the available readings — an honest fallback,
+        never a fabricated percentile.
+        """
+        from .config import TF_ORDER
+        from .rr_geometry import (
+            ALIGN_MIN_HISTORY,
+            ALIGN_TOP_DECILE,
+            rolling_pct,
+        )
+        now = time.time()
+        fresh: list[int] = []
+        for tf2 in TF_ORDER:
+            rec = self._last_dirs.get((symbol, tf2))
+            if not rec:
+                continue
+            try:
+                ts, d = float(rec[0]), int(rec[1] or 0)
+            except (TypeError, ValueError, IndexError):
+                continue
+            if now - ts > 12 * 3600 or d == 0:
+                continue
+            fresh.append(d)
+        if not fresh:
+            return {"ok": False, "score": None, "threshold": None,
+                    "history_n": 0,
+                    "why": "no fresh sibling timeframe readings"}
+        score = sum(1 for d in fresh if d == direction) / len(fresh)
+        hist = getattr(self, "_align_hist", None)
+        if hist is None:
+            hist = {}
+            self._align_hist = hist
+        ring = hist.setdefault(symbol, deque(maxlen=200))
+        n = len(ring)
+        threshold: float | None = None
+        if n >= ALIGN_MIN_HISTORY:
+            threshold = rolling_pct(list(ring), ALIGN_TOP_DECILE)
+            ring.append(score)
+            if threshold is None:
+                threshold = 1.0
+            ok = score >= threshold - 1e-9
+            return {"ok": ok, "score": round(score, 4),
+                    "threshold": round(threshold, 4),
+                    "history_n": n, "fresh": len(fresh),
+                    "why": (f"alignment {score:.0%} of {len(fresh)} "
+                            f"fresh tfs vs top-decile threshold "
+                            f"{threshold:.0%} (n={n} history)")}
+        ring.append(score)
+        ok = score >= 1.0 - 1e-9
+        return {"ok": ok, "score": round(score, 4), "threshold": None,
+                "history_n": n, "fresh": len(fresh),
+                "why": (f"alignment {score:.0%} of {len(fresh)} fresh "
+                        f"tfs · history n={n} < {ALIGN_MIN_HISTORY} → "
+                        + ("unanimous readings required"
+                           if not ok else
+                           "unanimous — clears the fallback"))}
 
     def _tier_forecast(self, symbol: str, tf: str, *, gate: dict,
                        direction=None, conf=None, price=None,
@@ -5579,7 +5780,9 @@ class PredictionEngine:
                     abstention_enabled=bool(_tgate2.get("enabled")),
                     tier=str(_tgate2.get("tier") or "easy"),
                     calibrated_p=_tgate2.get("p"),
-                    calibrated_n=int(_tgate2.get("base_n") or 0))
+                    calibrated_n=int(_tgate2.get("base_n") or 0),
+                    cutoff_pass=_tgate2.get("cutoff_passed"),
+                    cutoff=_tgate2.get("cutoff"))
                 _w2 = final.get("worth") or {}
                 if _tgate2.get("enabled"):
                     _w2["abstention"] = {
@@ -9326,7 +9529,9 @@ class PredictionEngine:
                             self._tier_rr.get((symbol, tf), 2.0),
                             _row.get("conf"),
                             _row.get("result") == "win",
-                            fam=_rf(self.feed.state(symbol).closes[-60:]))
+                            fam=_rf(self.feed.state(symbol).closes[-60:]),
+                            s=(getattr(self, "_tier_s", None)
+                               or {}).get((symbol, tf)))
                     except Exception:  # noqa: BLE001, S110
                         pass
                     _clk = getattr(self, "_calib_saved_at", 0.0)
@@ -10564,8 +10769,11 @@ class PredictionEngine:
         if (cyc.tp is not None and t.level is not None
                 and abs(float(t.level) - float(cyc.tp))
                 <= max(1e-7, abs(float(cyc.tp)) * 1e-10)):
+            _was_tp = bool(cyc.contract_tp_hit)
             cyc.contract_tp_hit = True
             cyc.execution_eligible = False
+            if not _was_tp:
+                self._tier_win_record(symbol, tf, True)  # settled WIN
 
         if k in (1, 2):
             # "The moment Tp1 is reached, immediately calculate and lock Tp2
@@ -10620,6 +10828,7 @@ class PredictionEngine:
         original_direction = cyc.direction
         cyc.sl_observed = True
         cyc.execution_eligible = False
+        self._tier_win_record(symbol, tf, False)   # settled LOSS → controller
         if not any(e.get("type") == "sl_crossed" for e in cyc.events):
             cyc.events.append({"ts": now, "type": "sl_crossed",
                                "sl": cyc.sl, "observed": True})
@@ -10823,6 +11032,7 @@ class PredictionEngine:
                         if _tp_touched:
                             cyc.contract_tp_hit = True
                             cyc.execution_eligible = False
+                            self._tier_win_record(symbol, tf, True)
                             cyc.events.append(
                                 {"ts": now, "type": "tp_hit", "tp": cyc.tp}
                             )

@@ -235,10 +235,94 @@ def _var(xs: list[float], mu: float) -> float:
     return sum((x - mu) ** 2 for x in xs) / max(1, len(xs))
 
 
+#: ONLINE LIVE SELF-CORRECTING WIN-RATE CONTROLLER (mandate
+#: 2026-12-10).  Rolling settled live outcomes per WR-tier button;
+#: when a tier's realized rolling win rate dips below its button
+#: target the controller tightens τ upward (an additive score
+#: haircut) and steps R_T down one ladder rung — per deficit step —
+#: until the rolling rate recovers.  Purely a function of the
+#: rolling window (no hidden state machine): the adjustment shrinks
+#: back to zero the moment the rolling WR clears the floor, so a
+#: recovered tier immediately re-widens.
+TIER_CTL_WINDOW = 30              # settled live outcomes per tier
+TIER_CTL_MIN_N = 10               # rolling n before the controller speaks
+TIER_CTL_TAU_STEP = 0.03          # τ additive tighten per deficit step
+TIER_CTL_MAX_STEPS = 3            # never more than 3 rungs/0.09 tighter
+TIER_CTL_DEFICIT_STEP = 0.05      # 5pp below the floor = one step
+
+
+class TierWinController:
+    """Rolling per-tier WR tracking → (τ tighten, R_T rung step)."""
+
+    def __init__(self) -> None:
+        self._ring: dict[str, deque] = {}
+
+    def record(self, tier: str, won: bool) -> None:
+        ring = self._ring.setdefault(str(tier), deque(
+            maxlen=TIER_CTL_WINDOW))
+        ring.append(1.0 if won else 0.0)
+
+    def rolling(self, tier: str) -> tuple[float | None, int]:
+        ring = self._ring.get(str(tier))
+        if not ring:
+            return None, 0
+        return (sum(ring) / len(ring), len(ring))
+
+    def steps(self, tier: str, target: float) -> int:
+        """Deficit-driven tighten steps: 0 once the floor is cleared."""
+        wr, n = self.rolling(tier)
+        if wr is None or n < TIER_CTL_MIN_N:
+            return 0
+        try:
+            t = float(target)
+        except (TypeError, ValueError):
+            return 0
+        if wr >= t - 1e-12:
+            return 0
+        deficit = t - wr
+        return min(TIER_CTL_MAX_STEPS,
+                   max(1, int(deficit / TIER_CTL_DEFICIT_STEP + 0.999)))
+
+    def adjustment(self, tier: str, target: float) -> dict:
+        """``{active, steps, tau_add, rung_skip, wr, n, why}``."""
+        steps = self.steps(tier, target)
+        wr, n = self.rolling(tier)
+        return {"active": steps > 0, "steps": steps,
+                "tau_add": round(TIER_CTL_TAU_STEP * steps, 4),
+                "rung_skip": steps,
+                "wr": (round(wr, 4) if wr is not None else None),
+                "n": n,
+                "why": (f"rolling WR {wr:.1%} < {float(target):.0%} "
+                        f"over n={n} — τ +{TIER_CTL_TAU_STEP * steps:.3f}, "
+                        f"R_T down {steps} rung(s)"
+                        if steps else
+                        (f"rolling WR {wr:.1%} holds {float(target):.0%} "
+                         f"over n={n}" if wr is not None
+                         else "no settled live outcomes yet"))}
+
+    def to_dict(self) -> dict:
+        return {t: [int(x) for x in ring]
+                for t, ring in self._ring.items() if ring}
+
+    def load_dict(self, d: dict) -> None:
+        if not isinstance(d, dict):
+            return
+        for t, vals in d.items():
+            try:
+                ring = deque((1.0 if v else 0.0 for v in vals),
+                             maxlen=TIER_CTL_WINDOW)
+            except (TypeError, ValueError):
+                continue
+            if ring:
+                self._ring[str(t)] = ring
+
+
 class LearningSystem:
     """Owns every Section-10/14 learning state that outlives a single GRC."""
 
     def __init__(self) -> None:
+        # --- online WR-tier win-rate controller (closed-loop) ----------
+        self.tier_win = TierWinController()
         # --- adaptive rates (high-alert mode doubles them) ---------------
         self.rates = {"micro": ETA_MICRO, "brain": ETA_BRAIN,
                       "emotion": ETA_EMOTION, "physics": ETA_PHYSICS}
@@ -654,6 +738,9 @@ class LearningSystem:
             "core_weights": core_w,
             "brains": (engine.brains.state_dict() if engine is not None else {}),
             "rings": _rings_snapshot(engine),
+            # online WR-tier controller: rolling settled outcomes so a
+            # restart does not forget that a tier was running hot/cold
+            "tier_win": self.tier_win.to_dict(),
             # accuracy windows: without these every restart reset the
             # formula/subsystem leaderboard and the per-TF hit-rate to n=0
             # ("needs ≥8" forever), even though the settled ledger was fine.
@@ -700,6 +787,7 @@ class LearningSystem:
         for key, hd in d.get("hmm", {}).items():
             s, tf = key.split("|", 1)
             self.hmm_for(s, tf).load_dict(hd)
+        self.tier_win.load_dict(d.get("tier_win") or {})
         for key, vals in (d.get("acc500") or {}).items():
             try:
                 fid = int(key)

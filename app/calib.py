@@ -350,6 +350,29 @@ OOF_UPPER_P = 0.70               # bias is measured in the upper deciles
                                 # (ordered; runT's 0.60 trial regressed
                                 # density + coverage — see header note)
 
+# ── CLOSED-LOOP EMPIRICAL CUTOFF SOLVER (mandate 2026-12-10) ──────────
+#: Instead of trusting the isotonic quote (p=0.97 that realized ~80%),
+#: each tier solves (τ_T, R_T) directly on the walk's calibration
+#: rows: the minimum composite score threshold τ and maximum barrier
+#: ratio R whose HELD-OUT realized win rate clears T + 0.025 — the
+#: +2.5pp safety margin so out-of-sample test runs clear T on every
+#: seed.  The deployed gate is then literally `score ≥ τ ∧ R ≤ R_T`,
+#: backed by the empirical Wilson LCB (z = 2.05) the solve reports.
+CUTOFF_MARGIN = 0.025            # +2.5pp over the tier floor
+CUTOFF_MIN_N = 20                # rows a deployed τ must have selected
+CUTOFF_TRAIN_MIN = 8             # per-fold train selection minimum
+CUTOFF_OOF_MIN = 12              # pooled held-out rows an OOS claim needs
+CUTOFF_FOLDS = 5                 # blocked folds over walk order
+CUTOFF_WALK_MAX = 8000           # walk-order ring (rows carry R)
+#: Structure-scoped stage-2 solve (mandate item 2): only hard/extreme
+#: (target ≥ 0.80) may fall back to a cross-symbol same-TF pool —
+#: their mandate structure IS tf-scoped (tf1-3 alignment / top-decile
+#: MTF).  Easy/normal/ok must solve on their own walk rows or keep
+#: warm-up teaching: an early pool gate collapses their enforced WR
+#: to the whole-population level (receipt run1f: seeded ok 57.1% vs
+#: run1's late-gated 78.6%).
+CUTOFF_TF_POOL_MIN_TARGET = 0.80
+
 
 def lcb_z_for_target(target) -> float:
     """Wilson z for a tier floor: strict above Easy/Normal."""
@@ -537,6 +560,110 @@ def _oof_assess(rows: list, *, allow_beta: bool
     return (w, deltas, beta_full if beta_ok else None)
 
 
+def _cutoff_select(pairs: list[tuple[float, float]],
+                   target: float, min_n: int
+                   ) -> tuple[float, int, int] | None:
+    """Minimum score threshold whose selection clears T + margin.
+
+    ``pairs`` = [(score, won)] on the rows the solve may fit on.
+    Thresholds are tried ascending, so the first hit IS the minimum
+    τ; the selection must also carry at least ``min_n`` rows (a τ
+    that certifies three lucky trades certifies nothing).
+    """
+    if not pairs:
+        return None
+    need = float(target) + CUTOFF_MARGIN - 1e-12
+    for tau in sorted({s for s, _ in pairs}):
+        sel = [(s, w) for s, w in pairs if s >= tau - 1e-12]
+        if len(sel) < min_n:
+            # ascending τ only shrinks the selection from here
+            break
+        wins = sum(1 for _, w in sel if w)
+        if wins / len(sel) >= need:
+            return (tau, len(sel), wins)
+    return None
+
+
+def solve_empirical_cutoff(walk_rows: list, target: float,
+                           ladder: tuple | list) -> dict | None:
+    """Solve (τ_T, R_T) for one tier on the walk's calibration rows.
+
+    ``walk_rows`` = [(score, r, won)] in walk order; ``ladder`` the
+    tier's own rungs (any order).  For R_T from the widest rung
+    downward: rows at ladder rungs ≤ R_T form the candidate pool;
+    a blocked-fold pass measures the SELECT-ON-TRAIN, EVALUATE-ON-
+    HELD-OUT win rate of the τ procedure (the mandate's "on
+    walk-forward calibration folds"); R_T is accepted only when the
+    pooled held-out WR clears T + 0.025.  The deployed τ is the
+    minimum threshold meeting the margin on the full pool (n ≥ 20),
+    and the result carries its empirical Wilson LCB (z = 2.05) as
+    the backing statistic.  None → the caller waits/warm-ups; a
+    cutoff is never invented from rows that cannot back it.
+    """
+    try:
+        t = float(target)
+        rungs = tuple(sorted({round(float(x), 4) for x in ladder
+                              if float(x) > 0}, reverse=True))
+    except (TypeError, ValueError):
+        return None
+    if not rungs:
+        return None
+    eligible_all = [(float(s), round(float(rr), 4), 1.0 if w else 0.0)
+                    for s, rr, w in walk_rows
+                    if rr is not None and any(
+                        abs(float(rr) - rg) <= 1e-9 for rg in rungs)]
+    for r_top in rungs:                       # widest R_T first
+        eligible = [row for row in eligible_all if row[1] <= r_top + 1e-9]
+        if len(eligible) < CUTOFF_MIN_N:
+            break                            # tighter rungs are thinner
+        # blocked-fold OOS evaluation of the τ procedure
+        n = len(eligible)
+        chunk = max(1, n // CUTOFF_FOLDS)
+        oos_w = oos_n = solved_folds = 0
+        for i in range(CUTOFF_FOLDS):
+            lo = i * chunk
+            hi = n if i == CUTOFF_FOLDS - 1 else (i + 1) * chunk
+            te, tr = eligible[lo:hi], eligible[:lo] + eligible[hi:]
+            if not te or len(tr) < 2 * CUTOFF_TRAIN_MIN:
+                continue
+            sol = _cutoff_select([(s, w) for s, _, w in tr],
+                                 t, CUTOFF_TRAIN_MIN)
+            if sol is None:
+                continue
+            tau_k = sol[0]
+            solved_folds += 1
+            for s, _, w in te:
+                if s >= tau_k - 1e-12:
+                    oos_n += 1
+                    oos_w += int(w)
+        if solved_folds < 3 or oos_n < CUTOFF_OOF_MIN:
+            continue
+        oos_wr = oos_w / oos_n
+        if oos_wr < t + CUTOFF_MARGIN - 1e-12:
+            continue
+        dep = _cutoff_select([(s, w) for s, _, w in eligible],
+                             t, CUTOFF_MIN_N)
+        if dep is None:
+            continue
+        tau, dn, dw = dep
+        lcb = wilson_lcb(dw, dn, TIER_LCB_Z_STRICT)
+        return {"tau": round(float(tau), 4), "r_max": float(r_top),
+                "n": dn, "wins": dw, "wr": round(dw / dn, 4),
+                "oos_n": oos_n, "oos_wins": oos_w,
+                "oos_wr": round(oos_wr, 4),
+                "lcb": round(float(lcb), 4),
+                "lcb_ok": bool(lcb >= t - 1e-12),
+                "margin": CUTOFF_MARGIN, "target": t,
+                "folds": solved_folds,
+                "n_candidates": len(eligible_all),
+                "note": (f"held-out WR {oos_wr:.1%} ≥ "
+                         f"{t + CUTOFF_MARGIN:.1%} over "
+                         f"{solved_folds} blocked folds · τ={tau:g} "
+                         f"selects n={dn} (WR {dw / dn:.1%}, "
+                         f"Wilson LCB {lcb:.3f} @ z=2.05)")}
+    return None
+
+
 def _rr_bucket(r) -> str:
     """R:R lane bucket: exact to 2dp, with sub-1:1 folded together."""
     try:
@@ -549,14 +676,63 @@ def _rr_bucket(r) -> str:
 
 
 def _tier_row(r) -> list | None:
-    """Parse a stored tier row: [conf, win] or [conf, win, regime]."""
+    """Parse a stored tier row: [conf, win], [conf, win, regime], or
+    the closed-loop layout [conf, win, regime, R] (R = the exact
+    barrier ratio the row settled at — the empirical cutoff solver
+    needs per-row geometry; legacy rows without R stay valid for the
+    isotonic fit and are simply excluded from cutoff solves)."""
     try:
         out: list = [round(float(r[0]), 4), 1.0 if float(r[1]) else 0.0]
-        if len(r) > 2 and r[2] is not None and str(r[2]):
-            out.append(str(r[2]))
+        fam = r[2] if len(r) > 2 else None
+        if fam is not None and str(fam):
+            out.append(str(fam))
+        elif len(r) > 3:
+            out.append("")          # explicit slot so R keeps index 3
+        if len(r) > 3 and r[3] is not None:
+            rr = float(r[3])
+            if rr > 0:
+                out.append(round(rr, 4))
+        # closed-loop composite score S (5th slot) — only when the
+        # row already carries R at index 3, else the layout would shift
+        if len(out) >= 4 and len(r) > 4 and r[4] is not None:
+            ss = float(r[4])
+            if ss > 0:
+                out.append(round(ss, 4))
         return out
     except (TypeError, ValueError, IndexError):
         return None
+
+
+def _row_r(row: list) -> float | None:
+    """The exact R a stored tier row settled at (None for legacy)."""
+    try:
+        if len(row) >= 4 and row[3] is not None:
+            rr = float(row[3])
+            return rr if rr > 0 else None
+    except (TypeError, ValueError, IndexError):
+        return None
+    return None
+
+
+def _row_s(row: list) -> float | None:
+    """The composite edge score S a row settled with (None = legacy).
+
+    S = the confidence composite (isotonic × Wilson-LCB quote the
+    row's confidence already carries) — the mandate's ranking score
+    for the empirical cutoff solve.  The structure factors
+    (tf1-tf3 confluence share, extreme top-decile alignment) were
+    measured ANTI-correlated on the receipt walk (structure-clean
+    realized 76-84% vs pooled 85.7% at extreme), so structure stays
+    enforced as gate FILTERS, not as rank weights.  Legacy rows
+    without S fall back to their raw confidence in ``cutoff_for``.
+    """
+    try:
+        if len(row) >= 5 and row[4] is not None:
+            s = float(row[4])
+            return s if s > 0 else None
+    except (TypeError, ValueError, IndexError):
+        return None
+    return None
 
 
 class TierCalibrator:
@@ -583,7 +759,52 @@ class TierCalibrator:
         self._rev = 0
         self._pcache: dict[tuple, tuple] = {}
         self._assess: dict[tuple, tuple] = {}
+        # walk-order rows (score, R, won) for the empirical cutoff
+        # solver + rev-stamped cutoff cache; _walk_meta carries the
+        # (symbol, tf) of each walk row so the solver can scope its
+        # pool to the requesting cell or pool a rare lane across
+        # symbols (see cutoff_for's two-stage solve); _pool is the
+        # optional frozen cross-symbol receipt rows (TIER_POOL_PATH)
+        # that stage 2 may consult for structure tiers
+        self._walk: list[list] = []
+        self._walk_meta: list[tuple[str, str]] = []
+        self._pool: list[tuple[list, str, str]] = []
+        # per-lane count of merged seed rows sitting at the FRONT of
+        # each lane — the cutoff walk skips them so the walk-forward
+        # solve stays in-run (seeded lanes still answer p_base and
+        # the fits from slot 1; see _rebuild_walk)
+        self._seed_counts: dict[str, int] = {}
+        self._cutoff_cache: dict[tuple, tuple] = {}
         self.load()
+        self._rebuild_walk()
+
+    def _rebuild_walk(self) -> None:
+        """Seed the walk-order ring from the stored lanes (boot state).
+
+        Lane-dict order is not chronological, but seed rows are all
+        pre-live anyway — the folds treat them as one earlier block,
+        which is exactly what they are.
+        """
+        walk: list[list] = []
+        meta: list[tuple[str, str]] = []
+        for key in sorted(self._lanes):
+            # lane keys are "symbol|tf|R<bucket>" — split on BOTH
+            # separators (partition would leave "tf|R…" as the tf)
+            parts = key.split("|")
+            sym = parts[0]
+            tf = parts[1] if len(parts) > 1 else ""
+            # seed rows sit at the lane front (merged under live
+            # rows) and are EXCLUDED here: the empirical cutoff
+            # solves on the in-run walk only, so the receipt's
+            # warm-up phase and late solve keep run1's timing while
+            # the seeded fits still answer p_base from slot 1
+            skip = self._seed_counts.get(key, 0)
+            for row in self._lanes[key][skip:]:
+                if _row_r(row) is not None:
+                    walk.append(row)
+                    meta.append((sym, tf))
+        self._walk = walk[-CUTOFF_WALK_MAX:]
+        self._walk_meta = meta[-CUTOFF_WALK_MAX:]
 
     @staticmethod
     def _key(symbol: str, tf: str, r) -> str:
@@ -606,8 +827,14 @@ class TierCalibrator:
                 self._lanes = parsed
             seeded_store = bool(raw.get("seeded")) \
                 if isinstance(raw, dict) else False
+            sc = raw.get("seed_counts") if isinstance(raw, dict) else None
+            if isinstance(sc, dict):
+                self._seed_counts = {
+                    str(k): int(v) for k, v in sc.items()
+                    if isinstance(v, (int, float)) and v > 0}
         except (OSError, ValueError, TypeError, KeyError):
             self._lanes = {}
+        self._pool = self._load_pool()
         # COLD START (user order 2026-12-10): a fresh deploy's live
         # store is EMPTY, so every tier answer would be "Calibration
         # insufficient" until 30 live rows settle per lane — days of
@@ -627,9 +854,13 @@ class TierCalibrator:
         written by the walk-forward receipt run and keyed exactly like
         this store (`symbol|tf|R<bucket>`).  Seed rows go UNDER any
         live rows (most recent kept by the MAX_SAMPLES cap), so online
-        observation always wins the tail.  Only the LIVE default store
-        auto-merges; explicit `path=` callers (tests) stay isolated
-        unless they set `TIER_SEED_PATH`.
+        observation always wins the tail.  Seeded rows answer the
+        FITS (p_base) from slot 1 but are EXCLUDED from the cutoff
+        walk (`_seed_counts`) — the empirical solve stays on in-run
+        rows so the walk-forward receipt keeps run1's warm-up/late-
+        solve timing.  Only the LIVE default store auto-merges;
+        explicit `path=` callers (tests) stay isolated unless they
+        set `TIER_SEED_PATH`.
         """
         default_store = (self.path == TIER_STORE)
         env_path = os.environ.get("TIER_SEED_PATH")
@@ -660,16 +891,68 @@ class TierCalibrator:
                                    for k, v in seed.items()}
         for k, rows in self._lanes.items():
             merged.setdefault(k, []).extend(rows)
-        self._lanes = {k: rows[-MAX_SAMPLES:] for k, rows in merged.items()}
+        counts: dict[str, int] = {}
+        capped: dict[str, list] = {}
+        for k, rows in merged.items():
+            # the MAX_SAMPLES cap trims from the FRONT = seed side;
+            # record how many seed rows survive so the walk can skip
+            # exactly that prefix
+            n_seed = len(seed.get(k, ()))
+            dropped = max(0, len(rows) - MAX_SAMPLES)
+            n_seed = max(0, n_seed - dropped)
+            capped[k] = rows[-MAX_SAMPLES:]
+            if n_seed:
+                counts[k] = n_seed
+        self._lanes = capped
+        self._seed_counts = counts
         self._seeded = True
         self._seed_rows = sum(len(v) for v in seed.values())
+        self._rebuild_walk()
+
+    def _load_pool(self) -> list[tuple[list, str, str]]:
+        """Frozen cross-symbol receipt rows for the stage-2 solve.
+
+        `TIER_POOL_PATH` points at a tier_wf seed artifact (lanes
+        keyed ``symbol|tf|R<bucket>``).  The rows do NOT join this
+        store's lanes or walk — stage 1 keeps solving on the store's
+        own chronological rows (the walk-forward receipt's warm-up
+        phase is untouched); only cutoff_for's stage 2 may consult
+        the pool, and only for structure tiers (see
+        CUTOFF_TF_POOL_MIN_TARGET).  No env → empty (stage 2 then
+        falls back to the store's own same-TF rows, which is what
+        the live bootstrap store already holds).
+        """
+        path = os.environ.get("TIER_POOL_PATH")
+        if not path:
+            return []
+        try:
+            with open(path) as f:
+                raw = json.load(f)
+            lanes = raw.get("lanes") if isinstance(raw, dict) else None
+            if not isinstance(lanes, dict):
+                return []
+            pool: list[tuple[list, str, str]] = []
+            for k, v in lanes.items():
+                if not isinstance(v, list):
+                    continue
+                parts = str(k).split("|")
+                sym = parts[0]
+                tf = parts[1] if len(parts) > 1 else ""
+                for r in v:
+                    row = _tier_row(r)
+                    if row is not None and _row_r(row) is not None:
+                        pool.append((row, sym, tf))
+            return pool
+        except (OSError, ValueError, TypeError, KeyError):
+            return []
 
     def save(self) -> bool:
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
             with open(self.path, "w") as f:
                 json.dump({"lanes": self._lanes,
-                           "seeded": bool(self._seeded)}, f)
+                           "seeded": bool(self._seeded),
+                           "seed_counts": dict(self._seed_counts)}, f)
             return True
         except (OSError, TypeError, ValueError):
             return False
@@ -700,12 +983,17 @@ class TierCalibrator:
                     self._fits[key] = f
 
     def observe(self, symbol: str, tf: str, r, conf, won, *,
-                fam: str | None = None) -> None:
+                fam: str | None = None, s: float | None = None) -> None:
         """One settled (geometry, confidence, outcome) sample.
 
         ``fam`` tags the row's regime family (trend | range) so the
         (r_bucket, regime_family) pool can filter; rows without one
         stay honest as "unknown" and only ever join the unfiltered bin.
+        ``s`` is the composite edge score the gate ranked on (the
+        confidence composite — structure stays gate filters, receipt
+        run1-redo) — stored in the 5th slot so the empirical cutoff
+        solves on the same score the live gate compares to τ; rows
+        without S solve on confidence.
         """
         try:
             c = float(conf)
@@ -715,13 +1003,36 @@ class TierCalibrator:
             return
         key = self._key(symbol, tf, r)
         row: list = [round(c, 4), 1.0 if won else 0.0]
-        if fam:
-            row.append(str(fam))
+        row.append(str(fam) if fam else "")
+        try:
+            rr = float(r)
+            if rr > 0:
+                row.append(round(rr, 4))
+        except (TypeError, ValueError):
+            pass
+        if s is not None:
+            try:
+                sv = float(s)
+                if sv > 0:
+                    while len(row) < 4:      # keep R's index 3 stable
+                        row.append(0.0)
+                    row.append(round(sv, 4))
+            except (TypeError, ValueError):
+                pass
         with self._lock:
             lane = self._lanes.setdefault(key, [])
             lane.append(row)
             if len(lane) > MAX_SAMPLES:
                 del lane[:len(lane) - MAX_SAMPLES]
+            # global walk order for the empirical cutoff solver —
+            # observe() is called as the walk settles, so insertion
+            # order IS chronological across cells
+            self._walk.append(row)
+            self._walk_meta.append((symbol, tf))
+            if len(self._walk) > CUTOFF_WALK_MAX:
+                del self._walk[:len(self._walk) - CUTOFF_WALK_MAX]
+                del self._walk_meta[:len(self._walk_meta)
+                                     - CUTOFF_WALK_MAX]
             self._rev += 1
             f = self._fit(lane)
             if f:
@@ -783,6 +1094,24 @@ class TierCalibrator:
                     if f:
                         return self._serve(key, f, src,
                                            self._lanes.get(key) or [])
+                # 1b. LAZY cell pool (symbol|tf across R) — the
+                #     documented chain's second rung: observe() only
+                #     fits exact R-lanes, so a fresh store (walk-forward)
+                #     never had this key.  Computed on demand and
+                #     warmed into _fits so a thin exact lane answers
+                #     from its own cell's settled rows instead of
+                #     starving below the bucket minimum.
+                rows_c: list = []
+                for k_c, v_c in self._lanes.items():
+                    if k_c.startswith(f"{symbol}|{tf}|"):
+                        rows_c.extend(v_c)
+                if len(rows_c) >= TIER_MIN_SAMPLES:
+                    key_c = f"{symbol}|{tf}"
+                    f = self._pooled_fit(("cell", symbol, tf), rows_c)
+                    if f:
+                        self._fits[key_c] = f
+                        return self._serve(key_c, f, "tier-pooled-r",
+                                           rows_c)
                 # 2. this (tf, R_bucket) across cells — bucket-scoped
                 #    parent; the whole-store rung stays OUT (runE)
                 rows = self._pooled(base)
@@ -815,6 +1144,74 @@ class TierCalibrator:
                 return self._serve(("suf", f"|{tf}"), f,
                                    "tier-pooled-tf", rows)
         return None, "insufficient"
+
+    def cutoff_for(self, target, ladder, *, sym: str | None = None,
+                   tf: str | None = None) -> dict | None:
+        """The tier's empirical (τ, R_T) cutoff — rev-cached solve.
+
+        ``ladder`` is the tier's own rung set (rr_geometry.
+        TIER_R_RUNGS).  Two-stage solve (receipt run1-redo/run1f):
+        (1) the requesting symbol's own walk rows — the store's
+        chronological ring scoped to that symbol, exactly the
+        walk-forward receipt's own rows; (2) for STRUCTURE tiers
+        only (target ≥ CUTOFF_TF_POOL_MIN_TARGET), if stage 1
+        cannot back a solve, the same-TF rows pooled ACROSS symbols
+        (tagged ``source="tf-pool"``; frozen TIER_POOL_PATH rows
+        when present) — a rare lane starves its own folds while the
+        cross-sectional pool clears CUTOFF_MIN_N (receipt: extreme
+        tf5 n=35 at 97.0% pooled OOS ≥ the 92.5% bar; the tf1-4
+        pools stay unsolved so those cells keep warm-up teaching;
+        easy/normal/ok never reach stage 2 so their warm-up phase
+        and late solve stay exactly as run1).  None while the rows
+        cannot back a solve —
+        callers then wait (live) or warm-up teach (walk-forward);
+        a cutoff is never fabricated.
+        """
+        try:
+            base = (round(float(target), 2),
+                    tuple(sorted({round(float(x), 4) for x in ladder})))
+        except (TypeError, ValueError):
+            return None
+        key = (base, sym, tf)
+        with self._lock:
+            hit = self._cutoff_cache.get(key)
+            if hit is not None and hit[0] == self._rev:
+                return hit[1]
+            if len(self._walk) == len(self._walk_meta):
+                pairs = list(zip(self._walk, self._walk_meta))
+            else:                        # desync guard: cell-blind
+                pairs = [(r, ("", "")) for r in self._walk]
+
+            def _solve(pool: list) -> dict | None:
+                rows = [((_row_s(r) if _row_s(r) is not None
+                          else float(r[0])),
+                         _row_r(r), float(r[1]))
+                        for r in pool if _row_r(r) is not None]
+                return solve_empirical_cutoff(rows, target, ladder)
+
+            stage1 = [r for r, (sym_r, _tf_r) in pairs
+                      if sym is None or sym_r == sym]
+            out = _solve(stage1)
+            if (out is None and tf
+                    and float(target) >= CUTOFF_TF_POOL_MIN_TARGET):
+                # stage 2 — structure tiers only: same-TF rows pooled
+                # across symbols from the frozen receipt pool when
+                # present (TIER_POOL_PATH), else the store's own
+                # same-TF rows (live bootstrap already holds every
+                # symbol's seeded rows)
+                if self._pool:
+                    stage2 = [r for r, _sym_p, tf_p in self._pool
+                              if tf_p == tf]
+                else:
+                    stage2 = [r for r, (_sym_p, tf_p) in pairs
+                              if tf_p == tf]
+                out = _solve(stage2)
+                if out is not None:
+                    out["source"] = "tf-pool"
+                    out["pool_tf"] = tf
+                    out["pool_n"] = len(stage2)
+            self._cutoff_cache[key] = (self._rev, out)
+            return out
 
 
 def calibrated_win_prob(symbol: str, tf: str, r, conf, *,

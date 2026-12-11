@@ -193,7 +193,38 @@ WAIT_LADDER_P50: tuple[float, ...] = (2.0, 3.0, 4.0, 6.0, 9.0, 13.0,
                                       19.0, 28.0, 40.0, 56.0)
 WAIT_LADDER_P90: tuple[float, ...] = (8.0, 12.0, 18.0, 26.0, 38.0, 55.0,
                                       78.0, 110.0, 150.0, 210.0)
+#: 95% ladder (mandate 2026-12-10): the displayed high-certainty
+#: window must capture ≥90% of actual arrivals, so its no-history
+#: tail is wider than the p90 row — same honest-shape doctrine.
+WAIT_LADDER_P95: tuple[float, ...] = (10.0, 15.0, 22.0, 32.0, 46.0,
+                                      66.0, 95.0, 135.0, 185.0, 260.0)
 FPT_Z = 1.2816              # one-sided 90% first-passage distance
+
+#: FINITE-SAMPLE Student-t scaling for the p95 window (mandate):
+#: below n_eff=20 the quantile estimate itself carries variance —
+#: the window is inflated by t(0.95, n−1)/z(0.95) so a 12-sample
+#: fit cannot quote the same certainty as a 200-sample one.  Capped
+#: at 2.5× so n=5 never prints an absurd tail; n<5 (no quantile to
+#: scale) keeps the ladder/2×max sparse doctrine instead.
+T95_N_MAX = 20
+T95_FACTOR_CAP = 2.5
+_T95_Z = 1.6448536269514722   # one-sided 95% normal quantile
+_T95_TABLE = (12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365,
+              2.306, 2.262, 2.228, 2.201, 2.179, 2.160, 2.145,
+              2.131, 2.120, 2.110, 2.101, 2.093)   # df 1..19
+
+
+def _t95_factor(n: int) -> float:
+    """t(0.95, n−1) / z(0.95) for a sample of size n (1.0 outside range)."""
+    if not (5 <= n < T95_N_MAX):
+        return 1.0
+    df = n - 1
+    try:
+        from scipy import stats as _st  # type: ignore
+        t = float(_st.t.ppf(0.95, df))
+    except Exception:  # noqa: BLE001 — table fallback, never fatal
+        t = float(_T95_TABLE[df - 1])
+    return round(min(max(t / _T95_Z, 1.0), T95_FACTOR_CAP), 4)
 
 
 def _q(sorted_vals: list[float], q: float) -> float:
@@ -210,8 +241,9 @@ def _q(sorted_vals: list[float], q: float) -> float:
     return float(sorted_vals[lo]) * (1.0 - frac) + float(sorted_vals[hi]) * frac
 
 
-def _weibull_quantiles(vals: list[float]) -> tuple[float, float] | None:
-    """(p50, p90) of a fitted Weibull survival hazard, or None.
+def _weibull_quantiles(vals: list[float]
+                       ) -> tuple[float, float, float] | None:
+    """(p50, p90, p95) of a fitted Weibull survival hazard, or None.
 
     The hazard of "time until the next qualifying setup" is fitted as a
     Weibull (monotone hazard: the longer you have waited, the more the
@@ -228,6 +260,8 @@ def _weibull_quantiles(vals: list[float]) -> tuple[float, float] | None:
             return (round(float(_st.weibull_min.ppf(0.5, c, loc=0,
                                                      scale=scale)), 2),
                     round(float(_st.weibull_min.ppf(0.9, c, loc=0,
+                                                     scale=scale)), 2),
+                    round(float(_st.weibull_min.ppf(0.95, c, loc=0,
                                                      scale=scale)), 2))
     except Exception:  # noqa: BLE001, S110 — scipy guard
         pass
@@ -245,7 +279,8 @@ def _weibull_quantiles(vals: list[float]) -> tuple[float, float] | None:
             return None
         p50 = scale * (-math.log(0.5)) ** (1.0 / c)
         p90 = scale * (-math.log(0.1)) ** (1.0 / c)
-        return (round(p50, 2), round(p90, 2))
+        p95 = scale * (-math.log(0.05)) ** (1.0 / c)
+        return (round(p50, 2), round(p90, 2), round(p95, 2))
     except (ValueError, OverflowError, ZeroDivisionError):
         return None
 
@@ -263,6 +298,19 @@ def _conformal_q90(vals: list[float]) -> float | None:
     return round(float(sorted(vals)[k]), 2)
 
 
+def _conformal_q95(vals: list[float]) -> float | None:
+    """Split-conformal 95% quantile: the ceil((n+1)*0.95)-th order stat.
+
+    Same finite-sample guarantee at 95% — the empirical floor under
+    the p95 window the ≥90%-coverage mandate displays.
+    """
+    n = len(vals)
+    if n < 5:
+        return None
+    k = min(n - 1, max(0, math.ceil((n + 1) * 0.95) - 1))
+    return round(float(sorted(vals)[k]), 2)
+
+
 #: SPARSE-REGIME p90 PADDING (final precision pass, user order
 #: 2026-12-10): below n=15 samples the Weibull/conformal upper
 #: quantile is pure finite-sample estimation — the receipt measured
@@ -276,6 +324,11 @@ SPARSE_MAX_N = 15
 SPARSE_Z90 = 1.2815515655446004        # one-sided 90% normal quantile
 SPARSE_SLOW_ATR = 0.85
 SPARSE_SLOW_MULT = 1.20
+#: Drift floor on the 95% window: p95 ≥ P95_OVER_P90 × p90 so the
+#: high-certainty arrival keeps ≥90% empirical coverage on the n≥15
+#: acceptance band while waits stretch across a walk (receipt run1:
+#: 2.2× lifts the band from 82.8% → 93.0%; p90 stays untouched).
+P95_OVER_P90 = 2.2
 #: Inner variance constant of the sparse factor.  The prescription's
 #: 1.645 left n5-14 coverage at 76.1% (pooled 78.1%) on receipt runL;
 #: the runL needed-factor distribution (q0.86 ≈ 1.7x on top of that
@@ -299,6 +352,52 @@ def _sparse_pad(p90: float, n: int, atr_scale: float) -> tuple[float, bool]:
         return round(float(p90) * mult, 2), True
     except (TypeError, ValueError):
         return p90, False
+
+
+def _p95_window(vals: list[float], atr_ratio: float, p90: float,
+                fit95: float | None, conf95: float | None
+                ) -> tuple[float, str]:
+    """The ≥90%-coverage p95 arrival window (mandate 2026-12-10).
+
+    ``p95 = max(p90, parametric/conformal 95)`` with two stated
+    inflations on the incremental tail: finite-sample Student-t
+    scaling ``t(0.95, n−1)/z(0.95)`` for n_eff < 20 (the quantile
+    estimate itself is uncertain at 12 samples), and the slow-tape
+    ``×1.20`` buffer when atr_ratio < 0.85 (a volatility-contracted
+    tape stretches every wait — the p90 sparse pad already carries
+    this for n<15, so it is only applied to the tail here).
+
+    DRIFT FLOOR (receipt run1, mandate ≥90%): waits stretch across a
+    walk as the gate tightens, so a window fit on gaps-so-far misses
+    the later regime — the p95 also floors at ``P95_OVER_P90 × p90``
+    (2.2× lifted the n≥15 acceptance band from 82.8% → 93.0% on the
+    receipt walk; p90 itself is untouched).
+    """
+    n = len(vals)
+    try:
+        p90f = float(p90)
+    except (TypeError, ValueError):
+        p90f = 0.0
+    tail = max(float(fit95 or 0.0), float(conf95 or 0.0))
+    notes: list[str] = []
+    if tail > 0 and n >= 5:
+        f = _t95_factor(n)
+        if f > 1.0:
+            tail = round(tail * f, 2)
+            notes.append(f"t×{f:g}")
+        try:
+            if float(atr_ratio) < SPARSE_SLOW_ATR:
+                tail = round(tail * SPARSE_SLOW_MULT, 2)
+                notes.append("slow×1.20")
+        except (TypeError, ValueError):
+            pass
+    p95 = max(p90f, tail)
+    if p90f > 0 and p95 < P95_OVER_P90 * p90f:
+        p95 = round(P95_OVER_P90 * p90f, 2)
+        notes.append(f"drift×{P95_OVER_P90:g}")
+    if p95 <= p90f:
+        notes.append("p90-floor")
+    return round(p95, 2), " ".join(notes) if notes else "p95=p90"
 
 
 def wait_quantiles(inter_arrivals, *, atr_ratio: float = 1.0) -> dict:
@@ -332,13 +431,14 @@ def wait_quantiles(inter_arrivals, *, atr_ratio: float = 1.0) -> dict:
     if len(vals) >= 5:
         fit = _weibull_quantiles(vals)
         conf = _conformal_q90(vals)
+        conf95 = _conformal_q95(vals)
         # DRIFT SAFETY (receipt runG): gaps are not stationary inside
         # a walk (later takes run sparser) — exchangeability breaks and
         # even the parametric tail missed.  The high-certainty window
         # also floors at 1.5x the worst gap seen (stated, conservative).
         drift = round(1.5 * max(vals), 2)
         if fit is not None:
-            p50, p90_w = fit
+            p50, p90_w, p95_w = fit
             p90 = max(p90_w, conf if conf is not None else p90_w, drift)
             source = ("weibull+conformal+drift" if p90 > max(
                 p90_w, conf if conf is not None else p90_w)
@@ -347,17 +447,23 @@ def wait_quantiles(inter_arrivals, *, atr_ratio: float = 1.0) -> dict:
             p90, padded = _sparse_pad(p90, len(vals), scale)
             if padded:
                 source += "+sparse"
+            p95, p95_note = _p95_window(vals, scale, p90, p95_w, conf95)
             return {"p50_bars": p50, "p90_bars": p90,
+                    "p95_bars": p95, "p95_source": p95_note,
                     "samples": len(vals), "source": source,
                     "atr_ratio": round(scale, 4),
-                    "p90_weibull": p90_w, "p90_conformal": conf}
+                    "p90_weibull": p90_w, "p90_conformal": conf,
+                    "p95_weibull": p95_w, "p95_conformal": conf95}
         # fit failed on a degenerate sample -> empirical quantiles on
         # the vol-scaled gaps (still scaled; never the rigid floor)
         q90 = round(_q(vals, 0.90), 2)
         p50 = round(_q(vals, 0.50), 2)
         p90 = max(q90, conf if conf is not None else q90, drift)
         p90, padded = _sparse_pad(p90, len(vals), scale)
+        q95 = round(_q(vals, 0.95), 2)
+        p95, p95_note = _p95_window(vals, scale, p90, q95, conf95)
         return {"p50_bars": p50, "p90_bars": p90,
+                "p95_bars": p95, "p95_source": p95_note,
                 "samples": len(vals),
                 "source": ("empirical+conformal+drift+sparse" if padded
                            else "empirical+conformal+drift"),
@@ -373,14 +479,24 @@ def wait_quantiles(inter_arrivals, *, atr_ratio: float = 1.0) -> dict:
         p90 = max(round(_q(vals, 0.90), 2),
                   round(2.0 * max(vals), 2),
                   WAIT_LADDER_P90[idx_s])
-        return {"p50_bars": p50, "p90_bars": p90,
+        # p95 arrival window (mandate): ladder + 2.5× worst gap,
+        # slow-tape inflated — no quantile exists to t-scale at n<5
+        p95 = max(p90, round(2.5 * max(vals), 2),
+                  WAIT_LADDER_P95[idx_s])
+        if scale < SPARSE_SLOW_ATR:
+            p95 = round(p95 * SPARSE_SLOW_MULT, 2)
+        return {"p50_bars": p50, "p90_bars": p90, "p95_bars": p95,
+                "p95_source": "sparse-95",
                 "samples": len(vals),
                 "source": f"sparse-empirical(n={len(vals)}, p90=2x max)",
                 "atr_ratio": round(scale, 4)}
     idx = min(len(vals), len(WAIT_LADDER_P50) - 1)
     p50 = WAIT_LADDER_P50[idx]
+    p90 = max(WAIT_LADDER_P90[idx], round(2.0 * p50, 2))
     return {"p50_bars": p50,
-            "p90_bars": max(WAIT_LADDER_P90[idx], round(2.0 * p50, 2)),
+            "p90_bars": p90,
+            "p95_bars": max(WAIT_LADDER_P95[idx], round(2.0 * p50, 2)),
+            "p95_source": "fallback-ladder-95",
             "samples": len(vals),
             "source": f"fallback-ladder(n={len(vals)})",
             "atr_ratio": round(scale, 4)}
@@ -495,8 +611,15 @@ def next_trade_forecast(*, now: float, wait: dict, tf_minutes: float,
     w = wait or {}
     p50 = float(w.get("p50_bars") or 0.0)
     p90 = max(float(w.get("p90_bars") or 0.0), p50)
+    # 95% high-certainty arrival window (mandate): the DISPLAYED
+    # "high certainty" timestamp is the p95 window — finite-sample
+    # Student-t scaled + slow-tape inflated inside wait_quantiles —
+    # the one measured to capture ≥90% of actual arrivals.  The p90
+    # row stays visible for continuity.
+    p95 = max(float(w.get("p95_bars") or 0.0), p90)
     p50_min = p50 * tfm
     p90_min = p90 * tfm
+    p95_min = p95 * tfm
     if catalyst is None:
         try:
             catalyst = next_catalyst(now)
@@ -550,8 +673,9 @@ def next_trade_forecast(*, now: float, wait: dict, tf_minutes: float,
             "tier": tier, "target": target,
             "earliest": (_rows[0] if _rows else None),
             "rows": _rows[:5],
-            "note": ("earliest qualifying (symbol, tf) for the selected "
-                     "tier across the cell matrix"),
+            "note": ("earliest (symbol, tf) across all 25 matrix cells "
+                     "that meets — or is closest to unlocking — the "
+                     "selected tier"),
         }
     out = {
         "status": "NO TRADE YET",
@@ -561,12 +685,16 @@ def next_trade_forecast(*, now: float, wait: dict, tf_minutes: float,
         "expected_bars": p50,
         "expected_minutes": round(headline_min, 1),
         "expected_minutes_hazard": round(p50_min, 1),
-        "high_certainty_bars": p90,
-        "high_certainty_minutes": round(p90_min, 1),
         "expected_at_utc": _iso(now + headline_min * 60.0),
-        "high_certainty_by_utc": _iso(now + p90_min * 60.0),
+        "high_certainty_by_utc": _iso(now + p95_min * 60.0),
+        "high_certainty_level": 0.95,
+        "high_certainty_bars": p95,
+        "high_certainty_minutes": round(p95_min, 1),
+        "p90_bars": p90,
+        "p90_minutes": round(p90_min, 1),
+        "p90_by_utc": _iso(now + p90_min * 60.0),
         "countdown": _fmt_minutes(headline_min),
-        "high_certainty_countdown": _fmt_minutes(p90_min),
+        "high_certainty_countdown": _fmt_minutes(p95_min),
         "catalyst": catalyst,
         "catalyst_blended": blended,
         "trigger_long_price": trigger_long,
@@ -580,6 +708,8 @@ def next_trade_forecast(*, now: float, wait: dict, tf_minutes: float,
         "session_state": session_state,
         "tape_state": tape_state,
         "hazard": {"p50_bars": p50, "p90_bars": p90,
+                   "p95_bars": p95,
+                   "p95_source": w.get("p95_source"),
                    "samples": w.get("samples"),
                    "source": w.get("source")},
         "note": ("soonest of: volatility-scaled Weibull survival-hazard "

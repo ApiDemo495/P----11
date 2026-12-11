@@ -130,40 +130,47 @@ def test_project_p_at_r_identity_and_edge_carry_over():
 
 
 def test_tier_geometry_picks_widest_clearing_r_and_respects_rr_min():
-    from app.rr_geometry import tier_geometry
+    from app.rr_geometry import TIER_R_RUNGS, tier_geometry
     g = tier_geometry(stop_bps=100.0, round_trip_bps=12.0,
                       p_base=0.64, r_base=2.0, target=0.62)
     assert g["feasible"] is True
-    # 2:1 projects to 0.64 ≥ 0.62 but its EV at stop100/rt12 is
-    # 0.64 − 0.56 > 0 — widest rung wins, so the shipped pair stays
+    # 0.62 is outside the five button floors → the legacy shared
+    # ladder answers: 2:1 projects to 0.64 ≥ 0.62 with EV > 0
     assert g["r"] == 2.0
     assert g["p_est"] >= 0.62 and g["ev"] > 0
-    # tightening path: base below the floor; after the projection
-    # prior margin the widest rung that still clears is 0.8 (asymmetric
-    # search — 1.0 no longer clears once the prior haircut is paid)
+    # tightening path: base below the floor; the widest rung that
+    # still clears is 0.8 (asymmetric search)
     g3 = tier_geometry(stop_bps=100.0, round_trip_bps=12.0,
                        p_base=0.58, r_base=2.0, target=0.62)
     assert g3["feasible"] and g3["r"] == 0.8
     assert g3["p_est"] >= 0.62 and g3["ev"] > 0
     # widest-first keeps the wide rungs when they clear
     assert g["r"] >= 1.0
-    # a tier already cleared at the shipped geometry keeps it (widest)
+    # OK OK's ladder (mandate) is (0.35, 0.50, 0.65) — identity is
+    # NOT tradable for ok, so the widest rung that clears is 0.65
     g2 = tier_geometry(stop_bps=100.0, round_trip_bps=12.0,
                        p_base=0.80, r_base=2.0, target=0.70)
-    assert g2["feasible"] and g2["r"] == 2.0
-    # ASYMMETRIC SEARCH (user order 2026-12-10): with a wide structural
-    # stop the ladder may select a SUB-1:1 rung when net EV > 0 — the
-    # R>=1 floor is reversed for the tier path only.
+    assert g2["feasible"] and g2["r"] == 0.65
+    assert g2["p_est"] >= 0.70 and g2["ev"] > 0
+    # with a wide structural stop the asymmetric search lands on a
+    # sub-1:1 rung when net EV > 0
     g4 = tier_geometry(stop_bps=400.0, round_trip_bps=30.0,
                        p_base=0.55, r_base=2.0, target=0.70)
     assert g4["feasible"] is True
-    assert g4["r"] < 1.0          # 0.65: tight TP, structural SL
+    assert g4["r"] < 1.0
     assert g4["p_est"] >= 0.70 and g4["ev"] > 0
-    assert g4["r"] in (0.8, 0.65, 0.5, 0.35, 0.25)
-    # the shared ladder is the user's exact set
+    assert g4["r"] in TIER_R_RUNGS[0.70]
+    # the shared legacy ladder + the mandate's per-tier sets
     from app.rr_geometry import R_LADDER, RR_MIN_TIER
     assert R_LADDER == (2.0, 1.5, 1.3, 1.0, 0.8, 0.65, 0.5, 0.35, 0.25)
     assert RR_MIN_TIER == 0.25
+    assert TIER_R_RUNGS == {
+        0.50: (0.80, 1.0, 1.3, 1.5, 2.0),
+        0.60: (0.55, 0.75, 1.0, 1.3),
+        0.70: (0.35, 0.50, 0.65),
+        0.80: (0.20, 0.30, 0.40),
+        0.90: (0.10, 0.15, 0.22),
+    }
 
 
 def test_tier_geometry_refuses_when_no_rung_is_net_ev_positive():
@@ -808,85 +815,69 @@ def test_sub1_tail_filter_blocks_turbulent_tight_hard_takes(monkeypatch):
     assert out3.get("sub1") is None and out3.get("passed") is True
 
 
-def test_easy_normal_ladder_locked_to_070_bands():
-    """Receipt rule: easy/normal gate only on rungs in [0.70, 1.5].
+def test_per_tier_rung_ladders_and_fair_share():
+    """Mandate 2026-12-10: each tier trades ONLY its own rungs.
 
-    Their pooled r2.0-identity and sub-0.70 sources realized ≈50–55%
-    against 0.50–0.66 quotes (runs S/T + runL taken_rows) — below the
-    50/60 floors — so the ladder for target ≤0.65 excludes identity
-    and tight rungs; ok/hard/extreme keep the full ladder.
+    Easy [0.80..2.0] · Normal [0.55..1.3] · OK [0.35,0.50,0.65] ·
+    Hard [0.20,0.30,0.40] + MTF · Extreme [0.10,0.15,0.22] +
+    top-decile MTF — the sub-0.25R rungs exist because barrier
+    probability ≈1/(1+R) (83% at 0.20, 91% at 0.10), the only place
+    80/90% floors can be certified on this tape.
     """
-    from app.rr_geometry import tier_geometry
-    kw = {"stop_bps": 100, "round_trip_bps": 20}
-    # easy: identity excluded → widest allowed rung answers
-    g = tier_geometry(p_base=0.75, r_base=2.0, target=0.50,
-                      r_min=0.70, r_max=1.5, **kw)
-    assert g["feasible"] and 0.70 <= g["r"] <= 1.5
-    # without the cap the same inputs would gate at identity
-    g2 = tier_geometry(p_base=0.75, r_base=2.0, target=0.50, **kw)
-    assert g2["feasible"] and g2["r"] == 2.0
-    # weak normal cell: nothing in [0.70, 0.8] clears 0.60 → honest
-    # infeasible (sub-0.70 rungs are locked out for this tier)
-    g3 = tier_geometry(p_base=0.45, r_base=2.0, target=0.60,
-                       r_min=0.70, r_max=0.8, **kw)
-    assert g3["feasible"] is False
-    # strong normal cell caps at 0.8 — never identity, r1.3 or r1.5
-    # (identity/1.3/1.5 realized ≈50–57% for normal across runs
-    # S/U/V while its measured r0.8 bucket realizes 68.4%)
-    g5 = tier_geometry(p_base=0.75, r_base=2.0, target=0.60,
-                       r_min=0.70, r_max=0.8, **kw)
-    assert g5["feasible"] and g5["r"] == 0.8
-    # ok locks to the SINGLE rung r0.5 (its measured lt1 bucket is
-    # the only source clearing the 70 floor: identity r2.0 pooled
-    # n46 @66.5; r_max=1.5 starved gated n to 7 in runW) — hard and
-    # extreme keep the full ladder (identity realizes 80–100%)
-    from app.rr_geometry import TIER_LADDER_LOCK
-    assert TIER_LADDER_LOCK[0.70] == (0.5, 0.5)
-    assert 0.80 not in TIER_LADDER_LOCK and 0.90 not in TIER_LADDER_LOCK
-    g6 = tier_geometry(p_base=0.95, r_base=2.0, target=0.70,
-                       r_min=0.5, r_max=0.5, **kw)
-    assert g6["feasible"] and g6["r"] == 0.5
-    # identity stays available for hard (not in the lock)
-    g7 = tier_geometry(p_base=0.90, r_base=2.0, target=0.80, **kw)
-    assert g7["feasible"] and g7["r"] == 2.0
-    # ok keeps the full ladder incl. identity under z=2.05 + Δ
-    g4 = tier_geometry(p_base=0.85, r_base=2.0, target=0.70, **kw)
-    assert g4["feasible"] and g4["r"] == 2.0
-
-
-def test_projection_selection_bias_and_fair_share_units():
-    from app.rr_geometry import fair_share_r, projection_target_bias
-    # receipt-measured Δ on carry-over probabilities (runs K+L+Q
-    # taken_rows, psrc=projected): ok −14pp / hard −23pp / extreme
-    # −6…−50pp hot against realized; easy carries NO key (its r≥1.0
-    # carry-over clears its floor), normal's 0.27 sits ABOVE its
-    # locked rung's maximum carry-over (0.859−0.60=0.259) so that
-    # quote-blind projection can never clear 0.60 and the tier gates
-    # on the measured N≥200 bucket only (pooled 67.3%)
-    assert projection_target_bias(0.60) == 0.27
-    # ok's 0.30 sits above its locked r0.5 rung's maximum carry-over
-    # (0.97 − 0.30 = 0.67 < 0.70): ok's sub-1 projection realized
-    # 60.6% at raw ≈0.83 (runL n33) vs its measured bucket 75–100%
-    assert projection_target_bias(0.70) == 0.30
-    assert projection_target_bias(0.80) == 0.23
-    assert projection_target_bias(0.90) == 0.10
-    assert projection_target_bias(0.50) == 0.0
-    assert projection_target_bias(None) == 0.0
-    # the blocking arithmetic: no sub-1 carry-over can reach ok's floor
-    from app.rr_geometry import project_p_at_r
-    assert project_p_at_r(1.0, 2.0, 0.5) - 0.30 < 0.70
-    # model-free fair-share teaching rung: widest r with 1/(1+r)≥target
-    assert fair_share_r(0.70) == 0.35
-    assert fair_share_r(0.80) == 0.25
-    assert fair_share_r(0.90) == 0.25   # no rung clears 0.90 → r_min
+    from app.rr_geometry import TIER_R_RUNGS, fair_share_r, tier_geometry
+    # fair-share teaching rung per tier = widest rung whose model-free
+    # 1/(1+R) share clears the floor
     assert fair_share_r(0.50) == 1.0
+    assert fair_share_r(0.60) == 0.55
+    assert fair_share_r(0.70) == 0.35
+    assert fair_share_r(0.80) == 0.20
+    assert fair_share_r(0.90) == 0.10
+    # legacy targets keep the shared R_LADDER walk (0.5556… no rung
+    # above 0.5 clears 0.62 → the walk lands on 0.5)
+    assert fair_share_r(0.62) == 0.5
+    kw = {"stop_bps": 100, "round_trip_bps": 20}
+    # easy keeps identity (its ladder includes 2.0)
+    g = tier_geometry(p_base=0.75, r_base=2.0, target=0.50, **kw)
+    assert g["feasible"] and g["r"] == 2.0
+    # weak easy: nothing in [0.80..2.0] clears 0.50 with EV → wait
+    g2 = tier_geometry(p_base=0.45, r_base=2.0, target=0.50, **kw)
+    assert g2["feasible"] is False
+    # normal's widest rung is 1.3 (identity/1.5 are NOT in its ladder)
+    g3 = tier_geometry(p_base=0.75, r_base=2.0, target=0.60, **kw)
+    assert g3["feasible"] and g3["r"] == 1.3
+    assert 2.0 not in TIER_R_RUNGS[0.60] and 1.5 not in TIER_R_RUNGS[0.60]
+    # weak normal: sub-floor rungs can't pay fees → honest infeasible
+    g4 = tier_geometry(p_base=0.45, r_base=2.0, target=0.60, **kw)
+    assert g4["feasible"] is False
+    # ok: identity excluded — widest is 0.65
+    g5 = tier_geometry(p_base=0.95, r_base=2.0, target=0.70, **kw)
+    assert g5["feasible"] and g5["r"] == 0.65
+    # hard: sub-0.25R ladder + fee clearance (TP > 2.2 × rt = 44bp);
+    # stop 300 makes 0.20×300=60 > 44 ✓ — identity never answers.
+    # Structure tiers select the TIGHTEST fee-clearable rung (their
+    # contract is the realized WR floor; receipt run1j: widest-first
+    # gated extreme at r0.22 → 4/5 = 80% < 90).
+    g6 = tier_geometry(p_base=0.90, r_base=2.0, target=0.80,
+                       stop_bps=300, round_trip_bps=20)
+    assert g6["feasible"] and g6["r"] == 0.20
+    assert g6.get("fee_clear", {}).get("ok") is True
+    # thin stop: every hard rung fails fee clearance → infeasible
+    g7 = tier_geometry(p_base=0.90, r_base=2.0, target=0.80, **kw)
+    assert g7["feasible"] is False
+    assert "fee" in (g7.get("reason") or "")
+    # extreme: deepest rungs, fee-cleared on a structural stop
+    g8 = tier_geometry(p_base=0.95, r_base=2.0, target=0.90,
+                       stop_bps=300, round_trip_bps=12)
+    assert g8["feasible"] and g8["r"] in (0.22, 0.15, 0.10)
 
 
-def test_engine_projection_carries_the_bias_before_gating(monkeypatch):
-    # p_base 0.75 < 0.80 floor → geometry selects a tight rung; with
-    # no lane/bucket evidence the projection quotes ~0.844 — the
-    # selection-bias Δ (0.23) must pull it below the floor so the
-    # take waits for measured evidence instead of passing hot.
+def test_engine_projection_is_raw_and_cutoff_is_the_primary_gate(
+        monkeypatch):
+    # The parametric selection-bias subtraction is GONE (mandate
+    # 2026-12-10): the projection quotes raw, and the primary floor
+    # verdict is the empirical cutoff (score ≥ τ ∧ R ≤ R_T).  With
+    # no rows to solve a cutoff from, the gate falls back to the
+    # legacy calibrated-p floor and reports cutoff_passed=None.
     eng, _ = _gate_stub(monkeypatch, p=0.75)
     import app.calib as calib_mod
     import app.rr_geometry as rr_geom
@@ -898,7 +889,7 @@ def test_engine_projection_carries_the_bias_before_gating(monkeypatch):
         raising=False)
     monkeypatch.setattr(
         rr_geom, "tier_geometry",
-        lambda **kw: {"feasible": True, "r": 0.5,
+        lambda **kw: {"feasible": True, "r": 0.40,
                       "r_base": 2.0, "reason": None},
         raising=False)
     import app.engine as eng_mod
@@ -908,9 +899,25 @@ def test_engine_projection_carries_the_bias_before_gating(monkeypatch):
           "round_trip_bps": 30.0, "pop": True}
     out = eng_mod.PredictionEngine._tier_gate(eng, "ETH", "tf1", 0.9,
                                               **kw)
-    assert out.get("proj_bias") == 0.23
-    assert out.get("p") is not None and out["p"] < 0.80
-    assert out.get("passed") is False
+    # raw carry-over: 1/1.4 + 0.5×(0.75−1/3) − 0.03 ≈ 0.844 — no Δ
+    assert out.get("proj_bias") is None
+    assert out.get("p") is not None and out["p"] > 0.80
+    # no rows → no cutoff → legacy floor mode, confluence decides
+    assert out.get("cutoff") is None
+    assert out.get("cutoff_passed") is None
+    assert out.get("passed") is False          # tf1-tf3 dirs missing
+    assert out.get("confluence_failed") is True
+    # unanimous dirs → the legacy p-floor (0.844 ≥ 0.80) passes
+    import time as _t
+    now = _t.time()
+    eng._last_dirs = {("ETH", "tf1"): (now, 1),
+                      ("ETH", "tf2"): (now, 1),
+                      ("ETH", "tf3"): (now, 1)}
+    eng._analyse_ctx[("ETH", "tf1")] = {"abstention": True,
+                                        "tier": "hard"}
+    out2 = eng_mod.PredictionEngine._tier_gate(eng, "ETH", "tf1", 0.9,
+                                               **kw)
+    assert out2.get("passed") is True
 
 
 def test_sparse_pad_constant_is_receipt_calibrated():

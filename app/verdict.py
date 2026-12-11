@@ -282,6 +282,8 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
                     tier: str = "easy",
                     calibrated_p: float | None = None,
                     calibrated_n: int = 0,
+                    cutoff_pass: bool | None = None,
+                    cutoff: dict | None = None,
                     regime_conflict: dict | None = None,
                     trend_flip: dict | None = None,
                     impulse_rescue: dict | None = None,
@@ -319,19 +321,58 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
                              "text": "the analysis resolved no side"}]}
 
     # ── WR TIER GATE (abstention ON, feature 2026-12-10) ───────────────
-    # ON mode compares the CALIBRATED win probability (never raw
-    # confidence — app/calib.calibrated_win_prob) against the tier
-    # floor BEFORE any other label: a below-floor card is always WAIT
-    # so the Future Trade Window Forecaster owns the message.  OFF mode
-    # never reaches here — the continuous doctrine (only measured
-    # negative EV blocks) is untouched.  Passing the tier does NOT
-    # bypass the EV / break-even blockers further down.
+    # ON mode.  The PRIMARY decision is the closed-loop empirical
+    # cutoff (app/calib.solve_empirical_cutoff): `cutoff_pass` is the
+    # engine's verdict of `score ≥ τ_T ∧ R ≤ R_T` on the solved
+    # (τ, R_T) — a below-cutoff card is always WAIT so the Future
+    # Trade Window Forecaster owns the message.  When no cutoff has
+    # been solved yet (cold store) the legacy calibrated-probability
+    # floor check applies, and a card with NO calibration at all
+    # always WAITs — raw confidence is never compared to a floor.
+    # OFF mode never reaches here — the continuous doctrine (only
+    # measured negative EV blocks) is untouched.  Passing the tier
+    # does NOT bypass the EV / break-even blockers further down.
     _abst: dict | None = None
     if abstention_enabled:
         from .mandate_cfg import tier_label, tier_target
         _tgt = tier_target(tier)
         _lab = tier_label(tier)
-        if calibrated_p is None:
+        if cutoff_pass is not None:
+            # closed-loop path: the engine already solved/applied the
+            # empirical cutoff — mirror its verdict verbatim
+            if not cutoff_pass:
+                _co = cutoff or {}
+                _why = (f"Empirical cutoff not met (score < τ "
+                        f"{_co.get('tau', '—')} or R > "
+                        f"{_co.get('r_max', '—')}) — "
+                        f"{_lab} ({_tgt:.0%}) requires the "
+                        f"walk-forward-verified threshold")
+                return {
+                    "worth": False,
+                    "label": "WAIT — TIER FILTER",
+                    "score": 0.0,
+                    "breakeven": None,
+                    "why": _why,
+                    "reasons": [{"kind": "against", "text": _why}],
+                    "detail": "tier gate · forecaster armed",
+                    "abstention": {"enabled": True, "tier": str(tier),
+                                   "tier_label": _lab, "target": _tgt,
+                                   "calibrated_win_prob": (
+                                       round(float(calibrated_p), 4)
+                                       if calibrated_p is not None
+                                       else None),
+                                   "passed": False,
+                                   "cutoff": _co,
+                                   "source": "empirical-cutoff"},
+                }
+            _abst = {"enabled": True, "tier": str(tier),
+                     "tier_label": _lab, "target": _tgt,
+                     "calibrated_win_prob": (
+                         round(float(calibrated_p), 4)
+                         if calibrated_p is not None else None),
+                     "passed": True, "cutoff": cutoff or None,
+                     "source": "empirical-cutoff"}
+        elif calibrated_p is None:
             return {
                 "worth": False,
                 "label": "WAIT — TIER FILTER",
@@ -349,7 +390,7 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
                                "passed": False,
                                "source": "insufficient"},
             }
-        if float(calibrated_p) < _tgt:
+        if _abst is None and float(calibrated_p) < _tgt:
             _why = (f"Calibrated WR {float(calibrated_p):.1%} "
                     f"< {_lab} ({_tgt:.0%})")
             return {
@@ -367,10 +408,12 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
                                "passed": False,
                                "source": "tier-gate"},
             }
-        _abst = {"enabled": True, "tier": str(tier), "tier_label": _lab,
-                 "target": _tgt, "calibrated_win_prob": round(
-                     float(calibrated_p), 4),
-                 "passed": True, "source": "tier-gate"}
+        if _abst is None:
+            _abst = {"enabled": True, "tier": str(tier),
+                     "tier_label": _lab, "target": _tgt,
+                     "calibrated_win_prob": round(
+                         float(calibrated_p), 4),
+                     "passed": True, "source": "tier-gate"}
 
     # ── 1. payoff arithmetic: what win rate does this trade even need? ──
     breakeven = None

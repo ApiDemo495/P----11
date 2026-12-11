@@ -664,92 +664,68 @@ VPIN_MAX_TIER = 0.35
 #: the prior odds carry an explicit margin until a lane measures them.
 PROJECTION_PRIOR_MARGIN = 0.03
 
-#: SELECTION-BIAS CORRECTION on CARRY-OVER (projected) probabilities,
-#: keyed by the tier floor they are compared against (final precision
-#: pass; measured OOF on receipt runs K+L+Q taken_rows, psrc=projected):
-#: at a tight rung the model's quoted p ran ok −14pp / hard −23pp /
-#: extreme −6…−50pp hot against realized wins — the classic noise-
-#: selection effect at a high pass boundary (easy's boundaries run
-#: +11…+17pp UNDER, hence no easy key).  Subtract before tier gating,
-#: exactly like the fit-level OOF Δ — with these values the
-#: Δ-corrected projection falls below the ok/hard/extreme floors, so
-#: those tiers gate on measured lane/bucket evidence only (live's
-#: global store answers from the N≥200 bucket; the walk-forward
-#: teaches its own pools).  normal carries NO key: its projection at
-#: r≥0.65 realized 71–77% (runL, n33) — the best source that tier
-#: has — and blocking it (runR's temporary 0.60:0.08) left normal on
-#: measured-only takes at 57.7%, below the 60% floor.
-#: normal's key is set ABOVE the maximum possible carry-over quote
-#: at its locked r0.8 rung (0.859 at p_base=1.0 → 0.859−0.60=0.259)
-#: so its projection can NEVER clear the 0.60 floor: normal's
-#: projected quotes realized 59.4% pooled (runs U/V) with no
-#: discrimination by quote level (V split 59/60/50 across quote
-#: thirds; r0.8-projection specifically 50% pooled, n22) — a
-#: quote-blind source cannot certify the floor, so the fallback
-#: waits and the tier gates only on the measured N≥200 bucket at
-#: its locked r0.8 rung (pooled 67.3%, n30 across U/V/W).  easy
-#: carries no key (its r≥1.0 carry-over realizes 55–71% against
-#: 0.50–0.58 quotes — comfortably clear of its floor).
-#: ok's key likewise sits ABOVE its locked r0.5 rung's maximum
-#: carry-over (0.97 − 0.30 = 0.67 < 0.70): ok's sub-1 projection
-#: realized 60.6% at raw quotes ≈0.83 (runL n33) while its measured
-#: N≥200 bucket at the same rungs realizes 75–100% — so ok gates on
-#: the bucket alone.
-PROJECTION_TARGET_BIAS: dict[float, float] = {
-    0.60: 0.27, 0.70: 0.30, 0.80: 0.23, 0.90: 0.10,
+#: PER-TIER R:R LADDERS (closed-loop mandate 2026-12-10): each tier
+#: may only trade its own rung set.  The sub-0.25R rungs for hard/
+#: extreme exist because barrier probability at R is ≈1/(1+R) — at
+#: R=0.20 the barrier itself pays ≈83%, at R=0.10 ≈91% — which is
+#: the only place a floor of 80/90% can be certified on this tape
+#: (the r2.0-identity tail realized ≈76% pooled for hard and is
+#: structurally n0-2 for extreme).  Listed tight→wide; selection
+#: iterates widest-first.  The solver (app/calib.solve_empirical_
+#: cutoff) additionally caps the ladder top at the solved R_T.
+TIER_R_RUNGS: dict[float, tuple[float, ...]] = {
+    0.50: (0.80, 1.0, 1.3, 1.5, 2.0),
+    0.60: (0.55, 0.75, 1.0, 1.3),
+    0.70: (0.35, 0.50, 0.65),
+    0.80: (0.20, 0.30, 0.40),
+    0.90: (0.10, 0.15, 0.22),
 }
 
-#: PER-TIER LADDER LOCK (receipt runs S/V/W/X taken_rows): target →
-#: (r_min, r_max) passed to tier_geometry.
-#:   easy   0.50 → [0.70, 1.5]: its pooled r2.0-identity and sub-0.70
-#:          sources realized ≈50–55% vs 0.50–0.66 quotes;
-#:   normal 0.60 → [0.70, 0.8]: identity/1.0/1.3/1.5 realizes
-#:          ≈50–60% (runU r1.3/1.5 n26 @47–57, runV r1.0 n52 @57.7)
-#:          while the measured r0.8 bucket realizes 67.3%;
-#:   ok     0.70 → [0.5, 0.5]: a SINGLE rung — its measured lt1
-#:          bucket (75–100%, runs T/V/W/X) is the only source that
-#:          clears the 70 floor; identity r2.0 realized 54–86%
-#:          across runs (pooled n46 @66.5) and the r_max=1.5
-#:          alternative starved gated n to 7 (runW).  r0.5 is the
-#:          widest rung whose fee breakeven (~0.68) stays under the
-#:          0.70 LCB, so it is the only EV-positive single rung;
-#:   hard/extreme keep the full ladder: identity realizes 80–100%
-#:          under z=2.05 + Δ (pooled ≈93/100).
-TIER_LADDER_LOCK: dict[float, tuple[float, float]] = {
-    0.50: (0.70, 1.5),
-    0.60: (0.70, 0.8),
-    0.70: (0.5, 0.5),
-}
+#: Extreme's MTF leg is TOP-DECILE, not merely unanimous: the share
+#: of fresh sibling timeframes agreeing with the side must sit at or
+#: above this quantile of the cell's own alignment history (n <
+#: ALIGN_MIN_HISTORY falls back to unanimous-on-available — never an
+#: invented percentile).
+ALIGN_TOP_DECILE = 0.90
+ALIGN_MIN_HISTORY = 20
 
 
-def projection_target_bias(target) -> float:
-    """Δ to subtract from a carry-over probability at this tier floor."""
+def tier_rungs(target) -> tuple[float, ...] | None:
+    """The tier's own ladder (None for targets outside the five)."""
     try:
-        t = round(float(target), 2)
+        return TIER_R_RUNGS.get(round(float(target), 2))
     except (TypeError, ValueError):
-        return 0.0
-    return float(PROJECTION_TARGET_BIAS.get(t, 0.0))
+        return None
 
 
-def fair_share_r(target, r_min: float = RR_MIN_TIER) -> float:
+def fair_share_r(target, r_min: float | None = None) -> float:
     """Widest ladder rung whose MODEL-FREE fair share clears ``target``.
 
     Teaching geometry for the walk-forward's measured-evidence
     warm-up: 1/(1+r) ≥ target, no calibration or edge assumed —
     a warm take taught here grades honestly and is never counted as
-    a pass (targets above the tightest rung's fair share fall back
-    to ``r_min``).
+    a pass.  Uses the tier's OWN ladder when it has one (easy 1.0,
+    normal 0.55, ok 0.35, hard 0.20, extreme 0.10), so the warm-up
+    teaches exactly where the gate will later look; targets outside
+    the five keep the legacy R_LADDER walk.
     """
     try:
         t = float(target)
     except (TypeError, ValueError):
-        return r_min
+        return float(RR_MIN_TIER if r_min is None else r_min)
+    rungs = tier_rungs(t)
+    if rungs is not None:
+        for r in sorted(rungs, reverse=True):
+            if 1.0 / (1.0 + r) >= t - 1e-9:
+                return float(r)
+        return float(min(rungs))
+    floor = RR_MIN_TIER if r_min is None else float(r_min)
     for r in R_LADDER:
         if r <= 0:
             continue
         if 1.0 / (1.0 + r) >= t - 1e-9:
             return float(r)
-    return float(r_min)
+    return float(floor)
 
 
 #: Share of the base-geometry edge carried to a tighter geometry.
@@ -871,43 +847,108 @@ def project_p_at_r(p_base: float, r_base: float, r: float) -> float:
 
 
 def tier_geometry(*, stop_bps: float, round_trip_bps: float,
-                  p_base: float, r_base: float, target: float,
-                  r_min: float = RR_MIN_TIER,
+                  p_base: float | None, r_base: float, target: float,
+                  r_min: float | None = None,
                   r_max: float | None = None) -> dict[str, Any]:
-    """Widest R:R whose projected probability clears the tier AND beats
-    the fee-inclusive breakeven (net EV > 0).  ``feasible: False`` when
-    no rung does — the caller then WAITs with the honest note rather
-    than pretending a geometry exists.
+    """Widest R:R the tier may trade at this slot.
 
-    ``r_max`` caps the ladder top (the shipped ``r_base`` stays the
-    projection's reference geometry).  The walk-forward receipt uses
-    ``r_min=0.70, r_max=1.5`` for easy/normal: those tiers' pooled
-    identity-2:1 and sub-0.70 sources realized ≈50–55% against
-    0.50–0.66 quotes (runs S/T + runL), so only rungs ≥0.70 can
-    certify their floors; ok/hard/extreme keep the full ladder.
+    Ladder = the tier's OWN rungs (:data:`TIER_R_RUNGS`); ``r_max``
+    caps it at the empirical cutoff's solved R_T (``r_min`` an
+    optional explicit floor — the default imposes none so the
+    sub-0.25R rungs stay reachable).
+
+    Feasibility (closed-loop mandate 2026-12-10):
+      * every rung must quote ``p ≥ target`` (the projection must
+        clear the floor at that geometry);
+      * Easy/Normal/OK additionally need net EV > 0 after fees
+        (``p > breakeven(stop, r·stop, round_trip)``);
+      * Hard/Extreme instead pay the minimum fee-clearance
+        ``TP > 2.2 × round_trip`` (app/barriers.fee_clearance_ok) —
+        at R ≤ 0.40 the fee-inclusive breakeven sits above any
+        quotable p, so the mandate certifies those tiers by
+        "every winning trade nets positive profit after fees".
+
+    ``p_base=None`` (a cutoff-gated structure tier whose calibrated
+    lane has no quotable p yet): the p≥target and EV legs are
+    skipped HONESTLY — the solved empirical (τ, R_T) is that tier's
+    floor — and the widest fee-clearable rung ≤ r_max returns with
+    ``p_est=None``; a p is never fabricated.  Non-structure tiers
+    always pass a real p_base (their warm-up requires it).
+    ``feasible: False`` → the caller WAITs with the honest note.
     """
     try:
         stop_bps = float(stop_bps)
         round_trip_bps = float(round_trip_bps)
-        p_base = float(p_base)
+        if p_base is not None:
+            p_base = float(p_base)
         r_base = float(r_base)
         target = float(target)
     except (TypeError, ValueError):
         return {"feasible": False, "reason": "bad geometry inputs",
                 "r": None, "p_est": None}
-    ladder = [r_base] + [r for r in R_LADDER
-                         if r_min <= r < r_base - 1e-9]
-    if r_max is not None:
-        ladder = [r for r in ladder if r <= float(r_max) + 1e-9]
+    strict_fee = target >= TIER_CONFLUENCE_MIN_TARGET   # hard/extreme
+    rungs = tier_rungs(target)
+    if rungs is not None:
+        ladder = [r for r in rungs
+                  if (r_max is None or r <= float(r_max) + 1e-9)
+                  and (r_min is None or r >= float(r_min) - 1e-9)]
+        # EV tiers keep widest-first (best R:R economics); structure
+        # tiers select the TIGHTEST fee-clearable rung — their
+        # contract is the realized WR floor, and the tightest rung
+        # maximizes first-touch probability while fee_clearance_ok
+        # still certifies every win nets positive after fees
+        # (receipt run1j: widest-first gated extreme at r0.22,
+        # fair ≈82% → 4/5 = 80%; tightest r0.10 fair ≈91%).
+        ladder = sorted(ladder, reverse=not strict_fee)
+    else:
+        floor = RR_MIN_TIER if r_min is None else float(r_min)
+        ladder = [r_base] + [r for r in R_LADDER
+                             if floor <= r < r_base - 1e-9]
+        if r_max is not None:
+            ladder = [r for r in ladder if r <= float(r_max) + 1e-9]
     best_ev: dict[str, Any] | None = None
     for r in ladder:
+        if p_base is None:
+            # cutoff-gated structure tier, no quotable p: the solved
+            # empirical cutoff IS the floor — fee clearance still
+            # applies, p_est stays None (never invented)
+            if not strict_fee:
+                continue
+            from .barriers import fee_clearance_ok
+            fc = fee_clearance_ok(r * stop_bps, round_trip_bps)
+            if not fc.get("ok"):
+                continue
+            return {"feasible": True, "r": r, "p_est": None,
+                    "breakeven": breakeven_win_rate(
+                        stop_bps, r * stop_bps, round_trip_bps),
+                    "ev": None, "fee_clear": fc, "r_base": r_base,
+                    "p_base": None,
+                    "note": (f"tight target {r:g}:1 cleared fee "
+                             "clearance on the solved empirical "
+                             "cutoff (no quotable calibrated p "
+                             "yet)")}
         p = project_p_at_r(p_base, r_base, r)
         be = breakeven_win_rate(stop_bps, r * stop_bps, round_trip_bps)
         ev = p - be
         if best_ev is None or ev > float(best_ev.get("ev") or -9e9):
             best_ev = {"r": r, "p_est": p, "breakeven": be,
                        "ev": round(ev, 4)}
-        if p >= target and ev > 0:
+        if p < target:
+            continue
+        if strict_fee:
+            from .barriers import fee_clearance_ok
+            fc = fee_clearance_ok(r * stop_bps, round_trip_bps)
+            if not fc.get("ok"):
+                continue
+            return {"feasible": True, "r": r, "p_est": p,
+                    "breakeven": be, "ev": round(ev, 4),
+                    "fee_clear": fc, "r_base": r_base,
+                    "p_base": round(p_base, 4),
+                    "note": (f"tight target {r:g}:1 cleared the tier "
+                             f"and its fee clearance (TP "
+                             f"{fc['tp_bps']:.1f}bp > "
+                             f"{fc['required_bps']:.1f}bp)") }
+        if ev > 0:
             return {"feasible": True, "r": r, "p_est": p,
                     "breakeven": be, "ev": round(ev, 4),
                     "r_base": r_base, "p_base": round(p_base, 4),
@@ -915,9 +956,15 @@ def tier_geometry(*, stop_bps: float, round_trip_bps: float,
                              if abs(r - r_base) < 1e-9 else
                              f"tighter target {r:g}:1 selected to make "
                              f"{target:.0%} reachable, still net-EV")}
+    if strict_fee:
+        reason = ("no net-EV-positive geometry: every tier rung fails "
+                  "the fee clearance (TP must exceed 2.2 × round trip) "
+                  "or the tier floor")
+    else:
+        reason = ("no net-EV-positive geometry: no R:R ladder "
+                  "rung both clears the tier floor and beats the "
+                  "fee breakeven")
     return {"feasible": False, "r": None, "p_est": None,
-            "r_base": r_base, "p_base": round(p_base, 4),
-            "target": target, "best": best_ev,
-            "reason": ("no net-EV-positive geometry: no R:R ladder "
-                       "rung both clears the tier floor and beats the "
-                       "fee breakeven")}
+            "r_base": r_base,
+            "p_base": (None if p_base is None else round(p_base, 4)),
+            "target": target, "best": best_ev, "reason": reason}

@@ -112,17 +112,19 @@ def run_asset(sym: str, data_root: str) -> dict:
     from app.horizon import wait_quantiles
     from app.moves_risk import risk_block
     from app.rr_geometry import (
+        ALIGN_MIN_HISTORY,
+        ALIGN_TOP_DECILE,
         SUB1_TIGHT_MAX,
         TIER_CONFLUENCE_MIN_TARGET,
         TIER_CONFLUENCE_TFS,
-        TIER_LADDER_LOCK,
         breakeven_win_rate,
         fair_share_r,
         project_p_at_r,
-        projection_target_bias,
         regime_family,
         reynolds_regime,
+        rolling_pct,
         tier_geometry,
+        tier_rungs,
     )
     from backtest.per_tf_real import load_bars
     from backtest.predictor import AppPredictor
@@ -198,7 +200,10 @@ def run_asset(sym: str, data_root: str) -> dict:
         acc[m] = {"taken": [], "waits": [], "fc": [], "slots": 0,
                   "warmup": 0, "infeasible": 0, "conf_blocked": 0,
                   "lane_required": 0, "sub1_blocked": 0,
-                  "ev_blocked": 0}
+                  "ev_blocked": 0, "cutoff_blocked": 0}
+    # extreme's TOP-DECILE alignment history (engine parity: one
+    # symbol-level ring of alignment scores across the walk)
+    align_hist: list[float] = []
     n_off_settles = 0
     censored: dict[str, int] = {m: 0 for m in MODES}
     seed_rows: list[dict] = []   # cold-start seed (walk OOS outcomes)
@@ -277,37 +282,76 @@ def run_asset(sym: str, data_root: str) -> dict:
                 m = tier
                 take, r_sel, p_gate, warm = False, 2.0, None, False
                 gate_src = "none"
-                # per-tier z (ok/hard/extreme = 2.05) + regime pool
+                # per-tier z (ok/hard/extreme = 2.05) + regime pool.
+                # p_base is asked at r=2.0 first (the rung gated takes
+                # occupy); while only warm-up rows exist the query
+                # falls back to the TEACHING rung (fair-share) so the
+                # lane the warm-up fills is the lane that answers —
+                # geometry then projects from that measured rung.
+                r_warm = fair_share_r(target)
                 p_info = calibrated_win_prob(
                     sym, tf, 2.0, conf, calib=mem_c, tier_calib=mem_t,
                     target=target, regime=fam)
                 p_base = p_info.get("p")
+                p_base_r = 2.0
                 if p_base is None:
-                    # calibrator cannot answer yet → take and teach
-                    # (warmup, counted separately; NEVER a raw pass)
+                    p_info = calibrated_win_prob(
+                        sym, tf, r_warm, conf, calib=mem_c,
+                        tier_calib=mem_t, target=target, regime=fam)
+                    p_base = p_info.get("p")
+                    p_base_r = r_warm
+                # COMPOSITE EDGE SCORE S (mandate item 1): the rank
+                # the cutoff solve orders by — the confidence
+                # composite (isotonic × Wilson LCB).  Structure
+                # (tf1-tf3 unanimity, top-decile alignment) stays a
+                # GATE FILTER below (the confluence/align blocks), not
+                # a rank weight: on the receipt walk its factors
+                # measured anti-correlated (structure-clean realized
+                # 76-84% vs pooled 85.7% at extreme).  Recorded for
+                # EVERY tier slot (warm included) so solve and gate
+                # compare the same score.
+                _s = round(min(max(float(conf or 0.0), 0.0), 1.0), 4)
+                rungs = tier_rungs(target)
+                # structure tiers (hard/extreme) may solve their
+                # cutoff before any quotable p exists — their floor
+                # IS the empirical (τ, R_T); easy/normal/ok still
+                # need p_base (EV floor + projection).
+                _struct = target >= TIER_CONFLUENCE_MIN_TARGET
+                cutoff = (mem_t.cutoff_for(target, rungs,
+                                           sym=sym, tf=tf)
+                          if (rungs and (p_base is not None
+                                         or _struct)) else None)
+                _need_p = p_base is None and not _struct
+                if _need_p or cutoff is None:
+                    # CLOSED-LOOP WARM-UP: no empirical (τ, R_T) is
+                    # solved yet (or a non-structure tier cannot
+                    # quote p) — take and teach at the tier's
+                    # fair-share rung (counted separately; NEVER a
+                    # gated pass) until the rows back a cutoff solve.
                     take, warm = True, True
-                    gate_src = "warmup"
+                    r_sel = r_warm
+                    gate_src = ("warmup" if p_base is None
+                                else "warmup-cutoff")
                 else:
-                    # PER-TIER LADDER LOCK (rr_geometry docstring):
-                    # easy/normal/ok are receipt-capped away from the
-                    # rungs whose pooled realization sits below their
-                    # floors (identity/sub-0.70 ≈50–65%); hard and
-                    # extreme keep the full ladder (identity realizes
-                    # 80–100% under z=2.05 + Δ).
-                    _lock = TIER_LADDER_LOCK.get(round(float(target),
-                                                       2))
-                    _lad = ({"r_min": _lock[0], "r_max": _lock[1]}
-                            if _lock else {})
+                    # CLOSED-LOOP LADDER: the tier trades only its own
+                    # rungs (TIER_R_RUNGS), capped at the solved R_T.
+                    # r_base = the rung p_base was measured at (2.0
+                    # once gated takes built that lane, else the
+                    # teaching rung) so the projection math is sound.
                     geom = tier_geometry(
                         stop_bps=stop_bps, round_trip_bps=rt,
-                        p_base=p_base, r_base=2.0, target=target,
-                        **_lad)
+                        # structure tiers: the solved empirical cutoff
+                        # IS the floor — geometry certifies the fee
+                        # clearance only (p ≥ target would reject
+                        # every sub-0.25R rung whenever the projected
+                        # p sits under 0.90, even at huge stops)
+                        p_base=(None if _struct else p_base),
+                        r_base=p_base_r, target=target,
+                        r_max=float(cutoff["r_max"]))
                     if not geom.get("feasible"):
                         acc[m]["infeasible"] += 1
                     r_sel = (float(geom["r"])
                              if geom.get("feasible") else None)
-                    r_fair = (fair_share_r(target)
-                              if target >= 0.70 else None)
                     cand = None
                     if r_sel is not None:
                         cand = calibrated_win_prob(
@@ -318,100 +362,103 @@ def run_asset(sym: str, data_root: str) -> dict:
                                 cand.get("source") or ""
                         ).startswith(("tier-lane", "tier-bucket"))):
                             cand = None
-                    if (cand is None and r_fair is not None
-                            and r_sel != r_fair):
-                        # MEASURED-EVIDENCE HOP (runR receipt): the
-                        # widest model rung has no lane/bucket here
-                        # (thin R1/R0.8 pools; the Δ-blocked
-                        # projection cannot clear ok/hard/extreme), so
-                        # querying it while teaching the fair-share
-                        # rung starved gated n to 9/2/1 — hop the
-                        # QUERY to the rung the warm-up teaches and
-                        # both sides of the evidence share one pool.
-                        r_sel = r_fair
-                        cand = calibrated_win_prob(
-                            sym, tf, r_sel, conf,
-                            calib=mem_c, tier_calib=mem_t,
-                            target=target, regime=fam)
-                        if not (cand.get("p") is not None and str(
-                                cand.get("source") or ""
-                        ).startswith(("tier-lane", "tier-bucket"))):
-                            cand = None
-                    if cand is not None:
-                        p_gate = cand["p"]
-                        gate_src = str(cand.get("source") or "")
-                    elif r_sel is not None:
-                        p_gate = project_p_at_r(p_base, 2.0, r_sel)
-                        gate_src = "projected"
-                        if r_sel < 2.0 - 1e-9 and p_gate is not None:
-                            # selection-bias Δ on the carry-over
-                            # (PROJECTION_TARGET_BIAS), subtracted
-                            # before tier gating — receipt-measured
-                            # on walk-forward projected takes
-                            bias = projection_target_bias(target)
-                            if bias:
-                                p_gate = max(0.0, p_gate - bias)
-                    take = p_gate is not None and p_gate >= target
-                    if take:
-                        # LAYER-3 NET-EV FLOOR: a measured LCB at a
-                        # fair-share rung can clear the tier floor
-                        # while still sitting under the fee-inclusive
-                        # breakeven — strictly positive EV after fees
-                        # is required on the p that actually gates.
-                        be = breakeven_win_rate(
-                            stop_bps, r_sel * stop_bps, rt)
-                        if p_gate <= be:
-                            take = False
-                            acc[m]["ev_blocked"] += 1
-                    # MULTI-TF CONFLUENCE + VPIN (parity with the
-                    # live gate, user order 2026-12-10): hard/
-                    # extreme need tf1-tf3 unanimous on this side.
-                    # VPIN: no aggressor split in this pack → None
-                    # → the toxicity leg is honestly unavailable
-                    # on both sides of the contract.
-                    # hard/extreme additionally need the tf1-tf3
-                    # confluence (lane-LCB when the bucket has
-                    # evidence, else the margin-paid projection —
-                    # runC contract; the lane-only rule of runD-G
-                    # either starved gated n or lost precision)
-                    if (take
-                            and target >= TIER_CONFLUENCE_MIN_TARGET):
-                        for tf_c in TIER_CONFLUENCE_TFS:
-                            if tf_c not in TF_W:
-                                continue
-                            d_c = published_call(
-                                t, tf_c)["direction"]
-                            if d_c != side:
+                    # CLOSED-LOOP CUTOFF GATE (mandate 2026-12-10):
+                    # the take decision is (score ≥ τ_T ∧ R ≤ R_T) on
+                    # the EMPIRICALLY SOLVED cutoff (OOS folds with the
+                    # 2.5pp margin, Wilson z=2.05) — the legacy raw
+                    # p ≥ target projection is telemetry + the EV
+                    # floor only, never the gate itself.
+                    cutoff_pass = False
+                    if (cutoff is not None and geom.get("feasible")
+                            and r_sel is not None
+                            and _s >= float(cutoff["tau"])
+                            and r_sel <= float(cutoff["r_max"]) + 1e-9):
+                        cutoff_pass = True
+                    if cutoff_pass:
+                        take = True
+                        if cand is not None:
+                            p_gate = cand["p"]
+                            gate_src = str(cand.get("source") or "")
+                        elif r_sel is not None and p_base is not None:
+                            p_gate = project_p_at_r(p_base, p_base_r,
+                                                    r_sel)
+                            gate_src = "projected"
+                        else:
+                            p_gate = None
+                            gate_src = "cutoff"
+                        # LAYER-3 NET-EV FLOOR — Easy/Normal/OK only:
+                        # strictly positive EV after fees on the p
+                        # that gates.  Hard/Extreme carry NO p-floor
+                        # here: their fee burden is structural —
+                        # tier_geometry only returns rungs clearing
+                        # fee_clearance_ok (TP > 2.2×round_trip_fee,
+                        # barriers.py), the mandate's Hard/Extreme
+                        # cost contract.
+                        if (p_gate is not None and r_sel is not None
+                                and target < TIER_CONFLUENCE_MIN_TARGET):
+                            be = breakeven_win_rate(
+                                stop_bps, r_sel * stop_bps, rt)
+                            if p_gate <= be:
+                                take = False
+                                acc[m]["ev_blocked"] += 1
+                        # MULTI-TF CONFLUENCE (parity with
+                        # app/engine._tier_gate): HARD needs tf1-tf3
+                        # unanimous on this side — mandate item 2
+                        # gives EXTREME the top-decile MTF leg (below)
+                        # instead, and forcing tf1-tf3 there starves
+                        # the gated set to ~2 takes/walk.  VPIN: no
+                        # aggressor split in this pack → None → the
+                        # toxicity leg is honestly unavailable.
+                        if (take
+                                and TIER_CONFLUENCE_MIN_TARGET
+                                <= target < 0.90 - 1e-9):
+                            for tf_c in TIER_CONFLUENCE_TFS:
+                                if tf_c not in TF_W:
+                                    continue
+                                d_c = published_call(
+                                    t, tf_c)["direction"]
+                                if d_c != side:
+                                    take = False
+                                    acc[m]["conf_blocked"] += 1
+                                    break
+                        # EXTREME: TOP-DECILE MTF ALIGNMENT (engine
+                        # parity: the ring scores every extreme
+                        # evaluation; a fresh-direction unanimity is
+                        # required while history is young).
+                        if (round(float(target), 2) == 0.90
+                                and r_sel is not None):
+                            # engine parity (_tier_align_topdec):
+                            # flats are not readings; thin history
+                            # (thr forced to 1.0) demands unanimity
+                            # by construction, thick history passes
+                            # on the rolling top-decile score alone
+                            _dirs = [published_call(t, tf0)["direction"]
+                                     for tf0 in sorted(TF_W)]
+                            _dirs = [d for d in _dirs if d != 0]
+                            _score = (sum(1 for d in _dirs
+                                          if d == side)
+                                      / max(1, len(_dirs)))
+                            _thr = (rolling_pct(align_hist,
+                                                ALIGN_TOP_DECILE)
+                                    if len(align_hist)
+                                    >= ALIGN_MIN_HISTORY else 1.0)
+                            align_hist.append(_score)
+                            _aligned = _score >= _thr - 1e-9
+                            if take and not _aligned:
                                 take = False
                                 acc[m]["conf_blocked"] += 1
-                                break
-                        # 3-LAYER SUB-1:1 TAIL FILTER (parity with
-                        # app/engine._tier_gate): tight rungs need
-                        # layer 2's laminar flow regime — VPIN has
-                        # no aggressor split in this pack (None →
-                        # note/pass, never invented); layer 3 is the
-                        # EV floor above, measured on the gating p.
-                        if take and r_sel <= SUB1_TIGHT_MAX + 1e-9:
+                        # 3-LAYER SUB-1:1 TAIL FILTER: tight rungs
+                        # need laminar flow (layer 2); layer 3 is the
+                        # EV floor above / the fee-clearance rung
+                        # filter inside geometry (hard/extreme).
+                        if (take and r_sel is not None
+                                and r_sel <= SUB1_TIGHT_MAX + 1e-9):
                             flow = reynolds_regime(closes_past)
                             if flow.get("ok") is False:
                                 take = False
                                 acc[m]["sub1_blocked"] += 1
-                # MEASURED-EVIDENCE WARM-UP (final precision pass):
-                # after the projection's selection-bias Δ, ok/hard/
-                # extreme clear only on lane/bucket evidence — a slot
-                # whose pool has none yet TEACHES at the model-free
-                # fair-share rung (warm, never a pass) until the pool
-                # can answer.  The hop above makes the query and the
-                # teaching share the same rung, so this loop BOUNDS
-                # at lane N≈30 instead of running warm forever.
-                if (not take and not warm and target >= 0.70
-                        and not gate_src.startswith(
-                            ("tier-lane", "tier-bucket"))):
-                    take, warm = True, True
-                    if r_sel is None:
-                        r_sel = fair_share_r(target)
-                    p_gate = None
-                    gate_src = "warmup-fair"
+                    else:
+                        acc[m]["cutoff_blocked"] += 1
                 if take:
                     win, bps, _ = settle(entry, side, sl_d, r_sel, path)
                     bps -= rt
@@ -425,12 +472,12 @@ def run_asset(sym: str, data_root: str) -> dict:
                     # forecasts resolve cycles later (actuals inflated
                     # past every p90; pooled coverage ~21%).
                     while pending_fc[m]:
-                        (w_t, p50, p90, w_conf, w_n, w_atr,
+                        (w_t, p50, p90, p95, w_conf, w_n, w_atr,
                          w_src, w_slot) = pending_fc[m].pop(0)
                         actual = t - w_t
                         acc[m]["fc"].append(
                             {"actual": actual, "p50": p50,
-                             "p90": p90, "conf": w_conf,
+                             "p90": p90, "p95": p95, "conf": w_conf,
                              "n_at_record": w_n,
                              "atr_ratio": round(w_atr, 3),
                              "source": w_src, "slot": w_slot,
@@ -438,14 +485,17 @@ def run_asset(sym: str, data_root: str) -> dict:
                     acc[m]["taken"].append(
                         {"train": train, "win": win, "bps": bps,
                          "r": r_sel, "p": p_gate, "warmup": warm,
-                         "tf": tf, "conf": conf, "psrc": gate_src})
+                         "tf": tf, "conf": conf, "s": _s,
+                         "psrc": gate_src})
                     seed_rows.append({"tf": tf, "r": r_sel,
                                       "conf": conf, "win": bool(win),
-                                      "warmup": warm, "fam": fam})
+                                      "warmup": warm, "fam": fam,
+                                      "s": _s})
                     if warm:
                         acc[m]["warmup"] += 1
                     last_take[m] = t
-                    mem_t.observe(sym, tf, r_sel, conf, bool(win))
+                    mem_t.observe(sym, tf, r_sel, conf, bool(win),
+                                  fam=fam, s=_s)
                 else:
                     # WAIT — ask the forecaster what it would say now
                     # (THIS tf's gaps only — see waits_tf)
@@ -465,7 +515,8 @@ def run_asset(sym: str, data_root: str) -> dict:
                     fc = wait_quantiles(gaps, atr_ratio=_atr_ratio)
                     pending_fc[m].append(
                         (t, float(fc.get("p50_bars") or 0.0),
-                         float(fc.get("p90_bars") or 0.0), conf,
+                         float(fc.get("p90_bars") or 0.0),
+                         float(fc.get("p95_bars") or 0.0), conf,
                          int(fc.get("samples") or 0),
                          float(fc.get("atr_ratio") or 1.0),
                          str(fc.get("source") or ""),
@@ -485,6 +536,17 @@ def run_asset(sym: str, data_root: str) -> dict:
         fcs = list(acc[m]["fc"])
         abs_err = [abs(f["p50"] - f["actual"]) for f in fcs]
         cover = [1.0 if f["actual"] <= f["p90"] else 0.0 for f in fcs]
+        # MANDATE 2026-12-10: the acceptance coverage is measured on
+        # the p95 high-certainty window (≥90%); p90 stays reported
+        # for continuity (77.2% is why it was raised).
+        cover95 = [1.0 if f["actual"] <= f.get("p95", f["p90"])
+                   else 0.0 for f in fcs]
+        # acceptance band (receipt-established): rows recorded with
+        # ≥15 samples of gap history — early-history rows carry a
+        # ladder-sized window no quantile can honestly cover.
+        n15 = [f for f in fcs if (f.get("n_at_record") or 0) >= 15]
+        cover95_n15 = [1.0 if f["actual"] <= f.get("p95", f["p90"])
+                       else 0.0 for f in n15]
         out_modes[m] = {
             "slots": acc[m]["slots"],
             "taken": len(rows),
@@ -507,7 +569,12 @@ def run_asset(sym: str, data_root: str) -> dict:
                            if abs_err else None),
             "fc_p90_coverage": (statistics.mean(cover)
                                 if cover else None),
+            "fc_p95_coverage": (statistics.mean(cover95)
+                                if cover95 else None),
+            "fc_p95_coverage_n15": (statistics.mean(cover95_n15)
+                                    if cover95_n15 else None),
             "fc_censored": censored[m],
+            "cutoff_blocked": acc[m]["cutoff_blocked"],
             "test": test,
             "waits": waits,
             "fc_rows": fcs,
@@ -537,15 +604,22 @@ def agg(results: list[dict]) -> dict:
     for m in MODES:
         rows: list[dict] = []
         waits: list[float] = []
+        fcs: list[dict] = []
         slots = taken = warm = 0
         for r in results:
             mm = r["modes"][m]
             rows.extend(mm["test"])
             waits.extend(mm["waits"])
+            fcs.extend(mm.get("fc_rows") or [])
             slots += mm["slots"]
             taken += mm["taken"]
             warm += mm["warmup"]
         gated = [x for x in rows if not x.get("warmup")]
+        cover95 = [1.0 if f["actual"] <= f.get("p95", f["p90"])
+                   else 0.0 for f in fcs]
+        n15 = [f for f in fcs if (f.get("n_at_record") or 0) >= 15]
+        cover95_n15 = [1.0 if f["actual"] <= f.get("p95", f["p90"])
+                       else 0.0 for f in n15]
         out["modes"][m] = {
             "target": (TIERS.get(m) if m != "off" else None),
             "slots": slots,
@@ -559,9 +633,12 @@ def agg(results: list[dict]) -> dict:
             "pct_slots_traded": (taken / slots if slots else None),
             "wait_p50_bars": _q(waits, 0.5),
             "wait_p90_bars": _q(waits, 0.9),
+            "fc_n": len(fcs),
+            "fc_p95_coverage": (statistics.mean(cover95)
+                                if cover95 else None),
+            "fc_p95_coverage_n15": (statistics.mean(cover95_n15)
+                                    if cover95_n15 else None),
         }
-    # forecaster accuracy pooled (per-asset fc lists were summarized;
-    # recompute from stored fc entries when present)
     return out
 
 
@@ -596,9 +673,11 @@ def write_report(out: dict, results: list[dict], wall: float) -> None:
          f"train/test {int(TRAIN_FRAC * 100)}/{int((1 - TRAIN_FRAC) * 100)}"
          f" · tape {INTERVAL} (1h stand-in for 1m unless WR_INTERVAL=1m)"),
         "",
-        ("Gate = `calibrated_win_prob` → `tier_geometry` → tier floor, "
-         "the same functions the live engine calls. OFF = continuous "
-         "2:1 at every slot (never flat)."),
+        ("Gate = CLOSED-LOOP empirical cutoff (solve_empirical_cutoff: "
+         "OOS folds, WR ≥ target + 2.5pp, Wilson z=2.05) → "
+         "`tier_geometry` (own rungs ≤ R_T, fee clearance) — the same "
+         "functions the live engine calls. OFF = continuous 2:1 at "
+         "every slot (never flat)."),
         "",
         ("| mode | target | taken (test) | realized WR (test) | "
          "WR gated | % slots traded | wait p50 | wait p90 |"),
@@ -614,8 +693,9 @@ def write_report(out: dict, results: list[dict], wall: float) -> None:
             f"| {mm['wait_p50_bars'] if mm['wait_p50_bars'] is not None else '—'}"
             f" bars | {mm['wait_p90_bars'] if mm['wait_p90_bars'] is not None else '—'} bars |")
     lines += ["", "## Forecaster accuracy (pooled, per asset)", "",
-              "| asset | mode | fc n | p50 MAE (bars) | p90 coverage |",
-              "|---|---|---|---|---|"]
+              ("| asset | mode | fc n | p50 MAE (bars) | p90 cov | "
+               "p95 cov | p95 cov n≥15 |"),
+              "|---|---|---|---|---|---|---|"]
     for r in results:
         for m in MODES:
             mm = r["modes"][m]
@@ -623,16 +703,33 @@ def write_report(out: dict, results: list[dict], wall: float) -> None:
                 lines.append(
                     f"| {r['sym']} | {m} | {mm['fc_n']} "
                     f"| {mm['fc_p50_mae']:.1f} "
-                    f"| {_pct(mm['fc_p90_coverage'])} |")
+                    f"| {_pct(mm['fc_p90_coverage'])} "
+                    f"| {_pct(mm['fc_p95_coverage'])} "
+                    f"| {_pct(mm.get('fc_p95_coverage_n15'))} |")
+    _cov95 = [mm.get("fc_p95_coverage_n15")
+              for mm in out["modes"].values()
+              if mm.get("fc_p95_coverage_n15") is not None]
+    if _cov95:
+        lines += ["",
+                  (f"**Pooled p95 coverage on the n≥15 acceptance band "
+                   f"{statistics.mean(_cov95):.1%}** — mandate: "
+                   f"future-window empirical coverage ≥ 90% on the p95 "
+                   f"window (rows with ≥15 gap samples; early-history "
+                   f"rows are reported unfiltered alongside).")]
     lines += ["", "## Honest notes", "",
               ("* Warmup trades (taken while the calibrator cannot "
                "answer yet) are counted separately; `WR gated` excludes "
                "them — that column is the tier promise measured."),
+              ("* ACCEPTANCE = `WR gated` (the enforced OOS win rate of "
+               "score≥τ ∧ R≤R_T takes, warmups excluded) per the "
+               "mandate's gate contract; `realized WR (test)` shows the "
+               "whole walk including teaching takes, never the promise."),
               ("* Waits are in BARS on this tape (1 bar = 1h unless "
                "WR_INTERVAL=1m); minutes = bars × 60 on the stand-in."),
-              ("* p90 coverage: share of realized waits at or under the "
-               "forecaster's p90 — near 90% means the high-certainty "
-               "window is honest.")]
+              ("* p95 coverage: share of realized waits at or under the "
+               "forecaster's Student-t scaled p95 window — ≥90% is the "
+               "high-certainty acceptance; p90 (pre-raising baseline) "
+               "is shown alongside.")]
     with open(md, "w") as fh:
         fh.write("\n".join(lines) + "\n")
     print("wrote", js, "and", md)
@@ -667,10 +764,19 @@ def main() -> None:
     for r in results:
         for sr in r.get("seed_rows") or []:
             key = f"{r['sym']}|{sr['tf']}|R{_rr_bucket(sr['r'])}"
+            # 4-elem lane rows (app/calib._tier_row): (conf, win, fam,
+            # r) — r feeds the empirical cutoff solver's R filter;
+            # 5th slot = composite score S when the walk recorded it
             _row = [round(float(sr["conf"]), 4),
-                    1.0 if sr["win"] else 0.0]
-            if sr.get("fam"):
-                _row.append(str(sr["fam"]))   # regime family tag
+                    1.0 if sr["win"] else 0.0,
+                    str(sr.get("fam") or "mixed"),
+                    float(sr.get("r") or 0.0)]
+            try:
+                _sv = float(sr.get("s") or 0.0)
+                if _sv > 0:
+                    _row.append(round(_sv, 4))
+            except (TypeError, ValueError):
+                pass
             _lanes.setdefault(key, []).append(_row)
             _n_seed += 1
     _seed_path = os.path.join(OUT_DIR, "tier_calibration_seed.json")
@@ -688,10 +794,12 @@ def main() -> None:
     for m in MODES:
         mm = out["modes"][m]
         print(f"  {m:8s} target={mm['target'] or '-':>4} "
-              f"test_n={mm['test_n']:4d} wr={_pct(mm['test_wr']):>6} "
-              f"gated={_pct(mm.get('test_wr_gated')):>6} "
+              f"test_n={mm['test_n']:4d} "
+              f"wr_enforced={_pct(mm.get('test_wr_gated')):>6} "
+              f"wr_all={_pct(mm['test_wr']):>6} "
               f"slots={_pct(mm['pct_slots_traded']):>6} "
-              f"wait50={mm['wait_p50_bars']} wait90={mm['wait_p90_bars']}")
+              f"wait50={mm['wait_p50_bars']} wait90={mm['wait_p90_bars']} "
+              f"fc95_n15={_pct(mm.get('fc_p95_coverage_n15'))}")
 
 
 if __name__ == "__main__":
