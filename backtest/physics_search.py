@@ -25,7 +25,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app import physics as PH
-from backtest.per_tf_real import load_bars
+from backtest.per_tf_real import bars_for, load_bars
 
 PAIRS = {"BTC": "BTCUSDT", "ETH": "ETHUSDT", "BNB": "BNBUSDT",
          "SOL": "SOLUSDT", "PAXG": "PAXGUSDT"}
@@ -49,9 +49,13 @@ def scan() -> dict:
         n = len(closes)
         split = int(n * 0.6)
         for W in WINDOWS:
-            for t in range(800, n - W, STRIDE):
-                out = 1 if closes[t + W] > closes[t] else (
-                    -1 if closes[t + W] < closes[t] else 0)
+            # HORIZON FIX: WINDOWS are minutes; the tape is hourly.  The
+            # old label graded t + W *hours* ahead (3600 min = 15 days!).
+            # The context window handed to PH.blocks stays W samples.
+            w_bars = bars_for(W, 3600)
+            for t in range(800, n - w_bars, STRIDE):
+                out = 1 if closes[t + w_bars] > closes[t] else (
+                    -1 if closes[t + w_bars] < closes[t] else 0)
                 if out == 0:
                     continue
                 reads = PH.blocks(closes[:t + 1], None, None, vols[:t + 1], W)
@@ -100,9 +104,10 @@ def scan() -> dict:
         n = len(closes)
         split = int(n * 0.6)
         for W in WINDOWS:
-            for t in range(800, n - W, STRIDE):
-                out = 1 if closes[t + W] > closes[t] else (
-                    -1 if closes[t + W] < closes[t] else 0)
+            w_bars = bars_for(W, 3600)   # HORIZON FIX (minutes -> bars)
+            for t in range(800, n - w_bars, STRIDE):
+                out = 1 if closes[t + w_bars] > closes[t] else (
+                    -1 if closes[t + w_bars] < closes[t] else 0)
                 if out == 0:
                     continue
                 reads = PH.blocks(closes[:t + 1], None, None, vols[:t + 1], W)

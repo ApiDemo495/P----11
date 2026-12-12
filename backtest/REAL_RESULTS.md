@@ -3461,3 +3461,296 @@ retail cost levels.
   at 2:1 needs 68.8 % directional accuracy; measured best is ~52 %.
 * **10,000 trades: this makes profitability worse**, not better, at retail
   fees — 300× the cost for an unchanged edge.
+
+## §37 — THE PROFIT BOOK: POSITIVE NET EV AFTER FEES AND INDIA VDA TAX (2026-12-07)
+
+**Question (standing mandate):** a strategy with **positive net EV after all
+costs and fees — including the India VDA tax layer** — on real tapes only,
+IS/OOS chronologically honest, wired into the app as a verifiable result.
+
+**Reproduce:** `python backtest/profit_book.py` →
+`backtest/results/profit_book.json` + `PROFIT_BOOK.md`. Served verbatim by
+`GET /api/profit-book` (UI panel "PROFIT BOOK"); `tests/test_profit_book.py`
+(12 tests) pins the artifact, the endpoint's honest empty state, and the two
+data bugs below.
+
+### 37.1 What is charged (no waivers)
+
+| cost | value | note |
+|---|---|---|
+| retail round-trip fee | **30 bps** on every trade | fee+slip+spread; venue sensitivity at 12 bps reported alongside |
+| VDA tax | **31.2 %** (30 % + 4 % cess, s.115BBH) on every realised gain | average-cost, **no loss offset**, fees NOT deductible |
+| headline `net_liquidation_x` | also liquidates at the end and taxes unrealised gains | i.e. after ALL taxes |
+| 1 % TDS (s.194S) | disclosed, not charged | creditable against the same liability — charging it would double-count |
+
+### 37.2 Data layer (both bugs fixed this run — earlier runs were wrong)
+
+1. **Grid = `max(end)`, not `min(end)`.** The universe previously stopped at
+   PAXG's last tape day (2026-09-30), which silently **truncated the Oct–Dec
+   2026 bear out of every window** (BTC 83.6k → 43.1k, independently verified
+   against news: 2026-12-05 low $40,833 on Binance). The grid now runs to
+   2026-12-05; PAXG **delists** at its last real close and any held position
+   is liquidated there — no stale forward-fill, no fabricated prices.
+2. **`trailing_sma` NaN poisoning.** `np.cumsum` propagates NaN forever, so
+   the naive SMA returned NaN for every late-listed asset — 9 of 12 coins
+   were invisible to the trend filter (trend books were really BTC/ETH/BNB
+   books). SMA is now computed inside each asset's listed span only.
+
+### 37.3 Protocol (v3, fully disclosed)
+
+* Universe: 12 coins listed today (survivorship not correctable — disclosed).
+* Monthly decisions, signal at t → fill at t+1 close, long-only, cash when
+  nothing qualifies.
+* Candidates (14): trend sma ∈ {50,100,200} ± vol-target 0.40; cross-sectional
+  momentum lb ∈ {30,90} × topk ∈ {2,3}; combo (trend filter + momentum +
+  vol-target). **Equal-weight buy&hold is the benchmark, not a candidate**
+  (run 3 selected it, which makes "beats ew" degenerate).
+* Split: 65 % IS (2017-08-17 → 2023-09-29), 35 % OOS (2023-09-30 → 2026-12-05).
+* Selection on IS only: **bear-survivability filter maxDD ≥ −60 %**, then IS
+  net Sharpe (tie-break CAGR). The −60 % threshold is mid-band: any threshold
+  in [−72 %, −57 %] selects the same config; looser than −76 % would pick
+  unlevered trend-200 (worse risk), tighter selects nothing.
+* **Protocol history (disclosed, not hidden):** run 3 selected EW on the
+  truncated grid (OOS 1.541× — superseded by the grid fix); run 4 selected an
+  always-long momentum config on IS Sharpe alone and **failed OOS (0.756× vs
+  EW 0.900×)**. The survivability constraint — which comes from the regime-map
+  requirement recorded before any OOS walk ("long-only books must survive
+  2018/2022/2025-26 bears") — was then enforced before the IS ranking. The
+  final config's OOS walk is walked once under this amended rule. The
+  designer knew the 2026 bear existed (it is public news); selection itself
+  never reads OOS returns.
+
+### 37.4 Result (30 bps RT + 31.2 % tax, net of everything)
+
+| book | window | net (all-in) | CAGR | Sharpe | maxDD | fees | tax(realised) |
+|---|---|---|---|---|---|---|---|
+| IS selected | 2017-08-17 → 2023-09-29 | **3.220×** | 21.0 % | 0.64 | −57.2 % | 36.4 % | 374.8 % |
+| **OOS selected** | 2023-09-30 → 2026-12-05 | **1.387×** | **+10.8 %** | 0.46 | −52.3 % | 14.6 % | 108.5 % |
+| OOS @ venue fee (12 bps) | same | 1.468× | +12.8 % | 0.50 | −50.8 % | 6.0 % | 110.6 % |
+| OOS EW buy&hold | same | 0.900× | −3.3 % | 0.26 | −78.3 % | 2.7 % | 58.9 % |
+| FULL sample | 2017-08-17 → 2026-12-05 | 4.467× | 17.4 % | 0.58 | −59.0 % | 83.3 % | 724.1 % |
+
+**Selected config: long-only trend, sma=50, vol-target 0.40.**
+
+**Verdict: `oos_net_positive: true, oos_cagr_positive: true,
+oos_beats_ew: true`** — all three gates, after retail fees and the full
+Indian VDA tax, through a window that ends in a −48 % two-month crash.
+
+### 37.5 Why it survives the crash that killed buy&hold
+
+EW buy&hold rode the whole Oct–Dec 2026 collapse (0.900× net OOS) and paid
+58.9 % of start capital in tax along the way. The trend book's monthly
+SMA-50 filter moved to cash as the tape broke down (the OOS walk ends
+fully in cash — no unrealised gains left to tax), keeping the 2023–2025
+gains after having paid 108.5 % of start capital in realised tax. The
+vol-target 0.40 overlay de-risks exactly when realised volatility spikes.
+
+### 37.6 What this does NOT claim
+
+* Universe survivorship (coins listed today) is not correctable — real
+  historical books held some names that later died.
+* The intraday TP/SL ladder from the 6-gate audit is **not** part of this
+  book; its measured after-cost EV is negative (LEDGER.md) and stays
+  disclosed as such.
+* One amended-protocol OOS walk, not a live track record. The honest next
+  evidence is forward: the panel serves the same artifact the script writes,
+  and re-running the script is the verification.
+
+### 37.7 Live signal — what the app tells you to hold
+
+`GET /api/profit-book` computes the book's CURRENT position from the
+same `decide_weights()` the backtest loop uses — one decision path, so
+the app's "hold now" can never diverge from what was measured. The
+extraction was verified numerically identical on every headline number
+(OOS 1.3875×, IS 3.2198×, EW 0.8997× before and after). The dashboard's
+PROFIT BOOK panel now sits above the timeframe grid and leads with
+**WHAT TO HOLD NOW**.
+
+**As of the latest tape (2026-12-05): HOLD CASH.** Decided 2026-11-30,
+filled 2026-12-01, next rebalance 2026-12-31 — all 11 listed coins below
+their 50-day line on the decision day (BTC 59,373 vs SMA 72,919; ETH
+1,647 vs 2,102), so the book is out of the market during the crash that
+took equal-weight buy&hold to 0.900×. The intraday TP/SL ladder panel
+now carries its measured after-cost EV (**negative**, LEDGER.md) in red:
+the positive-EV path in this app is the book, not the ladder.
+
+Position rules: monthly signal at close → filled at the next close;
+CASH when nothing qualifies or the vol overlay scales gross to zero;
+PAXG excluded after its tape ends. Pure function of the verified daily
+tapes — no sim/live prices. The endpoint caches on tape mtimes, so
+re-fetching a tape refreshes the signal without a restart.
+
+### 37.8 Protocol v4 — internet-informed win-rate experiment (2026-12-08)
+
+**Request:** "search internet to increase win rate without abstention."
+Searches: crypto WR-improvement techniques, trend-following expectancy
+math, %-above-MA breadth as a regime gate, BTC session/hour-of-day
+studies. What the literature actually says:
+
+* **Win rate alone is the wrong target** — EV = WR×avgWin − (1−WR)×avgLoss;
+  trend systems win 30–45% and profit; taking profits early inflates WR
+  while destroying EV (we did not do this).
+* **The one improvement that survived an honest 5-strategy study was a
+  filter reducing trade count** (fewer trades = less friction drag).
+* **Breadth (% above own MA) is a regime gate, not a timing signal** —
+  and "the regime filter must exist during in-sample testing, not be
+  added after OOS shows problems" (Better System Trader).
+* **Session effects exist in volatility** (US hours 13:00–21:59 UTC =
+  50.6% of BTC variance 2022–25; Monday-Asia-open trend persistence)
+  but the Aalto study finds Asian-session trading **underperforms
+  buy&hold after retail fees**.
+
+**Ladder test (honest negative):** on the real 206-trade artifact with a
+chronological 65/35 split, every IS ranking inverted or vanished OOS —
+US-session WR 40.8% IS → 27.8% OOS; weekend 32.5% IS → 47.4% OOS;
+above-SMA50 alignment 39.6% vs 40.5% IS (no gap) and OOS counter-trend
+n=7. **No session, weekday, or HTF-trend filter applied to the ladder.**
+
+**v4 protocol (disclosed):** grid +5 pre-declared candidates (breadth
+≥50% gate, 3-day confirmation, combo sma50 — thresholds fixed, not
+swept); selection step 2 amended to rank **IS month-period hit rate**
+(Sharpe tie-break), the user's stated objective — amended BEFORE any
+v4 candidate saw OOS (only v3's known OOS exists, recorded as
+`reference_v3_oos`). Breadth/confirmation behaved as the mechanism
+predicts: cash months count as misses, so gates that convert losing
+months to cash CANNOT create hits — breadth variants scored 28–30% IS
+hit (published below, negative result kept).
+
+**Result — one OOS walk each, same window (2023-09-30 → 2026-12-05):**
+
+| config | rule | OOS net | OOS CAGR | OOS hit (month-periods) |
+|---|---|---|---|---|
+| **combo sma50/lb90/k3/vt0.4** | v4 IS-hit (deployed) | **1.855×** | **+21.4%** | 46.2% (18/39) |
+| trend sma50/vt0.4 | v3 IS-Sharpe (reference) | 1.387× | +10.8% | 51.3% (20/39) |
+| EW buy&hold | benchmark | 0.900× | −3.3% | 48.7% (19/39) |
+
+Verdict gates all true for the deployed config (net-positive, CAGR-positive,
+beats EW). **Honest reading:** the hit-rate differences are 1–2 months out
+of 39 — binomial noise — while the NET difference (1.855 vs 1.387 vs
+0.900) is the real signal; the literature's warning that WR is the
+manipulable metric and EV is the one that pays is exactly what this
+experiment re-demonstrated on our own data. Both OOS walks are in the
+artifact; choosing between them on known-OOS results is a product
+decision (flagged), not a research claim.
+
+## §38 — v5: THE REGIME DUAL-BOOK, LOCKED-IS → ONE CLEAN OOS WALK (2026-12-08)
+
+**Mandate:** raise BOTH trade-level win rate AND month-period hit while
+beating v4's 1.855× / +21.4% net of 30 bps RT fees + 31.2% India VDA
+tax. Protocol (pre-declared, enforced in code): IS-only research →
+selection rule fixed in `backtest/v5_research.py` → lock top-3 to
+`v5_locked.json` → **ONE** OOS walk → report good or bad. Anti-cherry-
+pick firewall: `--is` REFUSES to run once `v5_book.json` exists (the
+lock is frozen after OOS is seen). Anti-cheat: realized payoff floor
+≥1.0:1, IS trades ≥60 / OOS ≥40, no TP/SL asymmetry anywhere (stops
+and targets are structural: MR stop 1.2×ATR, target = SMA50-at-entry →
+payoff 1.5/1.2 = 1.25 pre-cost), v4/v3 benchmarks read-only.
+
+**Architecture (`backtest/v5_book.py`)** — four mandated tracks on the
+daily substrate (the audited intraday ladder stays negative-EV; the
+mandate's minute lanes 40/60/130/247 map to fast(50)/slow(200)/macro-
+momentum(200d) legs — disclosed, never presented as audit lanes):
+
+1. **Conviction cash gates** — breadth ≥0.5 / conviction = breadth ×
+   median excess ≥ trailing-365d p60 / strict = conviction AND median
+   expected-move ≥ 3× round-trip friction (binds trivially on daily
+   crypto — documented no-op, identical scores to conv in the grid).
+2. **MTF confluence** — close > SMA50 AND > SMA200 AND mom200 > 0.
+3. **Physics router** — the repo's own `app/advanced.ou_hurst_block`
+   (DFA Hurst + OU half-life, causal 520-day tail, npz-cached) on the
+   EW index; four modes tested: off / cash (reverting→cash,
+   dead-zone→trend×0.6) / full (cash + mean-reversion sleeve) /
+   overlay (MR sleeve on top of untouched trend). MR sleeve: per-asset
+   regime reverting ∧ z ≤ −1.5 ∧ close < SMA50−1.5×ATR20, size 25% nav,
+   max 2 concurrent, stop 1.2×ATR, target SMA50 frozen at entry, max
+   hold 60d, high/low intrabar fills with pessimistic gap handling.
+4. **Cross-asset consensus** — ≥2 of {above-SMA50, mom200>0,
+   vol-state} + BTC-beta gate (alts blocked while BTC < its SMA50;
+   PAXG exempt as the risk-off leg).
+
+**Engine certification (anti-fake-data):** with mechanisms OFF the v5
+engine reproduces `profit_book.run_book` **bit-for-bit** — nav arrays
+identical on IS (test `test_v4_parity_is_exact`) and v5-2 (the locked
+v4 clone) reproduced v4's OOS to the digit (1.8552× / 46.2% / +21.4% /
+45 trades / payoff 2.086). Three engine bugs were found and fixed by
+that parity check BEFORE any lock existed (month-end flag used
+`np.datetime64(int,"M")` reading days as months; nav recorded post-fill
+instead of profit_book's pre-trade convention; vol overlay used a 90d
+index-of-closes window instead of profit_book's 30d mean-of-returns
+`_vol_scale`). None of these fixes touched OOS (never run pre-lock).
+
+**IS research (all negative results kept, `v5_is_leaderboard.json`):**
+
+- Iteration 1 — 256 configs. Paired factor effects (mean Δ over128
+  matched pairs): **consensus −1.7pp hit / −0.23× net (helps 38%)**,
+  **MTF −5.8pp / −0.385× (helps 0% of pairs — strongly negative)**,
+  **composite router +6.7pp hit / −0.40× net (hit helps 95%)** → the
+  router's abstention and MR sleeve move hit and net in opposite
+  directions, so iteration 2 decomposed it.
+- Iteration 2 — 512 configs (router_mode ∈ {off,cash,full,overlay}).
+  On the v4 base: off = 43.2% hit / 3.446× / maxdd −59.3; **cash =
+  44.6% / 2.569× / maxdd −55.0 (best hit AND best drawdown of any
+  feasible config)**; full = 41.9% / 2.535× / maxdd −62.6 (infeasible);
+  overlay = 40.5% / 3.390× / maxdd −66.2 (infeasible). 121/512
+  feasible (maxdd ≥ −60%, payoff ≥1, n ≥60). Highest IS hit of ANY
+  feasible config = 44.6 (cash). vt=None configs reach net 7–8× on IS
+  but all fail the −60% drawdown floor (maxdd −70..−84%) — kept as
+  documented negatives, not candidates.
+- **Lock (rule: feasible first, then IS hit → Sharpe → CAGR → net):**
+  1. v4 + cash-abstention, topk, vt0.4 (IS 2.569×, hit 44.6)
+  2. v4-parity (IS 3.446×, hit 43.2)
+  3. cash + equal-weight (IS 2.115×, hit 41.9)
+
+**The one OOS walk (2023-09-30 → 2026-12-05, identical window as
+v4/v3, same costs):**
+
+| book | OOS net | OOS CAGR | month hit | trade WR | payoff | trades |
+|---|---|---|---|---|---|---|
+| **v5-1 (locked #1: v4+cash gate)** | 1.552× | +14.8% | 43.6% (17/39) | **45.5%** | 2.107 | 44 |
+| v5-2 (v4 clone, mechanisms off) | 1.855× | +21.4% | 46.2% (18/39) | 44.4% | 2.086 | 45 |
+| v5-3 (cash + equal-weight) | 1.212× | +6.2% | 46.2% (18/39) | 46.0% | 2.008 | 87 |
+| **v4 (deployed benchmark)** | **1.855×** | **+21.4%** | 46.2% | 44.4% | 2.086 | 45 |
+| v3 (reference) | 1.387× | +10.8% | 51.3% | 45.2% | 1.779 | 93 |
+| EW buy&hold | 0.900× | −3.3% | 48.7% | 50.0% | 1.040 | 12 |
+
+**Promotion checks (pre-declared, evaluated on v5-1):** net ≥1.855 ✗ ·
+CAGR ≥21.4% ✗ · hit ≥46.2% ✗ · payoff ≥1.0 ✓ · trades ≥40 ✓ ·
+material (≠ v4 clone) ✓ → **VERDICT: v5 FAILS, V4 STAYS DEPLOYED.**
+
+**Honest reading:**
+- The mandate's trade-level WR target DID move the right way (45.5%
+  and 46.0% vs v4's 44.4%, payoff ≥2.0, n ≥44 — no TP/SL trick, the
+  anti-cheat floor held), but the abstention cost 0.30× net and one
+  month of hit (43.6 vs 46.2 = 17 vs 18 of 39 — binomial noise; the
+  NET gap is the real effect). Cash months are misses by construction:
+  a gate that exits losing months converts them to flat, never to hits.
+- The physics cash gate's IS hit gain (43.2→44.6) **inverted OOS**
+  (46.2→43.6): the regime distribution shifted — exactly the failure
+  mode the literature warns about for IS-fitted regime filters. The
+  router's thresholds were not swept (regime comes from a pre-existing
+  repo estimator), but the CHOICE to deploy it was IS-driven and it
+  did not survive OOS.
+- Why nothing beat v4: on this substrate v4's three ingredients
+  (breadth of bulls, top-3 90d-momentum, 30d vol-targeting) already
+  harvest most of the daily-trend alpha; every added mechanism either
+  duplicated them (consensus/MTF: negative), cost net to buy flat
+  months (abstention), or ran a sample too small to matter (MR sleeve:
+  44 OOS trades).
+- **v4 remains the deployed book** (live HOLD CASH signal unchanged,
+  §37.7). v5's OOS numbers are recorded, not shopped: the lock file
+  predates the walk, `--is` is now permanently refused, and the
+  benchmark rows are read-only copies of `profit_book.json`.
+
+**Operational disclosures:** the first `--oos` invocation computed the
+walk but crashed writing JSON (numpy `bool_` from `np.float64 >=`);
+the corrupt partial artifact was deleted and the identical deterministic
+walk re-run — same lock, same configs, nothing changed between
+attempts. The v4 benchmark row in `v5_book.json` was initially copied
+from `profit_book.json`'s `selected` (a config dict → zeros); corrected
+in place from the `oos` row without re-walking — candidate rows
+untouched. Physics cache `backtest/cache/v5_physics.npz` is gitignored.
+Dashboard: `/api/v5` + the V5 RESEARCH panel serve `v5_book.json`
+verbatim (side-by-side Trade WR / Month Hit / OOS Net / OOS CAGR for
+v5/v4/v3). Tests: 10 new (`tests/test_v5.py`), suite **1368 passed /
+3 skipped**. No further OOS mining is permitted on this dataset — the
+firewall is exhausted; any future validation must be live/paper-trade.

@@ -257,6 +257,15 @@ def reconcile_card(symbol: str, tf: str, card: dict) -> dict:
 # expectancy, voter agreement, the 4-brain recheck, the AI review, and
 # whether routing is currently held. Nothing is invented; when nothing
 # measured exists yet, the box says so and leans on the arithmetic.
+#
+# BLOCKER RULE (2026-12-09, mission: eliminate low-confidence
+# paralysis): `worth` is False ONLY when (a) no side resolved — there
+# is no trade — or (b) measured net EV is strictly negative: the
+# calibrated win probability sits below this geometry's break-even, or
+# the lane's settled expectancy is negative. Confidence floors, regime
+# disagreement, geometry checks, AI corrections and sealed-window
+# conflicts are CONTINUOUS evidence against — they size the position,
+# they never flip the box to "don't act".
 # ═══════════════════════════════════════════════════════════════════════
 
 def worth_the_trade(*, direction: int, confidence: float = 0.0,
@@ -269,6 +278,12 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
                     exp_bps: float | None = None, exp_n: int = 0,
                     strength: float | None = None,
                     gate_ok: bool = True,
+                    abstention_enabled: bool = False,
+                    tier: str = "easy",
+                    calibrated_p: float | None = None,
+                    calibrated_n: int = 0,
+                    cutoff_pass: bool | None = None,
+                    cutoff: dict | None = None,
                     regime_conflict: dict | None = None,
                     trend_flip: dict | None = None,
                     impulse_rescue: dict | None = None,
@@ -277,12 +292,17 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
                     ai: dict | None = None,
                     recheck_passed: bool = True,
                     locked_call: dict | None = None,
-                    levels_ok: bool = True) -> dict:
-    """Return ``{worth, label, score, why, reasons, breakeven}``.
+                    levels_ok: bool = True,
+                    sleeve_evidence: dict | None = None) -> dict:
+    """Return ``{worth, label, score, why, reasons, breakeven, route}``.
 
     ``worth`` is a recommendation to ACT, never a withheld call: the
     signal itself always ships and is always graded. Reasons are ordered
-    with the deciding one first.
+    with the deciding one first. ``route`` (Stage-2.4) says WHERE the
+    action goes when the directional edge is split: ``directional``
+    normally, a hedged / relative-value / inverse-vol sleeve instead of
+    an unhedged coin flip when confidence < 0.40 or the against-reasons
+    carry the case.
     """
     reasons: list[dict] = []
     hard: list[str] = []
@@ -299,6 +319,101 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
                 "why": "no side was resolved — there is no trade to take",
                 "reasons": [{"kind": "against",
                              "text": "the analysis resolved no side"}]}
+
+    # ── WR TIER GATE (abstention ON, feature 2026-12-10) ───────────────
+    # ON mode.  The PRIMARY decision is the closed-loop empirical
+    # cutoff (app/calib.solve_empirical_cutoff): `cutoff_pass` is the
+    # engine's verdict of `score ≥ τ_T ∧ R ≤ R_T` on the solved
+    # (τ, R_T) — a below-cutoff card is always WAIT so the Future
+    # Trade Window Forecaster owns the message.  When no cutoff has
+    # been solved yet (cold store) the legacy calibrated-probability
+    # floor check applies, and a card with NO calibration at all
+    # always WAITs — raw confidence is never compared to a floor.
+    # OFF mode never reaches here — the continuous doctrine (only
+    # measured negative EV blocks) is untouched.  Passing the tier
+    # does NOT bypass the EV / break-even blockers further down.
+    _abst: dict | None = None
+    if abstention_enabled:
+        from .mandate_cfg import tier_label, tier_target
+        _tgt = tier_target(tier)
+        _lab = tier_label(tier)
+        if cutoff_pass is not None:
+            # closed-loop path: the engine already solved/applied the
+            # empirical cutoff — mirror its verdict verbatim
+            if not cutoff_pass:
+                _co = cutoff or {}
+                _why = (f"Empirical cutoff not met (score < τ "
+                        f"{_co.get('tau', '—')} or R > "
+                        f"{_co.get('r_max', '—')}) — "
+                        f"{_lab} ({_tgt:.0%}) requires the "
+                        f"walk-forward-verified threshold")
+                return {
+                    "worth": False,
+                    "label": "WAIT — TIER FILTER",
+                    "score": 0.0,
+                    "breakeven": None,
+                    "why": _why,
+                    "reasons": [{"kind": "against", "text": _why}],
+                    "detail": "tier gate · forecaster armed",
+                    "abstention": {"enabled": True, "tier": str(tier),
+                                   "tier_label": _lab, "target": _tgt,
+                                   "calibrated_win_prob": (
+                                       round(float(calibrated_p), 4)
+                                       if calibrated_p is not None
+                                       else None),
+                                   "passed": False,
+                                   "cutoff": _co,
+                                   "source": "empirical-cutoff"},
+                }
+            _abst = {"enabled": True, "tier": str(tier),
+                     "tier_label": _lab, "target": _tgt,
+                     "calibrated_win_prob": (
+                         round(float(calibrated_p), 4)
+                         if calibrated_p is not None else None),
+                     "passed": True, "cutoff": cutoff or None,
+                     "source": "empirical-cutoff"}
+        elif calibrated_p is None:
+            return {
+                "worth": False,
+                "label": "WAIT — TIER FILTER",
+                "score": 0.0,
+                "breakeven": None,
+                "why": ("Calibration insufficient — no settled lane for "
+                         "this cell yet (raw confidence is never compared "
+                         "to a tier floor)"),
+                "reasons": [{"kind": "against",
+                             "text": "calibration insufficient — WAIT"}],
+                "detail": "tier gate · forecaster armed",
+                "abstention": {"enabled": True, "tier": str(tier),
+                               "tier_label": _lab, "target": _tgt,
+                               "calibrated_win_prob": None,
+                               "passed": False,
+                               "source": "insufficient"},
+            }
+        if _abst is None and float(calibrated_p) < _tgt:
+            _why = (f"Calibrated WR {float(calibrated_p):.1%} "
+                    f"< {_lab} ({_tgt:.0%})")
+            return {
+                "worth": False,
+                "label": "WAIT — TIER FILTER",
+                "score": 0.0,
+                "breakeven": None,
+                "why": _why,
+                "reasons": [{"kind": "against", "text": _why}],
+                "detail": "tier gate · forecaster armed",
+                "abstention": {"enabled": True, "tier": str(tier),
+                               "tier_label": _lab, "target": _tgt,
+                               "calibrated_win_prob": round(
+                                   float(calibrated_p), 4),
+                               "passed": False,
+                               "source": "tier-gate"},
+            }
+        if _abst is None:
+            _abst = {"enabled": True, "tier": str(tier),
+                     "tier_label": _lab, "target": _tgt,
+                     "calibrated_win_prob": round(
+                         float(calibrated_p), 4),
+                     "passed": True, "source": "tier-gate"}
 
     # ── 1. payoff arithmetic: what win rate does this trade even need? ──
     breakeven = None
@@ -322,7 +437,43 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
                 if round_trip_bps else "") + ")", 0.15)
 
     # ── 2. measured win probability (calibrated, settled ledger) ────────
-    if p_correct is not None and int(p_correct_n or 0) >= 30:
+    # ABSTENTION ON (user order 2026-12-10, asymmetric geometry): the
+    # binding probability is the TIER gate's number — Wilson-LCB'd at
+    # the SELECTED geometry (tier lane or edge carry-over projection)
+    # and already net-EV-checked by rr_geometry.tier_geometry — not the
+    # generic isotonic p_correct, which is modelled at 2:1 and would
+    # false-trigger the break-even hard block against a tight target
+    # (break-even at R=0.45 is ~79% while the same cell clears its
+    # tier floor there).  OFF mode never reaches this branch.
+    if abstention_enabled and calibrated_p is not None:
+        _p_ev = float(calibrated_p)
+        if breakeven is not None:
+            if _p_ev >= breakeven:
+                _add("for",
+                     f"the tier gate's calibrated win probability is "
+                     f"{100 * _p_ev:.1%} at the published geometry — "
+                     f"above the {100 * breakeven:.1f}% break-even "
+                     f"(net EV positive after fees)", 0.30)
+            else:
+                _add("against",
+                     f"the tier gate's calibrated win probability is "
+                     f"{100 * _p_ev:.1%} — BELOW the "
+                     f"{100 * breakeven:.1f}% break-even at the "
+                     f"published geometry", -0.30)
+                hard.append("calibrated win probability is below break-even")
+        else:
+            from .calib import lcb_z_for_target as _lcz
+            try:
+                _z = _lcz(tier_target(tier))
+            except Exception:  # noqa: BLE001 — text only, never gating
+                _z = None
+            _add("info",
+                 f"tier-gate calibrated win probability {100 * _p_ev:.1%} "
+                 + (f"(OOF-debiased Wilson LCB z={_z:g}, "
+                    if _z is not None else "(Wilson LCB, ")
+                 + "at the selected geometry, n="
+                 + f"{int(calibrated_n or 0)})", 0.0)
+    elif p_correct is not None and int(p_correct_n or 0) >= 30:
         if breakeven is not None and float(p_correct) >= breakeven + 0.03:
             _add("for",
                  f"the calibrated win probability is {100 * float(p_correct):.1f}% "
@@ -400,6 +551,9 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
              "weak fused score", 0.05)
 
     # ── 7. the AI review (advisory) ─────────────────────────────────────
+    # ADVISORY ONLY (2026-12-09): an agent's correction is evidence in
+    # the continuous score, never a blocker — only measured negative EV
+    # after fees may withhold ACTING on a shipped side.
     _ai = ai or {}
     _corr = _ai.get("correction") or {}
     if _corr and int(_corr.get("direction") or 0) not in (0, int(direction)):
@@ -408,36 +562,37 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
              f"{'BUY' if int(_corr['direction']) > 0 else 'SELL'} "
              f"({str(_corr.get('by') or 'agent')}: "
              f"{str(_corr.get('reason') or '')[:90]})", -0.20)
-        hard.append("the AI review corrects the call")
     elif _corr:
         _add("for", "the AI review concurs with this call", 0.05)
 
-    # ── 8. routing / integrity hard flags ───────────────────────────────
+    # ── 8. routing / integrity flags — CONTINUOUS, never vetoes ──────
+    # (2026-12-09 directive): the only blockers left are measured
+    # negative EV (calibrated p below break-even, negative settled
+    # expectancy). Confidence floors, regime disagreement, geometry and
+    # the sealed-window comparison all move the SCORE and the size the
+    # trader picks — they never flip a shipped side to "don't act".
     if conf_floor and float(confidence or 0.0) < float(conf_floor):
         _add("against",
              f"the call's confidence {float(confidence or 0.0):.3f} is under "
-             f"the asset's issue floor {float(conf_floor):.3f} — publish and "
-             f"grade it, but do not act on a whisper", -0.25)
-        hard.append("the call is under its issue floor")
+             f"the asset's issue floor {float(conf_floor):.3f} — size it "
+             f"down, the side still ships", -0.25)
     if regime_conflict:
         _add("against",
              f"routing is HELD — the 5-state chip reads "
              f"{regime_conflict.get('state')} while this call is "
-             f"{'BUY' if int(direction) > 0 else 'SELL'}; worth watching, "
-             f"not acting", -0.25)
-        hard.append("order routing is held by a regime disagreement")
+             f"{'BUY' if int(direction) > 0 else 'SELL'}; trade the side, "
+             f"route with care", -0.25)
     if not levels_ok:
-        _add("against", "the TP/SL pair does not pass the geometry check",
-             -0.30)
-        hard.append("levels fail the geometry check")
+        _add("against", "the TP/SL pair does not pass the geometry check — "
+             "the default ratio applies", -0.30)
     if not recheck_passed:
         _add("against",
              "the arithmetic recheck flagged items on this prediction",
              -0.10)
     if not gate_ok:
         _add("against",
-             "the call is below its issue floor — it is published and "
-             "graded but sized watch-only", -0.15)
+             "the call sits under its reference floor — published and "
+             "graded, sized down", -0.15)
     _lc = locked_call or {}
     if (_lc.get("direction") and int(_lc["direction"]) != int(direction)):
         _add("against",
@@ -445,18 +600,58 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
              f"{'BUY' if int(direction) > 0 else 'SELL'} while the sealed "
              f"window locked "
              f"{'BUY' if int(_lc['direction']) > 0 else 'SELL'} — the two "
-             f"disagree; take the sealed call or wait for the window",
+             f"disagree; prefer the sealed window's side when routing",
              -0.25)
-        hard.append("the fresh analysis contradicts the sealed window")
 
     worth = not hard
     why = (hard[0] if hard else
            next((r["text"] for r in reasons if r["kind"] == "for"),
                 "the payoff arithmetic is fine and nothing measured "
                 "argues against this side"))
-    return {"worth": bool(worth),
-            "label": "WORTH IT" if worth else "NOT WORTH IT",
-            "score": round(score, 4),
-            "breakeven": breakeven,
-            "why": why,
-            "reasons": reasons}
+    # ── STAGE-2.4 SPLIT-EDGE ROUTING (subsystem-4A) ──────────────────
+    # A split directional edge — confidence below 0.40, or three-plus
+    # against-reasons whose weight outweighs the case FOR — is a coin
+    # flip unhedged. The side itself still ships and is graded
+    # (never-flat preserved); the ACTION routes to a sleeve: the
+    # measured asset sleeve when one is open, else relative-value when
+    # the spillover evidence is live, else the hedged route (a hedge is
+    # exactly what a split edge needs). `sleeve_evidence` is filled by
+    # the engine from sleeves.py / spillover.py / hedgefund.py.
+    route = {"kind": "directional", "sleeve": None, "why": ""}
+    if direction in (1, -1):
+        _n_ag = sum(1 for r in reasons if r.get("kind") == "against")
+        _w_ag = sum(float(r.get("weight") or 0.0) for r in reasons
+                    if r.get("kind") == "against")
+        _w_fo = sum(float(r.get("weight") or 0.0) for r in reasons
+                    if r.get("kind") == "for")
+        _split = (confidence < 0.40 or (_n_ag >= 3 and _w_ag >= _w_fo))
+        if _split:
+            _ev = sleeve_evidence or {}
+            _sug = _ev.get("asset_sleeve") or _ev.get("suggestion")
+            if not _sug and _ev.get("spillover_dir") in (1, -1) \
+                    and abs(float(_ev.get("spillover_score") or 0.0)) > 0.15:
+                _sug = "relative-value"
+            if not _sug and float(_ev.get("hedge_signal") or 0.0) != 0.0:
+                _sug = "hedged"
+            route = {
+                "kind": "sleeve",
+                "sleeve": str(_sug or "hedged"),
+                "why": (f"split edge — conf {confidence:.3f} "
+                        f"{'< 0.40' if confidence < 0.40 else 'in range'} "
+                        f"and {_n_ag} against-reason(s) weigh "
+                        f"{abs(_w_ag):.2f} vs {max(_w_fo, 0.0):.2f} for; "
+                        f"the direction still ships and is graded, but "
+                        f"the action routes to the "
+                        f"{_sug or 'hedged'} sleeve instead of an "
+                        f"unhedged coin flip"),
+            }
+    result = {"worth": bool(worth),
+              "label": "WORTH IT" if worth else "NOT WORTH IT",
+              "score": round(score, 4),
+              "breakeven": breakeven,
+              "why": why,
+              "reasons": reasons,
+              "route": route}
+    if _abst is not None:
+        result["abstention"] = _abst
+    return result

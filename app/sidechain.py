@@ -57,6 +57,7 @@ later writer undoing them).
 from __future__ import annotations
 
 import os
+from typing import Any
 
 # ORDER — measured, not asserted. backtest/wr_matrix.py settled 2,550
 # REAL decision points (five tracked assets x five tf, Binance 1h tape
@@ -149,6 +150,18 @@ CELL_CHAIN: dict[tuple[str, str], str] = {
     ("SOL", "tf5"): "rescue_first",
 }
 
+#: per-cell EDGE MASK (train-selected, 2026-12-09 — same protocol as
+#: CELL_CHAIN: pick on the cell's TRAIN slice, read TEST once). On these
+#: four cells the walk-forward edge model's raw side was the deciding
+#: tier at ~52 % (coin flip) while the measured tiers below it won; the
+#: train slice preferred no-edge in exactly these cells, and the mask is
+#: identical whether picked at 1.5:1 or 2:1. Pooled effect with
+#: BRAIN_THR=0.10: train 53.6/53.2/53.2 → 55.1/55.0/55.0, OOS test
+#: 55.9/55.5/55.4 → 58.2/57.9/57.8 (1:1/1.5:1/2:1), abstentions 0.
+CELL_NO_EDGE: set[tuple[str, str]] = {
+    ("BNB", "tf5"), ("ETH", "tf2"), ("PAXG", "tf3"), ("PAXG", "tf4"),
+}
+
 SOURCE: dict[str, str] = {
     "tape": "tape-coherence",
     "tape-drift-fade": "tape-drift-fade",
@@ -223,11 +236,68 @@ FWD_THR = 0.05
 #: impulse tier: regime-state confidence bar (the old
 #: IMPULSE_RESCUE_MIN_CONF)
 IMP_THR = 0.15
-#: brain tier: consensus-strength bar
-BRAIN_THR = 0.25
+#: brain tier: consensus-strength bar. MEASURED 2026-12-09 on the 2,550
+#: captured real decision points (wr_sweep protocol: candidates picked on
+#: TRAIN, TEST read once out of sample): 0.25 → 0.10 lifted pooled train
+#: WR 53.6 → 55.1 and test WR 55.4 → 57.8 at 2:1 with abstentions still
+#: 0. A brain vote between 0.10 and 0.25 strength beat every tier below
+#: it on both splits, so the bar now admits it.
+BRAIN_THR = 0.10
+
+# ── Part 2 (2026-12): the mandated OFF-WR lift (0 abstentions) ──────
+#: anti-trap: ``pa_rejection`` rides the evidence dict as the FADE
+#: direction — engine and wr_noflat both pass fade (returning -pr
+#: flipped the sides backwards and cost the receipt).  A chain that
+#: CHASED the trapped move (``side == -pr``) flips to the fade; a
+#: chain already on the fade keeps it; nothing else moves.
+#: Sources (priority order, engine fills the first that fires):
+#: 1. the cheap 20-bar liquidity sweep (wick beyond the prior 20-bar
+#:    hh/ll + close back inside) — the one mandated source with an
+#:    OOS receipt (capture: test 58.2% → 59.5% at 2:1);
+#: 2. a VERIFIED order-block / breaker / sweep rejection on the
+#:    freshest tf bar (price_action.analyze, memoised per new bar);
+#: 3. euphoria-panic — the display emotion aggregate at ±0.60 fades
+#:    the crowd.
+#: Live VPIN rides as evidence only (``vpin`` key) and the high-VPIN
+#: FLIP stays behind ``TRAP_VPIN_FEED=1`` — the offline fade measured
+#: OOS-negative (test 54.5–56.7 at .30–.45), so the default is OFF.
+#: sleeve routing: a model probability within ``SLEEVE_BAND`` of
+#: 0.50 marks the call sleeve-routed at ``SLEEVE_FLOOR_CONF`` —
+#: published on the trace as evidence, never a forced direction.
+SLEEVE_BAND = 0.04
+SLEEVE_FLOOR_CONF = 0.10
+TRAP_VPIN_FEED = os.environ.get("TRAP_VPIN_FEED") == "1"
 
 
-def resolve(e: dict) -> tuple[int, str, list]:
+def anti_trap(pr: Any, side: int) -> tuple[int, str | None]:
+    """Post-ladder anti-trap fold — fade only when the chain chased.
+
+    ``pr`` is the FADE direction (1 = fade to LONG, -1 = fade to
+    SHORT) and returns as-is; the caller compares the decided side
+    against it.
+    """
+    try:
+        pr_i = int(pr or 0)
+    except (TypeError, ValueError):
+        pr_i = 0
+    if pr_i in (1, -1) and int(side) == -pr_i:
+        return pr_i, "PA rejection (anti-trap fade)"
+    return int(side), None
+
+
+def sleeve_route(p_long: Any) -> dict | None:
+    """|p_long - 0.50| < SLEEVE_BAND → the near-flat sleeve marker."""
+    try:
+        p = float(p_long)
+    except (TypeError, ValueError):
+        return None
+    if abs(p - 0.50) < SLEEVE_BAND:
+        return {"mode": "near-flat sleeve",
+                "floor_conf": SLEEVE_FLOOR_CONF, "p_long": p}
+    return None
+
+
+def _resolve_core(e: dict) -> tuple[int, str, list]:
     """Return ``(side, direction_source, trace)`` for one evidence dict.
 
     Evidence keys (all optional except score/gate; absent evidence
@@ -264,6 +334,11 @@ def resolve(e: dict) -> tuple[int, str, list]:
         _chain_name = CELL_CHAIN.get((str(cell[0]), str(cell[1])))
     order = tuple(e.get("order")
                   or CHAIN_ORDERS.get(_chain_name or DEFAULT_CHAIN, ORDER))
+    # the per-cell edge mask: on the four measured cells the edge tier
+    # does not get to decide (it pre-empts the stronger measured tiers
+    # below it at coin-flip accuracy — see CELL_NO_EDGE)
+    if isinstance(cell, tuple) and cell in CELL_NO_EDGE and "edge" in order:
+        order = tuple(t for t in order if t != "edge")
 
     for name in order:
         side = 0
@@ -359,3 +434,28 @@ def resolve(e: dict) -> tuple[int, str, list]:
     # never flat (user rule): the coin-flip exists only so a window is
     # never skipped; every tier above it passed, and the trace says so
     return 1, SOURCE["last"], trace
+
+
+def resolve(e: dict) -> tuple[int, str, list]:
+    """THE resolution: the shipped ladder, then the Part-2 fold.
+
+    ``_resolve_core`` runs the strict total order (first tier holding
+    evidence decides; nothing below may re-flip).  This wrapper then
+    applies the mandated post-ladder fold — the anti-trap fade
+    (``pa_rejection``, flip only when the chain chased) and the
+    near-flat sleeve marker (``p_long``) — and publishes both on the
+    trace.  The fold can move a side only to its own fade direction
+    and only against a chasing chain; it never re-enters the ladder.
+    """
+    side, source, trace = _resolve_core(e)
+    side2, src2 = anti_trap(e.get("pa_rejection"), side)
+    if src2:
+        side = side2
+        source = src2
+        trace = trace + [{"tier": "pa_rejection", "side": int(side)}]
+    sleeve = sleeve_route(e.get("p_long"))
+    if sleeve:
+        trace = trace + [{"tier": "sleeve", "side": 0,
+                          "mode": sleeve["mode"],
+                          "conf": sleeve["floor_conf"]}]
+    return side, source, trace

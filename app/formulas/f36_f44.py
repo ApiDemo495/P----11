@@ -104,12 +104,16 @@ def f36_tvf(ctx) -> float:
     on all three horizons is worth far more than one that fights itself,
     and that distinction is what the F1–F35 block was missing.
 
-    Zero when there is not enough data for the long leg.
+    Zero only below the declared 12-bar guard. The old hard
+    `len(P) < 60` floor silently killed the whole formula on tf1's
+    40-bar window — the 2026-12-09 formula audit's only structural
+    "DEAD" — while the legs already scale to the ACTIVE chart window
+    through W (long leg = W/2 always fits inside P).
     """
     P = _px(ctx)
-    if len(P) < 60:
+    if len(P) < 12:
         return 0.0
-    W = max(20, min(len(P) - 1, int(getattr(ctx, "W", 60) or 60)))
+    W = max(12, min(len(P) - 1, int(getattr(ctx, "W", 60) or 60)))
     legs = (max(3, W // 8), max(6, W // 4), max(12, W // 2))
     votes: list[float] = []
     weights: list[float] = []
@@ -246,7 +250,12 @@ def f39_ctx(ctx) -> float:
 # ─────────────────────────────────────────────────────────────────────
 # F40 VLQ — Liquidity Vacuum
 # ─────────────────────────────────────────────────────────────────────
-def f40_vlq(ctx) -> float:
+class _SliceCtx:
+    """Bare window-slice context (rolling β samples for f40_vlq)."""
+    __slots__ = ("P", "V", "W", "W_eff")
+
+
+def _f40_raw(ctx) -> float:
     """F40 VLQ — thin tape amplifies moves, so a break is more real.
 
     Volume collapse + a directional move is the classic vacuum: price
@@ -269,6 +278,58 @@ def f40_vlq(ctx) -> float:
     move_z = math.tanh(_z_move(r, vol) / 2.0)
     vacuum = math.tanh((1.0 - v_ratio) * 1.5)      # +1 on thin tape
     return _clamp(move_z * (0.5 + 0.5 * vacuum))
+
+
+def f40_vlq(ctx) -> float:
+    """F40 VLQ with the Stage-2.1 DIQ orthogonalisation applied.
+
+    The 2026-12-09 formula audit measured corr(F40, F13) = −0.87 — the
+    pair double-counted the same inertia move inside the fusion.  A
+    fixed β measured on the audit tape proved unstable on other
+    distributions (synthetic-tape overshoot to corr +0.99), so the
+    residual coefficient is recomputed HERE from the window's own
+    recent history: sample (F13, F40-raw) across the trailing
+    sub-windows, β = cov/var(F13), then
+
+        VLQ⊥ = VLQ − β · DIQ.
+
+    When the pair is not actually collinear in this window β falls
+    near zero and the formula is untouched — self-gating.  Zero
+    correlation is sign-invariant, so this also decorrelates the
+    fusion pair where DIQ's vote is SIGN_REVERSED.
+    """
+    raw = _f40_raw(ctx)
+    try:
+        from .f11_f20 import f13_diq
+        P = _px(ctx)
+        V = list(getattr(ctx, "V", []) or [])
+        n = len(P)
+        if n >= 60 and len(V) >= 60:
+            xs: list[float] = []
+            ys: list[float] = []
+            step = max(1, (n - 40) // 16)
+            for i in range(40, n + 1, step):
+                sl = _SliceCtx()
+                sl.P = P[:i]
+                sl.V = V[:i]
+                sl.W = getattr(ctx, "W", 60)
+                sl.W_eff = min(int(getattr(ctx, "W_eff", i - 1) or i - 1),
+                               i - 1)
+                xs.append(f13_diq(sl))
+                ys.append(_f40_raw(sl))
+            if len(xs) >= 8:
+                m_x = sum(xs) / len(xs)
+                m_y = sum(ys) / len(ys)
+                var_x = sum((x - m_x) ** 2 for x in xs) / len(xs)
+                cov_xy = sum((x - m_x) * (y - m_y)
+                             for x, y in zip(xs, ys)) / len(xs)
+                if var_x > 1e-9:
+                    beta = cov_xy / var_x
+                    if abs(beta) > 1e-4:
+                        return _clamp(raw - beta * f13_diq(ctx))
+        return raw
+    except Exception:  # noqa: BLE001 — orthogonalisation is optional
+        return raw
 
 
 # ─────────────────────────────────────────────────────────────────────

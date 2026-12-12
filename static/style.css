@@ -865,3 +865,37 @@ canvas { max-width: 100%; }
 @keyframes anblink { 50% { opacity: .25; } }
 .boot-clock-lbl { font-size: 11px; color: #8fa3c8; margin: 2px 0 8px;
   max-width: 320px; margin-left: auto; margin-right: auto; }
+
+
+/* ═══════ ABSTENTION TOGGLE + WR TIER PILLS (feature 2026-12-10) ═══ */
+.btn-abst.off { opacity: 0.85; border-color: #3a4a66; }
+.btn-abst.on {
+  background: linear-gradient(180deg, #173d2a, #0e2a1d);
+  border-color: #2f9e63; color: #7dffc0; opacity: 1;
+}
+.tier-pills { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; }
+.tier-pill {
+  cursor: pointer; border: 1px solid #3a4a66; border-radius: 999px;
+  background: #101a2c; color: #9fb4d8; font-size: 11px; font-weight: 700;
+  padding: 3px 9px; letter-spacing: 0.02em; transition: all 0.15s ease;
+}
+.tier-pill:hover { border-color: #5a7ab0; color: #d5e4ff; }
+.tier-pill.active {
+  background: linear-gradient(180deg, #1d4ed8, #1e3a8a);
+  border-color: #60a5fa; color: #eaf3ff; box-shadow: 0 0 8px rgba(96, 165, 250, 0.35);
+}
+.tier-pill .tp-wr { opacity: 0.75; font-weight: 600; }
+.tier-wait-card {
+  grid-column: 1 / -1; margin-top: 6px; padding: 10px 12px;
+  border: 1px solid #2b5dd7; border-radius: 8px;
+  background: linear-gradient(180deg, rgba(20, 40, 96, 0.55), rgba(12, 22, 48, 0.65));
+  color: #cfe0ff; font-size: 12.5px; line-height: 1.55;
+}
+.tier-wait-card .tw-head { font-size: 14px; font-weight: 800; color: #8ab4ff; margin-bottom: 4px; letter-spacing: 0.04em; }
+.tier-wait-card .tw-row b { color: #ffffff; }
+.tier-wait-card .tw-dim { opacity: 0.72; font-size: 11.5px; }
+.tier-pass-badge {
+  display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px;
+  background: rgba(47, 158, 99, 0.18); border: 1px solid #2f9e63;
+  color: #7dffc0; font-size: 11px; font-weight: 700;
+}

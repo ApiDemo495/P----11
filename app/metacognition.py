@@ -666,7 +666,54 @@ class Metacognition:
             self.shadow_only = set(CELL_IDS)
 
 
+class SubsystemRegimeBook:
+    """Stage-2.6: rolling win rate per subsystem × tape-regime state.
+
+    Each settled window records whether a subsystem's PREVIOUS vote
+    (brain / emotion / physics) agreed with the realized move, tagged
+    with the tape regime at the time. ``gain`` reweights that
+    subsystem's synaptic gain toward its winning circuits in real
+    time: win rate 0.5 -> 1.00 (neutral), 1.0 -> 1.15, 0.0 -> 0.85,
+    and NOTHING is trusted until ``floor_n`` records exist in that
+    regime (cold cells stay exactly at the shipped 1.0). EWMA, not a
+    raw window, so one hot streak reweights quickly but decays.
+    """
+
+    def __init__(self, alpha: float = 0.15, floor_n: int = 12) -> None:
+        self._lock = threading.RLock()
+        self.alpha = float(alpha)
+        self.floor_n = int(floor_n)
+        #: (subsystem, regime) -> [ewma_win_rate, n]
+        self._book: dict[tuple[str, str], list[float]] = {}
+
+    def record(self, subsystem: str, regime: str, won: bool) -> None:
+        key = (str(subsystem), str(regime or "unknown"))
+        with self._lock:
+            row = self._book.setdefault(key, [0.5, 0.0])
+            row[0] = (1.0 - self.alpha) * row[0] + self.alpha * (
+                1.0 if won else 0.0)
+            row[1] = min(row[1] + 1.0, 500.0)
+
+    def gain(self, subsystem: str, regime: str) -> float:
+        with self._lock:
+            row = self._book.get((str(subsystem), str(regime or "unknown")))
+            if not row or row[1] < self.floor_n:
+                return 1.0
+            g = 0.85 + 0.30 * row[0]      # wr .5 -> 1.00, 1.0 -> 1.15
+            return round(max(0.85, min(1.15, g)), 4)
+
+    def status(self) -> dict:
+        with self._lock:
+            return {
+                f"{s}|{r}": {"win_rate": round(v[0], 3), "n": int(v[1]),
+                             "gain": self.gain(s, r)}
+                for (s, r), v in sorted(self._book.items())
+            }
+
+
 #: process-wide singleton (engine + main both talk to this one)
+SUBREG = SubsystemRegimeBook()
+
 MC = Metacognition(
     persist_path=Path(__file__).resolve().parent.parent
     / "backtest" / "results" / "metacognition.json")

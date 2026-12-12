@@ -32,9 +32,49 @@ from __future__ import annotations
 import json
 import os
 
-from .data import Bar, FRICTION_BPS
-from .wr_matrix import RATIOS, TRAIN_FRAC, settle
 from app.sidechain import resolve
+
+from .data import Bar
+from .per_tf_real import load_bars as _load_bars
+from .wr_matrix import RATIOS, TRAIN_FRAC, settle
+from .wr_matrix import SYMS as _PAIRS
+
+#: the mandate's cheap liquidity-sweep fade (20-bar hh/ll wick +
+#: close-back, fade only when the chain chased) — the offline half of
+#: the Part-2 anti-trap; the same rule runs live in
+#: engine._direction_ladder.  Capture receipt: test 58.2% -> 59.5%.
+_CRYPTO_ROOT = os.environ.get("CRYPTO_DATA") or "/tmp/crypto"
+
+
+def _sweep_flags(rows: list[dict]) -> dict[tuple, int]:
+    """PA-rejection (fade) direction per (sym, tf, t) from the tape."""
+    import bisect
+    flags: dict[tuple, int] = {}
+    by_sym: dict[str, list[dict]] = {}
+    for r in rows:
+        by_sym.setdefault(r["sym"], []).append(r)
+    for sym, srows in by_sym.items():
+        pair = _PAIRS.get(sym)
+        if not pair:
+            continue
+        try:
+            bars = _load_bars(_CRYPTO_ROOT, pair)
+        except Exception:  # noqa: BLE001, S112 — tape absent → no flags
+            continue
+        ts = [b.t for b in bars]
+        for r in srows:
+            i = bisect.bisect_right(ts, int(r["t"])) - 1
+            if i < 21 or i >= len(ts) or ts[i] != int(r["t"]):
+                continue
+            win = bars[i - 20:i]
+            hh = max(b.h for b in win)
+            ll = min(b.l for b in win)
+            cur = bars[i]
+            if cur.l < ll and cur.c > ll:
+                flags[(r["sym"], r["tf"], int(r["t"]))] = 1
+            elif cur.h > hh and cur.c < hh:
+                flags[(r["sym"], r["tf"], int(r["t"]))] = -1
+    return flags
 
 CAPTURE = os.path.join(os.path.dirname(__file__), "results",
                        "wr_matrix_capture.json")
@@ -52,6 +92,7 @@ def replay(rows: list[dict]) -> list[dict]:
     """Settle every decision point through the shipped resolver."""
     trades = []
     skipped_no_stop = 0
+    sweep = _sweep_flags(rows)
     for r in rows:
         e = {
             "cell": (r["sym"], r["tf"]),
@@ -70,6 +111,9 @@ def replay(rows: list[dict]) -> list[dict]:
             "tape_regime": r.get("tape_regime") or {},
             "last_side": int(r["last_side"] or 0),
         }
+        _pr = sweep.get((r["sym"], r["tf"], int(r["t"])))
+        if _pr:
+            e["pa_rejection"] = _pr
         side, source, _trace = resolve(e)
         sl_dist = float((r.get("sl_d") or {}).get(str(side)) or 0.0)
         if sl_dist <= 0:

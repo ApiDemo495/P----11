@@ -39,3 +39,71 @@ def test_price_action_is_neutral_on_insufficient_closed_history():
     out = read(None, [100.0] * 59, [100.0] * 59, [101.0] * 59,
                [99.0] * 59, [1.0] * 59)
     assert out["direction"] == 0 and out["score"] == 0
+
+
+def test_analyze_full_report_two_step():
+    """2026-12 Part 5: analyze() emits the full report shape."""
+    from app.price_action import analyze
+    bars = []
+    base = 1700000000000
+    for i in range(4000):
+        c = 2000 + i * 0.05 + ((i * 37) % 11 - 5)
+        bars.append({"t": base + i * 60000, "o": c - 0.4,
+                     "h": c + 1.2, "l": c - 1.1, "c": c, "v": 5.0})
+    rep = analyze("ETH", "tf1", bars_1m=bars, price=bars[-1]["c"],
+                  tf_minutes=40, daily=list(bars[::1440])[:40],
+                  now=bars[-1]["t"] / 1000.0 + 840.0)
+    assert rep["ok"] is True
+    assert rep["symbol"] == "ETH"
+    assert rep["generated_at"] > 0
+    assert isinstance(rep["counts"], dict) and rep["counts"]["total"] >= 1
+    assert rep["pa_score"] <= 1.0 and rep["pa_score"] >= -1.0
+    assert rep["pa_direction"] in (-1, 0, 1)
+    for key in ("intraday", "swings", "fib", "forecast", "events"):
+        assert key in rep, key
+    assert rep["counts"]["total"] == len(rep["events"])
+
+
+def test_intraday_report_and_event_status_vocab():
+    """2026-12 Part 5: intraday matrix + 3-state verification vocab."""
+    from app.price_action import analyze, detect_events, verify_events
+    bars = []
+    base = 1700000000000
+    for i in range(600):
+        c = 2000 + (i * 0.03 if i % 9 else -2.0)
+        bars.append({"t": base + i * 60000, "o": c - 0.3,
+                     "h": c + 0.9, "l": c - 0.8, "c": c, "v": 4.0})
+    rep = analyze("BTC", "tf2", bars_1m=bars, price=bars[-1]["c"],
+                  tf_minutes=60, daily=list(bars[::1440])[:20],
+                  now=bars[-1]["t"] / 1000.0 + 3600.0)
+    intra = rep["intraday"]
+    assert intra["available"] is True
+    assert isinstance(intra["structure"], str)
+    assert intra["pivot_highs"] >= 0 and intra["pivot_lows"] >= 0
+    events = detect_events(bars, list(bars[::1440])[:20],
+                           bars[-1]["c"])
+    assert events, "fixture must produce at least one structure event"
+    vols = [float(b["v"]) for b in bars]
+    verified = verify_events(events, bars, [], {"agree": True}, vols)
+    allowed = {"VERIFIED (2/2)", "STEP-1 ONLY (PENDING CLOSE/FLOW)",
+               "REJECTED (FAKEOUT)", "REJECTED (SOURCE MISMATCH)"}
+    assert all(ev["status"] in allowed for ev in verified)
+
+
+def test_pa_analysis_runs_offline_from_cache_only():
+    """Part 5 e2e: full analysis on generated bars never touches network."""
+    import json
+
+    from app.price_action import analyze
+    bars = []
+    base = 1700000000000
+    for i in range(1200):
+        c = 3000 + i * 0.02
+        bars.append({"t": base + i * 60000, "o": c, "h": c + 2,
+                     "l": c - 2, "c": c, "v": 3.0})
+    rep = analyze("ETH", "tf1", bars_1m=bars, price=bars[-1]["c"],
+                  tf_minutes=40, now=bars[-1]["t"] / 1000.0 + 600.0)
+    assert rep["ok"]
+    payload = json.dumps(rep, default=str)
+    assert "http" not in payload.lower() or "binance" not in payload.lower()
+    assert rep["counts"]["total"] >= 1

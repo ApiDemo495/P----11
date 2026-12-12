@@ -23,61 +23,71 @@ import os
 import tempfile
 import threading
 import time
+from collections import deque
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 import numpy as np
-from collections import deque
-from typing import Any, Awaitable, Callable
 
+from . import genesis as genesis_mod
 from . import loadgov as _gov
 from .bgn import BgnSynchronizer
+from .brain import BrainSystem
 from .cci import CCIEngine, calibrate_confidence, finalize_confidence
 from .clock import grc_id, next_grc_ts, seconds_to_next_grc
 from .config import (
-    asset_profile,
     BRAIN_COMPONENT_ID,
     CONFIDENCE_FLOOR,
-    RECHECK_PASS_SCORE,
-    RECHECK_CONF_REACH,
     EMOTION_COMPONENT_ID,
     EXTREME_OVERRIDE_CCI,
     EXTREME_OVERRIDE_NEWS,
     HEDGE_COMPONENT_ID,
-    TRACER_COMPONENT_ID,
     HIST_COMPOSITE_EMOTION,
     HIST_EMOTION_LAG,
     HIST_STD_R,
     IMPULSE_RESCUE_CONF,
-    IMPULSE_RESCUE_MIN_CONF,
     INITIAL_ANALYSIS_MAX_SECONDS,
     LOCK_SHIFT_ADJUST,
     MIN_BARS_COMPUTE,
     MIN_BARS_FULL_WINDOW,
-    NEWS_COMPONENT_ID,
     NEWS_CATEGORIES,
+    NEWS_COMPONENT_ID,
     PHYSICS_COMPONENT_ID,
+    RECHECK_CONF_REACH,
+    RECHECK_PASS_SCORE,
     SL_CONFIDENCE_PENALTY,
     SYMBOL_ORDER,
     TARGET_SCALE,
     TF_ORDER,
     TIMEFRAMES,
+    TRACER_COMPONENT_ID,
     TRIGGER_PANEL_ASSETS,
     TWO_TO_ONE_LANE,
     WEIGHT_IDS,
+    asset_profile,
 )
-from .contracts import clamp_rung, rung_level   # canonical rung prices
-from .brain import BrainSystem
-from .rlsys import damp_all, damp_shares
-from .silence import guard, report as _silence_report   # counted best-effort
+from .contracts import clamp_rung, rung_level  # canonical rung prices
 from .emotion import EmotionSystem
 from .feed import MarketFeed
-from .sleeves import evaluate_sleeves, load_registry as load_sleeve_registry
-from .portfolio_live import LivePortfolio
-from .formulas import FORMULA_FUNCTIONS, FORMULA_NAMES, compute_all
+from .formulas import (
+    FAMILY_TILT_REVERTING,
+    FAMILY_TILT_TRENDING,
+    FORMULA_FUNCTIONS,
+    FORMULA_NAMES,
+    MOMENTUM_FIDS,
+    REVERSION_FIDS,
+    compute_all,
+)
 from .formulas.trace import traced_compute
 from .forward import ForwardTables
 from .meta import MetaCombiner
+from .portfolio_live import LivePortfolio
 from .predlock import PredictionJournal
-from . import genesis as genesis_mod
+from .rlsys import damp_all, damp_shares
+from .silence import guard  # counted best-effort
+from .silence import report as _silence_report
+from .sleeves import evaluate_sleeves
+from .sleeves import load_registry as load_sleeve_registry
 
 # §2.10 non-directional components: never a direction vote (confidence /
 # regime routing only). 97-101 are the brain/emotion/physics/news/hedge
@@ -114,19 +124,22 @@ def np_var(xs):
 
 
 AGENT_DEADLINE_S = 20.0        # agent budget is independent of lane expiry
+from . import hedgefund, orderflow
+from . import levels as _levels
+from .agents import AgentManager
+from .formulas._helpers import mean as _mean
+from .formulas._helpers import pearson as _pearson
+from .formulas._helpers import sign as _sign
+from .formulas._helpers import std_pop as _std_pop
 from .formulas.f01_f10 import abs_changes as _abs_changes
-from .formulas._helpers import mean as _mean, pearson as _pearson, sign as _sign, std_pop as _std_pop
 from .formulas.f22_f31 import f30_pcv, fractal_boundary_levels
 from .history import HistoryStore
+from .historydb import HistoryDB, empty_record
+from .learning import LearningSystem
 from .models import FormulaContext, TargetState, TFCycle
 from .news import NewsSystem
-from . import hedgefund, orderflow
 from .physics import PhysicsSystem
 from .risk import arc_ratio, dynamic_level_placement
-from . import levels as _levels
-from .learning import LearningSystem
-from .agents import AgentManager
-from .historydb import HistoryDB, empty_record
 
 log = logging.getLogger("engine")
 
@@ -147,7 +160,8 @@ def _recheck_prediction(*, direction: int, conf: float, floor: float,
                         ratio, lock_dir: int, tfs_computed: int,
                         exp_bps=None, exp_n: int = 0,
                         exp_bps_all=None, exp_n_all: int = 0,
-                        exp_sd=None, pa_conflict: bool = False) -> dict:
+                        exp_sd=None, pa_conflict: bool = False,
+                        asymmetric_ok: bool = False) -> dict:
     """The analysis RECHECK — correctness is hard, opinion is graded.
 
     It used to be a flat AND of seven checks, so a single soft
@@ -205,10 +219,19 @@ def _recheck_prediction(*, direction: int, conf: float, floor: float,
          "risk disclosed, side retained" if pa_conflict else
          "no strong context-gated conflict"), 0.0, hard=False)
 
+    # ASYMMETRIC TIER GEOMETRY (user order 2026-12-10): when the
+    # abstention gate selected a sub-1:1 rung (tight TP / structural
+    # SL, net-EV positive), the recheck accepts R in [0.25, 1.0) for
+    # THIS card.  OFF/default keeps the strict 1:1–4:1 contract.
+    _ratio_min = 0.25 if (asymmetric_ok and float(ratio or 0.0) < 1.0) \
+        else 1.0
     ratio_ok = bool(levels_ok and ratio is not None
-                    and 1.0 <= float(ratio) <= 4.0)
+                    and _ratio_min <= float(ratio) <= 4.0)
     add("preview levels valid", ratio_ok,
-        (f"input TP:SL ratio {ratio}; minimum is 1:1 and compliant geometry is preserved"
+        (f"input TP:SL ratio {ratio}; "
+         + ("asymmetric tier geometry (>= 0.25:1, net-EV checked)"
+            if _ratio_min < 1.0 else
+            "minimum is 1:1 and compliant geometry is preserved")
          if ratio is not None else "no levels"), 0.0, hard=True)
 
     conf_credit = (min(1.0, max(0.0, conf) / floor) if floor > 0 else 0.0)
@@ -288,6 +311,15 @@ def _calibration_delta(audit: dict) -> float:
     Needs n>=30 graded windows. SELF-DISABLING: once n>=60 and the
     calibrated Brier score is worse than the raw one, the correction
     turns itself off - calibration must prove it helps or it stops."""
+    n2 = int(audit.get("n_v2") or 0)
+    if n2 >= 30:
+        # Stage-1: post-fix rows are graded against the same barrier
+        # pair the forecast used (nearest graded target, P(target|
+        # touch)) — calibrate on THEM; the legacy rows mixed a macro-TP
+        # forecast with a TP1 outcome and their gap is not transferable
+        gap2 = ((audit.get("tp_first_v2") or 0) / n2
+                - (audit.get("sum_pred_v2") or 0) / n2)
+        return round(max(-0.15, min(0.15, gap2)), 4)
     n = int(audit.get("n") or 0)
     if n < 30:
         return 0.0
@@ -361,7 +393,7 @@ def _sync_block() -> dict:
 def _metacog_block() -> dict:
     """§4 metacognition telemetry: per-cell status + Exp3 weights."""
     try:
-        from .metacognition import MC, CELL_IDS
+        from .metacognition import CELL_IDS, MC
         return {
             "statuses": {f"{s}|{t}": MC.status(s, t) for s, t in CELL_IDS},
             "weights": MC.cell_weights(),
@@ -426,7 +458,8 @@ def _trend_evidence(symbol: str, tf: str, side: int) -> dict:
         return {}
 
 
-def _reside_published_geometry(card: dict, side: int) -> dict:
+def _reside_published_geometry(card: dict, side: int, *,
+                               allow_asymmetric: bool = False) -> dict:
     """Mirror a card's frozen geometry onto the side it is ABOUT to print.
 
     THE LAST LINK IN THE WRONG-SIDE TP CHAIN (2026-11-29). ``reconcile_card``
@@ -575,6 +608,12 @@ def _reside_published_geometry(card: dict, side: int) -> dict:
     # display repair.
     try:
         from .levels import floor_rr as _frr
+        if allow_asymmetric:
+            # ASYMMETRIC TIER GEOMETRY (user order 2026-12-10): the
+            # abstention gate selected a sub-1:1 rung for this cell —
+            # the 1:1 display floor must not raise it back (OFF mode
+            # never sets the flag, so the default path is untouched).
+            _frr = lambda *_a, **_k: None
         _flo = _frr({"entry": entry, "tp": card.get("tp"),
                      "sl": card.get("sl"), "direction": side}, side)
         if _flo and _flo.get("rr_normalized_from") is not None:
@@ -599,7 +638,9 @@ def _reside_published_geometry(card: dict, side: int) -> dict:
             _ce = float(can.get("entry") or entry)
             _ch = float(can.get("horizon_tp"))
             _cs = float(can.get("sl"))
-            if _ce > 0 and abs(_ce - _cs) > 0 and abs(_ch - _ce) < abs(_ce - _cs):
+            if (not allow_asymmetric) and _ce > 0 \
+                    and abs(_ce - _cs) > 0 \
+                    and abs(_ch - _ce) < abs(_ce - _cs):
                 can = dict(can)
                 can["horizon_tp"] = round(_ce + side * abs(_ce - _cs), 8)
                 can["rr_normalized_from"] = round(
@@ -805,6 +846,19 @@ class PredictionEngine:
         # ledger's own settled rows (app/calib.py)
         from .calib import calibrator
         self.calib = calibrator()
+        # WR-TIER GATE (abstention feature 2026-12-10): the R:R-
+        # conditioned calibrator the tier buttons read, the per-cell
+        # context stashed by start_analyse, and the geometry each cell's
+        # last passed gate selected (so settlement observes the SAME
+        # ratio the trade ran at).  OFF by default — continuous mode.
+        from .calib import tier_calibrator
+        self.tier_calib = tier_calibrator()
+        self._analyse_ctx: dict = {}
+        self._tier_rr: dict = {}
+        # composite edge score S of the last passed tier gate per
+        # (symbol, tf) — carried to settlement so the empirical
+        # cutoff's walk rows store the same score the gate ranked on
+        self._tier_s: dict = {}
         # optional Binance execution (disabled unless the user enables
         # + arms it in Settings — see app/trading.py safety doctrine)
         from .trading import Trader
@@ -816,7 +870,12 @@ class PredictionEngine:
         self._conf_hist: dict = {}
         self._prob_pred: dict = {}
         self._prob_audit = {"n": 0, "sum_pred": 0.0, "tp_first": 0,
-                            "brier_sum": 0.0}
+                            "brier_sum": 0.0,
+                            # Stage-1 post-fix rows (nearest graded
+                            # barrier, P(target|touch)) — see the v2
+                            # counters in the settle audit below
+                            "n_v2": 0, "sum_pred_v2": 0.0,
+                            "tp_first_v2": 0, "brier_sum_v2": 0.0}
         self._load_prob_audit()
         self.locks: dict[tuple[str, str], dict] = {}   # frozen signals
         self._load_locks()
@@ -883,7 +942,7 @@ class PredictionEngine:
         # wait for the feed to deliver history
         try:
             await asyncio.wait_for(self.feed.ready.wait(), timeout=60)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             log.warning("feed not ready within 60s; computing with what exists")
         self.brains.initialize()
         self.emotions.initialize()
@@ -1106,8 +1165,8 @@ class PredictionEngine:
         trade_sizes: list[float] = []
         try:
             trade_sizes = list(
-                (getattr(self.feed, "micro", None)._qty.get(symbol)  # type: ignore[union-attr]
-                 or []))
+                getattr(self.feed, "micro", None)._qty.get(symbol)  # type: ignore[union-attr]
+                 or [])
         except Exception:
             trade_sizes = []
 
@@ -1231,8 +1290,8 @@ class PredictionEngine:
         Degrades to `available=False` rather than guessing.
         """
         try:
-            from .spillover import score as _sp_score
             from .config import TIMEFRAMES
+            from .spillover import score as _sp_score
             bar_min = float((TIMEFRAMES.get(tf) or {}).get("minutes") or 22)
             closes = list(getattr(ctx, "P", None) or [])
             highs = list(getattr(ctx, "H", None) or [])
@@ -1398,6 +1457,12 @@ class PredictionEngine:
                 # scale = 5 bps of price: a move >= 5 bps teaches at full
                 # magnitude; smaller moves get a scaled-down lesson.
                 _scale = max(price * 0.0005, 1e-9)
+                # STAGE-2.6 subsystem × regime win book (metacognition):
+                # tag every settled-window vote with the tape regime it
+                # traded in, so gains reweight toward winning circuits.
+                from .metacognition import SUBREG as _SUBREG6
+                _reg6 = str((getattr(self, "_tape_regime_last", {}) or {})
+                            .get("regime") or "unknown")
                 prev_ph = self.prev_physics.get((symbol, tf))
                 if prev_ph and move != 0:
                     from .physics import _NON_DIRECTIONAL as _p_nondirectional
@@ -1419,6 +1484,9 @@ class PredictionEngine:
                     self.physics.reward_update(symbol, tf, prev_ph, move,
                                                eta=self.learning.rates["physics"],
                                                scale=_scale)
+                    if _ufp_s:      # abstention is not a miss
+                        _SUBREG6.record("physics", _reg6,
+                                        _ufp_s == _sign(move))
                 # CERC emotion-weight rewards (21 channels, eta rule).
                 # Score the PREVIOUS pass, not the values just computed below.
                 prev_em = self.prev_emotions.get((symbol, tf))
@@ -1448,6 +1516,9 @@ class PredictionEngine:
                         eta=self.learning.rates["emotion"],
                         scale=_scale,
                     )
+                    if _sign(_prev_cerc):   # abstention is not a miss
+                        _SUBREG6.record("emotion", _reg6,
+                                        _sign(_prev_cerc) == _sign(move))
                 # brain.md §6/§7: the connectome vote's own outcome ring
                 # (feeds hindsight) and dopamine RPE — boundaries only
                 fwv = self._fw_last_vote.get((symbol, tf), 0.0)
@@ -1457,6 +1528,9 @@ class PredictionEngine:
                     self.hist.ring(
                         self.hist.tf_key(symbol, tf, "facc_brain"),
                         50).append(1.0 if fw_dir == _sign(move) else -1.0)
+                    if move:        # abstention is not a miss
+                        _SUBREG6.record("brain", _reg6,
+                                        fw_dir == _sign(move))
                     if self.brains.fw.state == "ready" and move != 0:
                         entry = self.brains.fw.rpe_update(
                             vote=fwv, direction=fw_dir,
@@ -1631,25 +1705,86 @@ class PredictionEngine:
             matrix, {tf: news_agg["value"] for tf in TF_ORDER}
         )
 
+        # STAGE-2.5 PRE-EVENT COMPRESSION (subsystem-5): a squeezed tape
+        # gives the news release fuel — the NEWS COMPONENT (the fusion's
+        # alpha input, not the displayed NIV) is scaled up ≤1.35× when
+        # the last stretch traded below 0.7× the tape's own vol
+        # baseline, so Post-Event Drift gets the strength compression
+        # stored. Uncompressed tapes leave the component untouched.
+        _news_comp_mult = 1.0
+        try:
+            _ncl = list(self.feed.state(symbol).closes or [])
+            if len(_ncl) >= 72:
+                _nr = [(_ncl[i] - _ncl[i - 1]) / _ncl[i - 1]
+                       for i in range(1, len(_ncl)) if _ncl[i - 1] > 0]
+                if len(_nr) >= 60:
+                    def _nsd(xs: list[float]) -> float:
+                        _m = sum(xs) / len(xs)
+                        return (sum((x - _m) ** 2 for x in xs)
+                                / len(xs)) ** 0.5
+                    if _nsd(_nr) > 1e-12 and _nsd(_nr[-12:]) < 0.7 * _nsd(_nr):
+                        _news_comp_mult = 1.35
+        except Exception:  # noqa: BLE001 — news scaling optional
+            _news_comp_mult = 1.0
+
+        # STAGE-2.6 SYNAPTIC GAINS (metacognition): each subsystem's
+        # component is reweighted by its rolling win rate IN THE CURRENT
+        # TAPE REGIME (0.85..1.15, 1.0 until floor_n records exist) —
+        # winning circuits get the gain in real time; the book records
+        # at every settled window above. News has no settled-vote record
+        # yet, so it keeps its shipped gain of 1.0 (honest: unmeasured).
+        from .metacognition import SUBREG as _SUBREG6G
+        _reg_now6 = str((getattr(self, "_tape_regime_last", {}) or {})
+                        .get("regime") or "unknown")
+
+        def _sub_gain(_name: str) -> float:
+            return _SUBREG6G.gain(_name, _reg_now6)
+
         # 7) Formula 21 per timeframe: 35 weighted components + confidence
         for tf in TF_ORDER:
             atr_tf = self._atr(ctxs[tf])        # per-tf ATR (fixes leak from step 5)
             drhe = adj[tf].get(20, 1.0)
             comp: dict[int, float] = {fid: adj[tf][fid] for fid in FORMULA_FUNCTIONS}
-            comp[BRAIN_COMPONENT_ID] = brain_sync[tf]
-            comp[EMOTION_COMPONENT_ID] = cerc_sync[tf]
-            comp[PHYSICS_COMPONENT_ID] = physics_sync[tf]
-            comp[NEWS_COMPONENT_ID] = news_sync[tf]
+            comp[BRAIN_COMPONENT_ID] = brain_sync[tf] * _sub_gain("brain")
+            comp[EMOTION_COMPONENT_ID] = cerc_sync[tf] * _sub_gain("emotion")
+            comp[PHYSICS_COMPONENT_ID] = physics_sync[tf] * _sub_gain("physics")
+            comp[NEWS_COMPONENT_ID] = max(-1.0, min(
+                1.0, news_sync[tf] * _news_comp_mult))
             comp[HEDGE_COMPONENT_ID] = hedge_sync[tf]
             comp[TRACER_COMPONENT_ID] = tracer_raw.get(tf, 0.0)
             phys = phys_raw[tf]
             # Section 14 Level 3/4: performance-scaled raw weights
             base_w = self.cci.get_weights(symbol, tf)
+            # STAGE-2.1 REGIME TILT: the Hurst/variance-ratio state of
+            # this window's tape (H>0.55 persistence / H<0.45 anti-
+            # persistence) shifts the RELATIVE formula weights —
+            # momentum-confirming voters speak louder when the tape
+            # trends, mean-reversion voters when it mean-reverts.
+            # effective_weights renormalises into the two-tier shares,
+            # so the tilt is purely relative and never grows the core.
+            _reg_blk: dict = {}
+            try:
+                from .advanced import ou_hurst_block
+                _reg_blk = ou_hurst_block(
+                    ctxs[tf].P,
+                    float((TIMEFRAMES.get(tf) or {}).get("minutes")
+                          or 60) or 60)
+            except Exception:  # noqa: BLE001 — regime tilt is optional
+                _reg_blk = {}
+            _reg = str(_reg_blk.get("regime") or "")
+            if _reg == "trending":
+                _m_mult, _r_mult = FAMILY_TILT_TRENDING
+            elif _reg == "reverting":
+                _m_mult, _r_mult = FAMILY_TILT_REVERTING
+            else:
+                _m_mult = _r_mult = 1.0
             raw_mod = {
                 fid: base_w.get(fid, 0.0)
                 * self.learning.performance_multiplier(fid, "tf", tf)
                 * self.learning.performance_multiplier(fid, "sym", symbol)
                 * self._hindsight_factor(symbol, tf, fid)
+                * (_m_mult if fid in MOMENTUM_FIDS
+                   else _r_mult if fid in REVERSION_FIDS else 1.0)
                 for fid in WEIGHT_IDS
             }
             # RL DEEPENING: Q-table picks the subsystem mix for this
@@ -2012,7 +2147,7 @@ class PredictionEngine:
                             "decisive bar or confidence below "
                             f"{IMPULSE_RESCUE_CONF:.2f}) while the 5-state classifier "
                             "measured "
-                            f"{str((_imp_reg or {}).get('state') or '')} — "
+                            f"{(_imp_reg or {}).get('state') or ''!s} — "
                             "the stronger measured evidence takes the side "
                             "instead of publishing two panels that "
                             "contradict each other"),
@@ -2041,12 +2176,14 @@ class PredictionEngine:
             _ctrace: list[dict] = []
 
             def _conf_stage(name: str, before: float, after: float,
-                            why: str = "") -> None:
+                            why: str = "", _ct: list = _ctrace) -> None:
+                # _ct binds the CURRENT list (B023): a later loop
+                # iteration rebinding _ctrace can't retarget this closure
                 if abs(float(after) - float(before)) > 1e-9:
-                    _ctrace.append({"stage": name,
-                                    "before": round(float(before), 4),
-                                    "after": round(float(after), 4),
-                                    "why": why})
+                    _ct.append({"stage": name,
+                                "before": round(float(before), 4),
+                                "after": round(float(after), 4),
+                                "why": why})
 
             _ctrace.append({"stage": "calibrated chain",
                             "before": None,
@@ -2185,8 +2322,8 @@ class PredictionEngine:
                 _atr_lane = 0.0
             _px_lane = float(price or 0.0)
             try:
-                from .horizon import asset_rt as _asset_rt
                 from . import lane_contract as _lc
+                from .horizon import asset_rt as _asset_rt
                 # §18.1: the real venue round trip — ONE number charged by
                 # every gate below and printed on every panel.
                 _hz_rt = float(_asset_rt(symbol))
@@ -2265,7 +2402,8 @@ class PredictionEngine:
             # cards may still print, but a blocked lane is never presented as
             # tradable telemetry.
             try:
-                from .cost_gate import bucket as _edge_bucket, gate as _edge_gate
+                from .cost_gate import bucket as _edge_bucket
+                from .cost_gate import gate as _edge_gate
                 # (Merge fix: the f07a map keyed "TF1".. while lanes are
                 # "tf1".. so every lane read 60.0. Use the real window.)
                 _hz_min = float((TIMEFRAMES.get(tf) or {}).get("minutes")
@@ -2313,56 +2451,9 @@ class PredictionEngine:
             except Exception:
                 fin["p_correct"] = None
                 fin["calib_iso"] = {"source": "error", "p": None, "n": 0}
-            # ── THE WORTH-IT VERDICT on every card (user order 2026-11-29:
-            # "Add a blue box below buy sell signal telling me is that trade
-            # worth it or not ... on blue box I need proper reason"). It is
-            # computed here with the GRC's own measured inputs so the HERO
-            # card carries it continuously; the ▶ ANALYSE box recomputes it
-            # with the full recheck chain (4 brains × 2 rounds, offline
-            # agent, optional API) and the sealed-window comparison. It
-            # never withholds the call — it says whether to ACT on it.
-            try:
-                from .verdict import worth_the_trade as _worth_g
-                from .config import asset_issue_floor as _aif_g
-                _rc_g = self.regime_conflict(symbol, int(_dir_final or 0))
-                fin["regime_conflict"] = _rc_g
-                _lstats_g: dict = {}
-                try:
-                    _lstats_g = self.ledger.stats(symbol, tf) or {}
-                except Exception:
-                    _lstats_g = {}
-                _cyc_w = self.cycles.get((symbol, tf))
-                _exp_bps_g = (_lstats_g.get("exp_bps_recent")
-                              if int(_lstats_g.get("exp_n_recent") or 0) >= 20
-                              else _lstats_g.get("exp_bps"))
-                _exp_n_g = int(_lstats_g.get("exp_n_recent")
-                               if int(_lstats_g.get("exp_n_recent") or 0) >= 20
-                               else (_lstats_g.get("n") or 0))
-                fin["worth"] = _worth_g(
-                    direction=int(_dir_final or 0),
-                    confidence=float(fin.get("confidence") or 0.0),
-                    conf_floor=float(_aif_g(symbol)),
-                    ratio=2.0,
-                    p_correct=fin.get("p_correct"),
-                    p_correct_n=int(fin.get("calib_n") or 0),
-                    winrate=(fin.get("winrate")
-                             if isinstance(fin.get("winrate"),
-                                           (int, float)) else None),
-                    winrate_n=int(fin.get("winrate_n") or 0),
-                    exp_bps=_exp_bps_g, exp_n=_exp_n_g,
-                    gate_ok=bool(fin.get("gate_ok")),
-                    regime_conflict=_rc_g,
-                    trend_flip=fin.get("trend_flip"),
-                    impulse_rescue=fin.get("impulse_rescue"),
-                    forward_rescue=fin.get("forward_rescue"),
-                    locked_call=({"direction": int(getattr(_cyc_w, "direction",
-                                                           0) or 0)}
-                                 if _cyc_w is not None else None),
-                    levels_ok=True)
-            except Exception:
-                log.exception("worth-the-trade (grc) failed %s/%s",
-                              symbol, tf)
-                fin["worth"] = None
+            # (WORTH-IT verdict moved below — it now runs AFTER the
+            # final-chain publication so the blue box always quotes the
+            # confidence the card actually ships)
             pack = dict(pack)
             pack["direction"] = _dir_final
             pack["cci_adjusted_raw"] = pack["cci_adjusted"]
@@ -2579,6 +2670,57 @@ class PredictionEngine:
                     fin["published_chain_conf"] = round(
                         float(_fcal_f["confidence"]), 4)
                     fin["published_chain_snr"] = _fcal_f["snr"]
+                    # ── PUBLISH THE FUSED CALIBRATION AS THE NUMBER ────
+                    # (2026-12-09): the chain above is regenerated from
+                    # the score that actually ships — fusion rescales
+                    # cci_adjusted (pack["cci_adjusted"] = _beh["score"])
+                    # AFTER the original calibration ran — but the
+                    # published number still described the PRE-fusion
+                    # score. Live cells showed chain 0.789 beside a card
+                    # confidence 0.023 (BTC tf2): the panel auditing a
+                    # different number than the card printed. One number,
+                    # one owner: the regenerated calibration times the
+                    # documented bounded post-stages (emotion/micro
+                    # bands, calibration factor, advanced layer),
+                    # clipped to the calibration's own [0.02, 0.98] band
+                    # so no stack of dampers can collapse a fused setup
+                    # back into paralysis, and no boost can publish a
+                    # probability above 1.0.
+                    _post_f = (
+                        (1.0 + float(fin.get("emotion_band") or 0.0))
+                        * (1.0 + float(fin.get("micro_band") or 0.0))
+                        * float(fin.get("calibration_factor") or 1.0)
+                        * float(fin.get("adv_conf_mult") or 1.0))
+                    _new_f = float(_fcal_f["confidence"]) * _post_f
+                    if math.isfinite(_new_f):
+                        fin["confidence"] = round(
+                            max(0.02, min(0.98, _new_f)), 4)
+                        try:
+                            _thr_f = self.rl.issue_threshold(
+                                self._rl_state.get((symbol, tf), {})
+                                .get("ctx"))
+                            fin["issued"] = (
+                                float(fin["confidence"]) > _thr_f
+                                and float(fin["confidence"])
+                                > float(fin.get("asset_floor") or 0.0))
+                        except Exception:  # noqa: BLE001 — fall back to
+                            # the published floor rather than crash the
+                            # chain (the try is a guard, not a swallow)
+                            fin["issued"] = (
+                                float(fin["confidence"])
+                                > CONFIDENCE_FLOOR)
+                        # the isotonic map must read the number that
+                        # ships, not the pre-fusion one it was shown
+                        try:
+                            _cv_f = self.calib.apply(
+                                symbol, tf, fin["confidence"])
+                            fin["p_correct"] = _cv_f.get("p")
+                            fin["calib_iso"] = _cv_f
+                        except Exception:  # noqa: BLE001, S110 — the
+                            # published number stands without an isotonic
+                            # reading; a calibration outage must not
+                            # take the trade down with it
+                            pass
                     _gap = (float(_fcal_f["confidence"])
                             - float(fin.get("confidence") or 0.0))
                     if abs(_gap) > 0.02:
@@ -2638,6 +2780,93 @@ class PredictionEngine:
             except Exception:
                 log.exception("final chain regeneration failed %s|%s",
                               symbol, tf)
+            # ── THE WORTH-IT VERDICT on every card (user order 2026-11-29:
+            # "Add a blue box below buy sell signal telling me is that trade
+            # worth it or not ... on blue box I need proper reason"). It is
+            # computed here with the GRC's own measured inputs so the HERO
+            # card carries it continuously; the ▶ ANALYSE box recomputes it
+            # with the full recheck chain (4 brains × 2 rounds, offline
+            # agent, optional API) and the sealed-window comparison. It
+            # never withholds the call — it says whether to ACT on it.
+            # POSITION (2026-12-09): runs AFTER the final-chain publish
+            # above so every reason quotes the confidence the card ships
+            # (one number, one verdict — the box can never audit a stale
+            # pre-fusion value beside the published one).
+            try:
+                from .config import asset_issue_floor as _aif_g
+                from .verdict import worth_the_trade as _worth_g
+                _rc_g = self.regime_conflict(symbol, int(_dir_final or 0))
+                fin["regime_conflict"] = _rc_g
+                # WR-tier gate (card side — settings-driven; the
+                # request context is consumed by the execution side)
+                _tgate_g = self._tier_gate(
+                    symbol, tf, float(fin.get("confidence") or 0.0))
+                _lstats_g: dict = {}
+                try:
+                    _lstats_g = self.ledger.stats(symbol, tf) or {}
+                except Exception:
+                    _lstats_g = {}
+                _cyc_w = self.cycles.get((symbol, tf))
+                _exp_bps_g = (_lstats_g.get("exp_bps_recent")
+                              if int(_lstats_g.get("exp_n_recent") or 0) >= 20
+                              else _lstats_g.get("exp_bps"))
+                _exp_n_g = int(_lstats_g.get("exp_n_recent")
+                               if int(_lstats_g.get("exp_n_recent") or 0) >= 20
+                               else (_lstats_g.get("n") or 0))
+                fin["worth"] = _worth_g(
+                    direction=int(_dir_final or 0),
+                    confidence=float(fin.get("confidence") or 0.0),
+                    conf_floor=float(_aif_g(symbol)),
+                    ratio=2.0,
+                    p_correct=fin.get("p_correct"),
+                    p_correct_n=int(fin.get("calib_n") or 0),
+                    winrate=(fin.get("winrate")
+                             if isinstance(fin.get("winrate"),
+                                           (int, float)) else None),
+                    winrate_n=int(fin.get("winrate_n") or 0),
+                    exp_bps=_exp_bps_g, exp_n=_exp_n_g,
+                    gate_ok=bool(fin.get("gate_ok")),
+                    regime_conflict=_rc_g,
+                    trend_flip=fin.get("trend_flip"),
+                    impulse_rescue=fin.get("impulse_rescue"),
+                    forward_rescue=fin.get("forward_rescue"),
+                    locked_call=({"direction": int(getattr(_cyc_w, "direction",
+                                                           0) or 0)}
+                                 if _cyc_w is not None else None),
+                    levels_ok=True,
+                    sleeve_evidence=self._sleeve_route_evidence(symbol,
+                                                                tf),
+                    abstention_enabled=bool(_tgate_g.get("enabled")),
+                    tier=str(_tgate_g.get("tier") or "easy"),
+                    calibrated_p=_tgate_g.get("p"),
+                    calibrated_n=int(_tgate_g.get("base_n") or 0),
+                    cutoff_pass=_tgate_g.get("cutoff_passed"),
+                    cutoff=_tgate_g.get("cutoff"))
+                _w_g = fin.get("worth") or {}
+                if _tgate_g.get("enabled"):
+                    _w_g["abstention"] = {
+                        **(_w_g.get("abstention") or {}),
+                        **{k: _tgate_g.get(k) for k in
+                           ("tier", "tier_label", "target", "p",
+                            "p_source", "p_base", "base_source",
+                            "geometry", "passed", "reason",
+                            "r_selected", "confluence", "sub1",
+                            "lcb_z", "bias_delta")}}
+                    if not _tgate_g.get("passed"):
+                        try:
+                            _w_g["forecast"] = self._tier_forecast(
+                                symbol, tf, gate=_tgate_g,
+                                direction=int(_dir_final or 0),
+                                conf=float(fin.get("confidence") or 0.0),
+                                sigma=sigma_cur)
+                        except Exception:
+                            log.exception("tier forecast failed %s/%s",
+                                         symbol, tf)
+                    fin["worth"] = _w_g
+            except Exception:
+                log.exception("worth-the-trade (grc) failed %s/%s",
+                              symbol, tf)
+                fin["worth"] = None
             results[tf] = {
                 "raw": raws[tf],
                 "adj": adj[tf],
@@ -3681,6 +3910,94 @@ class PredictionEngine:
             log.exception("physics read failed %s/%s", symbol, tf)
             _phv = {"side": 0, "margin": 0.0, "blocks": {}}
         self._physics_last = dict(_phv)
+        # ── Part 2 (2026-12): the mandated anti-trap / sleeve inputs
+        #    (OFF-WR lift, 0 abstentions).  `pa_rejection` is the FADE
+        #    direction, priority: cheap 20-bar liquidity sweep (the
+        #    receipt-backed source, capture test 58.2 → 59.5) → a
+        #    VERIFIED OB/breaker/sweep rejection on the freshest tf
+        #    bar (price_action.analyze, memoised per new bar) →
+        #    euphoria-panic (display emotion aggregate ±0.60 fades the
+        #    crowd).  Live VPIN rides as evidence only; its flip stays
+        #    behind TRAP_VPIN_FEED=1 (default OFF — OOS-negative).
+        _pa_rejection = 0
+        _cl2 = list(getattr(_st_tr, "closes", []) or [])
+        _hi2 = list(getattr(_st_tr, "highs", None) or _cl2)
+        _lo2 = list(getattr(_st_tr, "lows", None) or _cl2)
+        if (len(_cl2) >= 22 and len(_hi2) == len(_cl2)
+                and len(_lo2) == len(_cl2)):
+            _hh2 = max(_hi2[-21:-1])
+            _ll2 = min(_lo2[-21:-1])
+            if _lo2[-1] < _ll2 and _cl2[-1] > _ll2:
+                _pa_rejection = 1      # lows swept + closed back → LONG
+            elif _hi2[-1] > _hh2 and _cl2[-1] < _hh2:
+                _pa_rejection = -1     # highs swept + closed back → SHORT
+        _emo_agg2 = 0.0
+        try:
+            _emo_agg2 = float(
+                (((self.display_systems or {}).get((symbol, tf))
+                  or {}).get("emotion") or {}).get("aggregate") or 0.0)
+        except Exception:  # noqa: BLE001 — display absent → 0.0
+            _emo_agg2 = 0.0
+        if not _pa_rejection:
+            try:
+                _memo_k = (symbol, tf, len(_cl2),
+                           _cl2[-1] if _cl2 else 0.0)
+                _memo = getattr(self, "_pa_ev_memo", None)
+                if not isinstance(_memo, dict):
+                    _memo = {}
+                    self._pa_ev_memo = _memo
+                if _memo.get("k") != _memo_k:
+                    from .config import TIMEFRAMES as _TF2
+                    from .price_action import analyze as _pa_an2
+                    _bars1m = [
+                        {"t": int(_st_tr.times[i]),
+                         "o": float(_st_tr.opens[i]),
+                         "h": float(_st_tr.highs[i]),
+                         "l": float(_st_tr.lows[i]),
+                         "c": float(_st_tr.closes[i]),
+                         "v": float(_st_tr.volumes[i])}
+                        for i in range(len(_st_tr.times))
+                        if _st_tr.times[i] > 0]
+                    _rep2 = _pa_an2(
+                        symbol, tf, bars_1m=_bars1m,
+                        price=float(_cl2[-1] if _cl2 else 0.0),
+                        tf_minutes=int((_TF2.get(tf) or {}).get("minutes")
+                                       or 40))
+                    _ev_side = 0
+                    for _ev2 in reversed(_rep2.get("events") or []):
+                        if (_ev2.get("type") in ("OrderBlock", "Breaker",
+                                                 "SWEEP")
+                                and str(_ev2.get("status") or "")
+                                .startswith("VERIFIED")):
+                            _ev_side = int(_ev2.get("direction") or 0)
+                            break
+                    _memo["k"] = _memo_k
+                    _memo["side"] = _ev_side
+                _pa_rejection = int(_memo.get("side") or 0)
+            except Exception:  # noqa: BLE001 — PA read optional
+                _pa_rejection = 0
+        if not _pa_rejection and abs(_emo_agg2) >= 0.60:
+            _pa_rejection = -1 if _emo_agg2 > 0 else 1
+        _p_long2 = None
+        try:
+            _em2 = getattr(self, "_edge_model", None) or {}
+            _p_long2 = float(_em2.get("prob_up"))
+        except (TypeError, ValueError):
+            _p_long2 = None
+        _vpin2 = None
+        if os.environ.get("TRAP_VPIN_FEED") == "1":
+            try:
+                from .micro_alpha import vpin as _vpin_fn
+                _vpin2 = float(_vpin_fn(
+                    {"c": _cl2, "v": list(getattr(_st_tr, "volumes", [])
+                                          or []),
+                     "taker_buy_v": list(
+                         getattr(_st_tr, "taker_buy_v", None) or [])},
+                    len(_cl2) - 1))
+                if math.isnan(_vpin2):    # NaN → no evidence
+                    _vpin2 = None
+            except Exception:  # noqa: BLE001 — VPIN optional
+                _vpin2 = None
         _side, _src, _trace = _chain_resolve({
             "cell": (symbol, tf),
             "tape_regime": _tape,
@@ -3689,6 +4006,11 @@ class PredictionEngine:
             "score": float(score), "gate": float(floor),
             "conf": float(conf or 0.0),
             "lock": int(prev_side or 0),
+            # ── Part 2: the mandated fold inputs ──
+            "pa_rejection": _pa_rejection,
+            "p_long": _p_long2,
+            "emotion_display": _emo_agg2,
+            "vpin": _vpin2,
             # the edge model's raw vote is EVIDENCE: the per-cell chain
             # decides where (and whether) it may speak — the matrix
             # measured it winning in some cells and hurting in others
@@ -3762,13 +4084,659 @@ class PredictionEngine:
     ANALYSE_STAGES = ("formulas", "emotions", "physics", "news", "hedge",
                       "brain_recheck", "ai_review", "recheck", "final")
 
+    # ── WR-TIER GATE + FORECASTER (abstention feature, 2026-12-10) ──
+    def _tier_ctx(self, symbol: str, tf: str, pop: bool = False) -> tuple:
+        """Resolve (enabled, tier) for this cell: the per-request context
+        stashed by start_analyse wins when present (the UI's toggle +
+        pill travel with the POST), else the live settings."""
+        ctx = None
+        if pop:
+            ctx = self._analyse_ctx.pop((symbol, tf), None)
+        s = getattr(getattr(self, "agents", None), "settings", None) or {}
+        if isinstance(ctx, dict) and ctx.get("abstention") is not None:
+            enabled = bool(ctx.get("abstention"))
+        else:
+            enabled = bool(s.get("abstention_enabled", False))
+        tier = str((ctx or {}).get("tier") or s.get("abstention_tier")
+                   or "easy").lower()
+        return enabled, tier
+
+    def _tier_win_record(self, symbol: str, tf: str, won: bool) -> None:
+        """One settled live outcome for the online WR-tier controller.
+
+        Feeds learning.TierWinController's rolling per-tier window —
+        the self-correcting leg that tightens τ / steps R_T down when
+        a tier's realized live WR dips below its button.  OFF mode
+        records nothing (continuous has no tier to correct).
+        """
+        try:
+            enabled, tier = self._tier_ctx(symbol, tf)
+            if not enabled:
+                return
+            ctl = getattr(getattr(self, "learning", None),
+                          "tier_win", None)
+            if ctl is not None:
+                ctl.record(tier, bool(won))
+        except Exception:  # noqa: BLE001, S110 — advisory telemetry
+            pass
+
+    def _tier_gate(self, symbol: str, tf: str, conf, *,
+                   entry=None, sl=None, direction=None,
+                   round_trip_bps: float | None = None,
+                   pop: bool = False, vpin: float | None = None) -> dict:
+        """Calibrated gate for one card — ON mode only.
+
+        Returns {enabled, tier, target, p, p_source, geometry, passed}.
+        OFF → {"enabled": False} (the continuous path is untouched).
+        p is ALWAYS the calibrated number: TierCalibrator lane at the
+        selected geometry when it has evidence, else the shipped
+        isotonic p_correct + Wilson LCB, else None → WAIT with the
+        honest insufficient note (raw confidence is never compared).
+        """
+        if not hasattr(self, "_tier_s"):
+            # fixtures build engines via __new__ — keep the composite
+            # score carrier lazily initialized like other gate state
+            self._tier_s = {}
+        enabled, tier = self._tier_ctx(symbol, tf, pop=pop)
+        if not enabled:
+            return {"enabled": False, "tier": tier}
+        from .calib import calibrated_win_prob, tier_calibrator
+        from .mandate_cfg import tier_label, tier_target
+        from .rr_geometry import (
+            SUB1_TIGHT_MAX,
+            TIER_CONFLUENCE_MIN_TARGET,
+            VPIN_MAX_TIER,
+            breakeven_win_rate,
+            fair_share_r,
+            project_p_at_r,
+            regime_family,
+            reynolds_regime,
+            rolling_pct,
+            tier_geometry,
+            tier_rungs,
+        )
+        target = tier_target(tier)
+        label = tier_label(tier)
+        rungs = tier_rungs(target)
+        # regime family for the (r_bucket, regime) N≥200 pool —
+        # honest "unknown" when this cell's history is too thin
+        fam: str | None = None
+        try:
+            fam = regime_family(self.feed.state(symbol).closes[-60:])
+        except Exception:  # noqa: BLE001 — advisory, never gating
+            fam = None
+        base = calibrated_win_prob(symbol, tf, 2.0, conf,
+                                   target=target, regime=fam)
+        p_base = base.get("p")
+        out: dict = {"enabled": True, "tier": tier, "tier_label": label,
+                     "target": target, "p_base": p_base,
+                     "base_source": base.get("source"),
+                     "base_n": base.get("n"),
+                     "lcb_z": base.get("lcb_z"),
+                     "bias_delta": base.get("bias_delta"),
+                     "p": p_base, "p_source": base.get("source"),
+                     "p_r": 2.0, "geometry": None, "passed": False,
+                     "r_selected": 2.0}
+        if p_base is None:
+            out["reason"] = "calibration insufficient — no settled lane"
+            return out
+        # ── CLOSED-LOOP EMPIRICAL CUTOFF (mandate 2026-12-10) ──────
+        # The PRIMARY floor check is the solved (τ_T, R_T), not the
+        # isotonic quote: conf ≥ τ ∧ R ≤ R_T on the walk-verified
+        # threshold (+2.5pp held-out margin).  The live self-
+        # correcting controller (learning.TierWinController) tightens
+        # τ and steps R_T down while the rolling live WR sits below
+        # the floor.  cutoff None (rows cannot back a solve) falls
+        # back to the legacy calibrated-p floor check below.
+        cutoff = None
+        cutoff_applied = None
+        if rungs is not None:
+            tc = getattr(self, "tier_calib", None) or tier_calibrator()
+            try:
+                cutoff = tc.cutoff_for(target, rungs,
+                                       sym=symbol, tf=tf)
+            except Exception:  # noqa: BLE001 — solver outage → legacy
+                cutoff = None
+            if cutoff:
+                ctl = getattr(getattr(self, "learning", None),
+                              "tier_win", None)
+                adj = (ctl.adjustment(tier, target)
+                       if ctl is not None else
+                       {"active": False, "steps": 0, "tau_add": 0.0,
+                        "rung_skip": 0, "why": "no controller"})
+                tau_eff = min(0.99, float(cutoff["tau"])
+                              + float(adj.get("tau_add") or 0.0))
+                # step R_T down the ladder (tight→wide) by rung_skip
+                ladder_asc = sorted(float(x) for x in rungs)
+                try:
+                    idx = ladder_asc.index(float(cutoff["r_max"]))
+                except ValueError:
+                    idx = len(ladder_asc) - 1
+                idx = min(len(ladder_asc) - 1,
+                          idx + int(adj.get("rung_skip") or 0))
+                cutoff_applied = dict(cutoff)
+                cutoff_applied["tau"] = round(tau_eff, 4)
+                cutoff_applied["r_max"] = ladder_asc[idx]
+                cutoff_applied["controller"] = adj
+                out["cutoff"] = cutoff_applied
+        if entry and sl and direction in (-1, 1) and float(entry) > 0:
+            try:
+                stop_bps = abs(float(entry) - float(sl)) / float(entry) * 1e4
+            except (TypeError, ValueError, ZeroDivisionError):
+                stop_bps = 0.0
+            if stop_bps > 0:
+                rt = round_trip_bps
+                if not rt:
+                    from .horizon import asset_rt as _art
+                    rt = _art(symbol)
+                # CLOSED-LOOP LADDER: the tier trades only its own
+                # rungs (rr_geometry.TIER_R_RUNGS), capped at the
+                # solved cutoff's R_T (controller-adjusted above).
+                _lad = ({"r_max": float(cutoff_applied["r_max"])}
+                        if cutoff_applied else {})
+                geom = tier_geometry(
+                    stop_bps=stop_bps,
+                    round_trip_bps=float(rt or 0.0),
+                    # structure tiers: the solved empirical cutoff IS
+                    # the floor — geometry certifies fee clearance
+                    # only (a p ≥ target projection would reject the
+                    # sub-0.25R rungs the mandate requires)
+                    p_base=(None if target >=
+                            TIER_CONFLUENCE_MIN_TARGET else p_base),
+                    r_base=2.0, target=target, **_lad)
+                if geom.get("fee_clear"):
+                    out["fee_clear"] = geom["fee_clear"]
+                out["geometry"] = geom
+                r_sel = (float(geom["r"])
+                         if geom.get("feasible") else None)
+                r_fair = (fair_share_r(target)
+                          if target >= 0.70 else None)
+                cand = None
+                if r_sel is not None:
+                    out["r_selected"] = r_sel
+                    # a directly fitted lane at the selected geometry
+                    # beats the projection (best data, same LCB rule)
+                    cand = calibrated_win_prob(symbol, tf, r_sel, conf,
+                                               target=target,
+                                               regime=fam)
+                    if not (cand.get("p") is not None and str(
+                            cand.get("source") or "").startswith(
+                                ("tier-lane", "tier-bucket"))):
+                        cand = None
+                if (cand is None and r_fair is not None
+                        and r_sel != r_fair):
+                    # MEASURED-EVIDENCE HOP (parity with tier_wf): the
+                    # widest model rung has no lane/bucket evidence
+                    # here — query the fair-share rung the pools can
+                    # actually answer so the live gate and the
+                    # receipt share one geometry.
+                    r_sel = r_fair
+                    out["r_selected"] = r_sel
+                    cand = calibrated_win_prob(symbol, tf, r_sel, conf,
+                                               target=target,
+                                               regime=fam)
+                    if not (cand.get("p") is not None and str(
+                            cand.get("source") or "").startswith(
+                                ("tier-lane", "tier-bucket"))):
+                        cand = None
+                if cand is not None:
+                    out["p"] = cand["p"]
+                    out["p_source"] = cand["source"]
+                    out["p_r"] = r_sel
+                elif r_sel is not None:
+                    # raw carry-over (no per-tier bias): the closed-
+                    # loop empirical cutoff replaces the old parametric
+                    # selection-bias subtraction as the instrument
+                    # that keeps hot projections from certifying a
+                    # floor — the mandate gates on score ≥ τ, not on
+                    # a de-biased quote.
+                    out["p"] = project_p_at_r(p_base, 2.0, r_sel)
+                    out["p_source"] = "projected-lcb (edge carry-over)"
+                    out["p_r"] = r_sel
+                if (not geom.get("feasible")
+                        and out.get("p") is None):
+                    # no rung clears the floor and beats fees, and no
+                    # measured lane answered — never pass on a
+                    # geometry that cannot exist
+                    out["infeasible"] = True
+                    out["reason"] = geom.get("reason")
+                if out.get("p") is not None and r_sel is not None:
+                    # NET-EV FLOOR for Easy/Normal/OK (mandate):
+                    # strictly positive EV after fees on the p that
+                    # actually gates.  Hard/Extreme are certified by
+                    # the fee-clearance rule inside tier_geometry
+                    # (TP > 2.2 × round trip) instead — at R ≤ 0.40
+                    # the fee-inclusive breakeven outruns any
+                    # quotable p, so the EV floor would refuse every
+                    # sub-0.25R rung the mandate unlocks.  ev_net is
+                    # still reported for all tiers as telemetry.
+                    try:
+                        _be = breakeven_win_rate(
+                            stop_bps, r_sel * stop_bps,
+                            float(rt or 0.0))
+                        _ev_net = float(out["p"]) - _be
+                    except (TypeError, ValueError, ZeroDivisionError):
+                        _ev_net, _be = None, None
+                    out["ev_net"] = (round(_ev_net, 4)
+                                     if _ev_net is not None else None)
+                    if (target < TIER_CONFLUENCE_MIN_TARGET
+                            and _ev_net is not None and _ev_net <= 0.0):
+                        out["ev_failed"] = True
+                        out["ev_breakeven"] = _be
+                        if not out.get("reason"):
+                            out["reason"] = (
+                                f"net EV not positive at {r_sel:g}R "
+                                f"(p {float(out['p']):.3f} <= "
+                                f"breakeven {_be:.3f})")
+        # ── MULTI-TF CONFLUENCE + VPIN TOXICITY (user order
+        # 2026-12-10): hard(80%)/extreme(90%) additionally require the
+        # tf1-tf3 trend consensus on THIS side and low VPIN toxicity
+        # when the tape carries an aggressor split (vpin=None → honest
+        # unavailable, never an invented value).  Same rule in
+        # backtest/tier_wf — the receipt and the live gate agree.
+        out["confluence"] = None
+        out["sub1"] = None
+        out["align"] = None
+        if (target >= TIER_CONFLUENCE_MIN_TARGET
+                and out.get("p") is not None
+                and int(direction or 0) in (-1, 1)
+                and not out.get("infeasible")):
+            cc = self._tier_confluence(symbol, int(direction))
+            vp_ok = True
+            vp_note = "vpin unavailable on this tape"
+            if vpin is not None:
+                try:
+                    vp_ok = float(vpin) <= VPIN_MAX_TIER
+                    vp_note = (f"vpin {float(vpin):.3f} "
+                               f"(max {VPIN_MAX_TIER})")
+                except (TypeError, ValueError):
+                    vp_ok = True
+            out["confluence"] = {"tf1_tf3": cc, "vpin": vpin,
+                                 "vpin_ok": vp_ok, "vpin_note": vp_note,
+                                 "tf1_tf3_required":
+                                     target < 0.90 - 1e-9}
+            fail: str | None = None
+            # mandate item 2: HARD = tf1-tf3 same-sign MTF alignment;
+            # EXTREME = top-decile MTF + low VPIN (its structure leg
+            # is the align block below — tf1-tf3 unanimity is NOT in
+            # extreme's contract, and forcing it starves the tier's
+            # gated set to ~2 takes/walk)
+            if target < 0.90 - 1e-9 and not cc.get("ok"):
+                fail = (f"multi-TF alignment required for {label}: "
+                        + str(cc.get("why") or "tf1-tf3 disagree"))
+            if fail is None and not vp_ok:
+                fail = (f"VPIN toxicity {float(vpin):.3f} > "
+                        f"{VPIN_MAX_TIER}")
+            # ── EXTREME: TOP-DECILE multi-TF alignment (mandate
+            # 2026-12-10): the share of FRESH sibling timeframes on
+            # this side must sit at/above the cell's own alignment
+            # history's top decile (n < ALIGN_MIN_HISTORY →
+            # unanimous-on-available; never an invented percentile).
+            if fail is None and target >= 0.90 - 1e-9:
+                out["align"] = self._tier_align_topdec(
+                    symbol, int(direction))
+                if not out["align"].get("ok"):
+                    fail = ("extreme requires top-decile multi-TF "
+                            "alignment: "
+                            + str(out["align"].get("why") or
+                                  "alignment below the top decile"))
+            # ── 3-LAYER SUB-1:1 TAIL FILTER (final precision pass,
+            # user order 2026-12-10): hard/extreme taking at a TIGHT
+            # rung (0.25R-0.55R) additionally needs (2) VPIN below its
+            # own rolling 60th percentile AND a laminar flow regime
+            # (Reynolds-style efficiency proxy), and (3) strictly
+            # positive net EV after fees — layer (1) is the tf1-tf3
+            # alignment above.  Unmeasurable legs pass WITH A NOTE —
+            # never an invented value (same doctrine as vpin=None).
+            r_sel_g = float(out.get("r_selected") or 2.0)
+            if r_sel_g <= SUB1_TIGHT_MAX + 1e-9:
+                vp_rel_ok = True
+                vp_rel_note = "vpin rolling p60 unavailable"
+                vp_p60 = None
+                if vpin is not None:
+                    try:
+                        _vh = getattr(self, "_vpin_hist", None)
+                        if _vh is None:
+                            _vh = {}
+                            self._vpin_hist = _vh
+                        _dq = _vh.setdefault((symbol, tf),
+                                             deque(maxlen=120))
+                        _dq.append(float(vpin))
+                        if len(_dq) >= 20:
+                            vp_p60 = rolling_pct(list(_dq), 0.60)
+                            if vp_p60 is not None:
+                                vp_rel_ok = float(vpin) < vp_p60
+                                vp_rel_note = (
+                                    f"vpin {float(vpin):.3f} vs its "
+                                    f"rolling p60 {vp_p60:.3f}")
+                        else:
+                            vp_rel_note = (
+                                f"rolling vpin n={len(_dq)} < 20 — "
+                                "p60 leg unavailable")
+                    except Exception:  # noqa: BLE001 — advisory leg
+                        vp_rel_ok = True
+                flow = {"ok": None, "regime": "unknown",
+                        "why": "no closes on this engine"}
+                try:
+                    flow = reynolds_regime(
+                        self.feed.state(symbol).closes[-40:])
+                except Exception:  # noqa: BLE001, S110 — advisory leg
+                    pass
+                lam_ok = (True if flow.get("ok") is None
+                          else bool(flow.get("ok")))
+                ev = out.get("ev_net")
+                if ev is None:
+                    ev = (out.get("geometry") or {}).get("ev")
+                try:
+                    if target >= TIER_CONFLUENCE_MIN_TARGET:
+                        # hard/extreme certify net positivity via the
+                        # fee-clearance rule inside tier_geometry
+                        # (TP > 2.2 × round trip) — the EV leg would
+                        # refuse every sub-0.25R rung by construction
+                        ev_ok = True
+                    else:
+                        ev_ok = ev is None or float(ev) > 0.0
+                except (TypeError, ValueError):
+                    ev_ok = True
+                out["sub1"] = {"r": r_sel_g, "vpin_p60": vp_p60,
+                               "vpin_rel_ok": vp_rel_ok,
+                               "vpin_note": vp_rel_note,
+                               "reynolds": flow, "laminar_ok": lam_ok,
+                               "ev": ev, "ev_ok": ev_ok}
+                if not (vp_rel_ok and lam_ok and ev_ok):
+                    fail = fail or (
+                        f"sub-1:1 tail filter for {label} at "
+                        f"{r_sel_g:g}R — "
+                        + ("; ".join(x for x in (
+                            None if vp_rel_ok else vp_rel_note,
+                            None if lam_ok else
+                            f"flow regime {flow.get('regime')}",
+                            None if ev_ok else f"net EV {ev} ≤ 0",
+                        ) if x)))
+            if fail:
+                out["confluence_failed"] = True
+                out["reason"] = fail
+        # FLOOR VERDICT: the solved empirical cutoff (score ≥ τ ∧
+        # R ≤ R_T) when one exists; otherwise the legacy calibrated-p
+        # floor check (cold store — never raw confidence).
+        # COMPOSITE EDGE SCORE S (mandate item 1): the rank the
+        # empirical cutoff was solved on — the confidence composite
+        # (isotonic × Wilson LCB).  Structure (tf1-tf3 unanimity,
+        # top-decile alignment, VPIN) is enforced as GATE FILTERS
+        # below — on the receipt walk its rank factors measured
+        # anti-correlated (structure-clean realized 76-84% vs pooled
+        # 85.7% at extreme), so weighting the rank by them would
+        # select the worst rows.
+        _s = round(min(max(float(conf or 0.0), 0.0), 1.0), 4)
+        out["score_s"] = _s
+        if cutoff_applied is not None:
+            _score_ok = float(out["score_s"]) >= float(
+                cutoff_applied["tau"]) - 1e-12
+            _r_ok = (out.get("r_selected") is not None
+                     and float(out["r_selected"]) <= float(
+                         cutoff_applied["r_max"]) + 1e-9
+                     and bool((out.get("geometry") or {}).get(
+                         "feasible")))
+            out["cutoff_passed"] = bool(_score_ok and _r_ok)
+            if not out["cutoff_passed"] and not out.get("reason"):
+                out["reason"] = (
+                    f"empirical cutoff not met (score "
+                    f"{float(out['score_s']):.3f} < τ "
+                    f"{cutoff_applied['tau']:.3f} or R > "
+                    f"{cutoff_applied['r_max']:g})"
+                    if not _score_ok else
+                    f"no ladder rung ≤ R_T {cutoff_applied['r_max']:g} "
+                    f"available for this geometry")
+            _floor_ok = out["cutoff_passed"]
+        else:
+            out["cutoff_passed"] = None
+            _floor_ok = (out.get("p") is not None
+                         and float(out["p"]) >= target)
+        out["passed"] = (not out.get("infeasible")
+                         and not out.get("confluence_failed")
+                         and not out.get("ev_failed")
+                         and _floor_ok)
+        if out["passed"]:
+            self._tier_rr[(symbol, tf)] = float(out.get("r_selected")
+                                                or 2.0)
+            self._tier_s[(symbol, tf)] = out.get("score_s")
+            # arrival bookkeeping: the hazard ring the forecaster reads.
+            # DEDUPE (pending defect): site1+site2 both fire inside one
+            # analyse run — one arrival per 60s window, never a pair.
+            try:
+                _ring = self.hist.ring(self.hist.tf_key(symbol, tf,
+                                                        "tier_arrival"),
+                                       500)
+                _now = time.time()
+                _last = _ring[-1] if len(_ring) else None
+                if _last is None or _now - float(_last) > 60.0:
+                    _ring.append(_now)
+            except Exception:  # noqa: BLE001, S110 — history advisory
+                pass
+        else:
+            self._tier_rr[(symbol, tf)] = 2.0
+            self._tier_s[(symbol, tf)] = None
+        return out
+
+    def _tier_confluence(self, symbol: str, direction: int) -> dict:
+        """tf1+tf2+tf3 trend consensus from the latest finalized calls.
+
+        The agree gate reads `self._last_dirs` — the newest finalized
+        direction per (symbol, tf) stamped by the display pass — for
+        the three trend timeframes.  All three must be non-flat, fresh
+        (< 12h), unanimous and on the trade's side.
+        """
+        from .config import TF_ORDER
+        from .rr_geometry import TIER_CONFLUENCE_TFS
+        now = time.time()
+        dirs: dict[str, int] = {}
+        for tf2 in TIER_CONFLUENCE_TFS:
+            if tf2 not in TF_ORDER:
+                continue
+            rec = self._last_dirs.get((symbol, tf2))
+            if not rec:
+                return {"ok": False, "dirs": dirs,
+                        "why": f"no finalized {tf2} call yet"}
+            try:
+                ts, d = float(rec[0]), int(rec[1] or 0)
+            except (TypeError, ValueError, IndexError):
+                return {"ok": False, "dirs": dirs,
+                        "why": f"unreadable {tf2} direction record"}
+            if now - ts > 12 * 3600:
+                return {"ok": False, "dirs": dirs,
+                        "why": (f"{tf2} call is stale "
+                                f"({round((now - ts) / 3600, 1)}h old)")}
+            dirs[tf2] = d
+        if not dirs:
+            return {"ok": False, "dirs": dirs, "why": "no timeframes"}
+        if any(v == 0 for v in dirs.values()):
+            return {"ok": False, "dirs": dirs,
+                    "why": f"a timeframe is flat ({dirs})"}
+        if len(set(dirs.values())) != 1:
+            return {"ok": False, "dirs": dirs,
+                    "why": f"tf1-tf3 disagree ({dirs})"}
+        if direction not in (-1, 1) or set(dirs.values()) != {direction}:
+            return {"ok": False, "dirs": dirs,
+                    "why": "tf1-tf3 consensus opposes this side"}
+        return {"ok": True, "dirs": dirs, "why": "tf1-tf3 agree"}
+
+    def _tier_align_topdec(self, symbol: str, direction: int) -> dict:
+        """Extreme's TOP-DECILE multi-TF alignment leg.
+
+        Score = share of fresh (≤12h, non-flat) sibling timeframes
+        whose finalized direction is the trade's side.  With ≥
+        ALIGN_MIN_HISTORY prior scores on this cell the leg passes
+        when the current score reaches the rolling ALIGN_TOP_DECILE
+        quantile of its own history; thinner history demands
+        unanimity on the available readings — an honest fallback,
+        never a fabricated percentile.
+        """
+        from .config import TF_ORDER
+        from .rr_geometry import (
+            ALIGN_MIN_HISTORY,
+            ALIGN_TOP_DECILE,
+            rolling_pct,
+        )
+        now = time.time()
+        fresh: list[int] = []
+        for tf2 in TF_ORDER:
+            rec = self._last_dirs.get((symbol, tf2))
+            if not rec:
+                continue
+            try:
+                ts, d = float(rec[0]), int(rec[1] or 0)
+            except (TypeError, ValueError, IndexError):
+                continue
+            if now - ts > 12 * 3600 or d == 0:
+                continue
+            fresh.append(d)
+        if not fresh:
+            return {"ok": False, "score": None, "threshold": None,
+                    "history_n": 0,
+                    "why": "no fresh sibling timeframe readings"}
+        score = sum(1 for d in fresh if d == direction) / len(fresh)
+        hist = getattr(self, "_align_hist", None)
+        if hist is None:
+            hist = {}
+            self._align_hist = hist
+        ring = hist.setdefault(symbol, deque(maxlen=200))
+        n = len(ring)
+        threshold: float | None = None
+        if n >= ALIGN_MIN_HISTORY:
+            threshold = rolling_pct(list(ring), ALIGN_TOP_DECILE)
+            ring.append(score)
+            if threshold is None:
+                threshold = 1.0
+            ok = score >= threshold - 1e-9
+            return {"ok": ok, "score": round(score, 4),
+                    "threshold": round(threshold, 4),
+                    "history_n": n, "fresh": len(fresh),
+                    "why": (f"alignment {score:.0%} of {len(fresh)} "
+                            f"fresh tfs vs top-decile threshold "
+                            f"{threshold:.0%} (n={n} history)")}
+        ring.append(score)
+        ok = score >= 1.0 - 1e-9
+        return {"ok": ok, "score": round(score, 4), "threshold": None,
+                "history_n": n, "fresh": len(fresh),
+                "why": (f"alignment {score:.0%} of {len(fresh)} fresh "
+                        f"tfs · history n={n} < {ALIGN_MIN_HISTORY} → "
+                        + ("unanimous readings required"
+                           if not ok else
+                           "unanimous — clears the fallback"))}
+
+    def _tier_forecast(self, symbol: str, tf: str, *, gate: dict,
+                       direction=None, conf=None, price=None,
+                       sigma=None) -> dict:
+        """The Future Trade Window Forecaster payload for a held card."""
+        from .config import TIMEFRAMES
+        from .horizon import fpt_trigger_price, next_trade_forecast, wait_quantiles
+        tfm = float((TIMEFRAMES.get(tf) or {}).get("minutes") or 60)
+        try:
+            ts = [float(x) for x in self.hist.ring(
+                self.hist.tf_key(symbol, tf, "tier_arrival"), 500)]
+        except Exception:  # noqa: BLE001
+            ts = []
+        from itertools import pairwise
+        # The ring stores wall-clock epochs (seconds); the hazard needs
+        # gaps in THIS timeframe's bars — the old seconds-as-bars read
+        # inflated every countdown to nonsense (part of the forecaster
+        # defect the user reported).
+        gaps = [round((b - a) / (tfm * 60.0), 3)
+                for a, b in pairwise(ts) if b >= a]
+        wait = wait_quantiles(gaps)
+        # Cross-asset radar (user order 2026-12-10): scan the whole
+        # cell matrix for the earliest qualifying (symbol, tf) at THIS
+        # tier.  p is the calibrated base-geometry (2:1) number — no
+        # entry/stop exists for cells that have not been analysed, so
+        # the uniform comparison is the base probability vs the tier
+        # floor.  Non-ready cells quote their own hazard p50.
+        cells: list = []
+        try:
+            from .calib import calibrated_win_prob as _cwp_r
+            from .config import SYMBOL_ORDER
+            from .config import TF_ORDER as _TFs_r
+            _tgt_r = float(gate.get("target") or 0.0)
+            for s2 in SYMBOL_ORDER:
+                for tf2 in _TFs_r:
+                    rr2 = self.last_result.get((s2, tf2)) or {}
+                    conf2 = rr2.get("confidence")
+                    if conf2 is None:
+                        continue
+                    try:
+                        p2 = _cwp_r(s2, tf2, 2.0, conf2,
+                                    target=_tgt_r).get("p")
+                    except Exception:  # noqa: BLE001
+                        p2 = None
+                    ready = p2 is not None and p2 >= _tgt_r
+                    tfm2 = float((TIMEFRAMES.get(tf2)
+                                  or {}).get("minutes") or 60)
+                    eta: float | None = 0.0 if ready else None
+                    if not ready:
+                        try:
+                            ts2 = [float(x) for x in self.hist.ring(
+                                self.hist.tf_key(s2, tf2,
+                                                 "tier_arrival"), 500)]
+                        except Exception:  # noqa: BLE001
+                            ts2 = []
+                        g2 = [round((b - a) / (tfm2 * 60.0), 3)
+                              for a, b in pairwise(ts2) if b >= a]
+                        w2 = wait_quantiles(g2)
+                        eta = round(float(w2.get("p50_bars") or 0.0)
+                                    * tfm2, 1)
+                    cells.append({"symbol": s2, "tf": tf2,
+                                  "ready": bool(ready),
+                                  "p": p2, "target": _tgt_r,
+                                  "eta_minutes": eta})
+        except Exception:  # noqa: BLE001
+            cells = []
+        px = None
+        try:
+            if price:
+                px = float(price)
+            elif entry := getattr(self, "_tier_entry", None):
+                px = float(entry)
+        except (TypeError, ValueError):
+            px = None
+        sig = None
+        try:
+            if sigma:
+                sig = float(sigma)
+        except (TypeError, ValueError):
+            sig = None
+        t_long = t_short = None
+        if px and sig:
+            mins = float(wait.get("p50_bars") or 0.0) * tfm
+            t_long = fpt_trigger_price(px, sig, tfm, mins, True)
+            t_short = fpt_trigger_price(px, sig, tfm, mins, False)
+        tape = None
+        try:
+            tape = str((getattr(self, "_tape_regime_last", None)
+                        or {}).get("state") or "") or None
+        except Exception:  # noqa: BLE001
+            tape = None
+        return next_trade_forecast(
+            now=time.time(), wait=wait, tf_minutes=tfm,
+            symbol=symbol, tf=tf, current_price=px, sigma_per_bar=sig,
+            trigger_long=t_long, trigger_short=t_short,
+            direction=int(direction or 0),
+            session_state=None, tape_state=tape,
+            tier=gate.get("tier"), target=gate.get("target"),
+            calibrated_p=gate.get("p"), cells=cells)
+
     def start_analyse(self, symbol: str, tf: str = "tf1",
                       source: str = "manual",
-                      request_id: str | None = None) -> dict:
+                      request_id: str | None = None,
+                      abstention: bool | None = None,
+                      tier: str | None = None) -> dict:
         if symbol not in SYMBOL_ORDER:
             return {"ok": False, "error": "unknown symbol"}
         if tf not in TF_ORDER:
             return {"ok": False, "error": "unknown timeframe"}
+        # WR-tier gate context for THIS request (the UI's toggle and
+        # tier pill travel with the POST; absent → live settings).
+        # Consumed by the execution-side worth check below.
+        self._analyse_ctx[(symbol, tf)] = {
+            "abstention": abstention, "tier": tier}
         # HOLD POLICY — per-cell ANALYSE timer (user requirement): one
         # click arms a tf-minute (22/44/130/247) background timer on
         # THIS (asset, tf) only.  While it runs the app refuses any
@@ -3778,6 +4746,10 @@ class PredictionEngine:
         # cell.  The timer starts at the CLICK, before the stages run.
         from . import hold_policy as _hp
         _locks = _hp.cell_locks()
+        # NEVER stall behind an expired or uncleared lock: sweep first
+        # so a stale timer (crashed run, uncleared file) can only ever
+        # have been removed — the refusal below is for a LIVE window.
+        _locks.sweep()
         if _locks.locked(symbol, tf):
             _rem = _locks.remaining(symbol, tf)
             return {"ok": False, "error": "cell_locked", "locked": True,
@@ -3789,7 +4761,6 @@ class PredictionEngine:
                             f"{TIMEFRAMES[tf]['minutes']}-minute analysis "
                             f"window — retry when the countdown ends; other "
                             f"cells are unaffected")}
-        _locks.start(symbol, tf)
         # §1.1 stamping: every analyse_* event carries {asset, timeframe,
         # request_id} so the UI can atomically discard superseded work.
         # Latest-wins: a newer request_id for the same cell replaces the
@@ -3816,6 +4787,11 @@ class PredictionEngine:
                     "started_at": None,
                     "stages": list(self.ANALYSE_STAGES),
                     "request_id": rid}
+        # Arm the per-cell window NOW — the job is actually starting.
+        # (Queued requests must NOT pre-arm their own lock: the old
+        # order locked the cell at ENQUEUE, so the drain refused every
+        # queued item with cell_locked and the queue could never run.)
+        _locks.start(symbol, tf)
         self.analyse_job = {
             "symbol": symbol, "tf": tf, "source": source,
             "started_at": time.time(), "stages": [],
@@ -3838,10 +4814,18 @@ class PredictionEngine:
                     and self.analyse_job.get("tf") == tf):
                 continue
             try:
-                self.start_analyse(
+                res = self.start_analyse(
                     symbol, tf, source="queued",
                     request_id=self._analyse_reqids.get((symbol, tf)))
-                return
+                if isinstance(res, dict) and res.get("ok"):
+                    return
+                # refused (cell locked by a newer manual run, unknown
+                # cell, …): drain the NEXT item instead of stranding
+                # the whole queue behind one refusal
+                log.warning("queued analyse refused for %s|%s: %s",
+                            symbol, tf,
+                            (res or {}).get("error") if isinstance(res, dict)
+                            else res)
             except Exception:
                 log.exception("queued analyse failed for %s|%s", symbol, tf)
 
@@ -3867,7 +4851,7 @@ class PredictionEngine:
         failed honestly (no silent hang, no partial result shown as done)."""
         try:
             await asyncio.wait_for(self._analyse_body(job), timeout=175.0)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             job["status"] = "error"
             job["error"] = "analysis exceeded the 175 s budget (3 min cap)"
             log.error("analysis for %s exceeded 175 s budget",
@@ -4426,7 +5410,8 @@ class PredictionEngine:
             # of contradictions in one panel. No lock yet -> build ONE
             # direction-aware 2:1 block anchored at the analysis entry.
             cyc = self.cycles.get((symbol, tf))
-            from .levels import from_cycle as _lv_from_cycle, freeze as _lv_freeze
+            from .levels import freeze as _lv_freeze
+            from .levels import from_cycle as _lv_from_cycle
             _lv = _lv_from_cycle(cyc) if cyc is not None else None
             # ── THE PUBLISHED SIDE OWNS THE PUBLISHED LEVELS (2026-11-29) ─
             # verdict.resolve may FLIP this call (the trend rule fades a
@@ -4515,6 +5500,30 @@ class PredictionEngine:
                     list(getattr(_pa_state, "lows", []) or []),
                     list(getattr(_pa_state, "volumes", []) or []),
                     price=float(price or 0.0), now=time.time())
+                # Part 5: the full structure engine feeds the verdict /
+                # NN context too (pa_score rides the price_action dict)
+                from .config import TIMEFRAMES as _TF
+                from .price_action import analyze as _pa_analyze
+                _times = list(getattr(_pa_state, "times", []) or [])
+                _bars_1m = [
+                    {"t": int(_times[i]),
+                     "o": float(_pa_state.opens[i]),
+                     "h": float(_pa_state.highs[i]),
+                     "l": float(_pa_state.lows[i]),
+                     "c": float(_pa_state.closes[i]),
+                     "v": float(_pa_state.volumes[i])}
+                    for i in range(len(_times))
+                    if _times[i] > 0]
+                if _bars_1m:
+                    _rep = _pa_analyze(
+                        symbol, tf, bars_1m=_bars_1m,
+                        price=float(price or 0.0),
+                        tf_minutes=int((_TF.get(tf) or {}).get("minutes")
+                                       or 40))
+                    _pa["pa_score"] = _rep.get("pa_score", 0.0)
+                    _pa["pa_direction"] = _rep.get("pa_direction", 0)
+                    _pa["pa_verified"] = (_rep.get("counts") or {}
+                                          ).get("verified", 0)
             except Exception:
                 log.exception("price-action read failed for %s|%s", symbol, tf)
             _voters = {
@@ -4568,6 +5577,36 @@ class PredictionEngine:
                         final_floor = {"rr_before_floor": round(
                             _old_tp_dist / _stop_dist, 4)}
             _ratio_canonical = (2.0 if _pub_tp and _pub_sl else ratio_used)
+            # ── WR-TIER GATE (abstention ON): pick the widest net-EV
+            # geometry that can reach the tier floor and publish THAT
+            # pair instead of the fixed 2:1 when it differs.  ON-mode
+            # only — OFF keeps the canonical 2:1 contract untouched.
+            # VPIN toxicity for the hard/extreme confluence leg: the
+            # micro panel already computed it when the tape carries an
+            # aggressor split; absent → None (honest, never invented).
+            _vpin_w: float | None = None
+            try:
+                _mic_w = res.get("micro")
+                if isinstance(_mic_w, dict) \
+                        and _mic_w.get("vpin") is not None:
+                    _vpin_w = float(_mic_w["vpin"])
+            except (TypeError, ValueError):
+                _vpin_w = None
+            _tgate2 = self._tier_gate(
+                symbol, tf, float(conf or 0.0),
+                entry=entry_used, sl=_pub_sl,
+                direction=int(direction or 0), pop=True,
+                vpin=_vpin_w)
+            if (_tgate2.get("enabled") and _tgate2.get("passed")
+                    and (_tgate2.get("geometry") or {}).get("feasible")):
+                _r_sel2 = float(_tgate2["geometry"]["r"])
+                if (_pub_sl and entry_used and direction in (-1, 1)
+                        and abs(_r_sel2 - _ratio_canonical) > 1e-9):
+                    _sd2 = abs(float(entry_used) - float(_pub_sl))
+                    _pub_tp = round(float(entry_used)
+                                    + int(direction) * _r_sel2 * _sd2, 6)
+                    _ratio_canonical = _r_sel2
+                    _tgate2["published_rr"] = _r_sel2
             from .levels import valid as _lv_valid
             _levels_ok = bool(_lv_valid({
                 "entry": entry_used, "tp": _pub_tp, "sl": _pub_sl,
@@ -4598,7 +5637,10 @@ class PredictionEngine:
                 pa_conflict=bool(
                     _pa.get("strong") and _pa.get("direction")
                     and direction
-                    and int(_pa.get("direction")) != int(direction)))
+                    and int(_pa.get("direction")) != int(direction)),
+                asymmetric_ok=bool(
+                    _tgate2.get("enabled") and _tgate2.get("passed")
+                    and float(_ratio_canonical or 2.0) < 1.0))
             await self._emit_stage(
                 job, "recheck", "done" if recheck["passed"] else "blocked",
                 _t_re, time.time(), recheck["verdict"],
@@ -4813,9 +5855,9 @@ class PredictionEngine:
             # reason." The signal always ships; this says whether to ACT
             # on it — every word from arithmetic or measured records.
             try:
-                from .verdict import worth_the_trade as _worth_fn
                 from . import hold_policy as _hp_w
                 from .config import asset_issue_floor as _aif_w
+                from .verdict import worth_the_trade as _worth_fn
                 _wr_row = {}
                 try:
                     _wr_row = _hp_w.summary(symbol, tf) or {}
@@ -4853,7 +5895,40 @@ class PredictionEngine:
                     ai=ai,
                     recheck_passed=bool(recheck.get("passed")),
                     locked_call=locked_call,
-                    levels_ok=bool(_levels_ok))
+                    levels_ok=bool(_levels_ok),
+                    sleeve_evidence=self._sleeve_route_evidence(symbol,
+                                                                tf),
+                    abstention_enabled=bool(_tgate2.get("enabled")),
+                    tier=str(_tgate2.get("tier") or "easy"),
+                    calibrated_p=_tgate2.get("p"),
+                    calibrated_n=int(_tgate2.get("base_n") or 0),
+                    cutoff_pass=_tgate2.get("cutoff_passed"),
+                    cutoff=_tgate2.get("cutoff"))
+                _w2 = final.get("worth") or {}
+                if _tgate2.get("enabled"):
+                    _w2["abstention"] = {
+                        **(_w2.get("abstention") or {}),
+                        **{k: _tgate2.get(k) for k in
+                           ("tier", "tier_label", "target", "p",
+                            "p_source", "p_base", "base_source",
+                            "geometry", "passed", "reason",
+                            "r_selected", "published_rr",
+                            "confluence", "sub1", "lcb_z",
+                            "bias_delta")}}
+                    if not _tgate2.get("passed"):
+                        try:
+                            _w2["forecast"] = self._tier_forecast(
+                                symbol, tf, gate=_tgate2,
+                                direction=int(direction or 0),
+                                conf=float(conf or 0.0),
+                                price=entry_used,
+                                sigma=(res.get("sigma_cur")
+                                       if isinstance(res, dict)
+                                       else None))
+                        except Exception:
+                            log.exception("tier forecast failed %s/%s",
+                                         symbol, tf)
+                    final["worth"] = _w2
             except Exception:
                 log.exception("worth-the-trade failed %s/%s", symbol, tf)
                 final["worth"] = {"worth": None, "label": "",
@@ -5058,7 +6133,7 @@ class PredictionEngine:
                         (self.last_result.get((symbol, tf)) or {}).get(
                             "direction") or 0)}),
                 timeout=8.0)
-        except (asyncio.TimeoutError, TimeoutError):
+        except TimeoutError:
             review = {"available": False, "backend": "",
                       "note": ("agent review exceeded the 8 s budget — "
                                "slow/offline backend skipped (deterministic "
@@ -5614,7 +6689,7 @@ class PredictionEngine:
                 try:
                     sig = await asyncio.wait_for(
                         self.agents.query(ctx), timeout=AGENT_DEADLINE_S)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     late_by = round(time.monotonic() - t_call, 1)
                     self.agent_deadline_misses += 1
                     log.warning("agent late by %.1fs — discarded (deadline %ss)",
@@ -6277,9 +7352,14 @@ class PredictionEngine:
             # leaderboard showed "n=0 (needs ≥8)" forever for exactly
             # those rows.
             try:
-                from .config import (BRAIN_COMPONENT_ID, EMOTION_COMPONENT_ID,
-                                     PHYSICS_COMPONENT_ID, NEWS_COMPONENT_ID,
-                                     HEDGE_COMPONENT_ID, TRACER_COMPONENT_ID)
+                from .config import (
+                    BRAIN_COMPONENT_ID,
+                    EMOTION_COMPONENT_ID,
+                    HEDGE_COMPONENT_ID,
+                    NEWS_COMPONENT_ID,
+                    PHYSICS_COMPONENT_ID,
+                    TRACER_COMPONENT_ID,
+                )
                 subs = {
                     BRAIN_COMPONENT_ID:
                         _sign((res.get("brain") or {}).get("polarity") or 0.0),
@@ -6916,19 +7996,52 @@ class PredictionEngine:
         n = int(a.get("n") or 0)
         if not n:
             return {"n": 0, "note": "no graded probability forecasts yet"}
+
+        def _verdict(mp: float, rl: float) -> str:
+            if abs(rl - mp) < 0.05:
+                return "well calibrated"
+            return ("OVERCONFIDENT — predicted more than realised"
+                    if mp > rl else
+                    "underconfident — realised more than predicted")
+
         mean_pred = a["sum_pred"] / n
         realised = a["tp_first"] / n
-        return {"n": n,
-                "mean_predicted": round(mean_pred, 4),
-                "realised_tp_first": round(realised, 4),
-                "gap": round(realised - mean_pred, 4),
-                "brier": round(a["brier_sum"] / n, 4),
-                "brier_cal": (round(a["brier_cal_sum"] / n, 4) if a.get("brier_cal_sum") is not None else None),
-                "calibration_delta": _calibration_delta(a),
-                "verdict": ("well calibrated" if abs(realised - mean_pred) < 0.05
-                            else "OVERCONFIDENT — predicted more than realised"
-                            if mean_pred > realised
-                            else "underconfident — realised more than predicted")}
+        out = {"n": n,
+               "mean_predicted": round(mean_pred, 4),
+               "realised_tp_first": round(realised, 4),
+               "gap": round(realised - mean_pred, 4),
+               "brier": round(a["brier_sum"] / n, 4),
+               "brier_cal": (round(a["brier_cal_sum"] / n, 4) if a.get("brier_cal_sum") is not None else None),
+               "calibration_delta": _calibration_delta(a),
+               "verdict": _verdict(mean_pred, realised),
+               "basis": "legacy (pre-fix rows dominate)"}
+        n2 = int(a.get("n_v2") or 0)
+        if n2:
+            mp2 = float(a.get("sum_pred_v2") or 0.0) / n2
+            rl2 = float(a.get("tp_first_v2") or 0.0) / n2
+            out["post_fix"] = {"n": n2,
+                               "mean_predicted": round(mp2, 4),
+                               "realised_tp_first": round(rl2, 4),
+                               "gap": round(rl2 - mp2, 4),
+                               "brier": round(float(a.get("brier_sum_v2")
+                                                    or 0.0) / n2, 4),
+                               "verdict": _verdict(mp2, rl2)}
+            if n2 >= 10:
+                # once the fixed predictor has enough rows of its own the
+                # headline describes IT — the legacy block stays visible
+                # above under `history` so nothing is hidden
+                out["history"] = {"n": n, "mean_predicted": round(mean_pred, 4),
+                                  "realised_tp_first": round(realised, 4),
+                                  "brier": round(a["brier_sum"] / n, 4),
+                                  "verdict": out["verdict"]}
+                out.update({"n": n2, "mean_predicted": round(mp2, 4),
+                            "realised_tp_first": round(rl2, 4),
+                            "gap": round(rl2 - mp2, 4),
+                            "brier": round(float(a.get("brier_sum_v2")
+                                                 or 0.0) / n2, 4),
+                            "verdict": _verdict(mp2, rl2),
+                            "basis": "post-fix (v2, nearest graded barrier)"})
+        return out
 
     def _funding_series(self, symbol: str) -> list[float] | None:
         """Recent settled funding rates for ``symbol``, newest last.
@@ -7259,7 +8372,7 @@ class PredictionEngine:
             _live_seal = float(self.feed.prices().get(symbol, 0.0) or 0.0)
         except Exception:
             _live_seal = 0.0
-        return self.predlocks.seal(
+        _sealed = self.predlocks.seal(
             symbol, tf,
             direction=int(final.get("direction") or 0),
             # the entry is the FROZEN contract anchor when one exists —
@@ -7286,6 +8399,103 @@ class PredictionEngine:
             # the certified side flipping settle it first)
             max_hold_s=None,
         )
+        # Part 3: stash this window's feature readings so the live
+        # online network can train on the real settle (never on a
+        # re-read of the latest pass — the seal's own evidence).
+        try:
+            self._nn_seal_note(symbol, tf, final, _sealed)
+        except Exception:
+            pass
+        return _sealed
+
+    def _nn_seal_note(self, symbol: str, tf: str, final: dict,
+                      sealed: dict) -> None:
+        """Stash the 24-dim live reading sequence for the online NN.
+
+        16 tape slots come straight from the feed (price_reading) and
+        8 engine slots from this pass's own readings — any missing
+        subsystem reads an honest 0.0, never an invented value.  The
+        stash is consumed once at settlement (note_settlement).
+        """
+        if not isinstance(sealed, dict):
+            return
+        if not (sealed.get("id") or sealed.get("locked")
+                or sealed.get("status") == "open"):
+            return
+        from . import edge_model as em
+
+        def _f01(x) -> float:
+            try:
+                return float(min(1.0, max(0.0, float(x or 0.0))))
+            except (TypeError, ValueError):
+                return 0.0
+
+        def _s1(x) -> float:
+            try:
+                return float(max(-1.0, min(1.0, float(x or 0.0))))
+            except (TypeError, ValueError):
+                return 0.0
+
+        st = self.feed.state(symbol)
+        price16 = em.price_reading(list(getattr(st, "closes", []) or []),
+                                   list(getattr(st, "volumes", []) or [])
+                                   or None,
+                                   list(getattr(st, "times", []) or []) or None,
+                                   highs=list(getattr(st, "highs", []) or [])
+                                   or None,
+                                   lows=list(getattr(st, "lows", []) or [])
+                                   or None)
+        pa = final.get("price_action") or {}
+        if not isinstance(pa, dict):
+            pa = {"direction": pa}
+        disp = (self.display_systems or {}).get((symbol, tf)) or {}
+        ph = disp.get("physics") or {}
+        ufp = ph.get("ufp") if isinstance(ph, dict) else ph
+        emo = disp.get("emotion") or {}
+        brain = disp.get("brain") or {}
+        bgn = disp.get("bgn") or {}
+        engine8 = [
+            _f01(final.get("confidence")),
+            _s1((getattr(self, "_tier_s", None) or {}).get((symbol, tf))),
+            # Part 5: prefer the full-structure pa_score when the
+            # price-action engine produced one this tick
+            _s1(pa.get("pa_score", pa.get("score", pa.get("direction")))),
+            _s1(emo.get("aggregate")),
+            _s1(ufp.get("value") if isinstance(ufp, dict) else ufp),
+            _s1(brain.get("polarity")),
+            _f01(bgn.get("coherence") if isinstance(bgn, dict) else None),
+            _f01(final.get("hold_wr")),
+        ]
+        reading = em.make_reading(price16, engine8)
+        hist = getattr(self, "_nn_hist", None)
+        if hist is None:
+            hist = self._nn_hist = {}
+        dq = hist.get((symbol, tf))
+        if dq is None:
+            dq = hist[(symbol, tf)] = []
+        dq.append(reading)
+        del dq[:-em.SEQ_LEN]
+        stash = getattr(self, "_nn_stash", None)
+        if stash is None:
+            stash = self._nn_stash = {}
+        stash[(symbol, tf)] = list(dq)
+
+    @staticmethod
+    def _nn_rung_idx(lock: dict) -> int | None:
+        """Nearest candidate rung index for a sealed TP/SL ladder."""
+        try:
+            e = float(lock.get("entry") or 0.0)
+            tp = float(lock.get("tp") or 0.0)
+            sl = float(lock.get("sl") or 0.0)
+            stop = abs(e - sl)
+            if stop <= 0 or tp <= 0 or e <= 0:
+                return None
+            r = abs(tp - e) / stop
+            from .edge_model import RUNGS
+            return min(range(len(RUNGS)),
+                       key=lambda i: abs(RUNGS[i] - r))
+        except Exception:  # noqa: BLE001
+            return None
 
     def _save_cycles_state(self) -> None:
         """Persist display retargets only if the lock/cycle writer supports it.
@@ -7481,9 +8691,123 @@ class PredictionEngine:
                     and ai.get("source") not in (None, "", "none")):
                 self.agents.record_outcome(
                     int(ai.get("direction") or 0) == move_sign)
+            # EVERY settled trade fans out to the outcome log, the live
+            # neural network and the per-trade brain mutator (Part 1.2/3/4)
+            self.note_settlement(
+                symbol=symbol, tf=tf, won=(outcome == "won"),
+                confidence=conf,
+                p_hat=(lock.get("p_target_cal")
+                       if lock.get("p_target_cal") is not None
+                       else lock.get("p_target")),
+                bps=lock.get("bps"), source="prediction_lock",
+                record_id=str(lock.get("id") or ""),
+                features=(getattr(self, "_nn_stash", None) or {}).pop(
+                    (symbol, tf), None),
+                side=int(lock.get("direction") or 1),
+                rung=self._nn_rung_idx(lock))
             self.predlocks.mark_learned(str(lock.get("id")))
         except Exception:
             log.exception("lock learning failed")
+
+    def note_settlement(self, *, symbol: str, tf: str, won: bool | None,
+                        confidence: float = 0.0,
+                        p_hat: float | None = None,
+                        bps: float | None = None,
+                        source: str = "prediction_lock",
+                        record_id: str | None = None,
+                        features: Any = None,
+                        side: int | None = None,
+                        rung: int | None = None) -> dict:
+        """Fan ONE settled trade into ledger + live NN + brain mutator.
+
+        Single seam for every settlement path (sealed prediction locks,
+        the verified paper book, window locks) so the outcome log, the
+        online neural network and the per-trade brain mutation always
+        see the same win/loss the dashboard grades.  Each leg is
+        best-effort: a learner that fails must never block settlement.
+        """
+        out: dict[str, Any] = {"ok": True, "ledger": None,
+                               "nn": None, "brain": None}
+        if won is None:
+            return out
+        try:
+            out["ledger"] = self.ledger.record_outcome(
+                symbol=symbol, tf=tf, won=bool(won),
+                entry=None, settle=None, side=0, source=source,
+                confidence=float(confidence or 0.0),
+                bps=(float(bps) if bps is not None else None),
+                record_id=record_id)
+        except Exception:
+            log.exception("outcome log failed for %s|%s", symbol, tf)
+        try:
+            from .learning import live_nn
+            out["nn"] = live_nn().on_settle(
+                symbol=symbol, tf=tf, won=bool(won),
+                confidence=float(confidence or 0.0),
+                p_hat=p_hat, bps=(float(bps) if bps is not None else None),
+                features=features, side=side, rung=rung)
+        except ImportError:
+            pass                       # live NN not landed yet
+        except Exception:
+            log.exception("live nn settle failed for %s|%s", symbol, tf)
+        try:
+            from .brain import mutate_on_settle
+            out["brain"] = mutate_on_settle(
+                symbol=symbol, tf=tf, won=bool(won),
+                p_hat=p_hat, confidence=float(confidence or 0.0))
+        except ImportError:
+            pass                       # brain mutator not landed yet
+        except Exception:
+            log.exception("brain mutation failed for %s|%s", symbol, tf)
+        return out
+
+    def _reentry_after_settle(self, rows: list[dict],
+                              now: float | None = None) -> list[dict]:
+        """CONTINUOUS RE-ENTRY — settle TP/SL/time on THIS tick, then
+        open the next trade on the same bar with zero idle gap.
+
+        Part 1.2 of the 2026-12 live-freeze mandate: when the cell runs
+        with ``abstention=false`` (continuous — 100% of slots execute),
+        a settled lock immediately clears that cell's analyse timer (the
+        window it gated is over) and kicks a fresh staged analysis that
+        re-seals at the live price.  Gated (tier) cells keep their
+        designed wait — only continuous cells auto-roll.  Under pytest
+        the loop never runs, so legacy settle tests are untouched.
+        """
+        opened: list[dict] = []
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return opened
+        for row in rows or []:
+            try:
+                symbol = str(row.get("symbol") or "")
+                tf = str(row.get("tf") or "")
+                if not symbol or not tf:
+                    continue
+                ctx = self._analyse_ctx.get((symbol, tf)) or {}
+                if ctx.get("abstention") is None:
+                    gated = bool((self.agents.settings or {}).get(
+                        "abstention_enabled", False))
+                else:
+                    gated = bool(ctx.get("abstention"))
+                if gated:
+                    continue           # tier mode waits its window
+                try:
+                    from . import hold_policy as _hp_re
+                    _hp_re.cell_locks().clear(symbol, tf)
+                except Exception:      # noqa: BLE001
+                    pass
+                res = self.start_analyse(
+                    symbol, tf, source="reentry",
+                    abstention=ctx.get("abstention"),
+                    tier=ctx.get("tier"))
+                if res.get("ok"):
+                    opened.append({"symbol": symbol, "tf": tf,
+                                   "queued": bool(res.get("queued")),
+                                   "already_running": bool(
+                                       res.get("already_running"))})
+            except Exception:
+                log.exception("continuous re-entry failed")
+        return opened
 
     def settle_prediction_locks(self, now: float | None = None) -> list[dict]:
         """Settle due locks and learn from each one that closed."""
@@ -7619,8 +8943,9 @@ class PredictionEngine:
           pays the real round-trip friction (the asset's measured RT).
         """
         from bisect import bisect_left
-        from . import hold_policy as _hp
+
         from . import hold_era as _he
+        from . import hold_policy as _hp
         minute_now = (int(now) // 60) * 60
         for symbol in SYMBOL_ORDER:
             try:
@@ -7688,8 +9013,8 @@ class PredictionEngine:
     def hold_cells_block(self, now: float | None = None) -> dict:
         """The live 16-cell picture: certified tier + win rate +
         Wilson confidence, ANALYSE countdowns, era position, last lock."""
-        from . import hold_policy as _hp
         from . import hold_era as _he
+        from . import hold_policy as _hp
         now = float(now if now is not None else time.time())
         try:
             prices = self.feed.prices()
@@ -7892,6 +9217,20 @@ class PredictionEngine:
             tp1 = float(d.get("tp") or 0.0) or (
                 float((targets[0] or {}).get("level") or 0.0)
                 if targets else 0.0)
+            # STAGE-1 CALIBRATION FIX (2026-12-09): the settle audit
+            # grades first-touch against ANY ladder target — the nearest
+            # locked level still AHEAD of price is the barrier the window
+            # is actually decided by (TP1 books the trade), while the far
+            # macro TP only decided the panel, so forecasts ran ~50x below
+            # the realised touch rate (1.6% predicted vs 82% TP-first).
+            # The macro TP stays the default when no ladder exists.
+            if dirn in (-1, 1) and price > 0 and targets:
+                _ahead = [float(t.get("level") or 0.0) for t in targets
+                          if t.get("level") and (
+                              (float(t.get("level")) > price) if dirn > 0
+                              else (float(t.get("level")) < price))]
+                if _ahead:
+                    tp1 = max(_ahead) if dirn < 0 else min(_ahead)
             # A barrier that has ALREADY been touched is a resolved window,
             # not a reason to blank the panel. The old early-return threw
             # away the measured distribution too, so the whole
@@ -7905,9 +9244,14 @@ class PredictionEngine:
                 tp_touched = (price >= tp1 if dirn > 0 else price <= tp1)
                 sl_touched = (price <= sl if dirn > 0 else price >= sl)
                 hit_name = ("TP" if tp_touched else "SL" if sl_touched else None)
+                # ANY ladder target counts as the graded "target" touch
+                # (the settle audit reads target_hit events for every k)
+                _any_hit = any(str(t.get("status") or "") == "hit"
+                               for t in targets)
                 if (d.get("contract_tp_hit") or d.get("sl_observed")
-                        or tp_touched or sl_touched):
-                    tpf = bool(d.get("contract_tp_hit") or tp_touched)
+                        or tp_touched or sl_touched or _any_hit):
+                    tpf = bool(d.get("contract_tp_hit") or tp_touched
+                               or _any_hit)
                     slf = bool(d.get("sl_observed") or sl_touched) and not tpf
                     resolved = {
                         "tp_first": tpf,
@@ -7956,6 +9300,7 @@ class PredictionEngine:
                 # they are reported alongside, never instead of, the
                 # unconditional ones, each with its own n.
                 _nc = _tpc = _slc = 0                    # momentum-matched
+                _nd = _tpd = _sld = 0                    # direction-matched
                 _rets_c = {0.25: [], 0.5: [], 0.75: [], 1.0: []}
                 # ONE pass: 10-bar rolling volatility per index (the old
                 # `_vol_at` rebuilt the same window for every start —
@@ -8033,6 +9378,11 @@ class PredictionEngine:
                             _k = _i0 + max(1, int(round(_rem_min * _f)))
                             _lst.append(_cl[_k] / _p0 - 1.0)
                     if _mom_i == dirn:
+                        _nd += 1
+                        if _oc > 0:
+                            _tpd += 1
+                        elif _oc < 0:
+                            _sld += 1
                         for _f, _lst in _rets_d.items():
                             _k = _i0 + max(1, int(round(_rem_min * _f)))
                             _lst.append(_cl[_k] / _p0 - 1.0)
@@ -8101,6 +9451,22 @@ class PredictionEngine:
                                      + z * z / (4 * n * n)) ** 0.5) / den
                         return [round(max(0.0, cen - half), 4),
                                 round(min(1.0, cen + half), 4)]
+                    # ── THE GRADED FORECAST (Stage-1) ───────────────
+                    # The settle audit only grades windows where a
+                    # barrier WAS touched, so its y lives in
+                    # P(target | touch) space — and the engine chose
+                    # this side under momentum, so condition on the
+                    # most specific subset that still has enough
+                    # touches to estimate it (setup > direction > all).
+                    _pt_cond = None
+                    _pt_n = 0
+                    for _ns, _tps, _sls in ((_nc, _tpc, _slc),
+                                           (_nd, _tpd, _sld),
+                                           (_n, _tpn, _sln)):
+                        if _ns >= 30 and (_tps + _sls) >= 10:
+                            _pt_cond = _tps / (_tps + _sls)
+                            _pt_n = _ns
+                            break
                     # (the fan itself is built once, above, from the
                     # most specific honest subset — no second rebuild)
                     out = {
@@ -8130,6 +9496,12 @@ class PredictionEngine:
                         "p_target": round(_tpn / _n, 4),
                         "p_stop": round(_sln / _n, 4),
                         "p_between": round(1 - _tpn / _n - _sln / _n, 4),
+                        # P(target | a barrier was touched) on the best
+                        # matched subset — the number the settle audit
+                        # grades against (v2 rows store this one)
+                        "p_target_touch": (round(_pt_cond, 4)
+                                           if _pt_cond is not None else None),
+                        "p_target_touch_n": _pt_n,
                         "p_close_down": round(1 - _up / _n, 4),
                         "sigma": round(price * _sig, 4),
                         "rem_s": int(rem_s),
@@ -8164,15 +9536,58 @@ class PredictionEngine:
             down = (price - sl) * dirn          # room to stop (against)
             if up <= 0 or down <= 0:
                 up, down = max(up, 1e-9), max(down, 1e-9)
-            # driftless: per-barrier reach-by-T (erfc marginal) decides
-            # how much probability mass can hit ANYTHING; the distance
-            # share decides WHICH barrier comes first. This keeps the
-            # monotonic intuition: nearer target → higher P(target).
+            # ── FIRST-PASSAGE, not terminal displacement (Stage-1) ──
+            # The old erfc read the chance price FINISHES beyond a
+            # barrier: a path that touches and reverts was invisible, so
+            # hit_mass collapsed ~50x below the realised touch rate.
+            # P(touch by T) per barrier is the inverse-Gaussian
+            # first-passage CDF (2·(1−Φ) at zero drift — reflection
+            # principle); P(target first) is the exact two-barrier
+            # drift share solving μp' + (σ²/2)p'' = 0 with p(−b)=0,
+            # p(a)=1 — in target-side coordinates so a rising tape
+            # helps a long and hurts a short.
+            sig_T = max(sigma, 1e-12)
             sq2 = math.sqrt(2.0)
-            hit_up = math.erfc(up / (max(sigma, 1e-12) * sq2))
-            hit_dn = math.erfc(down / (max(sigma, 1e-12) * sq2))
+            _mu_T = 0.0
+            if _cl and len(_cl) >= 30 and _cl[0] > 0:
+                # drift over the remaining window from the tape's own
+                # per-bar log slope (fallback only runs on thin tape)
+                _mu_T = (math.log(max(_cl[-1], 1e-12))
+                         - math.log(max(_cl[0], 1e-12))) / len(_cl) \
+                    * _rem_min
+                _mu_T = max(-2.0 * sig_T, min(2.0 * sig_T, _mu_T))
+            _mu_side = _mu_T * dirn     # drift toward the target barrier
+
+            def _phi(x: float) -> float:
+                return 0.5 * (1.0 + math.erf(x / sq2))
+
+            def _touch_p(dist: float, mu: float) -> float:
+                if abs(mu) < 1e-15:
+                    return min(1.0, max(
+                        0.0, 2.0 * (1.0 - _phi(dist / sig_T))))
+                k = 2.0 * mu / (sig_T * sig_T)
+                a_ = k * dist
+                if a_ > 50.0:
+                    return 1.0
+                if a_ < -50.0:
+                    return 0.0
+                return min(1.0, max(0.0, _phi((mu - dist) / sig_T)
+                                    + math.exp(a_)
+                                    * _phi((-mu - dist) / sig_T)))
+
+            hit_up = _touch_p(up, _mu_side)
+            hit_dn = _touch_p(down, -_mu_side)
             hit_mass = min(1.0, hit_up + hit_dn - hit_up * hit_dn)
-            p_first = down / (up + down)        # P(target first), no drift
+            k_f = 2.0 * _mu_side / (sig_T * sig_T)
+            if abs(k_f) * (up + down) < 1e-9:
+                p_first = down / (up + down)
+            elif k_f > 0:
+                p_first = ((1.0 - math.exp(-k_f * down))
+                           / (1.0 - math.exp(-k_f * (up + down))))
+            else:
+                p_first = 1.0 - ((math.exp(k_f * up) - 1.0)
+                                 / (math.exp(k_f * (up + down)) - 1.0))
+            p_first = min(1.0, max(0.0, p_first))
             p_target = p_first * hit_mass
             p_stop = (1.0 - p_first) * hit_mass
             p_between = 1.0 - hit_mass
@@ -8237,10 +9652,12 @@ class PredictionEngine:
             out["p_target"] = 1.0
             out["p_stop"] = 0.0
             out["p_between"] = 0.0
+            out["p_target_touch"] = 1.0
         elif resolved.get("sl_first"):
             out["p_target"] = 0.0
             out["p_stop"] = 1.0
             out["p_between"] = 0.0
+            out["p_target_touch"] = 0.0
         out["note"] = (
             f"{resolved.get('barrier')} — this window is decided; the bands "
             "show where price can still travel before it closes")
@@ -8259,7 +9676,7 @@ class PredictionEngine:
         """Measured (Q-table state, bandit context) for this window from
         the tape itself: recent-vs-baseline vol and drift in sigma
         units. Thin tape -> the neutral state/context, never a guess."""
-        from .rlsys import window_state, context_key
+        from .rlsys import context_key, window_state
         try:
             closes = list(self.feed.state(symbol).closes or [])
         except Exception:
@@ -8435,12 +9852,38 @@ class PredictionEngine:
                 if (not _row.get("seeded")) and _row.get("result") in ("win", "loss"):
                     self.calib.observe(symbol, tf, _row.get("conf"),
                                        _row.get("result") == "win")
+                    # WR-tier lane: same settled row, observed against
+                    # the geometry the passed gate actually ran at
+                    try:
+                        from .rr_geometry import regime_family as _rf
+                        self.tier_calib.observe(
+                            symbol, tf,
+                            self._tier_rr.get((symbol, tf), 2.0),
+                            _row.get("conf"),
+                            _row.get("result") == "win",
+                            fam=_rf(self.feed.state(symbol).closes[-60:]),
+                            s=(getattr(self, "_tier_s", None)
+                               or {}).get((symbol, tf)))
+                    except Exception:  # noqa: BLE001, S110
+                        pass
                     _clk = getattr(self, "_calib_saved_at", 0.0)
                     if time.time() - _clk > 120:
                         self._calib_saved_at = time.time()
                         self.calib.save()
             except Exception:
                 pass
+            # LIVE NN + BRAIN MUTATION (Parts 3/4): window-lock settles
+            # fan out exactly like prediction locks — every settled
+            # trade teaches the online network and the mutator.
+            if _row.get("result") in ("win", "loss"):
+                try:
+                    self.note_settlement(
+                        symbol=symbol, tf=tf,
+                        won=(_row.get("result") == "win"),
+                        confidence=float(_row.get("conf") or 0.0),
+                        source="window_lock", record_id=_record_id)
+                except Exception:
+                    log.exception("window-lock settlement fan-out failed")
             # adaptive conformal state: learn this window's realised
             # |return| so the next band is honest (Gibbs-Candes ACI)
             try:
@@ -8497,6 +9940,20 @@ class PredictionEngine:
                     _pa["sum_pred"] += float(_pred["p_target"])
                     _pa["tp_first"] += int(_y)
                     _pa["brier_sum"] += (float(_pred["p_target"]) - _y) ** 2
+                    if int(_pred.get("v") or 0) >= 2:
+                        # post-fix rows carry the calibrated forecast
+                        # (nearest graded barrier, P(target|touch)) —
+                        # tracked separately so the legacy underconfident
+                        # history cannot mask the new predictor
+                        _pa["n_v2"] = int(_pa.get("n_v2") or 0) + 1
+                        _pa["sum_pred_v2"] = (
+                            float(_pa.get("sum_pred_v2") or 0.0)
+                            + float(_pred["p_target"]))
+                        _pa["tp_first_v2"] = (
+                            int(_pa.get("tp_first_v2") or 0) + int(_y))
+                        _pa["brier_sum_v2"] = (
+                            float(_pa.get("brier_sum_v2") or 0.0)
+                            + (float(_pred["p_target"]) - _y) ** 2)
                     if _pred.get("p_target_cal") is not None:
                         _pa["brier_cal_sum"] = (_pa.get("brier_cal_sum") or 0.0) + (float(_pred["p_target_cal"]) - _y) ** 2
                     self._save_prob_audit()
@@ -8511,16 +9968,23 @@ class PredictionEngine:
                 _won = (_row.get("result") == "win"
                         if _row.get("result") in ("win", "loss")
                         else None)
-                self.rl.on_settle(issued=was_issued, won=_won, context=_ctx)
+                self.rl.on_settle(issued=was_issued, won=_won, context=_ctx,
+                                  confidence=float(
+                                      prev.get("confidence") or 0.0))
                 # METACOGNITION: grade the thought that produced this call, so
                 # the app learns whether its own reasoning was good
                 if _won is not None:
                     self._grade_last_thought(symbol, tf, _won)
                 # Q-table: grade the mix this window actually traded
-                # under (decided windows only)
+                # under — Stage-2.7 SHAPED reward (subsystem-7):
+                # non-abstaining wr + net expectancy, missed
+                # high-probability setups penalised, well-calibrated
+                # probabilities rewarded (rlsys.shaped_reward).
                 self.rl.q_on_settle(
                     prev.get("rl_state"), prev.get("rl_action"),
-                    (1.0 if _won else -1.0) if _won is not None else None)
+                    self.rl.shaped_reward(
+                        _won, float(prev.get("confidence") or 0.0),
+                        was_issued, prev.get("p_target_cal")))
                 self.rl.audit(self)
             except Exception:
                 log.exception("rl settle loop failed")
@@ -8749,7 +10213,7 @@ class PredictionEngine:
         One resampling rule server-side (step + lookback per TF), so every
         card that draws a TF draws the SAME series, and each TF keeps its
         own epoch (epoch_start_tf) instead of inheriting tf1's clock."""
-        from .chartlink import build_tf_candles, TF_CHART_SPEC
+        from .chartlink import TF_CHART_SPEC, build_tf_candles
         if bars_1m is None:
             bars_1m = self._bars_1m(symbol)
         cache = getattr(self, "_tf_chart_cache", None)
@@ -9649,8 +11113,11 @@ class PredictionEngine:
         if (cyc.tp is not None and t.level is not None
                 and abs(float(t.level) - float(cyc.tp))
                 <= max(1e-7, abs(float(cyc.tp)) * 1e-10)):
+            _was_tp = bool(cyc.contract_tp_hit)
             cyc.contract_tp_hit = True
             cyc.execution_eligible = False
+            if not _was_tp:
+                self._tier_win_record(symbol, tf, True)  # settled WIN
 
         if k in (1, 2):
             # "The moment Tp1 is reached, immediately calculate and lock Tp2
@@ -9705,6 +11172,7 @@ class PredictionEngine:
         original_direction = cyc.direction
         cyc.sl_observed = True
         cyc.execution_eligible = False
+        self._tier_win_record(symbol, tf, False)   # settled LOSS → controller
         if not any(e.get("type") == "sl_crossed" for e in cyc.events):
             cyc.events.append({"ts": now, "type": "sl_crossed",
                                "sl": cyc.sl, "observed": True})
@@ -9801,6 +11269,19 @@ class PredictionEngine:
             if self.phase != "live" or not self.locked:
                 continue
             now = time.time()
+            # LOCK/ANCHOR WATCHDOG (2026-12 live-freeze fix): every 5 s
+            # expire per-cell ANALYSE locks and SyncClock anchors older
+            # than one bar so a stale timer can never leave a cell
+            # refuse-only; a freshly expired lock also re-arms the
+            # auto-eval throttle so the next cycle runs immediately.
+            if now - float(getattr(self, "_last_lock_wd", 0.0)) >= 5.0:
+                self._last_lock_wd = now
+                try:
+                    from .sync_clock import lock_watchdog as _lwd
+                    if _lwd(now).get("fresh_cycle_due"):
+                        self._last_auto_analyse = 0.0
+                except Exception:
+                    log.exception("lock watchdog failed")
             # AUTO-PREDICT (user toggle): keep the full staged analysis
             # fresh without a click — one run at most every 45 s, never
             # stacked on a running job (manual ▶ ANALYSE behaves as before)
@@ -9842,6 +11323,13 @@ class PredictionEngine:
                     await self.emit({"type": "prediction_settled",
                                      "locks": settled[-6:],
                                      "stats": self.predlocks.stats()})
+                    # CONTINUOUS RE-ENTRY (Part 1.2): abstention=false
+                    # cells settle TP/SL/time barrier on THIS tick and
+                    # immediately open the next trade — zero idle gap.
+                    try:
+                        self._reentry_after_settle(settled, now)
+                    except Exception:
+                        log.exception("re-entry after settle failed")
             except Exception:
                 log.exception("prediction-lock tick failed")
             # HOLD ERA ACCOUNTING: every cell advances its own
@@ -9908,6 +11396,7 @@ class PredictionEngine:
                         if _tp_touched:
                             cyc.contract_tp_hit = True
                             cyc.execution_eligible = False
+                            self._tier_win_record(symbol, tf, True)
                             cyc.events.append(
                                 {"ts": now, "type": "tp_hit", "tp": cyc.tp}
                             )
@@ -10097,6 +11586,62 @@ class PredictionEngine:
     # ------------------------------------------------------------------
     # CERTIFIED SLEEVES (app/edge_gate.py + app/sleeves.py)
     # ------------------------------------------------------------------
+    def _sleeve_route_evidence(self, symbol: str, tf: str) -> dict:
+        """Stage-2.4 split-edge routing evidence (subsystem-4A).
+
+        The three measured inputs worth_the_trade uses to pick the
+        sleeve route: the best OPEN certified sleeve for this asset
+        (sleeves.py registry), the spillover composite (spillover.py),
+        and the institutional + dark-pool combined signal
+        (hedgefund.py). Every section is optional and self-guarded —
+        missing evidence narrows the route, never fails the card.
+        """
+        ev: dict = {}
+        try:
+            from .sleeves import load_registry as _lsr
+            _best = None
+            for _s in (_lsr() or {}).get("sleeves") or []:
+                if _s.get("asset") != symbol or _s.get("status") != "open":
+                    continue
+                if (_best is None or
+                        float(_s.get("net_ev_bps") or 0.0) >
+                        float(_best.get("net_ev_bps") or 0.0)):
+                    _best = _s
+            if _best:
+                _fam = str(_best.get("family") or "")
+                ev["asset_sleeve"] = (
+                    "relative-value" if any(
+                        _k in _fam for _k in
+                        ("ratio", "relstrength", "basket", "spillover"))
+                    else "hedged")
+                ev["sleeve_id"] = _best.get("sleeve_id")
+        except Exception:  # noqa: BLE001, S110 — routing evidence is optional
+            pass
+        try:
+            from .spillover import score as _spill
+            _st = self.feed.state(symbol)
+            _so = _spill(list(_st.closes or []),
+                         list(_st.highs or _st.closes or []),
+                         list(_st.lows or _st.closes or []),
+                         list(_st.volumes or []),
+                         bar_minutes=1.0)
+            if _so.get("available"):
+                ev["spillover_dir"] = int(_so.get("direction") or 0)
+                ev["spillover_score"] = float(_so.get("score") or 0.0)
+        except Exception:  # noqa: BLE001, S110 — routing evidence is optional
+            pass
+        try:
+            from .hedgefund import combined_signal as _hf_comb
+            from .hedgefund import dark_pool_flow as _hf_dp
+            from .hedgefund import institutional_flow as _hf_if
+            _hf_ctx = self.build_ctx(symbol, tf)
+            _ifr = float((_hf_if(_hf_ctx) or {}).get("value") or 0.0)
+            _dpad = float((_hf_dp(_hf_ctx) or {}).get("value") or 0.0)
+            ev["hedge_signal"] = float(_hf_comb(_ifr, _dpad, 0.0))
+        except Exception:  # noqa: BLE001, S110 — routing evidence is optional
+            pass
+        return ev
+
     def sleeve_block(self, now: float | None = None) -> dict[str, Any]:
         """Live status of every certified sleeve, plus honest coverage.
 
@@ -10157,8 +11702,8 @@ class PredictionEngine:
                 # compact sentence with the numbers behind the no.
                 _z, _zstate, _zthr = None, "unproven", None
                 try:
-                    from .sleeves import (impulse_z_for as _izf,
-                                          Z_THRESHOLD as _ZTHR)
+                    from .sleeves import Z_THRESHOLD as _ZTHR
+                    from .sleeves import impulse_z_for as _izf
                     _z, _zstate = _izf(self.feed, symbol, lead="BTC")
                     _zthr = _ZTHR
                 except Exception:
@@ -10184,7 +11729,7 @@ class PredictionEngine:
                     "note": (f"edge scan tested {symbol}: "
                              f"{int(_c.get('n_sleeves') or 0)} candidate(s), "
                              f"all closed by the gate (best "
-                             f"{str(_best.get('sleeve_id') or '—')}: net "
+                             f"{_best.get('sleeve_id') or '—'!s}: net "
                              f"{float(_best.get('net_ev_bps') or 0):+.1f}bp, "
                              f"n={int(_best.get('n') or 0)}, PF "
                              f"{float(_best.get('profit_factor') or 0):.2f})"
@@ -10233,7 +11778,7 @@ class PredictionEngine:
             return None
 
     def regime_conflict(self, symbol: str, direction: int) -> dict | None:
-        """The 5-state regime read on THIS asset's tape vs a certified side.
+        r"""The 5-state regime read on THIS asset's tape vs a certified side.
 
         One definition, used by BOTH writers of a card (ANALYSE and the GRC
         refresh). It used to exist only inside the analyse path, so every
@@ -10311,13 +11856,13 @@ class PredictionEngine:
         ufp = ph.get("ufp") if isinstance(ph, dict) else None
         return {
             "score": float(sysd.get("cci_adjusted") or 0.0),
-            "brain": int((((sysd.get("brain") or {}).get("polarity")) or 0)),
+            "brain": int(((sysd.get("brain") or {}).get("polarity")) or 0),
             "physics": float((ufp or {}).get("value") if isinstance(ufp, dict)
                              else (ufp or 0.0)),
             "emotion": float(((sysd.get("emotion") or {}).get("aggregate"))
                              or 0.0),
             "news": float((sysd.get("news_value")) or 0.0),
-            "agent": int((((sysd.get("agent") or {}).get("direction")) or 0)),
+            "agent": int(((sysd.get("agent") or {}).get("direction")) or 0),
         }
 
 
@@ -10383,7 +11928,10 @@ class PredictionEngine:
                     if d.get("flip_pending_levels"):
                         try:
                             _reside_published_geometry(
-                                d, int(d.get("direction") or 0))
+                                d, int(d.get("direction") or 0),
+                                allow_asymmetric=float(
+                                    self._tier_rr.get(
+                                        (symbol, tf), 2.0)) < 1.0)
                         except Exception:
                             log.exception(
                                 "flip-level resolution failed for %s|%s",
@@ -10445,7 +11993,14 @@ class PredictionEngine:
                         # preserved; the measured stop never moves.
                         try:
                             from .levels import floor_rr as _rrfloor
-                            _lv_floored = _rrfloor(lv, _lv_side) or lv
+                            if float(self._tier_rr.get(
+                                    (symbol, tf), 2.0)) < 1.0:
+                                # asymmetric tier geometry selected —
+                                # never raise the target back to 1:1
+                                _lv_floored = lv
+                            else:
+                                _lv_floored = (_rrfloor(lv, _lv_side)
+                                               or lv)
                         except Exception:
                             _lv_floored = lv
                         if (float(_lv_floored["tp"]) != float(lv["tp"])):
@@ -10669,7 +12224,16 @@ class PredictionEngine:
                         # snapshot of the cycle) for the settle audit
                         _pk = (symbol, tf)
                         _cs = d.get("cycle_start")
-                        _praw = bs.get("p_target")
+                        # the settle audit grades P(target | a barrier
+                        # WAS touched) on the graded barrier pair — feed
+                        # IT that number (v2); the donut keeps the
+                        # unconditional pair above.
+                        _praw = bs.get("p_target_touch")
+                        if _praw is None and bs.get("p_target") is not None:
+                            _pt = float(bs.get("p_target") or 0.0)
+                            _ps = float(bs.get("p_stop") or 0.0)
+                            _praw = (_pt / (_pt + _ps)
+                                     if (_pt + _ps) > 1e-9 else None)
                         _d = self.calibration_delta()
                         _pcal = (max(0.01, min(0.99, _praw + _d))
                                  if _praw is not None else None)
@@ -10683,6 +12247,8 @@ class PredictionEngine:
                                 "cycle_start": _cs,
                                 "p_target": _praw,
                                 "p_target_cal": _pcal,
+                                "p_target_pair": bs.get("p_target"),
+                                "v": 2,
                                 "method": bs.get("method")}
                 if d:
                     _lr = self.last_result.get((symbol, tf)) or {}

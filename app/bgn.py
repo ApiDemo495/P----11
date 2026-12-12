@@ -140,4 +140,26 @@ class BgnSynchronizer:
                 num += s * raw[tf_j]
                 den += s
             out[tf_i] = (num / den) if den > 1e-12 else raw.get(tf_i, 0.0)
+        # ── STAGE-2.6 WINNER-TAKE-ALL LATERAL INHIBITION (subsystem-6)
+        # Competing cross-timeframe pathways must resolve to a WINNING
+        # ACTION BOUNDARY instead of averaging into mush: when the RAW
+        # pathways disagree in sign, the dominant raw side's rows are
+        # amplified (×1.18) and the losing side's rows laterally
+        # inhibited (×0.65), so the boundary between win and loss
+        # sharpens. Full agreement (or no raw evidence) leaves the
+        # average untouched — there is nothing to inhibit. The check is
+        # on RAW signs: averaging first would already have erased the
+        # very disagreement that needs resolving.
+        raws = {t: raw[t] for t in TF_ORDER if t in raw}
+        if raws:
+            _wk = max(raws, key=lambda t: abs(raws[t]))
+            _ws = 1.0 if raws[_wk] > 0 else -1.0
+            if any(v * _ws < 0 for v in raws.values()):
+                for t in TF_ORDER:
+                    if t not in out:
+                        continue
+                    _rv = raws.get(t, 0.0)
+                    if _rv == 0.0:
+                        continue            # neutral row: nothing to inhibit
+                    out[t] = out[t] * (1.18 if _rv * _ws > 0 else 0.65)
         return out

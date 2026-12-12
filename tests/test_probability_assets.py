@@ -58,7 +58,10 @@ def test_regime_reports_recent_and_baseline_volatility_in_bps():
 def test_branch_stats_is_empirical_with_n():
     src = (ROOT / "app" / "engine.py").read_text()
     i = src.index("def branch_stats")
-    seg = src[i:i + 22000]
+    # window widened 22000 → 26000 for the Stage-1 first-passage /
+    # graded-barrier block (2026-12-09) — literals must still live
+    # inside branch_stats itself, not somewhere later in the file
+    seg = src[i:i + 26000]
     assert "empirical-first-touch" in seg and '"n": _n' in seg
     assert "STOP first" in seg
     assert "driftless-fallback (thin tape)" in seg

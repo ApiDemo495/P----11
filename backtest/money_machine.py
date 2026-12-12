@@ -127,10 +127,6 @@ def strat_trend(price, fast, slow):
     n = len(price)
     pos = np.zeros(n)
     ps = np.concatenate([[0.0], np.cumsum(price)])
-    f = (ps[fast:] - ps[:-fast]) / fast
-    s = (ps[slow:] - ps[:-slow]) / slow
-    off_f = fast - 1
-    off_s = slow - 1
     start = max(fast, slow)
     for i in range(start, n):
         fa = (ps[i + 1] - ps[i + 1 - fast]) / fast

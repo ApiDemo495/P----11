@@ -10,20 +10,20 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
-import math
 import json
 import logging
+import math
 import os
 import threading
 import time
 from typing import Any
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse, HTMLResponse, Response
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .clock import MasterClock, seconds_to_next_grc
-from .config import SYMBOLS, SYMBOL_ORDER, TF_ORDER, TIMEFRAMES, BACKFILL_BARS
+from .config import BACKFILL_BARS, SYMBOL_ORDER, SYMBOLS, TF_ORDER, TIMEFRAMES
 from .engine import PredictionEngine
 from .feed import MarketFeed, _family
 
@@ -60,8 +60,9 @@ manager = ConnectionManager()
 feed = MarketFeed()
 
 
-from . import loadgov  # noqa: E402  (bulk-work throttle, see loadgov.py)
-from .engine import run_pass  # noqa: E402  (dedicated heavy-pass pool)
+from . import loadgov
+from .engine import run_pass
+
 
 async def engine_emit(msg: dict[str, Any]) -> None:
     await manager.broadcast(msg)
@@ -75,7 +76,8 @@ app = FastAPI(title="Crypto Prediction 4", version="1.0.0",
 
 # §6 warmup: the 7-day candle payload is ~600 KB raw — gzip it for the
 # boot fetch and every 30 s refresh (starlette built-in, 1 KB threshold)
-from starlette.middleware.gzip import GZipMiddleware as _GZipMiddleware  # noqa: E402
+from starlette.middleware.gzip import GZipMiddleware as _GZipMiddleware
+
 app.add_middleware(_GZipMiddleware, minimum_size=1024)
 
 
@@ -300,6 +302,7 @@ async def _startup() -> None:
     # spawn a real installer thread mid-suite.)
     try:
         import os as _bw_os
+
         from .agents import start_boot_worker
         if not _bw_os.environ.get("PYTEST_CURRENT_TEST"):
             start_boot_worker(getattr(engine, "agents", None))
@@ -729,8 +732,7 @@ async def think_trace(symbol: str = "BTC", tf: str = "tf1",
 
 async def _narrate(payload: dict) -> dict:
     """Ask the local model to re-tell the trace; verify it did not invent."""
-    from .cognition import (deterministic_narration, guard_narration,
-                            narration_prompt)
+    from .cognition import deterministic_narration, guard_narration, narration_prompt
     fallback = deterministic_narration(payload)
     try:
         prompt = narration_prompt(payload)
@@ -798,6 +800,13 @@ def brain_status() -> JSONResponse:
             for i, fid in enumerate(fids)
         ]
     except Exception:
+        pass
+    # per-trade mutation & neuro-evolution (2026-12 Part 4): live
+    # generation / mutations / dominant circuit / WR delta for the UI
+    try:
+        from .brain import mutator as _brain_mutator
+        out["mutation"] = _brain_mutator().status()
+    except Exception:  # noqa: BLE001
         pass
     return JSONResponse({"ok": True, **out})
 
@@ -1289,6 +1298,81 @@ async def backtest_report() -> dict:
             "per_asset": by_asset(raw), "combined": metrics(raw)}
 
 
+@app.get("/api/profit-book")
+async def profit_book() -> dict:
+    """THE profit mandate result: net-of-everything long-only daily book
+    (30 bps RT retail fees + 31.2% Indian VDA tax, s.115BBH) written by
+    `python backtest/profit_book.py` → `backtest/results/profit_book.json`.
+
+    Serves the artifact verbatim (selected config, IS/OOS walks,
+    benchmark, disclosures). Honest empty state when the run artifact is
+    absent — never synthesise these numbers at request time."""
+    import json as _json
+    import os as _os
+    path = _os.path.join("backtest", "results", "profit_book.json")
+    if not _os.path.exists(path):
+        return {"ok": False, "reason": "no profit_book run artifact yet — "
+                "run `python backtest/profit_book.py` to generate it",
+                "looked_for": [path]}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = _json.load(f)
+    except (OSError, _json.JSONDecodeError) as e:
+        return {"ok": False, "reason": f"profit_book.json unreadable: {e}",
+                "looked_for": [path]}
+    out = {"ok": True, "artifact": path, **data}
+    # live "hold now": artifact's selected config × latest daily tapes.
+    # cached on (artifact mtime, tape mtimes) so it tracks re-fetched
+    # tapes without recomputing on every poll; errors stay visible.
+    try:
+        import glob as _glob
+        tapes = sorted(_glob.glob(_os.path.join("backtest", "cache",
+                                                "*_1d.csv")))
+        key = (_os.path.getmtime(path),
+               tuple(_os.path.getmtime(t) for t in tapes))
+        if _POS_CACHE.get("key") != key:
+            from backtest.profit_book import current_position
+            val = current_position(cfg=data.get("selected"))
+            _POS_CACHE.clear()          # only cache a SUCCESSFUL compute
+            _POS_CACHE["key"] = key
+            _POS_CACHE["val"] = val
+        out["position"] = _POS_CACHE["val"]
+    except Exception as e:            # tapes absent / unreadable — say so
+        out["position_error"] = f"{type(e).__name__}: {e}"
+    return out
+
+
+# cache for /api/profit-book position: {"key": mtimes, "val": dict}
+_POS_CACHE: dict = {}
+
+
+@app.get("/api/v5")
+async def v5_book() -> dict:
+    """v5 regime dual-book research outcome: IS grid -> locked top-3 ->
+    ONE clean OOS walk, written by `python backtest/v5_research.py`
+    (is then oos) → `backtest/results/v5_book.json`.
+
+    Serves the artifact verbatim (locked configs, candidate OOS rows,
+    v4/v3/EW benchmarks, promotion checks, verdict). Honest empty state
+    when the walk artifact is absent — never synthesise these numbers."""
+    import json as _json
+    import os as _os
+    path = _os.path.join("backtest", "results", "v5_book.json")
+    if not _os.path.exists(path):
+        return {"ok": False,
+                "reason": "no v5 walk artifact yet — run "
+                          "`python backtest/v5_research.py is` then "
+                          "`... oos` (lock before OOS)",
+                "looked_for": [path]}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = _json.load(f)
+    except (OSError, _json.JSONDecodeError) as e:
+        return {"ok": False, "reason": f"v5_book.json unreadable: {e}",
+                "looked_for": [path]}
+    return {"ok": True, "artifact": path, **data}
+
+
 @app.get("/api/chart-link")
 async def chart_link(symbol: str = "") -> JSONResponse:
     """NEW: measured chart<->price link per asset (docs11 Part D).
@@ -1373,6 +1457,80 @@ async def learning_reset() -> JSONResponse:
     engine.learning.reset(engine)
     engine.learning.save(engine)
     return JSONResponse({"ok": True, "message": "learning state reset"})
+
+
+@app.get("/api/nn/status")
+async def nn_status() -> JSONResponse:
+    """Live neural network metrics (2026-12 mandate Part 3).
+
+    nn_version / online_updates / rolling_nn_wr / loss_ema /
+    feature_attributions — plus whether the walk-forward pre-train
+    artifact is present (honest ``pretrained: false`` when it is not).
+    """
+    from . import edge_model as _em
+    from .learning import live_nn
+    try:
+        metrics = live_nn().metrics()
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(e)},
+                            status_code=500)
+    return JSONResponse({
+        "ok": True,
+        **metrics,
+        "artifact": {"pretrained_available": _em.net_available(),
+                     "file": "data/models/edge_net.npz",
+                     "architecture": "residual gated MLP + temporal "
+                                     "attention (NumPy, CPU)",
+                     "rungs": list(_em.RUNGS),
+                     "features": list(_em.FEATURE_NAMES)},
+        "trained_by": "scripts/train_edge_model.py (walk-forward)",
+    })
+
+
+@app.get("/api/price-action/{symbol}")
+async def price_action_report(symbol: str, request: Request) -> JSONResponse:
+    """Price Action tab report (2026-12 mandate Part 5).
+
+    Query: ``?tf=tf1`` or the bare mandate form ``?tf1`` (any of
+    tf1..tf5 present).  Returns multi-day swings, fib zones, the
+    verified-structure monitor (VERIFIED (2/2) / STEP-1 ONLY /
+    REJECTED), the future-candle forecaster with candle-close-aligned
+    UTC/IST timestamps and pa_score/pa_direction.
+    """
+    if symbol not in SYMBOLS:
+        return JSONResponse({"ok": False, "error": "unknown symbol"},
+                            status_code=400)
+    qp = request.query_params
+    tf = qp.get("tf") or next(
+        (k for k in ("tf1", "tf2", "tf3", "tf4", "tf5") if k in qp),
+        "tf1")
+    if tf not in TIMEFRAMES:
+        tf = "tf1"
+    try:
+        from . import price_action as pa_mod
+        st = engine.feed.state(symbol)
+        family = _family(getattr(engine.feed, "mode", "unknown"))
+        indices = st.indices_for_family(family)
+        bars_1m = [
+            {"t": int(st.times[i]), "o": float(st.opens[i]),
+             "h": float(st.highs[i]), "l": float(st.lows[i]),
+             "c": float(st.closes[i]), "v": float(st.volumes[i])}
+            for i in indices if st.times[i] > 0]
+        price = float(st.closes[indices[-1]]) if indices else \
+            float(getattr(st, "live_price", 0.0) or 0.0)
+        tf_minutes = int((TIMEFRAMES.get(tf) or {}).get("minutes") or 40)
+        rep = pa_mod.analyze(
+            symbol, tf, bars_1m=bars_1m, price=price,
+            tf_minutes=tf_minutes,
+            daily=pa_mod._cache_csv(symbol, "1d"),
+            now=time.time())
+        rep["tape"] = {"simulated": bool(family == "sim"),
+                       "family": family,
+                       "minute_bars": len(bars_1m)}
+        return JSONResponse(rep)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)},
+                            status_code=500)
 
 
 @app.get("/api/history/days")
@@ -1507,13 +1665,18 @@ async def history_replay(date: str, i: int = 0) -> JSONResponse:
 @app.get("/api/history/leaderboard")
 async def history_leaderboard() -> JSONResponse:
     """Formula accuracy leaderboard (rolling 500, Section 13)."""
-    from .formulas import FORMULA_NAMES
-    from .config import (WEIGHT_IDS as _WIDS, BRAIN_COMPONENT_ID,
-                         EMOTION_COMPONENT_ID, PHYSICS_COMPONENT_ID,
-                         NEWS_COMPONENT_ID, HEDGE_COMPONENT_ID)
     # ids97-101 are SUBSYSTEM components (not formulas) — never label
     # them F97…; show what they actually are
-    from .config import TRACER_COMPONENT_ID
+    from .config import (
+        BRAIN_COMPONENT_ID,
+        EMOTION_COMPONENT_ID,
+        HEDGE_COMPONENT_ID,
+        NEWS_COMPONENT_ID,
+        PHYSICS_COMPONENT_ID,
+        TRACER_COMPONENT_ID,
+    )
+    from .config import WEIGHT_IDS as _WIDS
+    from .formulas import FORMULA_NAMES
     SUBSYS_NAMES = {
         TRACER_COMPONENT_ID: "hedge-flow tracer (subsystem)",
         BRAIN_COMPONENT_ID: "brain vote (subsystem)",
@@ -1664,7 +1827,7 @@ async def demo_sync_status() -> JSONResponse:
 @app.put("/api/demo-sync/config")
 async def demo_sync_config(body: dict) -> JSONResponse:
     """Save separate, read-only sync credentials; never arms execution."""
-    from .demo_sync import save_config, SERVICE
+    from .demo_sync import SERVICE, save_config
     try:
         result = save_config(
             api_key=str(body.get("api_key") or ""),
@@ -1714,7 +1877,7 @@ async def trading_status() -> JSONResponse:
 
 @app.put("/api/trading/config")
 async def trading_config(body: dict) -> JSONResponse:
-    from .trading import load_cfg, save_cfg, public_cfg
+    from .trading import load_cfg, public_cfg, save_cfg
     cfg = load_cfg()
     for k in ("enabled", "testnet", "max_order_usdt", "max_orders_day",
               "sizing_mode", "equity_usdt", "risk_pct"):
@@ -1736,8 +1899,9 @@ async def trading_config(body: dict) -> JSONResponse:
 
 @app.post("/api/trading/arm")
 async def trading_arm(body: dict) -> JSONResponse:
-    from .trading import load_cfg, save_cfg, public_cfg
     import time as _t
+
+    from .trading import load_cfg, public_cfg, save_cfg
     cfg = load_cfg()
     minutes = max(0, min(240, int(body.get("minutes") or 0)))
     cfg["armed_until"] = (_t.time() + minutes * 60) if minutes else 0.0
@@ -1798,14 +1962,17 @@ async def feeds_diagnose() -> JSONResponse:
 
 @app.post("/api/analyse/{symbol}")
 async def analyse_start(symbol: str, tf: str = "tf1",
-                        request_id: str | None = None) -> JSONResponse:
+                        request_id: str | None = None,
+                        abstention: bool | None = None,
+                        tier: str | None = None) -> JSONResponse:
     """Staged ANALYSE: formulas → emotions → physics → news → hedge →
     AI review (Gemini + local qwen2.5-coder) → final box (signal, four
     TPs, SL). Read-only — locks never change here.
 
     ``request_id`` (optional) is stamped onto every analyse_* event so
     the UI can discard superseded work atomically (latest-wins)."""
-    out = engine.start_analyse(symbol, tf, request_id=request_id)
+    out = engine.start_analyse(symbol, tf, request_id=request_id,
+                               abstention=abstention, tier=tier)
     status = 200 if out.get("ok") else 409
     return JSONResponse(out, status_code=status)
 
@@ -1852,8 +2019,9 @@ async def cost_model() -> JSONResponse:
     UI reads, so a stale copy shows up as a mismatch instead of a
     silently wrong EV.
     """
-    from .horizon import GATE_MULT, MARGINAL_MULT, asset_rt, classify, venue
     from backtest.data import SLIPPAGE_BPS, VENUE_RT_BPS
+
+    from .horizon import GATE_MULT, MARGINAL_MULT, asset_rt, classify, venue
     name = venue()
     fee = float(VENUE_RT_BPS.get(name, VENUE_RT_BPS["binance_fut"]))
     assets = []
@@ -1915,10 +2083,19 @@ async def rr_geometry_endpoint(symbol: str = "BTC") -> JSONResponse:
     """
     from .config import TIMEFRAMES, TWO_TO_ONE_LANE
     from .horizon import asset_rt
-    from .rr_geometry import (CALIBRATION, P_TP_FIRST_FAIR, TWO_TO_ONE_EDGE,
-                              TWO_TO_ONE_EDGE_SHIPPED,
-                              TWO_TO_ONE_SIDE, ZERO_EDGE_THEOREM, best_lane,
-                              best_pair, race_summary, side_policy, vol_scale)
+    from .rr_geometry import (
+        CALIBRATION,
+        P_TP_FIRST_FAIR,
+        TWO_TO_ONE_EDGE,
+        TWO_TO_ONE_EDGE_SHIPPED,
+        TWO_TO_ONE_SIDE,
+        ZERO_EDGE_THEOREM,
+        best_lane,
+        best_pair,
+        race_summary,
+        side_policy,
+        vol_scale,
+    )
     sym = str(symbol).upper()
     # THE STRICT ESTIMATOR FIRST, THE ALTERNATIVE SECOND, AND SAY WHICH.
     # SOL has no mode_a entry quotes (the table's own source), so before
@@ -2062,6 +2239,7 @@ async def secrets_status() -> JSONResponse:
     """§9.1 vault view: which secret SOURCES exist — values never shown,
     never written to any file in the repo (I-5)."""
     import os as _os
+
     from .agents import KEY_FIELDS, SECRETS_FILE, SETTINGS_FILE
     env_present = {k: bool(_os.environ.get(k)) for k in
                    ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY",
@@ -2342,7 +2520,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
             try:
                 msg = await asyncio.wait_for(q.get(), timeout=20.0)
                 await ws.send_json(msg)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 await ws.send_json({"type": "ping", "ts": time.time()})
     except WebSocketDisconnect:
         pass

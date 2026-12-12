@@ -143,3 +143,40 @@ class SyncClock:
 
 # one process-wide clock: the whole engine shares one snapshot instant
 CLOCK = SyncClock()
+
+
+def lock_watchdog(now: float | None = None) -> dict[str, Any]:
+    """Expire stale locks/anchors older than one bar and re-arm the cycle.
+
+    Called from the engine's 1 Hz tick.  Three jobs:
+
+    1. Sweep every per-cell ANALYSE lock whose window has passed — an
+       uncleared timer can never leave a cell refuse-only (the 4-day
+       live-freeze bug: ``409 cell_locked`` outliving its own window).
+    2. Drop SyncClock component anchors older than one bar interval so
+       the countdowns re-anchor to the next real pass instead of
+       showing a permanently negative remainder.
+    3. Report ``fresh_cycle_due`` so the caller can force the next
+       evaluation immediately instead of waiting out its throttle.
+    """
+    import time as _t
+    now = float(now if now is not None else _t.time())
+    out: dict[str, Any] = {"ts": now, "expired_locks": [],
+                           "stale_anchors": [], "fresh_cycle_due": False}
+    try:
+        from . import hold_policy as _hp
+        removed = _hp.cell_locks().sweep(now)
+        out["expired_locks"] = removed
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        bar_s = float(TIMEFRAMES.get("tf1", {}).get("minutes", 40)) * 60.0
+        for comp, last in list(CLOCK._last_pass.items()):
+            if last and now - float(last) > bar_s:
+                CLOCK._last_pass.pop(comp, None)
+                out["stale_anchors"].append(comp)
+    except Exception:  # noqa: BLE001
+        pass
+    out["fresh_cycle_due"] = bool(out["expired_locks"]
+                                  or out["stale_anchors"])
+    return out

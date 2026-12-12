@@ -1526,16 +1526,41 @@ class CellLockBook:
             pass
 
     def enabled(self) -> bool:
-        """HOLD_CELL_LOCKS=1 forces on (tests), =0 forces off.
-        Under pytest the lock is off by default so legacy suites that
-        analyse the same cell repeatedly keep working; the lock tests
-        force it on.  Production (no env): always on."""
+        """HOLD_CELL_LOCKS=1 forces on (tests), =0 forces off (DEFAULT).
+
+        Default OFF (2026-12 live-freeze mandate): continuous mode must
+        never stall behind a per-cell timer — ``/api/analyse`` only ever
+        refuses when the operator explicitly opted in with
+        ``HOLD_CELL_LOCKS=1``.  Legacy suites keep working either way;
+        the lock tests force it on with =1."""
         v = os.environ.get("HOLD_CELL_LOCKS")
         if v == "1":
             return True
-        if v == "0":
-            return False
-        return not os.environ.get("PYTEST_CURRENT_TEST")
+        return False
+
+    def sweep(self, now: float | None = None) -> list[str]:
+        """Drop expired (uncleared) locks and corrupt future anchors.
+
+        A lock's lifetime is exactly one bar of its timeframe (armed at
+        click, ``until = armed + TF minutes``), so ``until <= now`` IS
+        the one-bar-interval age test — an entry that outlived its
+        window without being cleared can never refuse a fresh cycle.
+        An ``until`` sitting in the future by MORE than one bar is a
+        corrupt anchor from a stale run and is dropped the same way.
+        Returns the keys removed so the watchdog can log the expiry and
+        force a fresh evaluation cycle.
+        """
+        now = float(now if now is not None else time.time())
+        removed: list[str] = []
+        for key, until in list(self._locks.items()):
+            tf = key.split("|", 1)[-1]
+            bar_s = float(TF_MINUTES.get(tf, 22)) * 60.0
+            if until <= now or until - now > bar_s + 1.0:
+                self._locks.pop(key, None)
+                removed.append(key)
+        if removed:
+            self._save()
+        return removed
 
     def remaining(self, symbol: str, tf: str,
                   now: float | None = None) -> float:

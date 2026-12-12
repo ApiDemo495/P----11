@@ -606,3 +606,365 @@ def race_summary() -> dict[str, Any]:
                     "the resolved and time-out books and leaves the total at "
                     "-0.82R. Published as a label, sized at zero."),
     }
+
+
+# ── TIER GEOMETRY (feature: abstention toggle, 2026-12-10) ────────────
+# The five WR-tier buttons need "the probability of this geometry",
+# and the mission allows — only in ON mode — selecting a net-EV-positive
+# geometry that makes an ambitious floor reachable.  The model is the
+# same arithmetic `lane_search` already publishes:
+#
+#       fair share at ratio R  = 1/(1+R)          (no-edge race)
+#       edge at the shipped geometry = p_base − 1/(1+R_base)   (measured)
+#       p_est(R) = 1/(1+R) + edge                (edge carried over)
+#
+# p_base is the CALIBRATED (Wilson-LCB'd) win probability at the shipped
+# R:R pair, so the projection can only ever shrink from an already
+# conservative number.  This is a stated model, not a measurement:
+# backtest/tier_wf.py reports the realized out-of-sample WR per tier so
+# the promise and the outcome stay comparable.
+#
+# Ladder rule (user order 2026-12-10 — ASYMMETRIC SEARCH): candidates
+# run widest-first over `R ∈ [0.25, 0.35, 0.50, 0.65, 0.80, 1.0, 1.3,
+# 1.5, 2.0]` — a tight TP with a structural SL beyond micro-vol noise —
+# whenever net EV after fees is strictly positive (their example:
+# 0.85 × 0.45 − 0.15 × 1.0 = +0.2325R).  This explicitly REVERSES the
+# earlier R≥1 floor for the WR-tier path: R≥1 alone produced
+# ok_ok/hard/extreme at 50.0/50.0/53.8% against 70/80/90 targets while
+# the same cells cleared their floors at a tight target.  The FIRST rung
+# whose p_est clears the tier floor AND whose breakeven (fees included)
+# is beaten by it wins — i.e. the widest geometry that still keeps the
+# trade both promising and net-EV-positive.  If no rung does, the gate
+# refuses honestly instead of loosening the floor.  The default/OFF
+# 1:1 floor (levels.floor_rr, user order 2026-11-29) is untouched.
+
+R_LADDER: tuple[float, ...] = (2.0, 1.5, 1.3, 1.0, 0.8, 0.65, 0.5,
+                               0.35, 0.25)
+#: Asymmetric floor for the tier ladder only (default/OFF keeps 1:1).
+RR_MIN_TIER = 0.25
+
+#: MULTI-TF CONFLUENCE + VPIN TOXICITY (user order 2026-12-10): the
+#: hard (80%) and extreme (90%) tiers additionally require the tf1-tf3
+#: trend/regime consensus on the trade's side and low VPIN toxicity.
+#: Shared by the live gate (app/engine._tier_gate) and the walk-forward
+#: receipt (backtest/tier_wf) so both sides enforce the same rule.
+TIER_CONFLUENCE_MIN_TARGET = 0.80
+TIER_CONFLUENCE_TFS: tuple[str, ...] = ("tf1", "tf2", "tf3")
+#: VPIN above this on cells that carry an aggressor split = toxic flow
+#: (informed dominance) — hard/extreme refuse.  Cells without a taker
+#: split report vpin=None and pass this leg honestly (never invented).
+VPIN_MAX_TIER = 0.35
+
+
+#: Analytic/prior haircut applied whenever the answer comes from the
+#: PROJECTION (no tier-lane evidence at the selected geometry yet) —
+#: the `TIER_PRIOR_MARGIN` doctrine from app/calib, wired at the point
+#: the projection is produced.  Receipt runB: projected takes realized
+#: ~3-7pp below their quoted p (ok_ok 69.6 vs 70, hard 68 vs 80), so
+#: the prior odds carry an explicit margin until a lane measures them.
+PROJECTION_PRIOR_MARGIN = 0.03
+
+#: PER-TIER R:R LADDERS (closed-loop mandate 2026-12-10): each tier
+#: may only trade its own rung set.  The sub-0.25R rungs for hard/
+#: extreme exist because barrier probability at R is ≈1/(1+R) — at
+#: R=0.20 the barrier itself pays ≈83%, at R=0.10 ≈91% — which is
+#: the only place a floor of 80/90% can be certified on this tape
+#: (the r2.0-identity tail realized ≈76% pooled for hard and is
+#: structurally n0-2 for extreme).  Listed tight→wide; selection
+#: iterates widest-first.  The solver (app/calib.solve_empirical_
+#: cutoff) additionally caps the ladder top at the solved R_T.
+TIER_R_RUNGS: dict[float, tuple[float, ...]] = {
+    0.50: (0.80, 1.0, 1.3, 1.5, 2.0),
+    0.60: (0.55, 0.75, 1.0, 1.3),
+    0.70: (0.35, 0.50, 0.65),
+    0.80: (0.20, 0.30, 0.40),
+    0.90: (0.10, 0.15, 0.22),
+}
+
+#: Extreme's MTF leg is TOP-DECILE, not merely unanimous: the share
+#: of fresh sibling timeframes agreeing with the side must sit at or
+#: above this quantile of the cell's own alignment history (n <
+#: ALIGN_MIN_HISTORY falls back to unanimous-on-available — never an
+#: invented percentile).
+ALIGN_TOP_DECILE = 0.90
+ALIGN_MIN_HISTORY = 20
+
+
+def tier_rungs(target) -> tuple[float, ...] | None:
+    """The tier's own ladder (None for targets outside the five)."""
+    try:
+        return TIER_R_RUNGS.get(round(float(target), 2))
+    except (TypeError, ValueError):
+        return None
+
+
+def fair_share_r(target, r_min: float | None = None) -> float:
+    """Widest ladder rung whose MODEL-FREE fair share clears ``target``.
+
+    Teaching geometry for the walk-forward's measured-evidence
+    warm-up: 1/(1+r) ≥ target, no calibration or edge assumed —
+    a warm take taught here grades honestly and is never counted as
+    a pass.  Uses the tier's OWN ladder when it has one (easy 1.0,
+    normal 0.55, ok 0.35, hard 0.20, extreme 0.10), so the warm-up
+    teaches exactly where the gate will later look; targets outside
+    the five keep the legacy R_LADDER walk.
+    """
+    try:
+        t = float(target)
+    except (TypeError, ValueError):
+        return float(RR_MIN_TIER if r_min is None else r_min)
+    rungs = tier_rungs(t)
+    if rungs is not None:
+        for r in sorted(rungs, reverse=True):
+            if 1.0 / (1.0 + r) >= t - 1e-9:
+                return float(r)
+        return float(min(rungs))
+    floor = RR_MIN_TIER if r_min is None else float(r_min)
+    for r in R_LADDER:
+        if r <= 0:
+            continue
+        if 1.0 / (1.0 + r) >= t - 1e-9:
+            return float(r)
+    return float(floor)
+
+
+#: Share of the base-geometry edge carried to a tighter geometry.
+#: The first walk-forward receipt (backtest/results/tier_wf.md)
+#: measured realized OOS wins roughly FLAT across R while the full
+#: carry-over model projected +10-17pp at tighter targets — so the
+#: projection keeps only half the modeled edge as a stated, validated
+#: conservatism.  Raising this re-opens the overstatement the receipt
+#: caught; lower it only with a new receipt that justifies it.
+EDGE_TRANSFER = 0.5
+
+#: FINAL PRECISION PASS (user order 2026-12-10): hard/extreme on the
+#: TIGHT sub-1:1 rungs (0.25R-0.55R) carry the whole tail risk of a
+#: mis-calibrated upper decile, so those takes additionally require
+#: the 3-layer filter (multi-TF alignment + relatively calm VPIN and
+#: a laminar flow regime + strictly positive net EV) assembled by
+#: app/engine._tier_gate and mirrored in backtest/tier_wf.
+SUB1_TIGHT_MAX = 0.55
+
+#: LAMINAR / TURBULENT flow regime (a "Reynolds-style" proxy — the
+#: ratio of net displacement to path length over the window; smooth
+#: directional travel is laminar, sawtooth chop is turbulent).  Used
+#: as one leg of the sub-1:1 tail filter and to tag calibration rows
+#: with their regime family.  No invented values: fewer bars than the
+#: window -> unknown, which the gate treats as "unavailable, noted".
+REYNOLDS_WINDOW = 20
+REYNOLDS_LAMINAR_ER = 0.20
+REGIME_TREND_ER = 0.25          # ER(30) at/above this = "trend" tape
+REGIME_MIN_BARS = 60
+
+
+def efficiency(closes, n: int = 30) -> float | None:
+    """Kaufman efficiency ratio: |net| / Σ|steps| over the last n bars.
+
+    1.0 = a straight line (laminar), ~0.0 = pure sawtooth (turbulent).
+    None when the series is shorter than n+1 — never a fake number.
+    """
+    try:
+        c = [float(x) for x in (closes or ()) if x is not None]
+    except (TypeError, ValueError):
+        return None
+    if len(c) < n + 1:
+        return None
+    tail = c[-(n + 1):]
+    step = sum(abs(tail[i] - tail[i - 1]) for i in range(1, len(tail)))
+    if step <= 1e-12:
+        return 0.0
+    return abs(tail[-1] - tail[0]) / step
+
+
+def regime_family(closes) -> str:
+    """Coarse regime family for calibration pooling: trend | range | unknown."""
+    er = efficiency(closes, 30)
+    if er is None or len(closes or ()) < REGIME_MIN_BARS:
+        return "unknown"
+    return "trend" if er >= REGIME_TREND_ER else "range"
+
+
+def reynolds_regime(closes) -> dict[str, Any]:
+    """Laminar vs turbulent flow over REYNOLDS_WINDOW bars.
+
+    Returns {ok, regime, er, why}: ok=True laminar, ok=False turbulent,
+    ok=None insufficient bars (caller passes with a note — the gate
+    never invents a regime it cannot measure).
+    """
+    er = efficiency(closes, REYNOLDS_WINDOW)
+    if er is None:
+        return {"ok": None, "regime": "unknown", "er": None,
+                "why": f"fewer than {REYNOLDS_WINDOW + 1} bars — "
+                       "flow regime unavailable"}
+    laminar = er >= REYNOLDS_LAMINAR_ER
+    return {"ok": laminar,
+            "regime": "laminar" if laminar else "turbulent",
+            "er": round(float(er), 4),
+            "why": (f"efficiency ratio {er:.3f} "
+                    f"{'≥' if laminar else '<'} {REYNOLDS_LAMINAR_ER} "
+                    f"over {REYNOLDS_WINDOW} bars")}
+
+
+def rolling_pct(vals, q: float) -> float | None:
+    """Quantile (0..1) of a rolling sample; None when empty/too thin."""
+    try:
+        s = sorted(float(v) for v in (vals or ()))
+        q = float(q)
+    except (TypeError, ValueError):
+        return None
+    if not s or not (0.0 <= q <= 1.0):
+        return None
+    pos = q * (len(s) - 1)
+    lo = int(pos)
+    hi = min(lo + 1, len(s) - 1)
+    frac = pos - lo
+    return round(s[lo] * (1 - frac) + s[hi] * frac, 4)
+
+
+def project_p_at_r(p_base: float, r_base: float, r: float) -> float:
+    """Win-probability projection from geometry ``r_base`` to ``r``.
+
+    ``p_est(r) = 1/(1+r) + EDGE_TRANSFER·(p_base − 1/(1+r_base))`` —
+    the fair race share at the new ratio plus a DAMPENED share of the
+    edge measured at the base ratio (the ``1/(1+R) + edge`` form
+    `lane_search` uses, scaled by :data:`EDGE_TRANSFER`).  Clamped to
+    [0, 1]; identical ratios return ``p_base`` untouched.
+    """
+    try:
+        p_base = float(p_base)
+        r_base = float(r_base)
+        r = float(r)
+    except (TypeError, ValueError):
+        return 0.0
+    if r <= 0 or r_base <= 0:
+        return 0.0
+    p_base = min(max(p_base, 0.0), 1.0)
+    if abs(r - r_base) < 1e-9:
+        return round(p_base, 4)
+    edge = (p_base - 1.0 / (1.0 + r_base)) * EDGE_TRANSFER
+    p = 1.0 / (1.0 + r) + edge - PROJECTION_PRIOR_MARGIN
+    return round(min(max(p, 0.0), 1.0), 4)
+
+
+def tier_geometry(*, stop_bps: float, round_trip_bps: float,
+                  p_base: float | None, r_base: float, target: float,
+                  r_min: float | None = None,
+                  r_max: float | None = None) -> dict[str, Any]:
+    """Widest R:R the tier may trade at this slot.
+
+    Ladder = the tier's OWN rungs (:data:`TIER_R_RUNGS`); ``r_max``
+    caps it at the empirical cutoff's solved R_T (``r_min`` an
+    optional explicit floor — the default imposes none so the
+    sub-0.25R rungs stay reachable).
+
+    Feasibility (closed-loop mandate 2026-12-10):
+      * every rung must quote ``p ≥ target`` (the projection must
+        clear the floor at that geometry);
+      * Easy/Normal/OK additionally need net EV > 0 after fees
+        (``p > breakeven(stop, r·stop, round_trip)``);
+      * Hard/Extreme instead pay the minimum fee-clearance
+        ``TP > 2.2 × round_trip`` (app/barriers.fee_clearance_ok) —
+        at R ≤ 0.40 the fee-inclusive breakeven sits above any
+        quotable p, so the mandate certifies those tiers by
+        "every winning trade nets positive profit after fees".
+
+    ``p_base=None`` (a cutoff-gated structure tier whose calibrated
+    lane has no quotable p yet): the p≥target and EV legs are
+    skipped HONESTLY — the solved empirical (τ, R_T) is that tier's
+    floor — and the widest fee-clearable rung ≤ r_max returns with
+    ``p_est=None``; a p is never fabricated.  Non-structure tiers
+    always pass a real p_base (their warm-up requires it).
+    ``feasible: False`` → the caller WAITs with the honest note.
+    """
+    try:
+        stop_bps = float(stop_bps)
+        round_trip_bps = float(round_trip_bps)
+        if p_base is not None:
+            p_base = float(p_base)
+        r_base = float(r_base)
+        target = float(target)
+    except (TypeError, ValueError):
+        return {"feasible": False, "reason": "bad geometry inputs",
+                "r": None, "p_est": None}
+    strict_fee = target >= TIER_CONFLUENCE_MIN_TARGET   # hard/extreme
+    rungs = tier_rungs(target)
+    if rungs is not None:
+        ladder = [r for r in rungs
+                  if (r_max is None or r <= float(r_max) + 1e-9)
+                  and (r_min is None or r >= float(r_min) - 1e-9)]
+        # EV tiers keep widest-first (best R:R economics); structure
+        # tiers select the TIGHTEST fee-clearable rung — their
+        # contract is the realized WR floor, and the tightest rung
+        # maximizes first-touch probability while fee_clearance_ok
+        # still certifies every win nets positive after fees
+        # (receipt run1j: widest-first gated extreme at r0.22,
+        # fair ≈82% → 4/5 = 80%; tightest r0.10 fair ≈91%).
+        ladder = sorted(ladder, reverse=not strict_fee)
+    else:
+        floor = RR_MIN_TIER if r_min is None else float(r_min)
+        ladder = [r_base] + [r for r in R_LADDER
+                             if floor <= r < r_base - 1e-9]
+        if r_max is not None:
+            ladder = [r for r in ladder if r <= float(r_max) + 1e-9]
+    best_ev: dict[str, Any] | None = None
+    for r in ladder:
+        if p_base is None:
+            # cutoff-gated structure tier, no quotable p: the solved
+            # empirical cutoff IS the floor — fee clearance still
+            # applies, p_est stays None (never invented)
+            if not strict_fee:
+                continue
+            from .barriers import fee_clearance_ok
+            fc = fee_clearance_ok(r * stop_bps, round_trip_bps)
+            if not fc.get("ok"):
+                continue
+            return {"feasible": True, "r": r, "p_est": None,
+                    "breakeven": breakeven_win_rate(
+                        stop_bps, r * stop_bps, round_trip_bps),
+                    "ev": None, "fee_clear": fc, "r_base": r_base,
+                    "p_base": None,
+                    "note": (f"tight target {r:g}:1 cleared fee "
+                             "clearance on the solved empirical "
+                             "cutoff (no quotable calibrated p "
+                             "yet)")}
+        p = project_p_at_r(p_base, r_base, r)
+        be = breakeven_win_rate(stop_bps, r * stop_bps, round_trip_bps)
+        ev = p - be
+        if best_ev is None or ev > float(best_ev.get("ev") or -9e9):
+            best_ev = {"r": r, "p_est": p, "breakeven": be,
+                       "ev": round(ev, 4)}
+        if p < target:
+            continue
+        if strict_fee:
+            from .barriers import fee_clearance_ok
+            fc = fee_clearance_ok(r * stop_bps, round_trip_bps)
+            if not fc.get("ok"):
+                continue
+            return {"feasible": True, "r": r, "p_est": p,
+                    "breakeven": be, "ev": round(ev, 4),
+                    "fee_clear": fc, "r_base": r_base,
+                    "p_base": round(p_base, 4),
+                    "note": (f"tight target {r:g}:1 cleared the tier "
+                             f"and its fee clearance (TP "
+                             f"{fc['tp_bps']:.1f}bp > "
+                             f"{fc['required_bps']:.1f}bp)") }
+        if ev > 0:
+            return {"feasible": True, "r": r, "p_est": p,
+                    "breakeven": be, "ev": round(ev, 4),
+                    "r_base": r_base, "p_base": round(p_base, 4),
+                    "note": (f"geometry kept at shipped {r_base:g}:1"
+                             if abs(r - r_base) < 1e-9 else
+                             f"tighter target {r:g}:1 selected to make "
+                             f"{target:.0%} reachable, still net-EV")}
+    if strict_fee:
+        reason = ("no net-EV-positive geometry: every tier rung fails "
+                  "the fee clearance (TP must exceed 2.2 × round trip) "
+                  "or the tier floor")
+    else:
+        reason = ("no net-EV-positive geometry: no R:R ladder "
+                  "rung both clears the tier floor and beats the "
+                  "fee breakeven")
+    return {"feasible": False, "r": None, "p_est": None,
+            "r_base": r_base,
+            "p_base": (None if p_base is None else round(p_base, 4)),
+            "target": target, "best": best_ev, "reason": reason}

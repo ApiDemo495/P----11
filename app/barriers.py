@@ -56,6 +56,51 @@ def friction_floor_bps(friction_bps: float = 12.0) -> float:
     return max(6.0, float(friction_bps) * FRICTION_MULT)
 
 
+#: MINIMUM FEE CLEARANCE for the Hard(80%)/Extreme(90%) tiers
+#: (closed-loop mandate 2026-12-10): TP must exceed 2.2 × the full
+#: round trip, so EVERY winning trade nets positive profit after
+#: fees with margin — the substitute those tiers use instead of the
+#: p > breakeven EV floor (at R ≤ 0.40 the fee-inclusive breakeven
+#: sits above any quotable win probability, so the floor would
+#: refuse every sub-0.25R rung the mandate unlocks).
+FEE_CLEAR_MULT = 2.2
+
+
+def fee_clearance_ok(tp_bps: float, round_trip_bps: float,
+                     mult: float = FEE_CLEAR_MULT) -> dict:
+    """``{ok, tp_bps, required_bps, mult, note}`` for one geometry.
+
+    ``tp_bps`` is the target distance in bps of entry (r × stop);
+    ``round_trip_bps`` the venue round trip (fee + slippage both
+    ways, backtest.data.venue_rt).  Non-finite inputs fail safe.
+    """
+    try:
+        tp = float(tp_bps)
+        rt = float(round_trip_bps)
+        m = float(mult)
+    except (TypeError, ValueError):
+        return {"ok": False, "tp_bps": None, "required_bps": None,
+                "mult": None, "note": "unmeasurable fee clearance"}
+    if (math.isnan(tp) or math.isnan(rt) or math.isnan(m)
+            or not (rt > 0 and m > 0)):
+        return {"ok": False, "tp_bps": None,
+                "required_bps": (round(2.2 * rt, 2)
+                                 if not math.isnan(rt) else None),
+                "mult": None if math.isnan(m) else m,
+                "note": "no measured round trip — fee clearance "
+                        "cannot be certified"}
+    req = m * rt
+    ok = tp > req
+    return {"ok": ok, "tp_bps": round(tp, 2),
+            "required_bps": round(req, 2), "mult": m,
+            "note": (f"TP {tp:.1f}bp > {m:g}× round trip "
+                     f"({req:.1f}bp) — every win clears fees"
+                     if ok else
+                     f"TP {tp:.1f}bp ≤ {m:g}× round trip "
+                     f"({req:.1f}bp) — winning trades would not "
+                     f"clear fees with margin")}
+
+
 def vol_scaled(sigma_bps: float | None, tf: str = "TF1",
                friction_bps: float = 12.0) -> dict:
     """Barrier distances from the lane's realised σ.

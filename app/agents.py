@@ -1988,6 +1988,13 @@ class AgentManager:
             # auto mode on (and it then sticks: auto_predict_touched)
             "auto_predict": False,
             "auto_predict_touched": False,
+            # ABSTENTION / WR-TIER GATE (feature 2026-12-10): OFF is the
+            # default so the continuous doctrine is untouched; ON arms
+            # the five tier floors on the CALIBRATED win probability.
+            # These live in settings (not KEY_FIELDS — they are not
+            # secrets) so PUT /api/settings accepts them like any flag.
+            "abstention_enabled": False,
+            "abstention_tier": "easy",
             "assets": list(SYMBOL_ORDER), "timeframes": list(TF_ORDER),
         }
         self.local = LocalModel()

@@ -366,17 +366,63 @@ class RLSystem:
         return float(BUCKETS[self.bandit["bucket"]])
 
     def on_settle(self, issued: bool, won: bool | None,
-                  context: str | None = None) -> None:
+                  context: str | None = None,
+                  confidence: float = 0.0) -> None:
         """Score the committed bucket on ONE settled window:
-        issued → ±1, no-trade →0 (opportunity-neutral). The global
-        bandit always learns; a named context learns in parallel and
-        takes over its own threshold once it has a committed bucket."""
+        issued → ±1, no-trade →0 (opportunity-neutral), EXCEPT a
+        missed high-probability setup (not issued while confidence
+        ≥ 0.75) → −0.5 — Stage-2.7: the threshold must pay for
+        skipping a strong board (subsystem-7 reward shaping). The
+        global bandit always learns; a named context learns in
+        parallel and takes over its own threshold once it has a
+        committed bucket."""
         r = 0.0 if not issued else (1.0 if won else -1.0)
+        if not issued and won and confidence >= 0.75:
+            r = -0.5        # skipped a setup that WON — the miss costs
         self._score_bandit(self.bandit, r, "bandit")
         if context:
             cb = self.contexts.setdefault(context, self._fresh_bandit())
             self._score_bandit(cb, r, f"bandit:{context}")
         self.save()
+
+    def shaped_reward(self, won: bool | None, confidence: float,
+                      issued: bool,
+                      p_target_cal: float | None = None) -> float | None:
+        """Stage-2.7 REWARD SHAPING (subsystem-7): optimize the
+        non-abstaining win rate and NET EXPECTANCY, not raw hit rate.
+
+        * a decided window pays ±1 (win +1, loss −1);
+        * skipping a high-probability setup (not issued while
+          confidence ≥ 0.75) costs −0.5 — missed setups must hurt;
+        * a confident win (confidence ≥ 0.60) adds +0.25 — net
+          expectancy rewards conviction that actually lands;
+        * calibration pays ±0.25 (|p_target_cal − outcome| ≤ 0.15
+          earns, ≥ 0.35 pays) so well-calibrated probabilities earn
+          even on a loss.
+
+        None when the window is undecided — a no-trade window with no
+        outcome grades nothing (abstention is not a miss). The result
+        is clamped to ±2 so one shaped update can never dominate the
+        Q table's α-step.
+        """
+        if won is None:
+            return None
+        r = 1.0 if won else -1.0
+        if not issued and won and confidence >= 0.75:
+            r -= 0.5        # missed a high-probability WINNER: the miss costs
+        if won and confidence >= 0.60:
+            r += 0.25
+        if p_target_cal is not None:
+            try:
+                err = abs(float(p_target_cal) - (1.0 if won else 0.0))
+            except (TypeError, ValueError):
+                err = None
+            if err is not None:
+                if err <= 0.15:
+                    r += 0.25
+                elif err >= 0.35:
+                    r -= 0.25
+        return max(-2.0, min(2.0, round(r, 4)))
 
     def _score_bandit(self, bandit: dict, r: float, kind: str) -> None:
         st = bandit["stats"].setdefault(
