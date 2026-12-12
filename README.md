@@ -22,10 +22,25 @@ A single-process FastAPI application for multi-asset market analysis, prediction
 - **Self-correcting controller** (`app/learning.py`): rolling settled live outcomes per tier; if the rolling win rate falls below the tier's floor, τ_T tightens upward and R_T steps down one rung until the floor recovers. State persists with the prediction ledger.
 - **High-certainty window** (`app/horizon.py`): the ≥90% arrival display uses a p95 predictive survival quantile with Student-t variance scaling for small samples and slow-tape ATR inflation. The dashboard shows the Active Chart Window countdown with the 95% high-certainty timestamp for the current (symbol, tf), plus the earliest cell across all 25 (symbol, timeframe) lanes that meets or is closest to unlocking the selected tier.
 - **Cell holds:** repeat analyses of the same (symbol, tf) cell are held for 40 minutes (`HOLD_CELL_LOCKS=0` disables; other cells are unaffected).
+- **OFF-path win-rate lift (Part 2, 2026-12):** the `abstention=false` path is the only thing this work changes. The side chain gains a post-ladder anti-trap fold — the cheap **20-bar liquidity-sweep fade** (wick beyond the prior 20-bar high/low + close back inside; `pa_rejection` carries the fade direction and flips only when the chain chased the trapped move) — plus **sleeve routing** at `|p_long − 0.50| < 0.04` (floor confidence 0.10, evidence never a forced direction). The other mandated trap sources are wired behind env gates with their measured receipts: `TRAP_OB_FEED=1` (verified order-block/breaker rejections; sweep+OB capture variant ≤57.2%), `TRAP_EMOTION_FEED=1` (euphoria-panic at ±0.60 display aggregate; tier run with it in the fold gave off 50.7% < 51.5%), `TRAP_VPIN_FEED=1` (high-VPIN; OOS 54.5–56.7%) — default OFF. Receipts: `backtest/wr_noflat.py` test **59.5 / 59.2 / 59.1** at 1:1/1.5:1/2:1 (baseline 58.2/57.9/57.8), n=1025, **0 abstentions**; EV after round-trip fees (12/12/14/14/20 bps, R=2) clears every venue — breakeven 41.3/41.3/42.7/42.7/46.7% vs off WR 51.9% → **+0.16…+0.32 R per trade**.
 
 ### Acceptance receipts
 
-`backtest/tier_wf.py` (run as `.venv/bin/python -m backtest.tier_wf`, pool `backtest/results/tier_calibration_seed_v1.json`) writes `backtest/results/tier_wf.{json,md}`. Three consecutive deterministic runs all passed every floor per run: continuous 51.5% WR with 0 abstentions (n=270), easy 60.0, normal 64.3, ok 81.2, hard 100.0 (gated 16/16), extreme 100.0 (gated 5/5), p95 future-window coverage 92.8% on the n≥15 pooled band.
+`backtest/tier_wf.py` (run as `.venv/bin/python -m backtest.tier_wf`, pool `backtest/results/tier_calibration_seed_v1.json`) writes `backtest/results/tier_wf.{json,md}`.
+
+- **Item-5 reference (frozen):** three consecutive deterministic runs passed every floor per run — continuous 51.5% WR with 0 abstentions (n=270), easy 60.0, normal 64.3, ok 81.2, hard 100.0 (gated 16/16), extreme 100.0 (gated 5/5), p95 future-window coverage 92.8% on the n≥15 pooled band.
+- **Part 2 re-run (2026-12, post OFF-path lift):** three consecutive deterministic runs (458/458/447 s walls) all passed — **off 51.9% WR > 51.5%** (n=270, 100% slots, 0 abstentions); enforced easy **59.2** ≥50, normal **62.5** ≥60, ok **73.1** ≥70, hard **100.0** ≥80, extreme **100.0** ≥90; p95 coverage on the n≥15 band 92.5/95.8/90.6/94.7% (extreme n<15, not banded). Seed `tier_calibration_seed_v1.json` md5 `b3feee2d…` untouched. Run 1 of this code shape with OB+emotion flips in the fold measured off 50.7% (<51.5) and is the receipt for gating them behind `TRAP_OB_FEED`/`TRAP_EMOTION_FEED`.
+
+## Price Action tab (2026-12 Part 5)
+
+`GET /api/price-action/{symbol}?tf=tf1..tf5` (also the mandate form `?tf1`) powers the **PA** dashboard tab and feeds the verdict/NN context:
+
+- **Swing matrix** — 1D/3D/7D ranges with HH/HL vs LH/LL structure plus an intraday pivot matrix (structure code, pivot counts) from the live tape.
+- **Premium / Equilibrium / Discount** — fibonacci zones from the active swing leg (`retracement`, `zone`, premium-from level).
+- **Structure events** — BOS/CHoCH, order blocks, breakers, FVGs, liquidity sweeps and multi-candle patterns, each carrying level/zone geometry.
+- **2-step verification** — step 1 = source agreement between the feed tape and an independent resample (≤0.05%); step 2 = the next three closed bars confirm beyond the level/zone with per-bar volume ≥ its 20-bar mean. Statuses are `VERIFIED (2/2)`, `STEP-1 ONLY (PENDING CLOSE/FLOW)`, `REJECTED (SOURCE MISMATCH|FAKEOUT)`.
+- **Projection** — the next candle-close boundary in UTC and IST with trigger zone and tape-measured completion probability / post-formation win rate.
+- **pa_score / pa_direction** — verified events weigh full (±0.15), step-1 half, sweeps fade the violating side, clamped to ±1; the engine publishes it on the price-action evidence and prefers it in the online-NN reading slot.
 
 ## Start the app
 
@@ -69,6 +84,7 @@ Persistent app state is under `data/`; downloaded market data is under `backtest
 
 - `GET /api/health`, `GET /api/snapshot`, `GET /api/ops`
 - `POST /api/analyse/{symbol}`, `GET /api/analyse/status` — optional `tf`, `abstention=true`, `tier=` query parameters (see Win-rate tiers above)
+- `GET /api/price-action/{symbol}?tf=` — full Price Action report (see Price Action tab above)
 - `GET /api/systems?symbol=BTC`, `GET /api/candles`
 - `GET /api/predictions`, `GET /api/predictions/audit`
 - `GET /api/backtest_report`, `GET /api/cost-model`

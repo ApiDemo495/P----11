@@ -3938,7 +3938,12 @@ class PredictionEngine:
                   or {}).get("emotion") or {}).get("aggregate") or 0.0)
         except Exception:  # noqa: BLE001 — display absent → 0.0
             _emo_agg2 = 0.0
-        if not _pa_rejection:
+        # flip gates: only the sweep earns a default-on flip (its OOS
+        # receipt). OB/emotion/vpin flips are env-gated — tier run1
+        # (OB+emotion in) measured off 50.7% < 51.5, the sweep+OB
+        # capture variant <=57.2%, high-VPIN OOS 54.5-56.7%.
+        if (not _pa_rejection
+                and os.environ.get("TRAP_OB_FEED") == "1"):
             try:
                 _memo_k = (symbol, tf, len(_cl2),
                            _cl2[-1] if _cl2 else 0.0)
@@ -3976,7 +3981,8 @@ class PredictionEngine:
                 _pa_rejection = int(_memo.get("side") or 0)
             except Exception:  # noqa: BLE001 — PA read optional
                 _pa_rejection = 0
-        if not _pa_rejection and abs(_emo_agg2) >= 0.60:
+        if (not _pa_rejection and os.environ.get("TRAP_EMOTION_FEED") == "1"
+                and abs(_emo_agg2) >= 0.60):
             _pa_rejection = -1 if _emo_agg2 > 0 else 1
         _p_long2 = None
         try:
