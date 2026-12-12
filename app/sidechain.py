@@ -449,6 +449,12 @@ def resolve(e: dict) -> tuple[int, str, list]:
     """
     side, source, trace = _resolve_core(e)
     side2, src2 = anti_trap(e.get("pa_rejection"), side)
+    # a CLEAR tape owns the call (user rule,2026-11-29): the fold is
+    # below the ladder and may never publish against tape-coherence —
+    # on a grinding decline the cheap sweep reads a trap every bar and
+    # would flip every clear-tape SELL (test_tape_regime pins this).
+    if src2 and source == "tape-coherence":
+        src2 = None
     if src2:
         side = side2
         source = src2

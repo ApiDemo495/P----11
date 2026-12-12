@@ -1,6 +1,6 @@
 {
  "meta": {
-  "wall_s": 447.0,
+  "wall_s": 434.6,
   "eval_bars": 2600,
   "train_frac": 0.6,
   "interval": "1h",
@@ -104,7 +104,7 @@
  "per_asset": [
   {
    "sym": "BTC",
-   "wall_s": 368.3,
+   "wall_s": 357.9,
    "n_off_settles": 143,
    "modes": {
     "off": {
@@ -2882,7 +2882,7 @@
   },
   {
    "sym": "ETH",
-   "wall_s": 373.4,
+   "wall_s": 361.5,
    "n_off_settles": 143,
    "modes": {
     "off": {
@@ -5742,7 +5742,7 @@
   },
   {
    "sym": "BNB",
-   "wall_s": 373.2,
+   "wall_s": 361.6,
    "n_off_settles": 143,
    "modes": {
     "off": {
@@ -6538,7 +6538,7 @@
   },
   {
    "sym": "SOL",
-   "wall_s": 369.2,
+   "wall_s": 355.6,
    "n_off_settles": 143,
    "modes": {
     "off": {
@@ -9402,7 +9402,7 @@
   },
   {
    "sym": "PAXG",
-   "wall_s": 373.5,
+   "wall_s": 360.7,
    "n_off_settles": 143,
    "modes": {
     "off": {
