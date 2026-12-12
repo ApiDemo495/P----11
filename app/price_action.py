@@ -676,16 +676,24 @@ def verify_events(events: list[dict], bars_a: list[dict],
     if volumes and len(volumes) >= 21:
         mean20 = sum(volumes[-21:-1]) / 20.0 or None
 
+    def _secs(ts: int | None) -> int:
+        """Bar stamps are epoch MILLIS (feed `t`); the dt helpers want
+        seconds — normalise here so every caller can pass either."""
+        v = int(ts or 0)
+        if v > 10 ** 11:
+            v //= 1000
+        return v
+
     def _epoch_utc(ts: int | None) -> str:
         if not ts or ts <= 0:
             return ""
-        return _dt.fromtimestamp(int(ts), UTC).strftime(
+        return _dt.fromtimestamp(_secs(ts), UTC).strftime(
             "%Y-%m-%d %H:%M:%S UTC")
 
     def _epoch_ist(ts: int | None) -> str:
         if not ts or ts <= 0:
             return ""
-        return (_dt.fromtimestamp(int(ts), UTC)
+        return (_dt.fromtimestamp(_secs(ts), UTC)
                 + _td(hours=5, minutes=30)).strftime(
             "%Y-%m-%d %H:%M:%S IST")
 
