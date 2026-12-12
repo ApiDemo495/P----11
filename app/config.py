@@ -243,9 +243,25 @@ BACKFILL_BARS = 10_080            # 1m klines at startup = 7 days of tape
 # The warmup gate clears the longest configured lane, whichever key that is.
 MIN_BARS_FULL_WINDOW = max(m["minutes"] for m in TIMEFRAMES.values()) + 1
 MIN_BARS_COMPUTE = 30             # below this a formula pass returns zeros
+#: FEED_MODE: "auto" (THE DEFAULT) = live multi-source exchange feed
+#: first — Binance REST + @kline WS with data-stream.binance.vision
+#: mirror rotation — with AUTOMATIC failover to the deterministic
+#: simulator only while the exchange is unreachable (probed every 30 s,
+#: adopted back the instant it answers). "binance" refuses sim outright;
+#: "sim" forces the tape. The UI header pill reads feed.stats() and
+#: shows LIVE MARKET vs SIM TAPE + delivery latency, so which one is
+#: on screen is never a guess.
 FEED_MODE = os.environ.get("FEED_MODE", "auto").strip().lower()
 if FEED_MODE not in {"auto", "binance", "sim"}:
     raise ValueError("FEED_MODE must be one of: auto, binance, sim")
+
+#: HOLD_CELL_LOCKS default — HARDCODED OFF (Part 6 / 2026-12
+#: live-freeze mandate). Continuous mode (abstention=false) must never
+#: stall behind a per-cell timer: the lock book's default reads THIS
+#: constant, not ambient env state, so the production default is a
+#: reviewed number in version control. HOLD_CELL_LOCKS=1 remains the
+#: explicit operator opt-in (the lock tests force it); =0 forces off.
+HOLD_CELL_LOCKS_DEFAULT = 0
 
 # ---------------------------------------------------------------------------
 # Paths

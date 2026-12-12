@@ -183,20 +183,32 @@ def predict(closes, highs, lows, volumes, times) -> dict[str, Any] | None:
 #     cosine annealing + dropout + L2) and then adapted online after
 #     every settled trade (app.learning.LiveOnlineNet, AdamW + PER +
 #     EWC anchors) so it tracks regime shift without forgetting.
+#
+# v2 (2026-12 final hardening): +5 multi-bar temporal summary slots
+# (EMA slopes at 4/12/32/64 bars + a 4-vs-64 volatility ratio — the
+# flat single-bar snapshot could not see the slope the tape was on)
+# and a 3-EXPERT REGIME-GATED MoE head block (trend / mean-reversion /
+# volatility-squeeze experts, gate softmax over the regime features)
+# between the residual trunk and the dual heads. The joint rung head
+# stays (TP-first probability per candidate R) — direction and rung
+# are trained together, never one without the other.
 # ════════════════════════════════════════════════════════════════════
-NET_VERSION = "edgenet-v1"
+NET_VERSION = "edgenet-v2"
 RUNGS = (0.5, 1.0, 1.5, 2.0)
-FEAT_DIM = 24
+N_EXPERTS = 3
+FEAT_DIM = 29
 SEQ_LEN = 8
 HIDDEN = 48
 NET_FILE = os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "data", "models", "edge_net.npz")
 
-#: 16 tape slots — computable from OHLCV in BOTH the trainer and live.
+#: 21 tape slots — computable from OHLCV in BOTH the trainer and live.
 PRICE_SLOTS = (
     "mom3z", "mom12z", "mom48z", "rev24z", "clv", "clv12", "pos24",
     "volp", "accel", "vov", "atr_ratio", "range_pos", "hurst",
     "reynolds_er", "vpin", "tape_state",
+    # v2 temporal summaries (multi-bar, not single-snapshot)
+    "slope4", "slope12", "slope32", "slope64", "volr4_64",
 )
 #: 8 engine slots — live readings only (0.0 at pre-train; the online
 #: learner picks them up from settled trades — documented train skew).
@@ -222,6 +234,23 @@ def _softmax(x: np.ndarray) -> np.ndarray:
 
 def _layer_norm(x: np.ndarray, g: np.ndarray, b: np.ndarray) -> np.ndarray:
     return (x - x.mean()) / (x.std() + 1e-6) * g + b
+
+
+def _ln_back(dy: np.ndarray, u: np.ndarray,
+             G: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """LayerNorm backward: returns (du, dG, dB)."""
+    mu = float(u.mean())
+    sd = float(u.std()) + 1e-6
+    ub = (u - mu) / sd
+    du = (G / sd) * (dy - dy.mean() - ub * float((dy * ub).mean()))
+    return du, dy * ub, dy
+
+
+def _gelu_grad(a: np.ndarray) -> np.ndarray:
+    u = 0.7978845608 * (a + 0.044715 * a ** 3)
+    th = np.tanh(u)
+    du = 0.7978845608 * (1.0 + 3.0 * 0.044715 * a ** 2)
+    return 0.5 * (1.0 + th) + 0.5 * a * (1.0 - th * th) * du
 
 
 class EdgeNet:
@@ -252,7 +281,16 @@ class EdgeNet:
             "W_dir": w(h, 2 * r), "b_dir": np.zeros(2 * r, np.float32),
             "W_rung": w(h, r), "b_rung": np.zeros(r, np.float32),
             "W_hor": w(h, 1), "b_hor": np.zeros(1, np.float32),
+            # v2:3-expert regime-gated MoE (trend / mean-reversion /
+            # squeeze) between the residual trunk and the dual heads
+            "W_gate": w(h, N_EXPERTS),
+            "b_gate": np.zeros(N_EXPERTS, np.float32),
+            "ln4_g": np.ones(h, np.float32), "ln4_b": np.zeros(h, np.float32),
         }
+        for _i in range(N_EXPERTS):
+            self.p[f"W_E{_i}"] = w(h, h)
+            self.p[f"W_G{_i}"] = w(h, h)
+            self.p[f"W_O{_i}"] = w(h, h)
 
     # ── forward ────────────────────────────────────────────────────
     def forward(self, seq: np.ndarray, *, train: bool = False,
@@ -293,9 +331,31 @@ class EdgeNet:
         u2 = x1 + drop(raw2)
         ub3 = ((u2 - u2.mean()) / (u2.std() + 1e-6))
         x2 = ub3 * p["ln3_g"] + p["ln3_b"]
-        dir_logits = (x2 @ p["W_dir"] + p["b_dir"]).reshape(2, len(RUNGS))
-        rung_logits = x2 @ p["W_rung"] + p["b_rung"]
-        hor = float(_sigmoid(x2 @ p["W_hor"] + p["b_hor"])[0])
+        # ── v2: 3-expert regime-gated MoE ────────────────────────────
+        # The gate softmax reads the trunk's regime features (hurst,
+        # Reynolds, vol-ratio slots travel through x2), so trend,
+        # mean-reversion and squeeze experts each own the bars their
+        # regime produced; the residual keeps the shared trunk signal.
+        gate_logits = x2 @ p["W_gate"] + p["b_gate"]       # (3,)
+        g_mix = _softmax(gate_logits)
+        experts, e_pre, a_e, b_e, sigb_e = [], [], [], [], []
+        for _i in range(N_EXPERTS):
+            a_i = x2 @ p[f"W_E{_i}"]
+            b_i = x2 @ p[f"W_G{_i}"]
+            s_i = _sigmoid(b_i)
+            pre_i = _gelu(a_i) * s_i
+            e_pre.append(pre_i)
+            a_e.append(a_i)
+            b_e.append(b_i)
+            sigb_e.append(s_i)
+            experts.append(pre_i @ p[f"W_O{_i}"])
+        moe = sum(g_mix[_i] * experts[_i] for _i in range(N_EXPERTS))
+        u3 = x2 + drop(moe)
+        ub4 = ((u3 - u3.mean()) / (u3.std() + 1e-6))
+        x3 = ub4 * p["ln4_g"] + p["ln4_b"]
+        dir_logits = (x3 @ p["W_dir"] + p["b_dir"]).reshape(2, len(RUNGS))
+        rung_logits = x3 @ p["W_rung"] + p["b_rung"]
+        hor = float(_sigmoid(x3 @ p["W_hor"] + p["b_hor"])[0])
         # signed per-feature attribution: attention-weighted input
         attr = att @ x0                                       # (FEAT_DIM,)
         # cache for the trainer's backward pass (dropout masks too)
@@ -304,10 +364,127 @@ class EdgeNet:
             "a1": a1, "bs1": bs1, "z1": z1, "raw1": raw1, "u1": u1,
             "ub2": ub2, "x1": x1, "a2": a2, "bs2": bs2, "z2": z2,
             "raw2": raw2, "u2": u2, "ub3": ub3, "x2": x2,
+            "gate_logits": gate_logits, "g_mix": g_mix,
+            "e_pre": e_pre, "a_e": a_e, "b_e": b_e, "sigb_e": sigb_e,
+            "moe": moe, "u3": u3, "x3": x3,
             "masks": list(self._last_masks),
+            "dropout_applied": float(dropout if train else 0.0),
         }
         return {"dir": dir_logits, "rung": rung_logits, "hor": hor,
-                "attr": attr, "att": att, "x": x2}
+                "attr": attr, "att": att, "x": x3, "gate": g_mix}
+
+    # ── the ONE backward (trainer + online learner share it) ─────────
+    def backward(self, g_dir: Any, g_rung: Any,
+                 g_hor: float) -> dict[str, np.ndarray]:
+        """Full backward from the cached forward (dropout masks applied).
+
+        Gradients for EVERY parameter, including the v2 MoE gate and
+        experts. `scripts/train_edge_model.backward_cached` and
+        `app.learning.LiveOnlineNet._backward` both delegate here so
+        the walk-forward receipt and the live online step can never
+        drift apart on the architecture's math.
+        """
+        p = self.p
+        cache = self._last_cache
+        g = {k: np.zeros_like(v) for k, v in p.items()}
+        masks = cache.get("masks") or []
+        m1 = masks[0] if len(masks) > 0 else None
+        m2 = masks[1] if len(masks) > 1 else None
+        m3 = masks[2] if len(masks) > 2 else None
+        drop_p = float(cache.get("dropout_applied") or 0.0)
+
+        def apply_drop(du: np.ndarray, mask: Any) -> np.ndarray:
+            if mask is None or drop_p <= 0.0:
+                return du
+            return du * mask / (1.0 - drop_p)
+
+        x0 = cache["x0"]
+        h = HIDDEN
+        gd = np.asarray(g_dir, dtype=np.float32).ravel()
+        gr = np.asarray(g_rung, dtype=np.float32)
+        x3 = cache["x3"]
+        dx3 = (p["W_dir"] @ gd + p["W_rung"] @ gr
+               + (p["W_hor"] * np.float32(float(g_hor))).ravel())
+        g["W_dir"] += np.outer(x3, gd)
+        g["b_dir"] += gd
+        g["W_rung"] += np.outer(x3, gr)
+        g["b_rung"] += gr
+        g["W_hor"] += np.outer(x3, np.array([float(g_hor)], np.float32))
+        g["b_hor"] += np.array([float(g_hor)], np.float32)
+        # LN4 → MoE residual
+        du3, dG4, dB4 = _ln_back(dx3, cache["u3"], p["ln4_g"])
+        g["ln4_g"] += dG4
+        g["ln4_b"] += dB4
+        dmoe = apply_drop(du3, m3)
+        dx2 = np.asarray(dmoe, dtype=np.float32).copy()   # residual x2+
+        g_mix = np.asarray(cache["g_mix"], dtype=np.float32)
+        e_pre = cache["e_pre"]
+        d_g = np.array(
+            [float(np.asarray(dmoe, dtype=np.float64)
+                   @ np.asarray(e_pre[i] @ p[f"W_O{i}"],
+                                dtype=np.float64))
+             for i in range(N_EXPERTS)], dtype=np.float32)
+        s_g = float((g_mix * d_g).sum())
+        d_gl = g_mix * (d_g - s_g)                        # softmax Jacobian
+        g["W_gate"] += np.outer(cache["x2"], d_gl)
+        g["b_gate"] += d_gl
+        dx2 = dx2 + p["W_gate"] @ d_gl
+        for i in range(N_EXPERTS):
+            de = np.float32(g_mix[i]) * np.asarray(dmoe, np.float32)
+            dpre = de @ p[f"W_O{i}"].T
+            g[f"W_O{i}"] += np.outer(e_pre[i], de)
+            a_i = np.asarray(cache["a_e"][i], dtype=np.float32)
+            s_i = np.asarray(cache["sigb_e"][i], dtype=np.float32)
+            gel = _gelu(a_i)
+            da = dpre * s_i * _gelu_grad(a_i)
+            db = dpre * gel * s_i * (1.0 - s_i)
+            g[f"W_E{i}"] += np.outer(cache["x2"], da)
+            g[f"W_G{i}"] += np.outer(cache["x2"], db)
+            dx2 = dx2 + p[f"W_E{i}"] @ da + p[f"W_G{i}"] @ db
+        # ── residual trunk: LN3 → block 2 → LN2 → block 1 → attn ──
+        du2, dG3, dB3 = _ln_back(dx2, cache["u2"], p["ln3_g"])
+        g["ln3_g"] += dG3
+        g["ln3_b"] += dB3
+        du2r = apply_drop(du2, m2)
+        g["W4"] += np.outer(cache["z2"], du2r)
+        dz2 = du2r @ p["W4"].T
+        a2, bs2 = cache["a2"], cache["bs2"]
+        da2 = dz2 * bs2 * _gelu_grad(a2)
+        db2 = dz2 * _gelu(a2) * bs2 * (1 - bs2)
+        g["W3"] += np.outer(cache["x1"], da2)
+        g["Wg3"] += np.outer(cache["x1"], db2)
+        dx1 = du2 + da2 @ p["W3"].T + db2 @ p["Wg3"].T
+        du1, dG2, dB2 = _ln_back(dx1, cache["u1"], p["ln2_g"])
+        g["ln2_g"] += dG2
+        g["ln2_b"] += dB2
+        du1r = apply_drop(du1, m1)
+        g["W2"] += np.outer(cache["z1"], du1r)
+        dz1 = du1r @ p["W2"].T
+        a1, bs1 = cache["a1"], cache["bs1"]
+        da1 = dz1 * bs1 * _gelu_grad(a1)
+        db1 = dz1 * _gelu(a1) * bs1 * (1 - bs1)
+        x = cache["x"]
+        g["W1"] += np.outer(x, da1)
+        g["Wg"] += np.outer(x, db1)
+        dx = du1 + da1 @ p["W1"].T + db1 @ p["Wg"].T
+        g["Wo"] += np.outer(cache["n1"], dx)
+        dn1 = dx @ p["Wo"].T
+        dp, dG1, dB1 = _ln_back(dn1, cache["pooled"], p["ln1_g"])
+        g["ln1_g"] += dG1
+        g["ln1_b"] += dB1
+        att = cache["att"]
+        v = x0 @ p["Wv"]
+        datt = v @ dp
+        dV = np.outer(att, dp)
+        ds = att * (datt - float((datt * att).sum()))
+        q = x0 @ p["Wq"]
+        k = x0 @ p["Wk"]
+        dq_last = (ds @ k) / np.sqrt(h)
+        dK = np.outer(ds, q[-1]) / np.sqrt(h)             # (T, h)
+        g["Wq"] += np.outer(x0[-1], dq_last)
+        g["Wk"] += x0.T @ dK
+        g["Wv"] += x0.T @ dV
+        return g
 
     def predict(self, seq: np.ndarray) -> dict[str, Any]:
         f = self.forward(seq, train=False)
@@ -321,6 +498,8 @@ class EdgeNet:
             "p_rung": [round(float(x), 4) for x in p_rung],
             "rungs": list(RUNGS),
             "best_rung": RUNGS[best],
+            "gate": [round(float(x), 4)
+                     for x in (f.get("gate") or np.zeros(N_EXPERTS))],
             "horizon_frac": round(f["hor"], 4),
             "attributions": {
                 FEATURE_NAMES[i]: round(float(f["attr"][i]), 5)
@@ -350,7 +529,12 @@ class EdgeNet:
             blob = np.load(path)
             net = cls()
             for key in list(net.p):
-                net.p[key] = np.asarray(blob[key], dtype=np.float32)
+                if key not in blob.files:
+                    return None      # stale artifact (v1 → v2 architecture)
+                arr = np.asarray(blob[key], dtype=np.float32)
+                if arr.shape != net.p[key].shape:
+                    return None      # shape mismatch = wrong architecture
+                net.p[key] = arr
             return net
         except Exception:
             return None
@@ -432,6 +616,34 @@ def price_reading(closes: Any, volumes: Any = None, times: Any = None,
         er = _reynolds(c)
         vpin = _vpin(closes, volumes)
         tape = 1.0 if er >= 0.20 else -1.0
+        # v2 temporal summaries — EXACT same semantics as the trainer's
+        # batch_slots (EMA step / price × w-bar return vol; the 4-vs-64
+        # volatility ratio). Dimensionless, clipped identically.
+        def _ema_slope(w: int) -> float:
+            if n < w + 2:
+                return 0.0
+            alpha = 2.0 / (w + 1.0)
+            acc = float(c[0])
+            prev = acc
+            for _i in range(1, n):
+                prev = acc
+                acc = alpha * float(c[_i]) + (1.0 - alpha) * acc
+            sd_w = float(lr[-w:].std())
+            den = float(c[-1]) * sd_w * float(w) ** 0.5
+            if den <= 1e-12:
+                return 0.0
+            return float(np.clip((acc - prev) / den, -8.0, 8.0))
+
+        slope4 = _ema_slope(4)
+        slope12 = _ema_slope(12)
+        slope32 = _ema_slope(32)
+        slope64 = _ema_slope(64)
+        sd4 = float(lr[-4:].std()) if n >= 4 else 0.0
+        sd64 = float(lr[-64:].std()) if n >= 64 else 0.0
+        if sd64 > 1e-12:
+            volr4_64 = float(np.clip(sd4 / sd64, 0.0, 4.0))
+        else:
+            volr4_64 = 1.0
         out = np.array([
             np.clip(mom3z, -8, 8), np.clip(mom12z, -8, 8),
             np.clip(mom48z, -8, 8), np.clip(rev24z, -8, 8),
@@ -440,6 +652,7 @@ def price_reading(closes: Any, volumes: Any = None, times: Any = None,
             np.clip(vov, 0, 4), np.clip(atr_ratio, 0, 10),
             np.clip(range_pos, -1, 1), float(np.clip(hurst, 0, 1)),
             float(np.clip(er, 0, 1)), float(np.clip(vpin, 0, 1)), tape,
+            slope4, slope12, slope32, slope64, volr4_64,
         ], dtype=np.float32)
         return out
     except Exception:

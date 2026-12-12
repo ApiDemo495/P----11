@@ -675,11 +675,56 @@ def verify_events(events: list[dict], bars_a: list[dict],
     mean20 = None
     if volumes and len(volumes) >= 21:
         mean20 = sum(volumes[-21:-1]) / 20.0 or None
+
+    def _epoch_utc(ts: int | None) -> str:
+        if not ts or ts <= 0:
+            return ""
+        return _dt.fromtimestamp(int(ts), UTC).strftime(
+            "%Y-%m-%d %H:%M:%S UTC")
+
+    def _epoch_ist(ts: int | None) -> str:
+        if not ts or ts <= 0:
+            return ""
+        return (_dt.fromtimestamp(int(ts), UTC)
+                + _td(hours=5, minutes=30)).strftime(
+            "%Y-%m-%d %H:%M:%S IST")
+
+    def _required(ev0: dict) -> float | None:
+        """The EXACT price that must print for this structure to
+        trigger — the same price Step-2 grades against (zone edge for
+        zones, level for maps, prior-bar close for bare patterns), so
+        the badge and the required price can never disagree."""
+        d0 = int(ev0.get("direction") or 0)
+        z0 = ev0.get("zone")
+        lv0 = ev0.get("level")
+        i0 = idx_by_t.get(int(ev0.get("bar_t") or -1))
+        if i0 is None:
+            i0 = max(0, len(bars_a) - 1)
+        if isinstance(z0, (list, tuple)) and len(z0) == 2:
+            if d0 > 0:
+                return round(float(z0[1]), 8)
+            if d0 < 0:
+                return round(float(z0[0]), 8)
+            return round((float(z0[0]) + float(z0[1])) / 2.0, 8)
+        if lv0 is not None:
+            return round(float(lv0), 8)
+        if d0 != 0 and i0 > 0:
+            return round(float(bars_a[i0 - 1]["c"]), 8)
+        return None
+
     for ev in events:
         ev["source_a"] = "feed tape"
         ev["source_b"] = ("independent 1m→tf resample"
                           if bars_b else "unavailable")
         ev["source_agreement_bps"] = agree.get("max_bps")
+        # Part 6 (PA structure validation): exact UTC + IST stamps of
+        # the structure's bar and the exact required trigger price.
+        _bt = int(ev.get("bar_t") or 0)
+        ev["created_utc"] = _epoch_utc(_bt)
+        ev["created_ist"] = _epoch_ist(_bt)
+        ev["confirmed_utc"] = ""
+        ev["confirmed_ist"] = ""
+        ev["required_trigger_price"] = _required(ev)
         step1 = src_ok and bool((ev.get("step1") or {}).get("geometry"))
         ev["step1_ok"] = step1
         if not src_ok:
@@ -717,6 +762,7 @@ def verify_events(events: list[dict], bars_a: list[dict],
                 hit = True
             if hit:
                 confirms = True
+                ev["_confirm_t"] = int(bars_a[j]["t"])
                 if mean20 and volumes is not None and j < len(volumes):
                     vol_confirm = bool(volumes[j] >= _VOL_MULT * mean20)
                 break
@@ -732,6 +778,10 @@ def verify_events(events: list[dict], bars_a: list[dict],
             ev["status"] = "STEP-1 ONLY (PENDING CLOSE/FLOW)"
         else:
             ev["status"] = "VERIFIED (2/2)"
+        _ct = int(ev.pop("_confirm_t", 0) or 0)
+        if ev.get("step2_ok") and _ct:
+            ev["confirmed_utc"] = _epoch_utc(_ct)
+            ev["confirmed_ist"] = _epoch_ist(_ct)
     return events
 
 
@@ -920,6 +970,13 @@ def analyze(symbol: str, tf: str, *, bars_1m: list[dict],
         "counts": {"verified": verified, "step1_only": step1,
                    "rejected": rejected, "total": len(events)},
         "forecast": fc,
+        # Part 6: forecast trigger zone at the top level too (the UI's
+        # projected-future-candle box + countdown reads these directly)
+        "forecast_formation_min": fc.get("formation_in_minutes"),
+        "trigger_price_zone": fc.get("trigger_price_zone"),
+        "projected_at_ist": fc.get("projected_at_ist"),
+        "projected_at_utc": fc.get("projected_at_utc"),
+        "projected_at_epoch": fc.get("projected_at_epoch"),
         "pa_score": round(score, 4),
         "pa_direction": (1 if score > 0.05 else -1 if score < -0.05 else 0),
         "verification_rule": (

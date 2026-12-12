@@ -263,12 +263,21 @@ def step_live_book(engine, block: dict, now: float | None = None) -> dict:
             if state not in ("long", "short"):
                 continue
             try:
+                # Part 6: the sleeve's impulse z rides along so sizing
+                # can be confidence-scaled (edge_size_scale: 0.5x split
+                # bars … up to 2.0x aligned high-edge); absent z → neutral
+                _z = sig.get("z")
+                try:
+                    _z = float(_z) if _z is not None else None
+                except (TypeError, ValueError):
+                    _z = None
                 res = book.try_enter(
                     str(sig.get("sleeve_id")),
                     state,
                     {"t": fill_bar["t"], "o": fill_bar["o"]},
                     int(fill_bar["t"] // BAR_SECONDS),
-                    0.0)
+                    0.0,
+                    edge_z=_z)
             except Exception:
                 log.exception("book.try_enter failed for %s", symbol)
                 continue

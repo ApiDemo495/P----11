@@ -1526,17 +1526,21 @@ class CellLockBook:
             pass
 
     def enabled(self) -> bool:
-        """HOLD_CELL_LOCKS=1 forces on (tests), =0 forces off (DEFAULT).
+        """HOLD_CELL_LOCKS=1 forces on (tests), =0 forces off.
 
-        Default OFF (2026-12 live-freeze mandate): continuous mode must
-        never stall behind a per-cell timer — ``/api/analyse`` only ever
+        The DEFAULT is config.HOLD_CELL_LOCKS_DEFAULT — hardcoded 0 in
+        version control (Part 6 permanence): continuous mode must never
+        stall behind a per-cell timer — ``/api/analyse`` only ever
         refuses when the operator explicitly opted in with
         ``HOLD_CELL_LOCKS=1``.  Legacy suites keep working either way;
         the lock tests force it on with =1."""
+        from .config import HOLD_CELL_LOCKS_DEFAULT
         v = os.environ.get("HOLD_CELL_LOCKS")
         if v == "1":
             return True
-        return False
+        if v == "0":
+            return False
+        return HOLD_CELL_LOCKS_DEFAULT == 1
 
     def sweep(self, now: float | None = None) -> list[str]:
         """Drop expired (uncleared) locks and corrupt future anchors.

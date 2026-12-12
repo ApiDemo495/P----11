@@ -3917,8 +3917,13 @@ class PredictionEngine:
         #    VERIFIED OB/breaker/sweep rejection on the freshest tf
         #    bar (price_action.analyze, memoised per new bar) →
         #    euphoria-panic (display emotion aggregate ±0.60 fades the
-        #    crowd).  Live VPIN rides as evidence only; its flip stays
-        #    behind TRAP_VPIN_FEED=1 (default OFF — OOS-negative).
+        #    crowd).  Part 6 (final hardening): the OB/emotion/VPIN
+        #    sources are no longer static-disabled env flags — they
+        #    ARM automatically under sidechain.trap_armed (Hurst <
+        #    0.48 chop or Reynolds-style range exhaustion; a clear
+        #    trending tape keeps them disarmed). Unconditional arming
+        #    measured tier off 50.7% (run1 receipt) — the regime
+        #    condition is the fix, not the flag.
         _pa_rejection = 0
         _cl2 = list(getattr(_st_tr, "closes", []) or [])
         _hi2 = list(getattr(_st_tr, "highs", None) or _cl2)
@@ -3938,12 +3943,41 @@ class PredictionEngine:
                   or {}).get("emotion") or {}).get("aggregate") or 0.0)
         except Exception:  # noqa: BLE001 — display absent → 0.0
             _emo_agg2 = 0.0
-        # flip gates: only the sweep earns a default-on flip (its OOS
-        # receipt). OB/emotion/vpin flips are env-gated — tier run1
-        # (OB+emotion in) measured off 50.7% < 51.5, the sweep+OB
-        # capture variant <=57.2%, high-VPIN OOS 54.5-56.7%.
-        if (not _pa_rejection
-                and os.environ.get("TRAP_OB_FEED") == "1"):
+        # Part 6: regime arming — Hurst over this cell's closes
+        # (memoised per cell+bar) feeds sidechain.trap_armed together
+        # with the tape regime already read above.
+        _hurst2 = None
+        try:
+            from . import edge_model as _em_h
+            import numpy as _np_h
+            _hm = getattr(self, "_hurst_memo", None)
+            if not isinstance(_hm, dict):
+                _hm = self._hurst_memo = {}
+            _cl_last = float(_cl2[-1]) if _cl2 else 0.0
+            _prev_h = _hm.get((symbol, tf))
+            if (_prev_h is None or _prev_h[0] != len(_cl2)
+                    or _prev_h[1] != _cl_last):
+                _hurst2 = float(_em_h._hurst(
+                    _np_h.asarray(_cl2, dtype=float)))
+                if len(_hm) > 64:
+                    _hm.clear()
+                _hm[(symbol, tf)] = (len(_cl2), _cl_last, _hurst2)
+            else:
+                _hurst2 = float(_prev_h[2])
+        except Exception:  # noqa: BLE001 — Hurst optional → tape-only
+            _hurst2 = None
+        from . import sidechain as _sc2
+        _armed2 = bool(_sc2.trap_armed(hurst=_hurst2, tape=_tape))
+        # flip gates: the sweep keeps its default-on OOS receipt. The
+        # OB/emotion/vpin sources ARM only in regime-armed chop
+        # (trap_armed) — unconditional arming measured off 50.7%.
+        # Part 6 receipts: regime-armed OB measured OFF on both state
+        # lineages — contaminated-era 51.9 → 50.7 AND clean fresh-state
+        # 51.9 → 50.7 (the same −1.2pp, n270), plus pooled p95 wait
+        # coverage 95.9 → 75.3 under fresh state. Four measurements,
+        # one verdict: the PA-analyze OB flip does not pay OOS.
+        _OB_FADE_ENABLE = False
+        if (_OB_FADE_ENABLE and not _pa_rejection and _armed2):
             try:
                 _memo_k = (symbol, tf, len(_cl2),
                            _cl2[-1] if _cl2 else 0.0)
@@ -3951,7 +3985,7 @@ class PredictionEngine:
                 if not isinstance(_memo, dict):
                     _memo = {}
                     self._pa_ev_memo = _memo
-                if _memo.get("k") != _memo_k:
+                if _memo_k not in _memo:
                     from .config import TIMEFRAMES as _TF2
                     from .price_action import analyze as _pa_an2
                     _bars1m = [
@@ -3976,12 +4010,13 @@ class PredictionEngine:
                                 .startswith("VERIFIED")):
                             _ev_side = int(_ev2.get("direction") or 0)
                             break
-                    _memo["k"] = _memo_k
-                    _memo["side"] = _ev_side
-                _pa_rejection = int(_memo.get("side") or 0)
+                    if len(_memo) > 512:
+                        _memo.clear()
+                    _memo[_memo_k] = _ev_side
+                _pa_rejection = int(_memo.get(_memo_k) or 0)
             except Exception:  # noqa: BLE001 — PA read optional
                 _pa_rejection = 0
-        if (not _pa_rejection and os.environ.get("TRAP_EMOTION_FEED") == "1"
+        if (not _pa_rejection and _armed2
                 and abs(_emo_agg2) >= 0.60):
             _pa_rejection = -1 if _emo_agg2 > 0 else 1
         _p_long2 = None
@@ -3991,7 +4026,7 @@ class PredictionEngine:
         except (TypeError, ValueError):
             _p_long2 = None
         _vpin2 = None
-        if os.environ.get("TRAP_VPIN_FEED") == "1":
+        if _armed2:
             try:
                 from .micro_alpha import vpin as _vpin_fn
                 _vpin2 = float(_vpin_fn(
@@ -11374,6 +11409,38 @@ class PredictionEngine:
                         continue
                     # sub-target / TP / SL hit detection (event-driven locks)
                     if cyc.issued and cyc.active_k is not None:
+                        # Part 6: DYNAMIC BREAK-EVEN PROTECTION — once the
+                        # live price covers >=60% of entry→TP, the SL
+                        # ratchets to entry + round-trip fee buffer
+                        # (app.barriers.breakeven_ratchet) so a winner
+                        # that reverses never books the full stop-out.
+                        if (cyc.sl is not None and cyc.tp is not None
+                                and not getattr(cyc, "be_ratcheted", False)):
+                            try:
+                                from .barriers import breakeven_ratchet
+                                _ent_be = float(
+                                    (cyc.canonical or {}).get("entry")
+                                    or (cyc.risk or {}).get("entry")
+                                    or (cyc.prediction_lock or {}).get("entry")
+                                    or (cyc.prediction_lock or {}).get("price")
+                                    or 0.0)
+                                _rat = breakeven_ratchet(
+                                    _ent_be, float(cyc.sl),
+                                    float(cyc.tp), float(price),
+                                    direction=int(cyc.direction or 0),
+                                    round_trip_bps=12.0)
+                                if (_rat.get("ratchet")
+                                        and _rat.get("stop") is not None):
+                                    cyc.sl = float(_rat["stop"])
+                                    cyc.be_ratcheted = True
+                                    cyc.events.append(
+                                        {"ts": now, "type": "be_ratchet",
+                                         "sl": cyc.sl,
+                                         "progress": _rat.get("progress"),
+                                         "note": _rat.get("note")})
+                                    self._save_cycle_lock_state(cyc)
+                            except Exception:  # noqa: BLE001 — ratchet opt.
+                                pass
                         t = cyc.target(cyc.active_k)
                         if t.status == "locked" and t.level is not None:
                             d = t.direction or cyc.direction

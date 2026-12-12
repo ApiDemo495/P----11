@@ -966,6 +966,17 @@ def _gelu_grad(a):
     return 0.5 * (1.0 + th) + 0.5 * a * (1.0 - th * th) * du
 
 
+def _nn_version(pretrained: bool) -> str:
+    """`edgenet-v2+pretrained` / `+online-only` from the module constant
+    so the card always names the architecture actually loaded."""
+    try:
+        from . import edge_model as _em
+        ver = getattr(_em, "NET_VERSION", "edgenet")
+    except Exception:  # noqa: BLE001
+        ver = "edgenet"
+    return f"{ver}{'+pretrained' if pretrained else '+online-only'}"
+
+
 class LiveOnlineNet:
     """Bounded AdamW + PER + EWC online trainer over app.edge_model.EdgeNet."""
 
@@ -1101,48 +1112,28 @@ class LiveOnlineNet:
 
     def _backward(self, seq, s_idx: int, r_idx: int, y: float,
                   grads: dict) -> float:
-        """BCE(traded entry) backprop through block-2 + dir head."""
+        """BCE(traded entry) via the CANONICAL EdgeNet.backward.
+
+        Part 6: the trunk +3-expert MoE math lives once in
+        ``app.edge_model.EdgeNet.backward`` — shared with the
+        walk-forward trainer, so the online step and the OOS receipt
+        can never drift apart. Only the traded (side, rung) entry
+        carries gradient (the trainer's masked loss); the MoE stays
+        frozen at its walk-forward prior online (trunk-frozen rule —
+        only ``_TRAINABLE`` accumulates here).
+        """
         np = self._np
         from . import edge_model as em
-        p = self.net.p
         f = self.net.forward(seq, train=False)
-        x2 = f["x"]
         logit = float(f["dir"][s_idx, r_idx])
         pr = float(1.0 / (1.0 + np.exp(-np.clip(logit, -30, 30))))
         loss = _bce(pr, y)
-        dlogit = pr - y                       # d BCE / d logit
-        idx = s_idx * len(em.RUNGS) + r_idx
-        grads["W_dir"][:, idx] += x2 * dlogit
-        grads["b_dir"][idx] += dlogit
-        dx2 = p["W_dir"][:, idx] * dlogit
-        # LN3 backward: x2 = LN3(u2)
-        # recover u2 from stored forward is not kept — recompute:
-        # x1 (input of block2) == block1 output; re-run trunk pieces:
-        x0 = np.asarray(seq, dtype=np.float32)
-        h = em.HIDDEN
-        q, k_, v_ = x0 @ p["Wq"], x0 @ p["Wk"], x0 @ p["Wv"]
-        att = em._softmax((q[-1] @ k_.T) / np.sqrt(h))
-        pooled = att @ v_
-        xa = em._layer_norm(pooled, p["ln1_g"], p["ln1_b"]) @ p["Wo"]
-        z1 = em._gelu(xa @ p["W1"]) * em._sigmoid(xa @ p["Wg"])
-        x1 = em._layer_norm(xa + z1 @ p["W2"], p["ln2_g"], p["ln2_b"])
-        z2 = em._gelu(x1 @ p["W3"]) * em._sigmoid(x1 @ p["Wg3"])
-        u2 = x1 + z2 @ p["W4"]
-        mu, sd = float(u2.mean()), float(u2.std()) + 1e-6
-        ub = (u2 - mu) / sd
-        G3, B3 = p["ln3_g"], p["ln3_b"]
-        grads["ln3_g"] += dx2 * ub
-        grads["ln3_b"] += dx2
-        du = (G3 / sd) * (dx2 - dx2.mean() - ub * float(
-            (dx2 * ub).mean()))
-        grads["W4"] += np.outer(z2, du)
-        dz2 = du @ p["W4"].T
-        sig_b = em._sigmoid(x1 @ p["Wg3"])
-        gel = em._gelu(x1 @ p["W3"])
-        da = dz2 * sig_b * _gelu_grad(x1 @ p["W3"])
-        db = dz2 * gel * sig_b * (1.0 - sig_b)
-        grads["W3"] += np.outer(x1, da)
-        grads["Wg3"] += np.outer(x1, db)
+        g_dir = np.zeros((2, len(em.RUNGS)), np.float32)
+        g_dir[s_idx, r_idx] = np.float32(pr - y)
+        g_rung = np.zeros(len(em.RUNGS), np.float32)
+        gg = self.net.backward(g_dir, g_rung, 0.0)
+        for key in grads:
+            grads[key] += gg[key]
         return loss
 
     # ── persistence + metrics ──────────────────────────────────────
@@ -1160,8 +1151,7 @@ class LiveOnlineNet:
     def metrics(self) -> dict:
         n_roll = len(self.rolling)
         return {
-            "nn_version": ("edgenet-v1+pretrained" if self.pretrained
-                           else "edgenet-v1+online-only"),
+            "nn_version": _nn_version(self.pretrained),
             "online_updates": int(self.updates),
             "rolling_nn_wr": (round(sum(self.rolling) / n_roll, 4)
                               if n_roll else None),

@@ -1216,8 +1216,14 @@ _MUT_PATHWAYS = ("mbon_approach", "mbon_avoid", "dan_pam", "dan_ppl1",
                  "lateral_inhibition")
 _MUT_LR = 0.05
 _MUT_CLIP = (0.70, 1.40)
-_TRIAL_MIN = 10
+#: slow timescale: a shadow genome must beat the parent over 15
+#: settled trades before it may consolidate (Part 6 mandate).
+_TRIAL_MIN = 15
 _ROLLBACK_WINDOW = 10
+#: fast-vs-slow guard: rolling 10-trade WR more than 5 pp under the
+#: consolidated anchor reverts the PLASTIC weights to the last
+#: promoted checkpoint and logs ``mutation_rollback``.
+_ROLLBACK_TOL = 0.05
 
 
 class TradeMutator:
@@ -1237,6 +1243,12 @@ class TradeMutator:
         self.shadow: dict | None = None
         self.trial: list[bool] = []
         self.trial_start_wr: float | None = None
+        # ── dual-timescale consolidation (Part 6) ──
+        # plastic = `pathways` (Hebbian, every settle); slow anchor =
+        # `consolidated` — frozen at each PROMOTION, the checkpoint a
+        # rollback reverts to.
+        self.consolidated: dict | None = None
+        self.rollbacks = 0
         self.log: list[dict] = []
         self._rng = random.Random(20261212)
         self._load()
@@ -1258,6 +1270,16 @@ class TradeMutator:
             self.mode = str(d.get("mode") or "parent")
             self.shadow = d.get("shadow")
             self.trial = [bool(x) for x in (d.get("trial") or [])[-30:]]
+            _cons = d.get("consolidated")
+            self.consolidated = (_cons if isinstance(_cons, dict) else None)
+            self.rollbacks = int(d.get("rollbacks") or 0)
+            if self.consolidated is None and self.baseline_wr is not None:
+                # legacy state file: rebuild the anchor from the
+                # promoted incumbent that is running right now
+                self.consolidated = {
+                    "pathways": dict(self.pathways), "bias": self.bias,
+                    "wr": float(self.baseline_wr),
+                    "generation": int(self.generation)}
             self.log = list(d.get("log") or [])[-40:]
         except (OSError, ValueError, TypeError):
             pass
@@ -1279,6 +1301,18 @@ class TradeMutator:
                     "baseline_wr": self.baseline_wr,
                     "mode": self.mode, "shadow": self.shadow,
                     "trial": self.trial[-30:], "log": self.log[-40:],
+                    "rollbacks": int(self.rollbacks),
+                    "consolidated": (
+                        {**self.consolidated,
+                         "pathways": {k: round(float(v), 6) for k, v in
+                                      (self.consolidated.get("pathways")
+                                       or {}).items()},
+                         "bias": round(float(
+                             self.consolidated.get("bias") or 0.0), 6),
+                         "wr": (round(float(self.consolidated["wr"]), 6)
+                                if self.consolidated.get("wr") is not None
+                                else None)}
+                        if isinstance(self.consolidated, dict) else None),
                 }, fh)
             _os.replace(tmp, self.path)
         except (OSError, ValueError):
@@ -1364,6 +1398,12 @@ class TradeMutator:
                                  or self.pathways)
             self.bias = float(self.shadow.get("bias") or self.bias)
             self.baseline_wr = trial_wr
+            # slow timescale: freeze the promoted genome as the
+            # consolidated anchor the rollback guard reverts to
+            self.consolidated = {
+                "pathways": dict(self.pathways), "bias": self.bias,
+                "wr": float(trial_wr),
+                "generation": int(self.generation + 1)}
             self.generation += 1
             self.mutations_applied += 1
             self.log.append({"ts": time.time(), "event": "promote",
@@ -1379,21 +1419,51 @@ class TradeMutator:
         self.trial = []
 
     def maybe_rollback(self) -> bool:
-        """After a promotion, roll back if the rolling window degrades
-        below the baseline the promotion was earned on."""
+        """Dual-timescale guard (Part 6): the rolling 10-trade win rate
+        falling more than 5 pp below the CONSOLIDATED anchor reverts
+        the plastic weights to the last promoted checkpoint and logs
+        ``mutation_rollback`` for the telemetry card. Re-arms only
+        after the next promotion (baseline cleared), so one bad streak
+        can never rollback-spam."""
         if self.mode != "parent" or self.baseline_wr is None:
             return False
+        anchor: float | None = None
+        if isinstance(self.consolidated, dict):
+            try:
+                if self.consolidated.get("wr") is not None:
+                    anchor = float(self.consolidated["wr"])
+            except (TypeError, ValueError):
+                anchor = None
+        if anchor is None:
+            anchor = float(self.baseline_wr)
         if len(self.parent) < _ROLLBACK_WINDOW:
             return False
         rolling = sum(self.parent[-_ROLLBACK_WINDOW:]) / _ROLLBACK_WINDOW
-        if rolling < float(self.baseline_wr) - 0.10:
-            self.pathways = dict(self.prev_pathways)
-            self.bias = self.prev_bias
+        if rolling < anchor - _ROLLBACK_TOL:
+            ckpt = (self.consolidated
+                    if isinstance(self.consolidated, dict)
+                    and self.consolidated.get("pathways") else None)
+            if ckpt:
+                _pw = {str(k): float(v) for k, v in
+                       (ckpt.get("pathways") or {}).items()
+                       if str(k) in _MUT_PATHWAYS}
+                if _pw:
+                    self.pathways = _pw
+                self.bias = max(-0.6, min(0.6,
+                                          float(ckpt.get("bias")
+                                                or self.bias)))
+            else:                       # no checkpoint → pre-promotion
+                self.pathways = dict(self.prev_pathways)
+                self.bias = self.prev_bias
+            self.rollbacks += 1
             self.generation += 1
-            self.log.append({"ts": time.time(), "event": "degrade-rollback",
+            self.log.append({"ts": time.time(),
+                             "event": "mutation_rollback",
                              "rolling_wr": round(rolling, 4),
-                             "baseline": round(float(self.baseline_wr), 4),
+                             "anchor": round(anchor, 4),
+                             "tolerance_pp": int(_ROLLBACK_TOL * 100),
                              "generation": self.generation})
+            del self.log[:-40]
             self.baseline_wr = None
             self._save()
             return True
@@ -1434,9 +1504,16 @@ class TradeMutator:
             "rolling_wr": roll,
             "baseline_wr": base,
             "trial_n": len(self.trial),
-            "note": ("RPE Hebbian update per settle; shadow genome "
-                     "promotes only on a better trial window and rolls "
-                     "back on degradation"),
+            "consolidated_wr": (
+                round(float(self.consolidated["wr"]), 4)
+                if isinstance(self.consolidated, dict)
+                and self.consolidated.get("wr") is not None else None),
+            "mutation_rollback": int(self.rollbacks),
+            "note": ("RPE Hebbian plastic update per settle; slow "
+                     "consolidated anchor promotes only after a "
+                     "15-trade trial beats the parent; rolling-10 "
+                     "more than 5 pp under the anchor reverts to the "
+                     "checkpoint (mutation_rollback)"),
         }
 
 

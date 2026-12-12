@@ -123,6 +123,10 @@ class Position:
     target_hold_bars: int
     scale: float                # vol-target multiple applied
     expected_edge_bps: float
+    # Part 6: frozen progress yardstick for the break-even ratchet
+    # (entry → target); None = no target ever derived (ratchet idle).
+    target_price: float | None = None
+    be_ratcheted: bool = False  # stop already moved to BE + fees
 
     @property
     def bars_held(self) -> int:
@@ -383,12 +387,17 @@ class LivePortfolio:
         if n_same_asset is None:
             n_same_asset = self.active_sleeves_for(sleeve.asset)
         base = MAX_ASSET_EXPOSURE / max(1, n_same_asset)
-        # Vol targeting may scale a position DOWN from its budget, never UP
-        # through it. Allowing scale>1 let one ETH sleeve consume the whole
-        # per-asset budget and starved the other certified ETH sleeve of 92 %
-        # of its trades -- the correlation problem reappearing as a capacity
-        # problem. Clipping at 1.0 keeps both sleeves fundable.
-        sized = base * min(max(scale, 0.0), 1.0)
+        # Vol targeting may scale a position DOWN from its budget, never
+        # UNBOUNDEDly UP through it. Allowing scale>1 let one ETH sleeve
+        # consume the whole per-asset budget and starved the other
+        # certified ETH sleeve of 92 % of its trades — the correlation
+        # problem reappearing as a capacity problem. Part 6 adds the
+        # mandate's edge-qualified up-scale with the same guarantee: a
+        # SINGLE-sleeve asset may scale to 2.0x (the room/asset caps
+        # still bind — it can never pass the budget), and with siblings
+        # an up-scale is capped at 1.5x so every sleeve stays fundable.
+        up_cap = 2.0 if max(1, int(n_same_asset)) <= 1 else 1.5
+        sized = base * min(max(scale, 0.0), up_cap)
         # a de-risked sleeve trades at reduced size, not full size
         if sleeve.status != "open":
             sized *= THROTTLE_SIZE_SCALE
@@ -409,7 +418,9 @@ class LivePortfolio:
     def try_enter(self, sleeve_id: str, signal_state: str, bar: dict,
                   bar_index: int, realised_vol: float,
                   scale: float | None = None,
-                  exit_at: dict | None = None) -> dict:
+                  exit_at: dict | None = None,
+                  edge_z: float | None = None,
+                  target_price: float | None = None) -> dict:
         """Open a paper position if every guard allows it.
 
         ``bar`` is the fill bar: ``{"t": epoch, "o": open}``. The fill is the
@@ -441,7 +452,12 @@ class LivePortfolio:
         # sizing multiple. The earlier version fed the multiple in as the
         # volatility and re-targeted it, shrinking every position twice.
         if scale is None:
-            scale = vol_target_scale(realised_vol)
+            # Part 6: confidence-scaled sizing — vol target × the
+            # fractional-Kelly edge multiplier (0.5x split bars … up to
+            # 2.0x multi-TF-aligned high edge; neutral without a z).
+            from .risk import edge_size_scale
+            scale = (vol_target_scale(realised_vol)
+                     * edge_size_scale(z=edge_z))
         size = self.size_for(sleeve, scale, n_same)
         if size <= 0:
             return {"ok": False, "why": "no risk budget"}
@@ -454,12 +470,20 @@ class LivePortfolio:
         # catastrophic backstop only (see module note); the certified exit is
         # the hold timer, not this level
         stop = fill * (1.0 - direction * CATASTROPHIC_STOP_FRACTION)
+        # Part 6: frozen target for the break-even ratchet. An explicit
+        # target_price (dynamic rung) wins; otherwise the canonical 2:1
+        # on this position's own stop distance is the progress yardstick.
+        if target_price is None:
+            target_price = fill + direction * 2.0 * abs(fill - stop)
+        elif (float(target_price) - fill) * direction <= 0:
+            target_price = fill + direction * 2.0 * abs(fill - stop)
         self.positions[sleeve_id] = Position(
             sleeve_id=sleeve_id, asset=sleeve.asset, direction=direction,
             size=size, entry_price=fill, entry_t=int(bar["t"]),
             entry_bar=bar_index, stop=stop,
             target_hold_bars=max(1, sleeve.hold_bars or sleeve.hold_hours),
             scale=scale, expected_edge_bps=sleeve.research_ev_bps,
+            target_price=float(target_price),
         )
         # the scheduled exit price is the bar the research would have used;
         # storing it makes the paper fill identical to the referee's fill
@@ -490,6 +514,25 @@ class LivePortfolio:
             held = bar_index - pos.entry_bar
             friction_bps = 12.0
             slip = friction_bps * SLIPPAGE_SHARE_OF_FRICTION
+            # Part 6: dynamic break-even protection — once the bar's
+            # favourable extreme covers >=60% of the frozen target,
+            # ratchet the stop to entry + round-trip fee buffer
+            # (app.barriers.breakeven_ratchet) so a winner that
+            # reverses never pays the full catastrophic stop-out.
+            if pos.target_price and not pos.be_ratcheted:
+                try:
+                    from .barriers import breakeven_ratchet
+                    _ext = (float(px["h"]) if pos.direction > 0
+                            else float(px["l"]))
+                    _rat = breakeven_ratchet(
+                        pos.entry_price, pos.stop, pos.target_price,
+                        _ext, direction=pos.direction,
+                        round_trip_bps=friction_bps)
+                    if _rat.get("ratchet") and _rat.get("stop") is not None:
+                        pos.stop = float(_rat["stop"])
+                        pos.be_ratcheted = True
+                except Exception:  # noqa: BLE001 — ratchet optional
+                    pass
             hit_stop = (pos.direction > 0 and px["l"] <= pos.stop) or \
                        (pos.direction < 0 and px["h"] >= pos.stop)
             expired = held >= pos.target_hold_bars

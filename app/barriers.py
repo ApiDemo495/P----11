@@ -143,6 +143,63 @@ def vol_scaled(sigma_bps: float | None, tf: str = "TF1",
     }
 
 
+# ── Part 6 (2026-12): dynamic break-even protection ────────────────────
+#: Once a trade covers this fraction of the distance to its target the
+#: stop RATCHETS to entry + the round-trip fee buffer: a winner that
+#: reversed after60% progress must never pay a full stop-out.
+BE_RATCHET_FRAC = 0.60
+
+
+def breakeven_ratchet(entry: float, stop: float, target: float,
+                      price: float, *, direction: int,
+                      round_trip_bps: float = 12.0) -> dict:
+    """Ratchet ``stop`` toward break-even once ``price`` has covered
+    ``BE_RATCHET_FRAC`` of the entry→target distance.
+
+    ``price`` is the FAVOURABLE extreme of the bar being marked (high
+    for a long, low for a short). Returns ``{ratchet, stop, progress,
+    note}``; the stop only ever moves in the trade's favour and never
+    past ``target``. Non-finite inputs fail safe (no ratchet).
+    """
+    try:
+        e, s, t, px = float(entry), float(stop), float(target), float(price)
+        d = 1 if int(direction) > 0 else (-1 if int(direction) < 0 else 0)
+        rt = float(round_trip_bps)
+    except (TypeError, ValueError):
+        return {"ratchet": False, "stop": None, "progress": None,
+                "note": "unmeasurable ratchet inputs"}
+    if d == 0 or not (e > 0 and t > 0) or (t - e) * d <= 0:
+        return {"ratchet": False, "stop": None, "progress": None,
+                "note": "target not on the trade's side of entry"}
+    # (px − e)/(t − e) is direction-signed correctly for BOTH sides:
+    # a short's target sits BELOW entry, so both deltas flip together.
+    progress = (px - e) / (t - e)
+    if (not math.isfinite(progress)
+            or progress + 1e-12 < BE_RATCHET_FRAC):
+        return {"ratchet": False, "stop": round(s, 8),
+                "progress": (round(progress, 4)
+                             if math.isfinite(progress) else None),
+                "note": f"below the {int(BE_RATCHET_FRAC * 100)}% trigger"}
+    # entry + round-trip fee buffer: the winner locks a hair over
+    # break-even, enough that a reversal closes at ≥ -fees, not -R.
+    new_stop = e + d * e * max(rt, 0.0) / 1e4
+    # never past the target, never against the trade
+    if d > 0:
+        new_stop = min(new_stop, t)
+        tightened = new_stop > s
+    else:
+        new_stop = max(new_stop, t)
+        tightened = new_stop < s
+    if not tightened:
+        return {"ratchet": False, "stop": round(s, 8),
+                "progress": round(progress, 4),
+                "note": "current stop already at/above break-even"}
+    return {"ratchet": True, "stop": round(new_stop, 8),
+            "progress": round(progress, 4),
+            "note": (f"{progress * 100:.0f}% to target — stop ratcheted "
+                     f"to entry + {rt:g}bp round trip")}
+
+
 def levels(entry: float, direction: int, sigma_bps: float, tf: str = "TF1",
            friction_bps: float = 12.0) -> dict:
     """Concrete TP/SL prices around `entry` for `direction`."""

@@ -212,6 +212,32 @@ def batch_slots(b: dict) -> np.ndarray:
     hurst = np.full(n, np.nan)
     for i in range(WARM, n):
         hurst[i] = _hurst(c[max(0, i - 255):i + 1])
+    # ── v2 temporal summaries: EXACTLY price_reading's semantics ──
+    # EMA step / (price × w-bar return vol), clipped [-8, 8]; the
+    # 4-vs-64 volatility ratio clipped [0, 4].
+    def ema_slope(w: int) -> np.ndarray:
+        alpha = 2.0 / (w + 1.0)
+        ema = np.empty(n, dtype=np.float64)
+        acc = float(c[0])
+        for i in range(n):
+            acc = alpha * float(c[i]) + (1.0 - alpha) * acc
+            ema[i] = acc
+        step = np.zeros(n, dtype=np.float64)
+        step[1:] = ema[1:] - ema[:-1]
+        sd = np.sqrt(np.maximum(_roll(lr * lr, w, "var"), 0.0))
+        den = c * sd * (w ** 0.5)
+        ok = np.abs(den) > 1e-12
+        return np.where(ok, step / np.where(ok, den, 1.0), 0.0)
+
+    sl4 = np.clip(ema_slope(4), -8, 8)
+    sl12 = np.clip(ema_slope(12), -8, 8)
+    sl32 = np.clip(ema_slope(32), -8, 8)
+    sl64 = np.clip(ema_slope(64), -8, 8)
+    sd4lr = np.sqrt(np.maximum(_roll(lr * lr, 4, "var"), 0.0))
+    sd64lr = np.sqrt(np.maximum(_roll(lr * lr, 64, "var"), 0.0))
+    volr4_64 = np.clip(
+        np.where(sd64lr > 1e-12,
+                 sd4lr / np.maximum(sd64lr, 1e-12), 1.0), 0.0, 4.0)
     slots = np.stack([
         np.clip(mom3, -8, 8), np.clip(mom12, -8, 8),
         np.clip(mom48, -8, 8), np.clip(rev24, -8, 8),
@@ -220,6 +246,7 @@ def batch_slots(b: dict) -> np.ndarray:
         np.clip(vov, 0, 4), np.clip(atrp, 0, 10),
         np.clip(range_pos, -1, 1), hurst,
         er, vpin, tape,
+        sl4, sl12, sl32, sl64, volr4_64,
     ], axis=1).astype(np.float32)
     slots[~np.isfinite(slots)] = 0.0
     return slots
@@ -239,7 +266,9 @@ def build_dataset(pairs: tuple = ("BTCUSDT", "ETHUSDT", "BNBUSDT")):
         slots = batch_slots(b)
         n = len(slots)
         feats = np.zeros((n, em.FEAT_DIM), dtype=np.float32)
-        feats[:, :16] = slots
+        assert slots.shape[1] == len(em.PRICE_SLOTS), \
+            f"batch_slots {slots.shape[1]} != PRICE_SLOTS"
+        feats[:, :len(em.PRICE_SLOTS)] = slots
         seq_view = swv(feats, (em.SEQ_LEN, em.FEAT_DIM))
         seqs = seq_view[:, 0, :, :]
         base = em.SEQ_LEN - 1
@@ -302,94 +331,13 @@ def rng1_of(c: np.ndarray) -> np.ndarray:
     return np.maximum(np.abs(np.diff(np.concatenate([[c[0]], c]))), 1e-12)
 
 
-# ── full backward from the cached forward (dropout masks applied) ───
-def _ln_back(dy, u, G):
-    mu = float(u.mean())
-    sd = float(u.std()) + 1e-6
-    ub = (u - mu) / sd
-    du = (G / sd) * (dy - dy.mean() - ub * float((dy * ub).mean()))
-    return du, dy * ub, dy
-
-
-def _gelu_grad(a: np.ndarray) -> np.ndarray:
-    u = 0.7978845608 * (a + 0.044715 * a ** 3)
-    th = np.tanh(u)
-    du = 0.7978845608 * (1.0 + 3.0 * 0.044715 * a ** 2)
-    return 0.5 * (1.0 + th) + 0.5 * a * (1.0 - th * th) * du
-
-
+# ── backward: ONE implementation shared with the live app ──────────────
 def backward_cached(net, g_dir, g_rung, g_hor: float) -> dict:
-    """Gradients for EVERY parameter from net._last_cache (set by the
-    train-mode forward the trainer just ran — same dropout masks)."""
-    from app import edge_model as em
-    p = net.p
-    cache = net._last_cache
-    x0 = cache["x0"]
-    h = em.HIDDEN
-    g = {k: np.zeros_like(v) for k, v in p.items()}
-    m1, m2 = cache["masks"][0], cache["masks"][1]
-
-    def apply_drop(du, mask):
-        if mask is None:
-            return du
-        return du * mask / (1.0 - DROPOUT)
-
-    gd = np.asarray(g_dir, dtype=np.float32).ravel()
-    gr = np.asarray(g_rung, dtype=np.float32)
-    x2 = cache["x2"]
-    dx2 = (p["W_dir"] @ gd + p["W_rung"] @ gr
-           + (p["W_hor"] * float(g_hor)).ravel())
-    g["W_dir"] += np.outer(x2, gd)
-    g["b_dir"] += gd
-    g["W_rung"] += np.outer(x2, gr)
-    g["b_rung"] += gr
-    g["W_hor"] += np.outer(x2, np.array([float(g_hor)], np.float32))
-    g["b_hor"] += np.array([float(g_hor)], np.float32)
-    # LN3 → block 2
-    du2, dG3, dB3 = _ln_back(dx2, cache["u2"], p["ln3_g"])
-    g["ln3_g"] += dG3
-    g["ln3_b"] += dB3
-    du2r = apply_drop(du2, m2)
-    g["W4"] += np.outer(cache["z2"], du2r)
-    dz2 = du2r @ p["W4"].T
-    a2, bs2 = cache["a2"], cache["bs2"]
-    da2 = dz2 * bs2 * _gelu_grad(a2)
-    db2 = dz2 * em._gelu(a2) * bs2 * (1 - bs2)
-    g["W3"] += np.outer(cache["x1"], da2)
-    g["Wg3"] += np.outer(cache["x1"], db2)
-    dx1 = du2 + da2 @ p["W3"].T + db2 @ p["Wg3"].T
-    # LN2 → block 1
-    du1, dG2, dB2 = _ln_back(dx1, cache["u1"], p["ln2_g"])
-    g["ln2_g"] += dG2
-    g["ln2_b"] += dB2
-    du1r = apply_drop(du1, m1)
-    g["W2"] += np.outer(cache["z1"], du1r)
-    dz1 = du1r @ p["W2"].T
-    a1, bs1 = cache["a1"], cache["bs1"]
-    da1 = dz1 * bs1 * _gelu_grad(a1)
-    db1 = dz1 * em._gelu(a1) * bs1 * (1 - bs1)
-    x = cache["x"]
-    g["W1"] += np.outer(x, da1)
-    g["Wg"] += np.outer(x, db1)
-    dx = du1 + da1 @ p["W1"].T + db1 @ p["Wg"].T
-    g["Wo"] += np.outer(cache["n1"], dx)
-    dn1 = dx @ p["Wo"].T
-    dp, dG1, dB1 = _ln_back(dn1, cache["pooled"], p["ln1_g"])
-    g["ln1_g"] += dG1
-    g["ln1_b"] += dB1
-    att = cache["att"]
-    v = x0 @ p["Wv"]
-    datt = v @ dp
-    dV = np.outer(att, dp)
-    ds = att * (datt - float((datt * att).sum()))
-    q = x0 @ p["Wq"]
-    k = x0 @ p["Wk"]
-    dq_last = (ds @ k) / np.sqrt(h)
-    dK = np.outer(ds, q[-1]) / np.sqrt(h)   # (T, h)
-    g["Wq"] += np.outer(x0[-1], dq_last)
-    g["Wk"] += x0.T @ dK
-    g["Wv"] += x0.T @ dV
-    return g
+    """Gradients for EVERY parameter via the canonical
+    ``app.edge_model.EdgeNet.backward`` — the walk-forward trainer and
+    the online learner (app.learning) delegate to the same math so the
+    receipt and the live step can never drift apart (Part 6)."""
+    return net.backward(g_dir, g_rung, g_hor)
 
 
 def rung_labels(YD: np.ndarray, MD: np.ndarray,

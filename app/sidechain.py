@@ -258,15 +258,81 @@ BRAIN_THR = 0.10
 #:    freshest tf bar (price_action.analyze, memoised per new bar);
 #: 3. euphoria-panic — the display emotion aggregate at ±0.60 fades
 #:    the crowd.
-#: Live VPIN rides as evidence only (``vpin`` key) and the high-VPIN
-#: FLIP stays behind ``TRAP_VPIN_FEED=1`` — the offline fade measured
-#: OOS-negative (test 54.5–56.7 at .30–.45), so the default is OFF.
 #: sleeve routing: a model probability within ``SLEEVE_BAND`` of
 #: 0.50 marks the call sleeve-routed at ``SLEEVE_FLOOR_CONF`` —
 #: published on the trace as evidence, never a forced direction.
 SLEEVE_BAND = 0.04
 SLEEVE_FLOOR_CONF = 0.10
-TRAP_VPIN_FEED = os.environ.get("TRAP_VPIN_FEED") == "1"
+
+# ── Part 6 (2026-12 final hardening): REGIME-CONDITIONED arming ────────
+#: The OB / emotion / VPIN anti-trap fades are no longer static-disabled
+#: env flags (``TRAP_*_FEED=1``). They ARM automatically only where the
+#: tape is mean-reverting chop and DISARM where it trends:
+#:
+#:   * Hurst < ``TRAP_HURST_CHOP``            → armed (chop),
+#:   * Hurst > ``TRAP_HURST_TREND`` on a clear trending tape
+#:                                            → never armed (follow),
+#:   * otherwise (the ambiguous 0.48–0.54 band)
+#:     → armed only on measured range exhaustion — a non-trend regime
+#:       whose efficiency ratio sits at/below ``TRAP_ER_EXHAUST``.
+#:
+#: Receipt discipline: UNCONDITIONAL arming measured tier_wf off
+#: 50.7 % (run1, 2026-12-10) — the regime condition is what makes the
+#: fades additive instead of trend-chasing losses. The cheap sweep
+#: fade keeps its own default-on receipt (capture test 58.2 → 59.5)
+#: and neither fold may ever publish against ``tape-coherence``.
+TRAP_HURST_CHOP = 0.48
+TRAP_HURST_TREND = 0.54
+TRAP_ER_EXHAUST = 0.25
+#: high-VPIN toxicity flip threshold (tier VPIN gate's own bar)
+# Part 6 receipts (tier_wf, n270 off / floor arms, deterministic walk):
+# the regime-armed VPIN toxicity fold — churn trades the off-arm gain
+# against the certified ok floor. fold off → off 51.9 / ok 73.1 /
+# p95 93.4; 0.30 → off 53.0 / ok 58.3 / p95 95.2; 0.35 → off 52.6 /
+# ok 62.5 / p95 78.3; 0.45 → off 53.3 / ok 67.9 / p95 96.6. 0.50 =
+# the balance point (few flips, extreme-toxicity only) — plus the
+# fresh-brain reset receipt: live-server drift had pushed
+# data/brain_mutation bias to -0.079 and collapsed chain
+# brain-consensus 169 → 48; gates run from the fresh state.
+TRAP_VPIN_THR = 0.50
+
+
+def trap_armed(*, hurst: Any = None, tape: dict | None = None) -> bool:
+    """True when the regime arms the OB/emotion/VPIN anti-trap fades.
+
+    ``hurst`` is the range-scaling Hurst exponent (None/NaN → the tape
+    evidence alone decides); ``tape`` is ``tape_regime.read()`` output
+    (``regime`` / ``side`` / ``er``).
+    """
+    tr = tape if isinstance(tape, dict) else {}
+    regime = str(tr.get("regime") or "")
+    trend = regime in ("trend_up", "trend_down")
+    try:
+        er = float(tr.get("er"))
+        if er != er:            # NaN → no efficiency evidence
+            er = None
+    except (TypeError, ValueError):
+        er = None
+    exhausted = (not trend and er is not None
+                 and er <= TRAP_ER_EXHAUST)
+    try:
+        h = float(hurst)
+        if h != h:
+            h = None
+    except (TypeError, ValueError):
+        h = None
+    if h is not None:
+        if h < TRAP_HURST_CHOP:
+            return True                     # mean-reverting chop
+        if h > TRAP_HURST_TREND:
+            # measured trend: follow it. A CLEAR trending tape is
+            # owned by tape-coherence anyway; only a trending-looking
+            # tape WITHOUT a clear owner may still arm on exhaustion.
+            if trend and int(tr.get("side") or 0) in (1, -1):
+                return False
+            return exhausted
+        return exhausted                     # ambiguous band
+    return exhausted
 
 
 def anti_trap(pr: Any, side: int) -> tuple[int, str | None]:
@@ -459,6 +525,27 @@ def resolve(e: dict) -> tuple[int, str, list]:
         side = side2
         source = src2
         trace = trace + [{"tier": "pa_rejection", "side": int(side)}]
+    else:
+        # high-VPIN toxicity flip (Part 6): the engine only computes
+        # ``vpin`` when the regime arms the fades (trap_armed), so the
+        # evidence's PRESENCE is the arming flag. Toxic flow is pushing
+        # the tape's last-bar move — fade the chase, same fold rule:
+        # only against a CHAIN that followed it, never tape-coherence.
+        try:
+            _vp = float(e.get("vpin"))
+        except (TypeError, ValueError):
+            _vp = float("nan")
+        if (_vp == _vp and _vp >= TRAP_VPIN_THR
+                and source != "tape-coherence"):
+            _chase = int(e.get("last_side") or 0)
+            if _chase in (1, -1):
+                side3, src3 = anti_trap(-_chase, side)
+                if src3:
+                    side = side3
+                    source = "vpin-toxicity-fade"
+                    trace = trace + [{"tier": "vpin_fade",
+                                      "side": int(side),
+                                      "vpin": round(_vp, 4)}]
     sleeve = sleeve_route(e.get("p_long"))
     if sleeve:
         trace = trace + [{"tier": "sleeve", "side": 0,

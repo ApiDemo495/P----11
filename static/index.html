@@ -53,6 +53,7 @@
     <div class="toolbar-status">
       <div id="live-chip" class="feed-chip live" title="Live heartbeat — refreshed on every tick and bar close, no manual reload. Trade = active sealed windows; settled = graded locks with rolling hit rate.">● LIVE <b id="live-updated">—</b> · trade <b id="live-trade">—</b> · settled <b id="live-settled">0</b></div>
       <div id="feed-chip" class="feed-chip">…</div>
+      <div id="src-pill" class="feed-chip" title="Market-data source: LIVE MARKET (exchange tape, FEED_MODE=auto tries real first) vs SIM TAPE (simulator — the exchange was unreachable). Latency = seconds since the last delivery.">src …</div>
       <div id="brain-chip" class="feed-chip" title="FlyWire v783 connectome — live state from the last analysis pass">🧠 …</div>
       <button id="btn-brain" class="feed-chip" title="Reconnect the FlyWire brain: re-verify, purge a corrupt cache, restart the build. Also auto-retries on its own.">⟳ BRAIN</button>
       <div id="sync-chips" class="feed-chip" title="Scheduler countdowns, current window expiry, brain reweight, committee synthesis, news poll">⏱ …</div>
@@ -324,7 +325,7 @@
       <div class="panel-h">Verification monitor <span class="dim">VERIFIED (2/2) · STEP-1 ONLY · REJECTED</span></div>
       <div id="pa-counts" class="kv-row"></div>
       <table class="tbl" id="pa-table">
-        <thead><tr><th>TYPE</th><th>DETAIL</th><th>LEVEL / ZONE</th><th>DIR</th><th>SOURCE Δ</th><th>STATUS</th></tr></thead>
+        <thead><tr><th>TYPE</th><th>DETAIL</th><th>LEVEL / ZONE</th><th>DIR</th><th>SOURCE Δ</th><th>STEPS</th><th>TRIGGER</th><th>UTC / IST</th><th>STATUS</th></tr></thead>
         <tbody></tbody>
       </table>
     </div>
@@ -335,6 +336,7 @@
     <div class="panel">
       <div class="panel-h">Chart overlays <span class="dim">FVG · OB · swings · projection zone</span></div>
       <canvas id="pa-chart" height="220" style="width:100%;display:block"></canvas>
+      <div id="pa-pchart" style="height:240px;width:100%;margin-top:6px"></div>
       <div id="pa-score" class="kv-row" style="margin-top:6px"></div>
       <div id="pa-src" class="dim" style="font-size:11px;padding-top:4px"></div>
     </div>

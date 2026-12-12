@@ -846,6 +846,74 @@ def project_p_at_r(p_base: float, r_base: float, r: float) -> float:
     return round(min(max(p, 0.0), 1.0), 4)
 
 
+# ── Part 6 (2026-12): dynamic per-bar rungs for continuous mode ────────
+#: The asymmetric, fee-positive band abstention=false continuous mode
+#: may choose from INSTEAD of one rigid rung: nearer targets in chop
+#: (easier first-touch where whipsaw kills wide stops), the full band
+#: when the tape trends. The canonical 2:1 lane stays the fallback
+#: whenever no calibrated TP-first probability exists — a rung is
+#: never picked on a fabricated p.
+DYNAMIC_RUNGS: tuple[float, ...] = (0.55, 0.70, 0.85, 1.0, 1.3, 1.5)
+DYNAMIC_RUNG_CHOP_MAX = 1.0
+
+
+def dynamic_rung(*, stop_bps: float, round_trip_bps: float,
+                 p_tp_first: float | None, chop: bool | None = None,
+                 base: float = 2.0) -> dict[str, Any]:
+    """Best fee-positive rung for THIS bar from :data:`DYNAMIC_RUNGS`.
+
+    ``p_tp_first`` is the calibrated P(TP-first at R=1.0); it is
+    projected to every candidate rung with :func:`project_p_at_r` and
+    the rung maximizing net EV ``p·R − (1−p) − fees(R)`` among those
+    clearing the friction floor wins. ``chop=True`` restricts the pool
+    to the nearer rungs (≤ ``DYNAMIC_RUNG_CHOP_MAX``). No calibrated
+    p, no fee-positive candidate, or non-finite inputs → the canonical
+    ``base`` rung returns with ``source="canonical"`` (honest
+    fallback — this function may narrow the geometry, never invent it).
+    """
+    from .barriers import friction_floor_bps
+    try:
+        stop_bps = float(stop_bps)
+        round_trip_bps = float(round_trip_bps)
+        base = float(base)
+        if p_tp_first is not None:
+            p1 = float(p_tp_first)
+        else:
+            p1 = None
+    except (TypeError, ValueError):
+        p1 = None
+    out = {"r": base, "source": "canonical", "p_est": None,
+           "ev_net": None, "candidates": []}
+    if (p1 is None or not math.isfinite(p1) or stop_bps <= 0
+            or not math.isfinite(round_trip_bps) or round_trip_bps <= 0):
+        out["reason"] = ("no calibrated TP-first probability"
+                         if p1 is None else "bad geometry inputs")
+        return out
+    floor = friction_floor_bps(round_trip_bps)
+    pool = [r for r in DYNAMIC_RUNGS if r * stop_bps > floor]
+    if chop:
+        pool = [r for r in pool if r <= DYNAMIC_RUNG_CHOP_MAX]
+    if not pool:
+        out["reason"] = "no rung clears the friction floor"
+        return out
+    fee_r = round_trip_bps / stop_bps          # fees expressed in R
+    best: tuple[float, float, float] | None = None   # (ev_net, r, p_r)
+    for r in pool:
+        p_r = project_p_at_r(p1, 1.0, r)
+        ev_net = p_r * r - (1.0 - p_r) - fee_r
+        if best is None or ev_net > best[0]:
+            best = (ev_net, r, p_r)
+    if best is None or best[0] <= 0.0:
+        out["reason"] = "no fee-positive EV rung in band"
+        return out
+    ev_net, r, p_r = best
+    return {"r": r, "source": "dynamic", "p_est": p_r,
+            "ev_net": round(ev_net, 4), "chop": bool(chop),
+            "candidates": list(pool),
+            "reason": (f"max net EV at R={r:g} "
+                       f"(p̂={p_r:.3f}, fees={fee_r:.3f}R)")}
+
+
 def tier_geometry(*, stop_bps: float, round_trip_bps: float,
                   p_base: float | None, r_base: float, target: float,
                   r_min: float | None = None,

@@ -899,3 +899,25 @@ canvas { max-width: 100%; }
   background: rgba(47, 158, 99, 0.18); border: 1px solid #2f9e63;
   color: #7dffc0; font-size: 11px; font-weight: 700;
 }
+
+/* Part 6: PA two-step verification badges — Step-1 = OHLCV variance
+   ≤0.05% sanity, Step-2 = close hold + volume/orderflow (green pass /
+   red fail, monospace, always visible in the structure table) */
+.badge.s1, .badge.s2 {
+  display: inline-block;
+  font: bold 9px ui-monospace, monospace;
+  padding: 1px 5px;
+  border-radius: 3px;
+  margin-right: 3px;
+  white-space: nowrap;
+}
+.badge.ok {
+  background: rgba(38, 166, 154, .16);
+  color: #4ade80;
+  border: 1px solid rgba(38, 166, 154, .5);
+}
+.badge.bad {
+  background: rgba(239, 83, 80, .14);
+  color: #f87171;
+  border: 1px solid rgba(239, 83, 80, .45);
+}

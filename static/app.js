@@ -4593,6 +4593,8 @@ async function loadBrains() {
           <div class="kv"><span>mutations_applied</span><b>${mut.mutations_applied ?? 0}</b></div>
           <div class="kv"><span>active_dominant_circuit</span><b>${esc(mut.active_dominant_circuit || "—")}</b></div>
           <div class="kv"><span>brain_wr_delta</span><b>${mut.brain_wr_delta != null ? (mut.brain_wr_delta >= 0 ? "+" : "") + mut.brain_wr_delta : "—"}</b></div>
+          <div class="kv"><span>consolidated_wr</span><b>${mut.consolidated_wr != null ? Math.round(mut.consolidated_wr * 100) + "%" : "—"}</b></div>
+          <div class="kv"><span>mutation_rollback</span><b>${mut.mutation_rollback ?? 0}${(mut.mutation_rollback ?? 0) > 0 ? ' <span class="dim">· plastic reverted to last promoted checkpoint</span>' : ""}</b></div>
           <div class="kv"><span>mutation mode</span><b>${esc(mut.mode || "parent")}${mut.shadow_active ? " · shadow trial" : ""}</b></div>`;
         const attrEl = $("#nn-attr");
         if (attrEl) {
@@ -5906,6 +5908,122 @@ async function loadSettings() {
 }
 
 /* ═══════════ Price Action tab (2026-12 mandate Part 5) ═══════════ */
+/* Part 6: PA structure chart on PriceChart (LineChart.js) — OB/FVG
+   shaded zones w/ fill% (how far price has traded INTO the zone),
+   multi-day swing levels (1D/3D/7D) + Premium/Equilibrium/Discount,
+   liquidity-sweep markers, and the projected future-candle trigger
+   zone with a live countdown. The fib band canvas above stays. */
+async function drawPaStructChart(rep, sym, tf) {
+  const host = $("#pa-pchart");
+  if (!host) return;
+  try {
+    if (!host._pc) { host.innerHTML = ""; host._pc = new PriceChart(host); }
+    const pc = host._pc;
+    let bars = [];
+    try {
+      const cb = await api(`/api/candles?symbol=${sym}&tf=${tf}&n=240`);
+      bars = (cb && cb.bars) || [];
+    } catch (e) { bars = []; }
+    if (!Array.isArray(bars) || bars.length < 2) {
+      pc.setModel({ series: [], emptyText: "waiting for candles…" });
+      return;
+    }
+    const pts = bars
+      .map(b => ({ t: Number(b.t), p: Number(b.c), v: Number(b.v) || 0 }))
+      .filter(p => Number.isFinite(p.t) && p.p > 0);
+    if (pts.length < 2) {
+      pc.setModel({ series: [], emptyText: "waiting for candles…" });
+      return;
+    }
+    const last = pts[pts.length - 1];
+    // ── OB/FVG zones: time-bounded, fill% vs the last close ──
+    const zones = [];
+    for (const e of (rep.events || [])) {
+      const st = String(e.status || "");
+      if (!st.startsWith("VERIFIED") && !st.startsWith("STEP-1")) continue;
+      if (!Array.isArray(e.zone) || e.zone.length !== 2) continue;
+      const zlo = Number(e.zone[0]), zhi = Number(e.zone[1]);
+      const bt = Number(e.bar_t);
+      if (!(zhi > zlo) || !Number.isFinite(bt)) continue;
+      const bull = Number(e.direction || 0) > 0;
+      const fill = Math.max(0, Math.min(1,
+        bull ? (zhi - last.p) / (zhi - zlo) : (last.p - zlo) / (zhi - zlo)));
+      const ty = String(e.type || "zone");
+      zones.push({
+        from: zlo, to: zhi, t0: bt, t1: last.t, bull,
+        fillPct: fill,
+        color: bull ? "rgba(38,166,154,.13)" : "rgba(239,83,80,.13)",
+        fillColor: bull ? "rgba(38,166,154,.34)" : "rgba(239,83,80,.34)",
+        label: `${ty.toUpperCase()}${e.step2_ok ? "" : " ·pend"}`,
+      });
+    }
+    // ── multi-day swings (1D/3D/7D) + P/E/D lines ──
+    const levels = [];
+    const sw = rep.swings || {};
+    const dayMeta = [["1d", 1, "#667eea"], ["3d", 3, "#e6b93d"], ["7d", 7, "#2eb67d"]];
+    for (const [k, n, color] of dayMeta) {
+      const w = sw[k];
+      if (!w || !w.available) continue;
+      const hiV = Number(w.high), loV = Number(w.low);
+      if (!Number.isFinite(hiV) || !Number.isFinite(loV)) continue;
+      levels.push({ p: hiV, color, label: `${n}D H`, dash: true });
+      levels.push({ p: loV, color, label: `${n}D L`, dash: true });
+      levels.push({ p: (hiV + loV) / 2, color, label: `${n}D EQ`, dash: true });
+    }
+    const f = rep.fib || {};
+    if (f.available) {
+      if (Number.isFinite(Number(f.premium_from)))
+        levels.push({ p: Number(f.premium_from), color: "#f472b6", label: "PREMIUM", dash: true });
+      if (Number.isFinite(Number(f.low)) && Number.isFinite(Number(f.high)))
+        levels.push({ p: (Number(f.low) + Number(f.high)) / 2, color: "#e6b93d", label: "EQUILIBRIUM", dash: true });
+      if (Number.isFinite(Number(f.low)))
+        levels.push({ p: Number(f.low), color: "#60a5fa", label: "DISCOUNT", dash: true });
+    }
+    // ── liquidity-sweep markers ──
+    const sweepPts = [];
+    for (const e of (rep.events || [])) {
+      const hay = `${e.type || ""} ${e.kind || ""} ${e.detail || ""}`.toLowerCase();
+      if (!hay.includes("sweep")) continue;
+      let p = Number(e.level);
+      if (!Number.isFinite(p) && Array.isArray(e.zone) && e.zone.length === 2)
+        p = (Number(e.zone[0]) + Number(e.zone[1])) / 2;
+      const bt = Number(e.bar_t);
+      if (Number.isFinite(p) && Number.isFinite(bt)) sweepPts.push({ t: bt, p });
+    }
+    const overlays = sweepPts.length
+      ? [{ mark: true, pts: sweepPts, color: "#f472b6", label: "SWEEP" }]
+      : [];
+    // ── projected future-candle trigger zone (countdown drawn inside) ──
+    const fc = rep.forecast || {};
+    const tzv = fc.trigger_price_zone || rep.trigger_price_zone;
+    const pT = Number(fc.projected_at_epoch || rep.projected_at_epoch);
+    let triggerZone = null;
+    if (Array.isArray(tzv) && tzv.length === 2
+        && Number.isFinite(Number(tzv[0])) && Number.isFinite(Number(tzv[1]))
+        && Number.isFinite(pT) && pT > 0) {
+      triggerZone = {
+        t0: last.t, t1: pT,
+        lo: Math.min(Number(tzv[0]), Number(tzv[1])),
+        hi: Math.max(Number(tzv[0]), Number(tzv[1])),
+      };
+    }
+    pc.setModel({
+      series: [{ pts, color: "#e8e8f2" }],
+      zones,
+      levels,
+      overlays,
+      triggerZone,
+      nowT: last.t,
+      ma: 20,
+      ariaLabel: "PA structure chart: OB and FVG zones with fill, "
+        + "1D/3D/7D swing levels, premium equilibrium discount, "
+        + "liquidity sweeps, projected trigger zone",
+    });
+  } catch (err) {
+    /* overlays are additive — never break the PA tab for them */
+  }
+}
+
 async function loadPriceAction() {
   const sym = S.sym || "ETH";
   const tf = S.tf || "tf1";
@@ -5953,9 +6071,22 @@ async function loadPriceAction() {
           : e.level ? fmt(e.level) : "—";
         const delta = e.source_agreement_bps == null ? "—"
           : e.source_agreement_bps + " bps";
+        // Part 6: Step-1 (OHLCV variance ≤0.05%) + Step-2 (close hold +
+        // volume/orderflow) pass/fail badges, the exact required trigger
+        // price and the exact UTC+IST stamps per structure.
+        const b1 = e.step1_ok == null ? "—"
+          : `<span class="badge s1 ${e.step1_ok ? "ok" : "bad"}">S1 ${e.step1_ok ? "PASS" : "FAIL"}</span>`;
+        const b2 = e.step2_ok == null ? ""
+          : `<span class="badge s2 ${e.step2_ok ? "ok" : "bad"}">S2 ${e.step2_ok ? "PASS" : "FAIL"}</span>`;
+        const trig = Number.isFinite(Number(e.required_trigger_price))
+          ? fmt(Number(e.required_trigger_price)) : "—";
+        const ts = [e.created_utc, e.confirmed_ist].filter(Boolean)
+          .join(" · ") || e.created_ist || "—";
         return `<tr><td>${e.type || ""}</td>` +
           `<td>${e.detail || ""}</td><td>${lvl}</td><td>${dir}</td>` +
-          `<td>${delta}</td><td>${e.status || ""}</td></tr>`;
+          `<td>${delta}</td><td>${b1}${b2}</td><td>${trig}</td>` +
+          `<td style="font-size:10px;white-space:nowrap">${ts}</td>` +
+          `<td>${e.status || ""}</td></tr>`;
       }).join("");
     }
     const fc = r.forecast || {};
@@ -5977,6 +6108,7 @@ async function loadPriceAction() {
       `sources: ${src.a || ""} · ${src.b || ""}` +
       (src.agreement ? ` · agreement ${JSON.stringify(src.agreement)}` : "");
     drawPaChart(r);
+    drawPaStructChart(r, sym, tf);   // Part 6: OB/FVG/swings/sweep/trigger overlays
   } catch (e) {
     $("#pa-swings").innerHTML = `<span class="kv">⚠ ${e.message || e}</span>`;
   }
@@ -6133,6 +6265,22 @@ setInterval(() => {
       // server-side watchdog heal it
       if (h.clock) S.clockInfo = h.clock;
       if (h.brain?.state) S.brainLive = h.brain;
+      // Part 6: LIVE MARKET vs SIM TAPE source pill + delivery latency
+      // (feed.stats() in /api/health — which tape is on screen is never
+      // a guess; sim says WHY: real_reason carries the failed attempts)
+      const _fs = h.feed_stats || {};
+      const _sp = $("#src-pill");
+      if (_sp) {
+        const _live = !_fs.simulated && _fs.mode === "binance";
+        const _age = _fs.last_delivery_age_s;
+        _sp.textContent = (_live ? "● LIVE MARKET" : "◐ SIM TAPE")
+          + (_age != null ? ` · ${Math.round(_age)}s latency` : "");
+        _sp.className = "feed-chip" + (_live ? " live" : "");
+        _sp.style.color = _live ? "var(--green)" : "#e6b93d";
+        _sp.title = _live
+          ? `live · ${_fs.source || "binance"} · ${_fs.ticks_per_s ?? "?"} ticks/s · ${_fs.label || ""}`
+          : (_fs.real_reason || "simulated tape — exchange unreachable, retrying every 30 s");
+      }
       if (!h.commit || h.commit === "?") return;
       if (!S._commit) { S._commit = h.commit; return; }
       if (h.commit !== S._commit && !S._reloaded) {
