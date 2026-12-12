@@ -23,12 +23,24 @@ after doc changes with <code>python3 scripts/make_docs_html.py</code></div>
 <ul>
 <li><b>Assets:</b> BTC, PAXG, ETH, BNB, SOL. PAXG is restored. Results for any asset/timeframe without matching measured data remain explicitly unmeasured (<code>None</code>); no neighboring lane or asset&#x27;s win rate is substituted.</li>
 <li><b>Windows:</b> <code>tf1=40m</code>, <code>tf2=60m</code>, <code>tf3=130m</code>, <code>tf4=247m</code>, <code>tf5=360m</code> (360 minutes (six hours)). Each is a bounded prediction window, not merely a chart interval. A call that reaches its deadline without touching TP is recorded as a loss; a later move cannot change that settled result.</li>
-<li><b>Levels:</b> the canonical target-to-stop ratio is 2:1. The engine retains the measured stop distance and derives the target from it; the entry, target, stop, ratio, expiry, and sealed contract are published together. This geometric rule is not a claim that a particular side or win rate is profitable.</li>
+<li><b>Levels:</b> the canonical target-to-stop ratio is 2:1 and remains the top rung of the easy ladder. The engine retains the measured stop distance and derives the target from it; the entry, target, stop, ratio, expiry, and sealed contract are published together. When a win-rate tier is selected, the tier&#x27;s own ladder spans smaller ratios (easy 0.80–2.0, normal 0.55–1.3, ok 0.35–0.65, hard 0.20–0.40, extreme 0.10–0.22, sub-0.25R steps). This geometric rule is not a claim that a particular side or win rate is profitable.</li>
 <li><b>Directional coverage:</b> every window retains a directional side, at full size. Confidence, evidence gaps, costs, and other risks should be shown as context, not silently turned into a missing side. This is not a guarantee of execution or a performance rate.</li>
-<li><b>Prediction system:</b> the existing ladder/TP-SL system is the only active prediction system; there is no old/new model switch. AUTO-PREDICT is manual by default.</li>
+<li><b>Prediction system:</b> the existing ladder/TP-SL system is the only active prediction system; there is no old/new model switch. The abstention tier gate (below) is an optional confidence gate on the same signals, off by default. AUTO-PREDICT is manual by default.</li>
 <li><b>Analysis surface:</b> <code>/api/explain</code> provides explainability, and CONTRIBUTION TICKS identify participating formulas and components. The dashboard includes the bundled FlyWire connectome; <code>CONNECTOME_CACHE</code> configures its download/cache location.</li>
 <li><b>Execution:</b> use paper/sim mode for development. Exchange execution additionally depends on verified exchange filters, connection, keys, and explicit arming. Simulated results are not exchange fills.</li>
 </ul>
+<h4>Win-rate tiers and abstention</h4>
+<p><code>POST /api/analyse/{symbol}?abstention=true&amp;tier=&lt;easy|normal|ok|hard|extreme&gt;</code> enables the tier gate. <code>abstention=false</code> (default) is the continuous path: full-size directional coverage, no gating, no behavior change.</p>
+<ul>
+<li><b>Win-rate floors:</b> easy ≥50%, normal ≥60%, ok ≥70%, hard ≥80%, extreme ≥90% realized OOS win rate.</li>
+<li><b>Empirical cutoff solver</b> (<code>app/calib.py</code>): on walk-forward folds, candidate signals are ranked by composite edge score S and barrier ratio R; per tier the solver finds the minimum score τ_T and maximum ratio R_T whose calibration win rate clears the floor plus a 2.5pp margin, backed by a Wilson lower confidence bound (z=2.05, min 20 samples). Live trades gate on <code>score ≥ τ_T ∧ R ≤ R_T</code>. When a cell&#x27;s own walk cannot certify, a frozen structure-only pool (<code>TIER_POOL_PATH</code>) supplies the cutoff; otherwise the cell honestly reports warm/wait instead of guessing.</li>
+<li><b>Tier geometry</b> (<code>app/rr_geometry.py</code>, <code>app/barriers.py</code>): hard requires same-sign tf1/tf2/tf3 multi-timeframe alignment; extreme requires top-decile MTF agreement plus low VPIN toxicity (≤0.35). Hard and extreme targets must clear 2.2× the round-trip fee. Structure tiers select the tightest fee-clearable rung of their ladder (the win-rate contract), while EV tiers keep the widest rung whose model-free fair share clears the target.</li>
+<li><b>Self-correcting controller</b> (<code>app/learning.py</code>): rolling settled live outcomes per tier; if the rolling win rate falls below the tier&#x27;s floor, τ_T tightens upward and R_T steps down one rung until the floor recovers. State persists with the prediction ledger.</li>
+<li><b>High-certainty window</b> (<code>app/horizon.py</code>): the ≥90% arrival display uses a p95 predictive survival quantile with Student-t variance scaling for small samples and slow-tape ATR inflation. The dashboard shows the Active Chart Window countdown with the 95% high-certainty timestamp for the current (symbol, tf), plus the earliest cell across all 25 (symbol, timeframe) lanes that meets or is closest to unlocking the selected tier.</li>
+<li><b>Cell holds:</b> repeat analyses of the same (symbol, tf) cell are held for 40 minutes (<code>HOLD_CELL_LOCKS=0</code> disables; other cells are unaffected).</li>
+</ul>
+<h5>Acceptance receipts</h5>
+<p><code>backtest/tier_wf.py</code> (run as <code>.venv/bin/python -m backtest.tier_wf</code>, pool <code>backtest/results/tier_calibration_seed_v1.json</code>) writes <code>backtest/results/tier_wf.{json,md}</code>. Three consecutive deterministic runs all passed every floor per run: continuous 51.5% WR with 0 abstentions (n=270), easy 60.0, normal 64.3, ok 81.2, hard 100.0 (gated 16/16), extreme 100.0 (gated 5/5), p95 future-window coverage 92.8% on the n≥15 pooled band.</p>
 <h4>Start the app</h4>
 <pre><code>
 python3 start.py
@@ -46,8 +58,13 @@ node --check static/app.js
 <tr><td>`app/config.py`</td><td>Asset registry and canonical timeframe/duration map</td></tr>
 <tr><td>`app/engine.py`</td><td>Analysis pipeline, contract assembly, lock and snapshot lifecycle</td></tr>
 <tr><td>`app/moves_risk.py`, `app/barriers.py`, `app/contracts.py`</td><td>Target/stop geometry and shared contract helpers</td></tr>
+<tr><td>`app/rr_geometry.py`</td><td>Per-tier reward ladders, fair-share geometry, fee clearance</td></tr>
+<tr><td>`app/calib.py`</td><td>Walk-forward empirical cutoff solver and tier pool loading</td></tr>
+<tr><td>`app/verdict.py`</td><td>Cutoff-gated verdict assembly (continuous path untouched)</td></tr>
+<tr><td>`app/learning.py`</td><td>Rolling per-tier win-rate controller</td></tr>
+<tr><td>`app/horizon.py`</td><td>p95 high-certainty arrival horizon and chart windows</td></tr>
 <tr><td>`app/predlock.py`</td><td>Prediction ledger, deadline settlement, and history</td></tr>
-<tr><td>`app/hold_policy.py`</td><td>Historical hold evidence and honest unmeasured states</td></tr>
+<tr><td>`app/hold_policy.py`</td><td>Per-cell analyse holds and honest unmeasured states</td></tr>
 <tr><td>`app/main.py`</td><td>HTTP and websocket API</td></tr>
 <tr><td>`static/`</td><td>Dashboard UI</td></tr>
 <tr><td>`backtest/`</td><td>Historical research tools and artifacts; not live guarantees</td></tr>
@@ -57,7 +74,7 @@ node --check static/app.js
 <h4>API quick reference</h4>
 <ul>
 <li><code>GET /api/health</code>, <code>GET /api/snapshot</code>, <code>GET /api/ops</code></li>
-<li><code>POST /api/analyse/{symbol}</code>, <code>GET /api/analyse/status</code></li>
+<li><code>POST /api/analyse/{symbol}</code>, <code>GET /api/analyse/status</code> — optional <code>tf</code>, <code>abstention=true</code>, <code>tier=</code> query parameters (see Win-rate tiers above)</li>
 <li><code>GET /api/systems?symbol=BTC</code>, <code>GET /api/candles</code></li>
 <li><code>GET /api/predictions</code>, <code>GET /api/predictions/audit</code></li>
 <li><code>GET /api/backtest_report</code>, <code>GET /api/cost-model</code></li>
