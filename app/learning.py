@@ -741,6 +741,11 @@ class LearningSystem:
             # online WR-tier controller: rolling settled outcomes so a
             # restart does not forget that a tier was running hot/cold
             "tier_win": self.tier_win.to_dict(),
+            # live online NN: counters/rolling survive restart (weights
+            # persist separately in data/models/live_nn_state.npz)
+            "live_nn": {"updates": live_nn().updates,
+                        "rolling": list(live_nn().rolling),
+                        "loss_ema": live_nn().loss_ema},
             # accuracy windows: without these every restart reset the
             # formula/subsystem leaderboard and the per-TF hit-rate to n=0
             # ("needs ≥8" forever), even though the settled ledger was fine.
@@ -788,6 +793,16 @@ class LearningSystem:
             s, tf = key.split("|", 1)
             self.hmm_for(s, tf).load_dict(hd)
         self.tier_win.load_dict(d.get("tier_win") or {})
+        try:
+            _nnd = d.get("live_nn") or {}
+            _nn = live_nn()
+            _nn.updates = int(_nnd.get("updates") or _nn.updates)
+            if _nnd.get("loss_ema") is not None:
+                _nn.loss_ema = float(_nnd["loss_ema"])
+            for _w in (_nnd.get("rolling") or [])[-30:]:
+                _nn.rolling.append(bool(_w))
+        except Exception:
+            pass
         for key, vals in (d.get("acc500") or {}).items():
             try:
                 fid = int(key)
@@ -912,3 +927,262 @@ def _unique_top(items: list[int], n: int) -> list[int]:
         if len(out) >= n:
             break
     return out
+
+
+# ════════════════════════════════════════════════════════════════════
+# Part 3 (2026-12 mandate): the LIVE ONLINE neural network.
+#
+# After every settled trade the engine fans out here
+# (engine.note_settlement → live_nn().on_settle): one bounded AdamW
+# step on a prioritized batch (PER by |outcome − forecast|), anchored
+# to the pre-train weights (EWC-lite unit-Fisher penalty on the
+# trained readout + last residual block) so the net adapts to regime
+# shift without catastrophic forgetting.  Bounded by construction:
+# ≤1 step per settle, batch ≤32, global grad-clip 1.0, decoupled
+# weight decay, cosine learning rate — a burst of settlements can
+# never blow up the weights, and the trunk keeps its walk-forward
+# prior.  Everything the dashboard shows (nn_version, online_updates,
+# rolling_nn_wr, loss_ema, feature_attributions) comes from here.
+# ════════════════════════════════════════════════════════════════════
+LIVE_NN_STATE = os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "data", "models", "live_nn_state.npz")
+_EWC_LAMBDA = 1.0
+_ONLINE_LR = 1e-3
+_ONLINE_LR_MIN = 1e-4
+_ONLINE_PERIOD = 2000
+_TRAINABLE = ("W3", "Wg3", "W4", "ln3_g", "ln3_b", "W_dir", "b_dir")
+
+
+def _bce(p: float, y: float) -> float:
+    p = min(max(float(p), 1e-6), 1.0 - 1e-6)
+    return float(-(y * math.log(p) + (1.0 - y) * math.log(1.0 - p)))
+
+
+def _gelu_grad(a):
+    import numpy as np
+    u = 0.7978845608 * (a + 0.044715 * a ** 3)
+    th = np.tanh(u)
+    du = 0.7978845608 * (1.0 + 3.0 * 0.044715 * a ** 2)
+    return 0.5 * (1.0 + th) + 0.5 * a * (1.0 - th * th) * du
+
+
+class LiveOnlineNet:
+    """Bounded AdamW + PER + EWC online trainer over app.edge_model.EdgeNet."""
+
+    def __init__(self) -> None:
+        import numpy as np
+        from . import edge_model as em
+        self._np = np
+        self.net = None
+        self.pretrained = False
+        sidecar = LIVE_NN_STATE + ".meta.json"
+        try:
+            self.net = em.EdgeNet.load(LIVE_NN_STATE)
+            if self.net is not None:
+                with open(sidecar, encoding="utf-8") as fh:
+                    self.pretrained = bool(json.load(fh).get("pretrained"))
+        except Exception:
+            self.net = None
+        if self.net is None:
+            try:
+                self.net = em.EdgeNet.load()      # walk-forward artifact
+                self.pretrained = self.net is not None
+            except Exception:
+                self.net = None
+        if self.net is None:
+            self.net = em.EdgeNet(seed=7)         # online-only from seed
+        # EWC anchor = weights as loaded (pre-train prior when present)
+        self.anchor = {k: v.copy() for k, v in self.net.p.items()}
+        self.fisher = {k: np.ones_like(v) for k, v in self.anchor.items()}
+        self.buf: deque = deque(maxlen=512)       # (pri, seq, side, rung, y)
+        self.updates = 0
+        self.loss_ema: float | None = None
+        self.rolling: deque = deque(maxlen=30)    # NN prob correct? (bool)
+        self.last_attr: dict = {}
+        self._m: dict = {}
+        self._v: dict = {}
+        self._rng = np.random.default_rng(11)
+        self._saved_at = 0
+
+    # ── the settle seam ────────────────────────────────────────────
+    def on_settle(self, *, symbol: str, tf: str, won: bool,
+                  confidence: float = 0.0, p_hat: float | None = None,
+                  bps: float | None = None, features: Any = None,
+                  side: int | None = None, rung: int | None = None) -> dict:
+        np = self._np
+        from . import edge_model as em
+        y = 1.0 if won else 0.0
+        self.updates += 1
+        out = {"updates": self.updates}
+        seq = None
+        nn_p = None
+        try:
+            if features is not None:
+                seq = em.build_seq(features)
+                f = self.net.forward(seq, train=False)
+                r_idx = (int(rung) if rung is not None
+                         else int(np.argmax(f["rung"])))
+                r_idx = max(0, min(len(em.RUNGS) - 1, r_idx))
+                s_idx = 0 if (side or 1) > 0 else 1
+                nn_p = float(1.0 / (1.0 + np.exp(
+                    -np.clip(f["dir"][s_idx, r_idx], -30, 30))))
+                self.last_attr = {
+                    em.FEATURE_NAMES[i]: round(float(f["attr"][i]), 5)
+                    for i in np.argsort(-np.abs(f["attr"]))[:8]}
+                self.rolling.append(bool((nn_p > 0.5) == y))
+        except Exception:
+            seq, nn_p = None, None
+        p = p_hat if p_hat is not None else nn_p
+        if p is not None:
+            loss = _bce(p, y)
+            self.loss_ema = (loss if self.loss_ema is None
+                             else 0.9 * self.loss_ema + 0.1 * loss)
+        if seq is not None:
+            pri = (abs(y - p) if p is not None else 0.5) + 1e-3
+            s_idx = 0 if (side or 1) > 0 else 1
+            r_idx = int(rung) if rung is not None else 0
+            r_idx = max(0, min(len(em.RUNGS) - 1, r_idx))
+            self.buf.append((float(pri), seq, s_idx, r_idx, y))
+            if len(self.buf) >= 16:
+                self._adamw_step()
+        out["loss_ema"] = (round(self.loss_ema, 5)
+                           if self.loss_ema is not None else None)
+        out["rolling_nn_wr"] = self.metrics()["rolling_nn_wr"]
+        if self.updates % 10 == 0:
+            self.save()
+        return out
+
+    # ── one bounded AdamW step (head + last residual block) ───────
+    def _adamw_step(self) -> None:
+        np = self._np
+        items = sorted(self.buf, key=lambda s: -s[0])
+        top_n = max(8, min(24, len(items) // 2))
+        top = list(items[:top_n])
+        rest = list(items[top_n:])
+        k = min(16 - len(top), len(rest))
+        if k > 0:
+            pick = self._rng.choice(len(rest), size=k, replace=False)
+            top += [rest[int(i)] for i in np.atleast_1d(pick)]
+        batch = top[:16]
+        grads = {key: np.zeros_like(self.net.p[key])
+                 for key in _TRAINABLE}
+        loss_sum = 0.0
+        for _, seq, s_idx, r_idx, y in batch:
+            loss_sum += self._backward(seq, s_idx, r_idx, y, grads)
+        n = max(len(batch), 1)
+        step = self.updates
+        lr = _ONLINE_LR_MIN + 0.5 * (_ONLINE_LR - _ONLINE_LR_MIN) * (
+            1.0 + math.cos(math.pi * min(step, _ONLINE_PERIOD)
+                           / _ONLINE_PERIOD))
+        # EWC anchor penalty (unit Fisher on the trained readout)
+        for key in _TRAINABLE:
+            g = grads[key] / n
+            theta = self.net.p[key]
+            g = g + _EWC_LAMBDA * self.fisher[key] * (theta - self.anchor[key])
+            grads[key] = g
+        # global grad clip @ 1.0
+        total = math.sqrt(sum(float((g ** 2).sum()) for g in grads.values()))
+        scale = (1.0 / total) if total > 1.0 else 1.0
+        for key in _TRAINABLE:
+            g = grads[key] * scale
+            m = self._m.setdefault(key, np.zeros_like(g))
+            v = self._v.setdefault(key, np.zeros_like(g))
+            m *= 0.9
+            m += 0.1 * g
+            v *= 0.999
+            v += 0.999 * (g * g)
+            mh = m / (1.0 - 0.9 ** step)
+            vh = v / (1.0 - 0.999 ** step)
+            theta = self.net.p[key]
+            theta -= lr * (mh / (np.sqrt(vh) + 1e-8) + 1e-4 * theta)
+            self.net.p[key] = theta
+        self.loss_ema = (loss_sum / n if self.loss_ema is None
+                         else 0.9 * self.loss_ema + 0.1 * (loss_sum / n))
+
+    def _backward(self, seq, s_idx: int, r_idx: int, y: float,
+                  grads: dict) -> float:
+        """BCE(traded entry) backprop through block-2 + dir head."""
+        np = self._np
+        from . import edge_model as em
+        p = self.net.p
+        f = self.net.forward(seq, train=False)
+        x2 = f["x"]
+        logit = float(f["dir"][s_idx, r_idx])
+        pr = float(1.0 / (1.0 + np.exp(-np.clip(logit, -30, 30))))
+        loss = _bce(pr, y)
+        dlogit = pr - y                       # d BCE / d logit
+        idx = s_idx * len(em.RUNGS) + r_idx
+        grads["W_dir"][:, idx] += x2 * dlogit
+        grads["b_dir"][idx] += dlogit
+        dx2 = p["W_dir"][:, idx] * dlogit
+        # LN3 backward: x2 = LN3(u2)
+        # recover u2 from stored forward is not kept — recompute:
+        # x1 (input of block2) == block1 output; re-run trunk pieces:
+        x0 = np.asarray(seq, dtype=np.float32)
+        h = em.HIDDEN
+        q, k_, v_ = x0 @ p["Wq"], x0 @ p["Wk"], x0 @ p["Wv"]
+        att = em._softmax((q[-1] @ k_.T) / np.sqrt(h))
+        pooled = att @ v_
+        xa = em._layer_norm(pooled, p["ln1_g"], p["ln1_b"]) @ p["Wo"]
+        z1 = em._gelu(xa @ p["W1"]) * em._sigmoid(xa @ p["Wg"])
+        x1 = em._layer_norm(xa + z1 @ p["W2"], p["ln2_g"], p["ln2_b"])
+        z2 = em._gelu(x1 @ p["W3"]) * em._sigmoid(x1 @ p["Wg3"])
+        u2 = x1 + z2 @ p["W4"]
+        mu, sd = float(u2.mean()), float(u2.std()) + 1e-6
+        ub = (u2 - mu) / sd
+        G3, B3 = p["ln3_g"], p["ln3_b"]
+        grads["ln3_g"] += dx2 * ub
+        grads["ln3_b"] += dx2
+        du = (G3 / sd) * (dx2 - dx2.mean() - ub * float(
+            (dx2 * ub).mean()))
+        grads["W4"] += np.outer(z2, du)
+        dz2 = du @ p["W4"].T
+        sig_b = em._sigmoid(x1 @ p["Wg3"])
+        gel = em._gelu(x1 @ p["W3"])
+        da = dz2 * sig_b * _gelu_grad(x1 @ p["W3"])
+        db = dz2 * gel * sig_b * (1.0 - sig_b)
+        grads["W3"] += np.outer(x1, da)
+        grads["Wg3"] += np.outer(x1, db)
+        return loss
+
+    # ── persistence + metrics ──────────────────────────────────────
+    def save(self) -> None:
+        try:
+            self.net.save(LIVE_NN_STATE)
+            with open(LIVE_NN_STATE + ".meta.json", "w",
+                      encoding="utf-8") as fh:
+                json.dump({"pretrained": bool(self.pretrained),
+                           "updates": int(self.updates)}, fh)
+            self._saved_at = time.time()
+        except Exception:
+            pass
+
+    def metrics(self) -> dict:
+        n_roll = len(self.rolling)
+        return {
+            "nn_version": ("edgenet-v1+pretrained" if self.pretrained
+                           else "edgenet-v1+online-only"),
+            "online_updates": int(self.updates),
+            "rolling_nn_wr": (round(sum(self.rolling) / n_roll, 4)
+                              if n_roll else None),
+            "rolling_n": n_roll,
+            "loss_ema": (round(self.loss_ema, 5)
+                         if self.loss_ema is not None else None),
+            "feature_attributions": dict(self.last_attr),
+            "buffer": len(self.buf),
+            "pretrained": bool(self.pretrained),
+            "ewc_lambda": _EWC_LAMBDA,
+            "note": ("bounded AdamW + PER + EWC on every settled trade; "
+                     "trunk frozen at its walk-forward prior"),
+        }
+
+
+_LIVE_NN: LiveOnlineNet | None = None
+
+
+def live_nn() -> LiveOnlineNet:
+    """Process-wide live network (one per engine)."""
+    global _LIVE_NN
+    if _LIVE_NN is None:
+        _LIVE_NN = LiveOnlineNet()
+    return _LIVE_NN

@@ -799,6 +799,13 @@ def brain_status() -> JSONResponse:
         ]
     except Exception:
         pass
+    # per-trade mutation & neuro-evolution (2026-12 Part 4): live
+    # generation / mutations / dominant circuit / WR delta for the UI
+    try:
+        from .brain import mutator as _brain_mutator
+        out["mutation"] = _brain_mutator().status()
+    except Exception:  # noqa: BLE001
+        pass
     return JSONResponse({"ok": True, **out})
 
 
@@ -1448,6 +1455,34 @@ async def learning_reset() -> JSONResponse:
     engine.learning.reset(engine)
     engine.learning.save(engine)
     return JSONResponse({"ok": True, "message": "learning state reset"})
+
+
+@app.get("/api/nn/status")
+async def nn_status() -> JSONResponse:
+    """Live neural network metrics (2026-12 mandate Part 3).
+
+    nn_version / online_updates / rolling_nn_wr / loss_ema /
+    feature_attributions — plus whether the walk-forward pre-train
+    artifact is present (honest ``pretrained: false`` when it is not).
+    """
+    from .learning import live_nn
+    from . import edge_model as _em
+    try:
+        metrics = live_nn().metrics()
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(e)},
+                            status_code=500)
+    return JSONResponse({
+        "ok": True,
+        **metrics,
+        "artifact": {"pretrained_available": _em.net_available(),
+                     "file": "data/models/edge_net.npz",
+                     "architecture": "residual gated MLP + temporal "
+                                     "attention (NumPy, CPU)",
+                     "rungs": list(_em.RUNGS),
+                     "features": list(_em.FEATURE_NAMES)},
+        "trained_by": "scripts/train_edge_model.py (walk-forward)",
+    })
 
 
 @app.get("/api/history/days")

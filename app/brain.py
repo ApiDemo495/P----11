@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import random
 import time
 
@@ -1192,3 +1193,271 @@ class BrainSystem:
         }
 
 # [removed 2026-11-23] empty_brain_consensus — dead code: zero references anywhere
+
+
+# ════════════════════════════════════════════════════════════════════
+# Part 4 (2026-12 mandate): PER-TRADE BRAIN MUTATION & NEURO-EVOLUTION
+#
+# On every settled trade the engine fans out here
+# (engine.note_settlement → mutate_on_settle): reward-prediction error
+# δ = outcome − forecast drives a bounded Hebbian update on the
+# runtime synaptic multipliers — a win strengthens the dominant
+# pathway and lifts the dopamine drift; a loss suppresses the weakest
+# pathway and SPAWNS a shadow genome that runs in trial against the
+# incumbent.  Promotion happens only when the trial window (≥10
+# settles) beats the parent's rolling window; a promoted configuration
+# whose rolling win rate degrades below its baseline is rolled back.
+# State persists in data/brain_mutation.json (runtime state — the
+# frozen connectome artifact assets/brain_real.json is never written).
+# ════════════════════════════════════════════════════════════════════
+MUTATION_STATE_FILE = os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "data", "brain_mutation.json")
+_MUT_PATHWAYS = ("mbon_approach", "mbon_avoid", "dan_pam", "dan_ppl1",
+                 "lateral_inhibition")
+_MUT_LR = 0.05
+_MUT_CLIP = (0.70, 1.40)
+_TRIAL_MIN = 10
+_ROLLBACK_WINDOW = 10
+
+
+class TradeMutator:
+    """Per-trade Hebbian + RPE synaptic update with safe promotion."""
+
+    def __init__(self, path: str | None = None) -> None:
+        self.path = path or MUTATION_STATE_FILE
+        self.generation = 0
+        self.mutations_applied = 0
+        self.bias = 0.0                      # dopamine drift (flywire drg)
+        self.pathways: dict[str, float] = {k: 1.0 for k in _MUT_PATHWAYS}
+        self.prev_pathways: dict[str, float] = dict(self.pathways)
+        self.prev_bias = 0.0
+        self.parent: list[bool] = []         # outcomes under incumbent
+        self.baseline_wr: float | None = None
+        self.mode = "parent"                 # parent | trial
+        self.shadow: dict | None = None
+        self.trial: list[bool] = []
+        self.trial_start_wr: float | None = None
+        self.log: list[dict] = []
+        self._rng = random.Random(20261212)
+        self._load()
+
+    # ── persistence ────────────────────────────────────────────────
+    def _load(self) -> None:
+        try:
+            import json
+            with open(self.path, encoding="utf-8") as fh:
+                d = json.load(fh)
+            self.generation = int(d.get("generation") or 0)
+            self.mutations_applied = int(d.get("mutations_applied") or 0)
+            self.bias = float(d.get("bias") or 0.0)
+            self.pathways = {str(k): float(v) for k, v in
+                             (d.get("pathways") or {}).items()
+                             if str(k) in _MUT_PATHWAYS} or self.pathways
+            self.parent = [bool(x) for x in (d.get("parent") or [])[-30:]]
+            self.baseline_wr = d.get("baseline_wr")
+            self.mode = str(d.get("mode") or "parent")
+            self.shadow = d.get("shadow")
+            self.trial = [bool(x) for x in (d.get("trial") or [])[-30:]]
+            self.log = list(d.get("log") or [])[-40:]
+        except (OSError, ValueError, TypeError):
+            pass
+
+    def _save(self) -> None:
+        try:
+            import json
+            import os as _os
+            _os.makedirs(_os.path.dirname(self.path) or ".", exist_ok=True)
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({
+                    "version": 1, "generation": self.generation,
+                    "mutations_applied": self.mutations_applied,
+                    "bias": round(self.bias, 6),
+                    "pathways": {k: round(v, 6)
+                                 for k, v in self.pathways.items()},
+                    "parent": self.parent[-30:],
+                    "baseline_wr": self.baseline_wr,
+                    "mode": self.mode, "shadow": self.shadow,
+                    "trial": self.trial[-30:], "log": self.log[-40:],
+                }, fh)
+            _os.replace(tmp, self.path)
+        except (OSError, ValueError):
+            pass
+
+    # ── the settle seam ────────────────────────────────────────────
+    def on_settle(self, *, symbol: str, tf: str, won: bool,
+                  p_hat: float | None = None,
+                  confidence: float = 0.0) -> dict:
+        try:
+            p = (float(p_hat) if p_hat is not None
+                 else float(confidence or 0.5))
+        except (TypeError, ValueError):
+            p = 0.5
+        p = min(max(p, 0.01), 0.99)
+        y = 1.0 if won else 0.0
+        delta = y - p                          # reward prediction error
+        changed = False
+        if self.mode == "trial":
+            self.trial.append(bool(won))
+            if len(self.trial) >= _TRIAL_MIN:
+                self._resolve_trial()
+        else:
+            # Hebbian: win strengthens the dominant pathway, loss
+            # suppresses the weakest one — bounded, never a blow-up.
+            if delta > 0:
+                dom = max(self.pathways, key=self.pathways.get)
+                before = self.pathways[dom]
+                self.pathways[dom] = min(
+                    _MUT_CLIP[1], before * (1.0 + _MUT_LR * min(delta, 1.0)))
+                self.bias = min(0.6, self.bias + 0.02 * delta)
+                changed = self.pathways[dom] != before
+            else:
+                weak = min(self.pathways, key=self.pathways.get)
+                before = self.pathways[weak]
+                self.pathways[weak] = max(
+                    _MUT_CLIP[0], before * (1.0 + _MUT_LR * delta))
+                self.bias = max(-0.6, self.bias + 0.02 * delta)
+                changed = self.pathways[weak] != before
+                # spawn only once the incumbent has a real record —
+                # comparing a 1-sample parent would "promote" noise
+                if self.shadow is None and len(self.parent) >= 10:
+                    self._spawn_shadow()
+            self.parent.append(bool(won))
+            if len(self.parent) > 30:
+                del self.parent[:-30]
+            if changed:
+                self.mutations_applied += 1
+                self.log.append({"ts": time.time(), "symbol": symbol,
+                                 "tf": tf, "delta": round(delta, 4),
+                                 "won": bool(won),
+                                 "bias": round(self.bias, 4)})
+                del self.log[:-40]
+        self._apply_flywire()
+        self._save()
+        return self.status()
+
+    def _spawn_shadow(self) -> None:
+        """Mutate weak synaptic edges + thresholds into a shadow genome."""
+        self.shadow = {
+            "pathways": {k: min(_MUT_CLIP[1], max(_MUT_CLIP[0],
+                           v * (1.0 + self._rng.uniform(-0.05, 0.05))))
+                         for k, v in self.pathways.items()},
+            "bias": max(-0.6, min(0.6, self.bias
+                                  + self._rng.uniform(-0.05, 0.05))),
+            "spawned_at": time.time(),
+        }
+        self.mode = "trial"
+        self.trial = []
+        self.trial_start_wr = self.rolling_wr()
+
+    def _resolve_trial(self) -> None:
+        """Promote the shadow only if it beat the parent; else rollback."""
+        trial_wr = sum(self.trial) / max(len(self.trial), 1)
+        parent_wr = (self.rolling_wr()
+                     if self.baseline_wr is None else self.baseline_wr)
+        if parent_wr is None:
+            parent_wr = 0.5
+        if trial_wr > parent_wr:
+            self.prev_pathways = dict(self.pathways)
+            self.prev_bias = self.bias
+            self.pathways = dict(self.shadow.get("pathways")
+                                 or self.pathways)
+            self.bias = float(self.shadow.get("bias") or self.bias)
+            self.baseline_wr = trial_wr
+            self.generation += 1
+            self.mutations_applied += 1
+            self.log.append({"ts": time.time(), "event": "promote",
+                             "trial_wr": round(trial_wr, 4),
+                             "parent_wr": round(parent_wr, 4),
+                             "generation": self.generation})
+        else:
+            self.log.append({"ts": time.time(), "event": "rollback",
+                             "trial_wr": round(trial_wr, 4),
+                             "parent_wr": round(parent_wr, 4)})
+        self.shadow = None
+        self.mode = "parent"
+        self.trial = []
+
+    def maybe_rollback(self) -> bool:
+        """After a promotion, roll back if the rolling window degrades
+        below the baseline the promotion was earned on."""
+        if self.mode != "parent" or self.baseline_wr is None:
+            return False
+        if len(self.parent) < _ROLLBACK_WINDOW:
+            return False
+        rolling = sum(self.parent[-_ROLLBACK_WINDOW:]) / _ROLLBACK_WINDOW
+        if rolling < float(self.baseline_wr) - 0.10:
+            self.pathways = dict(self.prev_pathways)
+            self.bias = self.prev_bias
+            self.generation += 1
+            self.log.append({"ts": time.time(), "event": "degrade-rollback",
+                             "rolling_wr": round(rolling, 4),
+                             "baseline": round(float(self.baseline_wr), 4),
+                             "generation": self.generation})
+            self.baseline_wr = None
+            self._save()
+            return True
+        return False
+
+    def rolling_wr(self) -> float | None:
+        if not self.parent:
+            return None
+        return round(sum(self.parent) / len(self.parent), 4)
+
+    def _apply_flywire(self) -> None:
+        """Push the dopamine drift into the LIVE connectome (only when
+        it is already built — never trigger a build from a settle)."""
+        try:
+            from . import flywire as _fw
+            inst = getattr(_fw, "_GLOBAL", None)
+            if inst is not None:
+                inst.drg = float(self.bias)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def status(self) -> dict:
+        dominant = max(self.pathways, key=self.pathways.get)
+        roll = self.rolling_wr()
+        base = self.baseline_wr
+        return {
+            "brain_generation": int(self.generation),
+            "mutations_applied": int(self.mutations_applied),
+            "active_dominant_circuit": (
+                f"{dominant} ×{self.pathways[dominant]:.3f}"),
+            "brain_wr_delta": (round(roll - float(base), 4)
+                               if (roll is not None and base is not None)
+                               else None),
+            "mode": self.mode,
+            "shadow_active": self.shadow is not None,
+            "bias_drg": round(self.bias, 4),
+            "pathways": {k: round(v, 4) for k, v in self.pathways.items()},
+            "rolling_wr": roll,
+            "baseline_wr": base,
+            "trial_n": len(self.trial),
+            "note": ("RPE Hebbian update per settle; shadow genome "
+                     "promotes only on a better trial window and rolls "
+                     "back on degradation"),
+        }
+
+
+_MUTATOR: TradeMutator | None = None
+
+
+def mutator() -> TradeMutator:
+    global _MUTATOR
+    if _MUTATOR is None:
+        _MUTATOR = TradeMutator()
+    return _MUTATOR
+
+
+def mutate_on_settle(*, symbol: str, tf: str, won: bool,
+                     p_hat: float | None = None,
+                     confidence: float = 0.0) -> dict:
+    """Module seam called by engine.note_settlement on every settle."""
+    out = mutator().on_settle(symbol=symbol, tf=tf, won=won,
+                              p_hat=p_hat, confidence=confidence)
+    try:
+        mutator().maybe_rollback()
+    except Exception:  # noqa: BLE001
+        pass
+    return out

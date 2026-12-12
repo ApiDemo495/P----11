@@ -8255,7 +8255,7 @@ class PredictionEngine:
             _live_seal = float(self.feed.prices().get(symbol, 0.0) or 0.0)
         except Exception:
             _live_seal = 0.0
-        return self.predlocks.seal(
+        _sealed = self.predlocks.seal(
             symbol, tf,
             direction=int(final.get("direction") or 0),
             # the entry is the FROZEN contract anchor when one exists —
@@ -8282,6 +8282,101 @@ class PredictionEngine:
             # the certified side flipping settle it first)
             max_hold_s=None,
         )
+        # Part 3: stash this window's feature readings so the live
+        # online network can train on the real settle (never on a
+        # re-read of the latest pass — the seal's own evidence).
+        try:
+            self._nn_seal_note(symbol, tf, final, _sealed)
+        except Exception:
+            pass
+        return _sealed
+
+    def _nn_seal_note(self, symbol: str, tf: str, final: dict,
+                      sealed: dict) -> None:
+        """Stash the 24-dim live reading sequence for the online NN.
+
+        16 tape slots come straight from the feed (price_reading) and
+        8 engine slots from this pass's own readings — any missing
+        subsystem reads an honest 0.0, never an invented value.  The
+        stash is consumed once at settlement (note_settlement).
+        """
+        if not isinstance(sealed, dict):
+            return
+        if not (sealed.get("id") or sealed.get("locked")
+                or sealed.get("status") == "open"):
+            return
+        from . import edge_model as em
+
+        def _f01(x) -> float:
+            try:
+                return float(min(1.0, max(0.0, float(x or 0.0))))
+            except (TypeError, ValueError):
+                return 0.0
+
+        def _s1(x) -> float:
+            try:
+                return float(max(-1.0, min(1.0, float(x or 0.0))))
+            except (TypeError, ValueError):
+                return 0.0
+
+        st = self.feed.state(symbol)
+        price16 = em.price_reading(list(getattr(st, "closes", []) or []),
+                                   list(getattr(st, "volumes", []) or [])
+                                   or None,
+                                   list(getattr(st, "times", []) or []) or None,
+                                   highs=list(getattr(st, "highs", []) or [])
+                                   or None,
+                                   lows=list(getattr(st, "lows", []) or [])
+                                   or None)
+        pa = final.get("price_action") or {}
+        if not isinstance(pa, dict):
+            pa = {"direction": pa}
+        disp = (self.display_systems or {}).get((symbol, tf)) or {}
+        ph = disp.get("physics") or {}
+        ufp = ph.get("ufp") if isinstance(ph, dict) else ph
+        emo = disp.get("emotion") or {}
+        brain = disp.get("brain") or {}
+        bgn = disp.get("bgn") or {}
+        engine8 = [
+            _f01(final.get("confidence")),
+            _s1((getattr(self, "_tier_s", None) or {}).get((symbol, tf))),
+            _s1(pa.get("score", pa.get("direction"))),
+            _s1(emo.get("aggregate")),
+            _s1(ufp.get("value") if isinstance(ufp, dict) else ufp),
+            _s1(brain.get("polarity")),
+            _f01(bgn.get("coherence") if isinstance(bgn, dict) else None),
+            _f01(final.get("hold_wr")),
+        ]
+        reading = em.make_reading(price16, engine8)
+        hist = getattr(self, "_nn_hist", None)
+        if hist is None:
+            hist = self._nn_hist = {}
+        dq = hist.get((symbol, tf))
+        if dq is None:
+            dq = hist[(symbol, tf)] = []
+        dq.append(reading)
+        del dq[:-em.SEQ_LEN]
+        stash = getattr(self, "_nn_stash", None)
+        if stash is None:
+            stash = self._nn_stash = {}
+        stash[(symbol, tf)] = list(dq)
+
+    @staticmethod
+    def _nn_rung_idx(lock: dict) -> int | None:
+        """Nearest candidate rung index for a sealed TP/SL ladder."""
+        try:
+            e = float(lock.get("entry") or 0.0)
+            tp = float(lock.get("tp") or 0.0)
+            sl = float(lock.get("sl") or 0.0)
+            stop = abs(e - sl)
+            if stop <= 0 or tp <= 0 or e <= 0:
+                return None
+            r = abs(tp - e) / stop
+            from .edge_model import RUNGS
+            return min(range(len(RUNGS)),
+                       key=lambda i: abs(RUNGS[i] - r))
+        except Exception:  # noqa: BLE001
+            return None
 
     def _save_cycles_state(self) -> None:
         """Persist display retargets only if the lock/cycle writer supports it.
@@ -8486,7 +8581,11 @@ class PredictionEngine:
                        if lock.get("p_target_cal") is not None
                        else lock.get("p_target")),
                 bps=lock.get("bps"), source="prediction_lock",
-                record_id=str(lock.get("id") or ""))
+                record_id=str(lock.get("id") or ""),
+                features=(getattr(self, "_nn_stash", None) or {}).pop(
+                    (symbol, tf), None),
+                side=int(lock.get("direction") or 1),
+                rung=self._nn_rung_idx(lock))
             self.predlocks.mark_learned(str(lock.get("id")))
         except Exception:
             log.exception("lock learning failed")
@@ -8496,7 +8595,10 @@ class PredictionEngine:
                         p_hat: float | None = None,
                         bps: float | None = None,
                         source: str = "prediction_lock",
-                        record_id: str | None = None) -> dict:
+                        record_id: str | None = None,
+                        features: Any = None,
+                        side: int | None = None,
+                        rung: int | None = None) -> dict:
         """Fan ONE settled trade into ledger + live NN + brain mutator.
 
         Single seam for every settlement path (sealed prediction locks,
@@ -8523,7 +8625,8 @@ class PredictionEngine:
             out["nn"] = live_nn().on_settle(
                 symbol=symbol, tf=tf, won=bool(won),
                 confidence=float(confidence or 0.0),
-                p_hat=p_hat, bps=(float(bps) if bps is not None else None))
+                p_hat=p_hat, bps=(float(bps) if bps is not None else None),
+                features=features, side=side, rung=rung)
         except ImportError:
             pass                       # live NN not landed yet
         except Exception:

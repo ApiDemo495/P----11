@@ -4563,11 +4563,44 @@ async function drillEmergency() {
 /* ═══════════ BRAINS ═══════════ */
 async function loadBrains() {
   try {
-    const [geo, sys, bst] = await Promise.all([
+    const [geo, sys, bst, nn] = await Promise.all([
       api("/api/brain-geometry"),
       api(`/api/systems?symbol=${S.symbol}`),
       api("/api/brain/status").catch(() => null),
+      api("/api/nn/status").catch(() => null),
     ]);
+    // ── Part 3/4 strip: live NN metrics + per-trade mutation ──
+    try {
+      const mut = bst?.mutation || {};
+      const chip = $("#nn-chip");
+      if (chip && nn) {
+        chip.textContent = `gen ${mut.brain_generation ?? 0} · mut ${mut.mutations_applied ?? 0}`;
+        chip.style.color = "var(--green)";
+        chip.style.border = "1px solid var(--green)";
+      }
+      const wrap = $("#nn-mut");
+      if (wrap && nn) {
+        const att = nn.feature_attributions || {};
+        const top = Object.entries(att).slice(0, 6)
+          .map(([k, v]) => `${esc(k)} ${v >= 0 ? "+" : ""}${v}`).join(" · ");
+        wrap.innerHTML = `
+          <div class="kv"><span>nn_version</span><b>${esc(nn.nn_version || "—")}${nn.pretrained === false ? ' <span class="dim">(online-only)</span>' : ""}</b></div>
+          <div class="kv"><span>online_updates</span><b>${nn.online_updates ?? 0}</b></div>
+          <div class="kv"><span>rolling_nn_wr</span><b>${nn.rolling_nn_wr != null ? Math.round(nn.rolling_nn_wr * 100) + "%" : "—"} <span class="dim">n=${nn.rolling_n ?? 0}</span></b></div>
+          <div class="kv"><span>loss_ema</span><b>${nn.loss_ema ?? "—"}</b></div>
+          <div class="kv"><span>brain_generation</span><b>${mut.brain_generation ?? 0}</b></div>
+          <div class="kv"><span>mutations_applied</span><b>${mut.mutations_applied ?? 0}</b></div>
+          <div class="kv"><span>active_dominant_circuit</span><b>${esc(mut.active_dominant_circuit || "—")}</b></div>
+          <div class="kv"><span>brain_wr_delta</span><b>${mut.brain_wr_delta != null ? (mut.brain_wr_delta >= 0 ? "+" : "") + mut.brain_wr_delta : "—"}</b></div>
+          <div class="kv"><span>mutation mode</span><b>${esc(mut.mode || "parent")}${mut.shadow_active ? " · shadow trial" : ""}</b></div>`;
+        const attrEl = $("#nn-attr");
+        if (attrEl) {
+          attrEl.textContent = top
+            ? `feature attributions (last settle): ${top}`
+            : "feature attributions appear after the first settled trade with features";
+        }
+      }
+    } catch (e2) { /* strip optional */ }
     const s = sys.systems?.[`${S.symbol}|${S.focusTf}`] || {};
     const br = s.brain || {};
     const isReal = String(geo.connectome_source || "").includes("real");
