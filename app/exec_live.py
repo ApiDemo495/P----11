@@ -242,6 +242,20 @@ def step_live_book(engine, block: dict, now: float | None = None) -> dict:
         if closed:
             filled.extend({"kind": "exit", "asset": symbol,
                            "n": len(closed)})
+            # Part 1.2: every paper-book exit fans out to the outcome
+            # log, the live neural network and the brain mutator on the
+            # same bar it closed — zero idle gap, one settlement seam.
+            for _ct in closed:
+                try:
+                    engine.note_settlement(
+                        symbol=symbol, tf="15m",
+                        won=(_ct.gross_bps > 0.0),
+                        confidence=0.0, bps=_ct.net_bps,
+                        source="paper_book",
+                        record_id=(f"book:{_ct.sleeve_id}:"
+                                   f"{_ct.entry_t}:{_ct.exit_t}"))
+                except Exception:
+                    log.exception("paper-book settlement fan-out failed")
         for sig in (block.get("signals") or []):
             if sig.get("asset") != symbol or sig.get("status") != "open":
                 continue

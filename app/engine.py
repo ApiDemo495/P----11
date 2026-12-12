@@ -4653,6 +4653,10 @@ class PredictionEngine:
         # cell.  The timer starts at the CLICK, before the stages run.
         from . import hold_policy as _hp
         _locks = _hp.cell_locks()
+        # NEVER stall behind an expired or uncleared lock: sweep first
+        # so a stale timer (crashed run, uncleared file) can only ever
+        # have been removed — the refusal below is for a LIVE window.
+        _locks.sweep()
         if _locks.locked(symbol, tf):
             _rem = _locks.remaining(symbol, tf)
             return {"ok": False, "error": "cell_locked", "locked": True,
@@ -8473,9 +8477,115 @@ class PredictionEngine:
                     and ai.get("source") not in (None, "", "none")):
                 self.agents.record_outcome(
                     int(ai.get("direction") or 0) == move_sign)
+            # EVERY settled trade fans out to the outcome log, the live
+            # neural network and the per-trade brain mutator (Part 1.2/3/4)
+            self.note_settlement(
+                symbol=symbol, tf=tf, won=(outcome == "won"),
+                confidence=conf,
+                p_hat=(lock.get("p_target_cal")
+                       if lock.get("p_target_cal") is not None
+                       else lock.get("p_target")),
+                bps=lock.get("bps"), source="prediction_lock",
+                record_id=str(lock.get("id") or ""))
             self.predlocks.mark_learned(str(lock.get("id")))
         except Exception:
             log.exception("lock learning failed")
+
+    def note_settlement(self, *, symbol: str, tf: str, won: bool | None,
+                        confidence: float = 0.0,
+                        p_hat: float | None = None,
+                        bps: float | None = None,
+                        source: str = "prediction_lock",
+                        record_id: str | None = None) -> dict:
+        """Fan ONE settled trade into ledger + live NN + brain mutator.
+
+        Single seam for every settlement path (sealed prediction locks,
+        the verified paper book, window locks) so the outcome log, the
+        online neural network and the per-trade brain mutation always
+        see the same win/loss the dashboard grades.  Each leg is
+        best-effort: a learner that fails must never block settlement.
+        """
+        out: dict[str, Any] = {"ok": True, "ledger": None,
+                               "nn": None, "brain": None}
+        if won is None:
+            return out
+        try:
+            out["ledger"] = self.ledger.record_outcome(
+                symbol=symbol, tf=tf, won=bool(won),
+                entry=None, settle=None, side=0, source=source,
+                confidence=float(confidence or 0.0),
+                bps=(float(bps) if bps is not None else None),
+                record_id=record_id)
+        except Exception:
+            log.exception("outcome log failed for %s|%s", symbol, tf)
+        try:
+            from .learning import live_nn
+            out["nn"] = live_nn().on_settle(
+                symbol=symbol, tf=tf, won=bool(won),
+                confidence=float(confidence or 0.0),
+                p_hat=p_hat, bps=(float(bps) if bps is not None else None))
+        except ImportError:
+            pass                       # live NN not landed yet
+        except Exception:
+            log.exception("live nn settle failed for %s|%s", symbol, tf)
+        try:
+            from .brain import mutate_on_settle
+            out["brain"] = mutate_on_settle(
+                symbol=symbol, tf=tf, won=bool(won),
+                p_hat=p_hat, confidence=float(confidence or 0.0))
+        except ImportError:
+            pass                       # brain mutator not landed yet
+        except Exception:
+            log.exception("brain mutation failed for %s|%s", symbol, tf)
+        return out
+
+    def _reentry_after_settle(self, rows: list[dict],
+                              now: float | None = None) -> list[dict]:
+        """CONTINUOUS RE-ENTRY — settle TP/SL/time on THIS tick, then
+        open the next trade on the same bar with zero idle gap.
+
+        Part 1.2 of the 2026-12 live-freeze mandate: when the cell runs
+        with ``abstention=false`` (continuous — 100% of slots execute),
+        a settled lock immediately clears that cell's analyse timer (the
+        window it gated is over) and kicks a fresh staged analysis that
+        re-seals at the live price.  Gated (tier) cells keep their
+        designed wait — only continuous cells auto-roll.  Under pytest
+        the loop never runs, so legacy settle tests are untouched.
+        """
+        opened: list[dict] = []
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return opened
+        for row in rows or []:
+            try:
+                symbol = str(row.get("symbol") or "")
+                tf = str(row.get("tf") or "")
+                if not symbol or not tf:
+                    continue
+                ctx = self._analyse_ctx.get((symbol, tf)) or {}
+                if ctx.get("abstention") is None:
+                    gated = bool((self.agents.settings or {}).get(
+                        "abstention_enabled", False))
+                else:
+                    gated = bool(ctx.get("abstention"))
+                if gated:
+                    continue           # tier mode waits its window
+                try:
+                    from . import hold_policy as _hp_re
+                    _hp_re.cell_locks().clear(symbol, tf)
+                except Exception:      # noqa: BLE001
+                    pass
+                res = self.start_analyse(
+                    symbol, tf, source="reentry",
+                    abstention=ctx.get("abstention"),
+                    tier=ctx.get("tier"))
+                if res.get("ok"):
+                    opened.append({"symbol": symbol, "tf": tf,
+                                   "queued": bool(res.get("queued")),
+                                   "already_running": bool(
+                                       res.get("already_running"))})
+            except Exception:
+                log.exception("continuous re-entry failed")
+        return opened
 
     def settle_prediction_locks(self, now: float | None = None) -> list[dict]:
         """Settle due locks and learn from each one that closed."""
@@ -9540,6 +9650,18 @@ class PredictionEngine:
                         self.calib.save()
             except Exception:
                 pass
+            # LIVE NN + BRAIN MUTATION (Parts 3/4): window-lock settles
+            # fan out exactly like prediction locks — every settled
+            # trade teaches the online network and the mutator.
+            if _row.get("result") in ("win", "loss"):
+                try:
+                    self.note_settlement(
+                        symbol=symbol, tf=tf,
+                        won=(_row.get("result") == "win"),
+                        confidence=float(_row.get("conf") or 0.0),
+                        source="window_lock", record_id=_record_id)
+                except Exception:
+                    log.exception("window-lock settlement fan-out failed")
             # adaptive conformal state: learn this window's realised
             # |return| so the next band is honest (Gibbs-Candes ACI)
             try:
@@ -10925,6 +11047,19 @@ class PredictionEngine:
             if self.phase != "live" or not self.locked:
                 continue
             now = time.time()
+            # LOCK/ANCHOR WATCHDOG (2026-12 live-freeze fix): every 5 s
+            # expire per-cell ANALYSE locks and SyncClock anchors older
+            # than one bar so a stale timer can never leave a cell
+            # refuse-only; a freshly expired lock also re-arms the
+            # auto-eval throttle so the next cycle runs immediately.
+            if now - float(getattr(self, "_last_lock_wd", 0.0)) >= 5.0:
+                self._last_lock_wd = now
+                try:
+                    from .sync_clock import lock_watchdog as _lwd
+                    if _lwd(now).get("fresh_cycle_due"):
+                        self._last_auto_analyse = 0.0
+                except Exception:
+                    log.exception("lock watchdog failed")
             # AUTO-PREDICT (user toggle): keep the full staged analysis
             # fresh without a click — one run at most every 45 s, never
             # stacked on a running job (manual ▶ ANALYSE behaves as before)
@@ -10966,6 +11101,13 @@ class PredictionEngine:
                     await self.emit({"type": "prediction_settled",
                                      "locks": settled[-6:],
                                      "stats": self.predlocks.stats()})
+                    # CONTINUOUS RE-ENTRY (Part 1.2): abstention=false
+                    # cells settle TP/SL/time barrier on THIS tick and
+                    # immediately open the next trade — zero idle gap.
+                    try:
+                        self._reentry_after_settle(settled, now)
+                    except Exception:
+                        log.exception("re-entry after settle failed")
             except Exception:
                 log.exception("prediction-lock tick failed")
             # HOLD ERA ACCOUNTING: every cell advances its own

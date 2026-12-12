@@ -44,6 +44,21 @@ from .models import FormulaContext
 
 log = logging.getLogger("warmup")
 
+
+def watchdog(now: float | None = None) -> dict[str, Any]:
+    """Boot-side twin of :func:`app.sync_clock.lock_watchdog`.
+
+    The warm-up replay anchors every candidate start to an absolute
+    grid; after a long pause (tab sleep, suspended process) those
+    anchors — and any per-cell ANALYSE lock — can be older than one
+    bar interval.  This watchdog expires them and reports
+    ``fresh_cycle_due`` so the engine forces a fresh evaluation cycle
+    instead of replaying against a dead anchor.  Cheap (dict scans
+    only); safe to call at any cadence.
+    """
+    from .sync_clock import lock_watchdog
+    return lock_watchdog(now)
+
 # windows replayed per (asset, timeframe).  tf1 is cheap and settles the
 # most often, so it carries the largest sample; the long horizons only need
 # enough to clear the n≥8/n≥40 scorecard gates and to pool forward buckets.

@@ -49,6 +49,11 @@ class SettlementLedger:
                                 f"predict4_test_ledger_{os.getpid()}.json")
         self.path = path or LEDGER_FILE
         self.rows: dict[str, list[dict]] = {}
+        #: EVERY settled trade (prediction lock, paper book, window
+        #: lock) as a flat outcome log — separate from the per-(symbol,
+        #: tf) window buckets so feeding the live learners can never
+        #: move a published win rate (2026-12 mandate, Part 1.2).
+        self.outcomes: list[dict] = []
         self.settle_calls = 0
         self.last_settle_ts = 0.0
         self.last_settle: dict = {}
@@ -68,6 +73,10 @@ class SettlementLedger:
                 raw = data.get("rows") if isinstance(data, dict) else None
                 if not isinstance(raw, dict):
                     raw = {}
+                oc = data.get("outcomes") if isinstance(data, dict) else None
+                self.outcomes = ([dict(r) for r in oc
+                                  if isinstance(r, dict)][-2000:]
+                                 if isinstance(oc, list) else [])
                 self.rows = {}
                 for key, values in (raw or {}).items():
                     if not isinstance(values, list):
@@ -83,6 +92,7 @@ class SettlementLedger:
                     self.rows[str(key)] = valid_rows
             except (OSError, ValueError, TypeError):
                 self.rows = {}
+                self.outcomes = []
             self.settle_calls = 0
             self.last_settle_ts = 0.0
             self.last_settle = {}
@@ -112,7 +122,9 @@ class SettlementLedger:
                 os.makedirs(directory, exist_ok=True)
                 fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    json.dump({"rows": self.rows}, fh, allow_nan=False)
+                    json.dump({"rows": self.rows,
+                               "outcomes": self.outcomes[-2000:]},
+                              fh, allow_nan=False)
                     fh.flush()
                     os.fsync(fh.fileno())
                 os.replace(tmp, self.path)
@@ -249,6 +261,57 @@ class SettlementLedger:
                                 "entry": row["entry"]}
             self.totals[result] = self.totals.get(result, 0) + 1
             return {**row, "_persisted": True}
+
+    def record_outcome(self, *, symbol: str, tf: str, won: bool,
+                       entry: float | None = None,
+                       settle: float | None = None, side: int = 0,
+                       source: str = "prediction_lock",
+                       confidence: float | None = None,
+                       bps: float | None = None,
+                       record_id: str | None = None) -> dict:
+        """Append one settled trade to the outcome log (Part 1.2).
+
+        Idempotent on ``record_id`` (a crash-replay never double-counts),
+        capped at 2000 rows in memory and persisted with the window
+        buckets.  Deliberately does NOT touch ``rows``/``stats()``: the
+        published per-cell win rates stay exactly what the certified
+        window contract computes.
+        """
+        rid = str(record_id)[:240] if record_id else None
+        with self._lock:
+            if rid and any(r.get("record_id") == rid
+                           for r in self.outcomes):
+                return {"_duplicate": True, "record_id": rid}
+            row = {
+                "ts": time.time(), "symbol": str(symbol)[:16],
+                "tf": str(tf)[:16], "result": "win" if won else "loss",
+                "source": str(source)[:32],
+                "entry": _finite(entry), "settle": _finite(settle),
+                "side": int(side or 0),
+                "conf": (round(float(confidence), 4)
+                         if confidence is not None else None),
+                "bps": _finite(bps),
+            }
+            if rid:
+                row["record_id"] = rid
+            self.outcomes.append(row)
+            if len(self.outcomes) > 2000:
+                del self.outcomes[:-2000]
+            self.save()
+            return row
+
+    def outcome_stats(self) -> dict:
+        """Rolling counters over the outcome log (live NN/UI feed)."""
+        with self._lock:
+            graded = [r for r in self.outcomes
+                      if r.get("result") in ("win", "loss")]
+            wins = sum(1 for r in graded if r.get("result") == "win")
+            return {
+                "n": len(graded), "wins": wins,
+                "losses": len(graded) - wins,
+                "hit_rate": round(wins / len(graded), 4) if graded else None,
+                "last_ts": (graded[-1].get("ts") if graded else None),
+            }
 
     def stats(self, symbol: str, tf: str) -> dict:
         rows = self.rows.get(self._key(symbol, tf), [])

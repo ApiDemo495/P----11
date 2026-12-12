@@ -2874,6 +2874,37 @@ function renderCells() {
     }
   }
 }
+/* LIVE HEARTBEAT (2026-12 mandate Part 1.3): one visible strip that
+   proves the stream is alive — Last-Updated timestamp, active-trade
+   progress and the settled counter — rebuilt from state we ALREADY
+   hold on every 1 Hz master tick (no second interval, H-2 intact). */
+function renderLiveChip() {
+  const upd = $("#live-updated");
+  if (!upd) return;
+  const t = S._lastTickAt || S.lastHttpAt || 0;
+  if (t > 0) {
+    const d = new Date(t + (S.serverOffset || 0));
+    upd.textContent = `${String(d.getHours()).padStart(2, "0")}:`
+      + `${String(d.getMinutes()).padStart(2, "0")}:`
+      + `${String(d.getSeconds()).padStart(2, "0")}`;
+  } else {
+    upd.textContent = "waiting…";
+  }
+  const st = S.predStats || {};
+  const tr = $("#live-trade");
+  if (tr) {
+    const open = Number(st.open || 0);
+    tr.textContent = open > 0 ? `${open} active` : "idle";
+  }
+  const se = $("#live-settled");
+  if (se) {
+    const graded = Number(st.graded || 0);
+    const hit = st.hit_rate != null && graded > 0
+      ? ` @${Math.round(st.hit_rate * 100)}%` : "";
+    se.textContent = `${graded}${hit}`;
+  }
+}
+
 /* 1 s countdown updater — runs inside THE one master setInterval */
 function updateCellsTick() {
   if (!S.cells) return;
@@ -5924,12 +5955,21 @@ setInterval(() => {
     const bc = $("#boot-clock");
     if (bc) bc.textContent = `${Math.floor(rem / 60)}:${String(Math.floor(rem % 60)).padStart(2, "0")}`;
   }
+  // 1b) LIVE heartbeat strip (Part 1.3) — 1 Hz from state we already
+  //     hold: last tick/REST time, active-trade count, settled counter.
+  try { renderLiveChip(); } catch (e) { /* chip optional */ }
   // 2) REST safety net every other tick (~2s) — keeps header honest.
   //    Coalesced: one snapshot request in flight at a time, latest wins.
   if (_tickN % 2 === 0 && Date.now() - S.lastMsgAt >= 4000) {
     schedRun("snapshot", () => api("/api/snapshot").then(applySnapshot));
   }
   if (_tickN % 5 === 0) { pollChartLink(); pollBacktest(); pollProfitBook(); pollV5(); }
+  // settled-trade counter stays honest even when the WS event is missed
+  if (_tickN % 10 === 0) {
+    schedRun("predstats", () => api("/api/predictions/stats")
+      .then(j => { if (j && j.ok !== false) S.predStats = j; })
+      .catch(() => {}));
+  }
   // issue 3: analyse REST reconciliation runs on THIS timer (every ~2 s
   // while a poll budget is open) — never a second setInterval (H-2)
   if (_tickN % 2 === 0 && S._anPollUntil && Date.now() < S._anPollUntil) {
