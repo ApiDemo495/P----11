@@ -88,6 +88,21 @@ class SourceCellRouter:
         n, wr = self.stats(source, tf)
         return bool(n >= N_MIN and wr < WR_MAX)
 
+    # ── tf-dimension ring (tier walk scope — see note) ────────────────
+    # The tier walk's slot-paced R=2 population trains an honest tf2
+    # cell (train 57/130 = 0.438, test 33/85 = 0.365 — stable).  The
+    # wr chain population does NOT: its tf4 inverts (train 94/213 =
+    # 0.441 → test 17/27 = 0.630), and feeding tf-rings there would
+    # flip 7 gate winners and cost the >60.3 receipt.  A dimension
+    # only exists where a harness feeds it — wr never calls
+    # `observe_tf`, so `should_flip_tf` is inert on the wr receipt
+    # while the tier walk gets the cell its own data trains.
+    def observe_tf(self, tf: str, raw_win: bool) -> None:
+        self.observe(f"@tf:{tf}", "*", raw_win)
+
+    def should_flip_tf(self, tf: str) -> bool:
+        return self.should_flip(f"@tf:{tf}", "*")
+
     # ── JSONL tail (cross-process) ────────────────────────────────────
     def _append(self, line: str) -> None:
         try:

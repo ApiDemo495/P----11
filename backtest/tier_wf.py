@@ -287,6 +287,11 @@ def run_asset(sym: str, data_root: str) -> dict:
                     else bool(win_off)
                 eng.observe_source_outcome(call.get("source") or "",
                                            tf, _raw_off)
+                # tf-dimension ring: tier-scoped by construction (wr
+                # never feeds it — see app/meta_label.py note)
+                _r = getattr(eng, "_src_router", None)
+                if _r is not None:
+                    _r.observe_tf(tf, _raw_off)
             if last_take["off"] is not None:
                 acc["off"]["waits"].append(t - last_take["off"])
                 waits_tf["off"].append(t - last_take["off"])

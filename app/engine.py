@@ -3327,7 +3327,8 @@ class PredictionEngine:
                         _on = True
                     if _on:
                         continue
-                    if _router.should_flip(_src, _tf):
+                    if (_router.should_flip(_src, _tf)
+                            or _router.should_flip_tf(_tf)):
                         _res["direction"] = -_d
                         _res["meta_flip"] = True
                         _router.flips_issued += 1
