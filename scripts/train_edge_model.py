@@ -41,8 +41,11 @@ N_RUNGS = (0.5, 1.0, 1.5, 2.0)
 EPOCHS = int(os.environ.get("NN_EPOCHS", "8"))
 BATCH = 64
 TRAIN_CAP = int(os.environ.get("NN_TRAIN_CAP", "8000"))
-LR = 3e-3
-LR_MIN = 3e-4
+# NN_LR: the stack receipt swept LR on fold 1 — 3e-3 underfits
+# (test 0.6667 vs 0.6561 at 1e-1); default keeps the shipped
+# train_edgenet protocol byte-identical.
+LR = float(os.environ.get("NN_LR", "3e-3"))
+LR_MIN = LR / 10.0
 WD = 1e-4          # L2 (decoupled, AdamW)
 DROPOUT = 0.10
 WARM = 130         # rows skipped so every rolling window is full
