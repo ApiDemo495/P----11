@@ -134,6 +134,7 @@ def run_asset(sym: str, data_root: str) -> list[dict]:
                     "source": str(r.get("direction_source") or "?"),
                     "conf": float(r.get("confidence") or 0.0),
                     "atr": float(r.get("atr") or 0.0),
+                    "meta_flip": bool(r.get("meta_flip")),
                     # Part 4 capture (additive): the card's own
                     # calibrated P(win) — the primary signal the
                     # meta-label stack needs
@@ -180,6 +181,13 @@ def run_asset(sym: str, data_root: str) -> list[dict]:
             sl_d = FALLBACK_SL_FRAC * entry
         path = [(b.h, b.l, b.c) for b in bars[t + 1:t + W + 1]]
         win, bps, exit_i = settle(entry, side, sl_d, R, path)
+        # Part 4: feed the source-cell router the RAW published-side
+        # outcome (a meta flip inverts it) — walk-forward
+        try:
+            _raw = (not win) if call.get("meta_flip") else bool(win)
+            eng.observe_source_outcome(call.get("source") or "", tf, _raw)
+        except Exception:  # noqa: S110
+            pass
         # FULL round trip (fee + slippage both legs). Until 2026-11-29
         # this charged FRICTION_BPS once — half a round trip per
         # completed trade — flattering every equity number (see
@@ -197,6 +205,7 @@ def run_asset(sym: str, data_root: str) -> list[dict]:
             # Part 4 capture (additive — no lever touched)
             "conf": call["conf"],
             "p_correct": call.get("p_correct"),
+            "meta_flip": bool(call.get("meta_flip")),
         })
         if model == "chain":
             nxt = exit_bar + 1               # never out of the market

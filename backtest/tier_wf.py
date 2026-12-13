@@ -190,6 +190,11 @@ def run_asset(sym: str, data_root: str) -> dict:
                     "direction": int(r.get("direction") or 0),
                     "conf": float(r.get("confidence") or 0.0),
                     "atr": float(r.get("atr") or 0.0),
+                    # Part 4: source + meta-flip provenance so the off
+                    # walk can feed the source-cell router the RAW
+                    # published-side outcome after each settle
+                    "source": str(r.get("direction_source") or "?"),
+                    "meta_flip": bool(r.get("meta_flip")),
                 }
             call_cache[(t, "*")] = {"ok": True}
         return call_cache[key]
@@ -263,13 +268,26 @@ def run_asset(sym: str, data_root: str) -> dict:
             # ── OFF: continuous, canonical 2:1, every slot ────────────
             win_off, bps_off, _ = settle(entry, side, sl_d, 2.0, path)
             bps_off -= rt
+            # Part 4: feed the source-cell router the RAW published
+            # side's outcome (flip inverts it) — walk-forward, so the
+            # next slot's decision sees only outcomes already settled.
+            try:
+                _raw_off = (not win_off) if call.get("meta_flip") \
+                    else bool(win_off)
+                eng.observe_source_outcome(call.get("source") or "",
+                                           tf, _raw_off)
+            except Exception:  # noqa: S110
+                pass
             if last_take["off"] is not None:
                 acc["off"]["waits"].append(t - last_take["off"])
                 waits_tf["off"].append(t - last_take["off"])
             acc["off"]["taken"].append(
                 {"train": train, "win": win_off, "bps": bps_off,
                  "r": 2.0, "p": None, "warmup": False,
-                 "tf": tf, "conf": conf})
+                 "tf": tf, "conf": conf,
+                 # Part 4: source provenance for the (source, tf)
+                 # cell analysis (additive audit field)
+                 "source": call.get("source") or "?"})
             seed_rows.append({"tf": tf, "r": 2.0, "conf": conf,
                               "win": bool(win_off), "warmup": False,
                               "fam": fam})
@@ -486,7 +504,8 @@ def run_asset(sym: str, data_root: str) -> dict:
                         {"train": train, "win": win, "bps": bps,
                          "r": r_sel, "p": p_gate, "warmup": warm,
                          "tf": tf, "conf": conf, "s": _s,
-                         "psrc": gate_src})
+                         "psrc": gate_src,
+                         "source": call.get("source") or "?"})
                     seed_rows.append({"tf": tf, "r": r_sel,
                                       "conf": conf, "win": bool(win),
                                       "warmup": warm, "fam": fam,

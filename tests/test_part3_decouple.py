@@ -21,11 +21,20 @@ import os
 import pytest
 
 from app import brain as brain_mod
-from app.calib import (CONT_STORE, STORE, TIER_STORE,
-                       ContinuousCalibrator, continuous_calibrator,
-                       tier_calibrator, wilson_lcb)
-from app.verdict import (ContinuousPolicyEngine, continuous_policy,
-                         worth_the_trade, worth_the_trade_routed)
+from app.calib import (
+    CONT_STORE,
+    STORE,
+    TIER_STORE,
+    ContinuousCalibrator,
+    continuous_calibrator,
+    wilson_lcb,
+)
+from app.verdict import (
+    ContinuousPolicyEngine,
+    continuous_policy,
+    worth_the_trade,
+    worth_the_trade_routed,
+)
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SEED_V1 = os.path.join(REPO, "backtest", "results",
@@ -88,7 +97,9 @@ def test_off_seeds_leave_on_files_untouched(tmp_path):
     assert _md5(ON_BRAIN) == on_before, "OFF run moved the ON brain checkpoint"
     assert _md5(STORE) == calib_before, "OFF run moved the ON isotonic store"
     assert _md5(TIER_STORE) == tier_before, "OFF run moved the ON tier lanes"
-    assert cont_saved or True  # mutator may be stateless until promote
+    # the mutator may stay stateless until its first promotion — what
+    # matters is that nothing landed on the ON files above
+    _ = cont_saved
 
     # cleanup so later runs see a clean OFF store
     if os.path.exists(OFF_BRAIN):
@@ -152,8 +163,8 @@ def test_continuous_policy_engine_tags_off_cards():
 
 
 def test_routed_matches_direct_for_on_and_off():
-    kw = dict(direction=1, confidence=0.6, entry=100.0,
-              tp=104.0, sl=98.0, ratio=2.0)
+    kw = {"direction": 1, "confidence": 0.6, "entry": 100.0,
+          "tp": 104.0, "sl": 98.0, "ratio": 2.0}
     on_direct = worth_the_trade(**kw, abstention_enabled=True)
     on_routed = worth_the_trade_routed(**kw, abstention_enabled=True)
     assert on_routed == on_direct           # ON path bit-identical

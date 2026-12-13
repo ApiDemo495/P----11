@@ -814,6 +814,10 @@ class PredictionEngine:
         self._fw_last_vote: dict[tuple[str, str], float] = {}
         self._last_raws: dict[tuple[str, str], dict] = {}
         self._calib_pending: dict[tuple[str, str], float] = {}
+        # PART 4 (2026-12-13) — adaptive source-cell direction router
+        # (app/meta_label.py): OFF-only side flips, never a drop
+        from .meta_label import source_router
+        self._src_router = source_router()
         # last realised move already counted in the calibration rings, so the
         # two grading paths cannot book the same window twice
         self._calib_done: dict[tuple[str, str], float] = {}
@@ -3303,7 +3307,44 @@ class PredictionEngine:
             self.cci.store_price(symbol, price)
             self.readiness["formulas"] = True
             self.readiness["weights"] = True
+        # PART 4 — OFF-only source-cell meta flip (app/meta_label.py):
+        # when a (source, tf) cell's walk-forward raw record is
+        # measurably losing (n ≥ 100, wr < 0.46), ship the MIRRORED
+        # side — the trade still executes (0 abstentions); only the
+        # side changes.  abstention=true (ON) is never touched: its
+        # receipts are frozen.
+        try:
+            _router = getattr(self, "_src_router", None)
+            if _router is not None:
+                for _tf, _res in results.items():
+                    _d = int(_res.get("direction") or 0)
+                    _src = str(_res.get("direction_source") or "")
+                    if _d not in (1, -1) or not _src:
+                        continue
+                    try:
+                        _on = bool(self._tier_ctx(symbol, _tf)[0])
+                    except Exception:  # noqa: BLE001
+                        _on = True
+                    if _on:
+                        continue
+                    if _router.should_flip(_src, _tf):
+                        _res["direction"] = -_d
+                        _res["meta_flip"] = True
+                        _router.flips_issued += 1
+        except Exception:
+            log.exception("meta router flip failed %s", symbol)
         return results
+
+    def observe_source_outcome(self, source: str, tf: str,
+                               raw_win: bool) -> None:
+        """Part 4 seam: report a settled trade's RAW published-side
+        outcome to the source-cell router (harnesses after their own
+        settle; live from note_settlement).  `raw_win` must be the
+        un-flipped call's outcome — if the shipped side was the
+        router's flip, pass the inverse of the settle result."""
+        r = getattr(self, "_src_router", None)
+        if r is not None:
+            r.observe(source, tf, bool(raw_win))
 
     # ==================================================================
     # visualization data (Section 9)
