@@ -150,3 +150,25 @@ def test_observe_passthrough_and_save_roundtrip(tmp_path):
 def test_constants_match_receipt():
     assert N_MIN == 100
     assert WR_MAX == 0.46
+
+
+def test_tf_dimension_ring_is_feed_scoped(tmp_path) -> None:
+    """The tf-dimension flips only where a harness feeds it.
+
+    Tier's walk trains an honest tf2 cell; the wr chain walk inverts
+    on tf4 under the same constants, so wr never feeds tf-rings and
+    `should_flip_tf` is inert there (receipt: wr chain gate 237/390).
+    """
+    r = SourceCellRouter(str(tmp_path / "cell_router.json"))
+    r.load()
+    r.observe_tf("tf2", False)          # one loss, n=1 < 100
+    assert not r.should_flip_tf("tf2")
+    for _ in range(99):
+        r.observe_tf("tf2", False)       # n=100, wr=0.0 < 0.46
+    assert r.should_flip_tf("tf2")
+    r.observe_tf("tf4", True)
+    assert not r.should_flip_tf("tf4")
+    # wr-scope: no tf ring at all -> never flips tf4 there
+    r2 = SourceCellRouter(str(tmp_path / "cell_router2.json"))
+    r2.load()
+    assert not r2.should_flip_tf("tf4")
