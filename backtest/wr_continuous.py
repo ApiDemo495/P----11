@@ -97,6 +97,14 @@ def run_asset(sym: str, data_root: str) -> list[dict]:
     ds = DataSlice(bars)
 
     pred = AppPredictor()
+    # Deterministic boot: the 60s feed wait otherwise lets blocked-
+    # network timing seed engine state (binance partial ticks race
+    # emotions/learning during boot -> walk divergence).  The walk
+    # overwrites feed state with the tape anyway (set_state below).
+    try:
+        pred.feed.ready.set()
+    except Exception:  # noqa: BLE001, S110
+        pass
     pred.boot()
     eng = pred.engine
     # Part 4 determinism: the connectome normally loads on a
@@ -105,8 +113,24 @@ def run_asset(sym: str, data_root: str) -> list[dict]:
     # 390).  Load it synchronously before any decision.
     try:
         eng.brains.fw.ensure()
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001, S110
         pass
+    # ISOLATION + determinism: the news seed carries wall-clock
+    # timestamps (time.time() at boot) — live news is leakage for a
+    # tape walk and its age features made the walk non-reproducible
+    # (chain-R1 gate drifted 237 -> 233 across identical runs).
+    eng.news.items = []
+    # ...and learning's deep-cycle windows are wall-clock deadlines
+    # (app/learning.py:919 time.time() + PERIOD) — the walk's
+    # decisions then depended on real-time pacing (machine load moved
+    # the gate 233 -> 236 across identical runs).  Freeze the clock
+    # for the walk: every deadline is set and read at the same frozen
+    # instant, so the walk is reproducible.  Boot is done — nothing
+    # after this point needs a moving clock (saves are isolated to
+    # tmp stores anyway).
+    import time as _time_mod
+    _frozen_now = _time_mod.time()
+    _time_mod.time = lambda: _frozen_now
 
     def set_state(sym2: str, bars2) -> None:
         st = pred.feed.state(sym2)
