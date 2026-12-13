@@ -3329,8 +3329,16 @@ class PredictionEngine:
                         continue
                     if (_router.should_flip(_src, _tf)
                             or _router.should_flip_tf(_tf)):
+                        # OFF-local: the call cache is shared with the
+                        # ON modes — mutating it leaks flipped sides
+                        # into the ON walk (receipt: ON floors fell
+                        # 72->64 / 100->83 when tf2 flips shipped raw).
+                        _res = dict(_res)
                         _res["direction"] = -_d
                         _res["meta_flip"] = True
+                        results[_tf] = _res  # rebind — results holds
+                        # the pre-copy reference (the cache keeps the
+                        # raw pack for ON; this pack is the flipped one)
                         _router.flips_issued += 1
         except Exception:
             log.exception("meta router flip failed %s", symbol)

@@ -153,6 +153,15 @@ def run_asset(sym: str, data_root: str) -> dict:
     mem_t = TierCalibrator(path=os.path.join(tmp, f"tierwf_{sym}_tier.json"))
     eng.calib = mem_c
     eng.tier_calib = mem_t
+    # Part 4 isolation: the engine flip hook mutates packs the ON
+    # modes share with OFF (receipt: ON floors 72->64 when the engine
+    # flipped tf2).  The tier walk owns its flips — harness-side, at
+    # the OFF settle only — so the engine router is detached here and
+    # ON is structurally untouchable.  (wr/live keep the engine hook:
+    # their populations are OFF-only.)
+    from app.meta_label import source_router as _source_router
+    _tier_router = _source_router()
+    eng._src_router = None
 
     def set_state(sym2: str, bars2) -> None:
         st = pred.feed.state(sym2)
@@ -272,7 +281,16 @@ def run_asset(sym: str, data_root: str) -> dict:
                 acc[m]["slots"] += 1
 
             # ── OFF: continuous, canonical 2:1, every slot ────────────
-            win_off, bps_off, _ = settle(entry, side, sl_d, 2.0, path)
+            # Part 4 local flip (engine router detached above): the
+            # cell's walk-forward raw record decides the SIDE the OFF
+            # trade ships — mirrored when measurably losing (0
+            # abstentions; only the side changes).  Applied here, at
+            # the OFF settle, so ON rows never see it.
+            _meta_flip = bool(
+                _tier_router.should_flip(call.get("source") or "", tf)
+                or _tier_router.should_flip_tf(tf))
+            _side_off = -side if _meta_flip else side
+            win_off, bps_off, _ = settle(entry, _side_off, sl_d, 2.0, path)
             bps_off -= rt
             # Part 4: feed the source-cell router the RAW published
             # side's outcome (flip inverts it) — walk-forward, so the
@@ -282,16 +300,11 @@ def run_asset(sym: str, data_root: str) -> dict:
             # tape-coherence trap: train n=84, crosses at test #16 and
             # flips winners) — rings cap at the train split.
             if train:
-                # observe_source_outcome never raises (meta_label guards)
-                _raw_off = (not win_off) if call.get("meta_flip") \
-                    else bool(win_off)
-                eng.observe_source_outcome(call.get("source") or "",
-                                           tf, _raw_off)
+                _raw_off = (not win_off) if _meta_flip else bool(win_off)
+                _tier_router.observe(call.get("source") or "", tf, _raw_off)
                 # tf-dimension ring: tier-scoped by construction (wr
                 # never feeds it — see app/meta_label.py note)
-                _r = getattr(eng, "_src_router", None)
-                if _r is not None:
-                    _r.observe_tf(tf, _raw_off)
+                _tier_router.observe_tf(tf, _raw_off)
             if last_take["off"] is not None:
                 acc["off"]["waits"].append(t - last_take["off"])
                 waits_tf["off"].append(t - last_take["off"])
