@@ -655,3 +655,57 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
     if _abst is not None:
         result["abstention"] = _abst
     return result
+
+
+# ═════════════════════════════════════════════════════════════════════
+# PART 3 — OFF/ON DECOUPLING (mandate 2026-12-13)
+#
+# abstention=false ("Continuous") has its OWN policy object.  The
+# engine's verdict sites call `worth_the_trade_routed`, which sends
+# OFF cards through ContinuousPolicyEngine (continuous doctrine: only
+# measured negative-EV / break-even blocks, sidechain route owned
+# here) and ON cards straight to `worth_the_trade`'s tier branch.
+# The stamped `policy` key is what the isolation test reads to prove
+# which doctrine decided a card.
+# ═════════════════════════════════════════════════════════════════════
+
+
+class ContinuousPolicyEngine:
+    """The abstention=false verdict policy (verdict.py home, Part 3).
+
+    Thin, stateless facade: it forces `abstention_enabled=False` so no
+    tier/cutoff branch can run, tags the result `policy=continuous`,
+    and owns the OFF-side interpretation of `worth_the_trade`'s
+    output (route → sidechain; only measured negative EV blocks).
+    """
+
+    mode = "continuous"
+
+    def evaluate(self, **kwargs) -> dict:
+        kwargs["abstention_enabled"] = False
+        out = worth_the_trade(**kwargs)
+        out["policy"] = self.mode
+        return out
+
+
+_policy_default: ContinuousPolicyEngine | None = None
+
+
+def continuous_policy() -> ContinuousPolicyEngine:
+    """Process-wide OFF policy object (engine verdict sites share it)."""
+    global _policy_default
+    if _policy_default is None:
+        _policy_default = ContinuousPolicyEngine()
+    return _policy_default
+
+
+def worth_the_trade_routed(**kwargs) -> dict:
+    """Mode router for the verdict sites (Part 3).
+
+    ON (abstention_enabled=True) keeps the shipped tier path; OFF goes
+    through ContinuousPolicyEngine.  Output is identical to
+    `worth_the_trade` except OFF cards carry `policy="continuous"`.
+    """
+    if kwargs.get("abstention_enabled"):
+        return worth_the_trade(**kwargs)
+    return continuous_policy().evaluate(**kwargs)

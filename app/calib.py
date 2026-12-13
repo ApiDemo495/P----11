@@ -1301,3 +1301,112 @@ def calibrator() -> Calibrator:
     if _default is None:
         _default = Calibrator()
     return _default
+
+
+# ═════════════════════════════════════════════════════════════════════
+# PART 3 — OFF/ON DECOUPLING (mandate 2026-12-13)
+#
+# abstention=false ("Continuous") learns into THIS store only:
+# isotonic conf→outcome lanes per (symbol, tf) with pooled fallback
+# plus a Wilson-LCB conformal read (`apply_lcb`), and the tier-shaped
+# (conf, R) rows OFF settles are kept in `tier_lanes` here — never in
+# TIER_STORE.  abstention=true keeps `Calibrator`/`TierCalibrator`
+# exactly as the receipt ships them; an OFF-floor run must leave
+# `tier_calibration_seed_v1.json` and the ON brain checkpoint md5
+# unchanged (tests/test_part3_decouple.py proves it).
+# ═════════════════════════════════════════════════════════════════════
+CONT_STORE = os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "data", "calibration_continuous.json")
+
+
+class ContinuousCalibrator(Calibrator):
+    """OFF-mode calibrator: isotonic + Wilson conformal per symbol×tf.
+
+    Identical fitting math to `Calibrator` (same lanes, same fallback
+    chain) on its own store, plus:
+      * `apply_lcb` — the isotonic point estimate capped by the
+        one-sided Wilson bound (z = TIER_LCB_Z), the conformal-style
+        margin the OFF policy reads;
+      * `observe_tier` / `tier_telemetry` — tier-shaped (conf, R)
+        rows recorded OFF-side so the ON lane store never sees them.
+    """
+
+    def __init__(self, path: str | None = None) -> None:
+        super().__init__(path or CONT_STORE)
+        self._tier_rows: dict[str, list[list[float]]] = {}
+
+    # ── persistence ──────────────────────────────────────────────────
+    def load(self) -> None:
+        super().load()
+        try:
+            with open(self.path) as f:
+                raw = json.load(f)
+            tl = raw.get("tier_lanes") if isinstance(raw, dict) else None
+            if isinstance(tl, dict):
+                self._tier_rows = {
+                    str(k): [[float(a), float(b)] for a, b in v][-MAX_SAMPLES:]
+                    for k, v in tl.items() if isinstance(v, list)}
+        except Exception:
+            self._tier_rows = {}
+
+    def save(self) -> bool:
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            with open(self.path, "w") as f:
+                json.dump({"lanes": self._lanes,
+                           "tier_lanes": self._tier_rows,
+                           "fits": {k: {"n": v["n"], "brier_raw": v["brier_raw"],
+                                        "brier_iso": v["brier_iso"],
+                                        "ece_iso": v["ece_iso"],
+                                        "slope_raw": v["slope_raw"],
+                                        "slope_iso": v["slope_iso"]}
+                                    for k, v in self._fits.items()}}, f)
+            return True
+        except Exception:
+            return False
+
+    # ── conformal read ───────────────────────────────────────────────
+    def apply_lcb(self, symbol: str, tf: str, conf,
+                  *, z: float = TIER_LCB_Z) -> dict:
+        """Isotonic p capped by the one-sided Wilson LCB — never raises."""
+        out = self.apply(symbol, tf, conf)
+        p = out.get("p")
+        if p is None:
+            return out
+        n = float(out.get("n") or 0)
+        out["p_point"] = p
+        out["p"] = round(max(0.0, wilson_lcb(p * n, n, z)), 4) if n else None
+        out["lcb_z"] = z
+        return out
+
+    # ── tier-shaped OFF rows ─────────────────────────────────────────
+    def observe_tier(self, symbol: str, tf: str, r: float, conf, won) -> None:
+        """Record an OFF settle against its geometry — OFF store only."""
+        try:
+            c, rw = float(conf), float(r)
+            y = 1.0 if won else 0.0
+        except (TypeError, ValueError):
+            return
+        key = f"{symbol}|{tf}"
+        with self._lock:
+            rows = self._tier_rows.setdefault(key, [])
+            rows.append([c, y, rw])
+            if len(rows) > MAX_SAMPLES:
+                del rows[:len(rows) - MAX_SAMPLES]
+
+    def tier_telemetry(self) -> dict:
+        with self._lock:
+            return {"lanes": len(self._tier_rows),
+                    "rows": sum(len(v) for v in self._tier_rows.values()),
+                    "store": os.path.basename(self.path)}
+
+
+_cont_default: ContinuousCalibrator | None = None
+
+
+def continuous_calibrator() -> ContinuousCalibrator:
+    """Process-wide OFF calibrator (engine holds this one instance)."""
+    global _cont_default
+    if _cont_default is None:
+        _cont_default = ContinuousCalibrator()
+    return _cont_default

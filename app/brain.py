@@ -1212,6 +1212,12 @@ class BrainSystem:
 # ════════════════════════════════════════════════════════════════════
 MUTATION_STATE_FILE = os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "data", "brain_mutation.json")
+#: PART 3 (mandate 2026-12-13) — abstention=false ("Continuous")
+#: settlements mutate THIS checkpoint, never MUTATION_STATE_FILE: the
+#: ON brain checkpoint (easy≥50 … extreme≥90 floors) stays undisturbed
+#: by any OFF-floor run (tests/test_part3_decouple.py pins the md5).
+MUTATION_STATE_FILE_CONT = os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "data", "brain_mutation_continuous.json")
 _MUT_PATHWAYS = ("mbon_approach", "mbon_avoid", "dan_pam", "dan_ppl1",
                  "lateral_inhibition")
 _MUT_LR = 0.05
@@ -1527,14 +1533,36 @@ def mutator() -> TradeMutator:
     return _MUTATOR
 
 
+_MUTATOR_CONT: TradeMutator | None = None
+
+
+def continuous_brain() -> TradeMutator:
+    """OFF-mode mutator — writes data/brain_mutation_continuous.json.
+
+    Part 3: abstention=false settlements route here so the ON brain
+    checkpoint is never touched by Continuous-mode learning.
+    """
+    global _MUTATOR_CONT
+    if _MUTATOR_CONT is None:
+        _MUTATOR_CONT = TradeMutator(path=MUTATION_STATE_FILE_CONT)
+    return _MUTATOR_CONT
+
+
 def mutate_on_settle(*, symbol: str, tf: str, won: bool,
                      p_hat: float | None = None,
-                     confidence: float = 0.0) -> dict:
-    """Module seam called by engine.note_settlement on every settle."""
-    out = mutator().on_settle(symbol=symbol, tf=tf, won=won,
-                              p_hat=p_hat, confidence=confidence)
+                     confidence: float = 0.0,
+                     cont: bool = False) -> dict:
+    """Module seam called by engine.note_settlement on every settle.
+
+    ``cont=True`` (abstention=false / Continuous mode, Part 3) routes
+    the update to ``continuous_brain()`` — the OFF checkpoint — so an
+    OFF-floor run never writes data/brain_mutation.json.
+    """
+    m = continuous_brain() if cont else mutator()
+    out = m.on_settle(symbol=symbol, tf=tf, won=won,
+                      p_hat=p_hat, confidence=confidence)
     try:
-        mutator().maybe_rollback()
+        m.maybe_rollback()
     except Exception:  # noqa: BLE001
         pass
     return out

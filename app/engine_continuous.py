@@ -303,9 +303,17 @@ def note_settlement(self, *, symbol: str, tf: str, won: bool | None,
         log.exception("live nn settle failed for %s|%s", symbol, tf)
     try:
         from .brain import mutate_on_settle
+        # Part 3 routing: ON keeps the shipped brain checkpoint, OFF
+        # (abstention=false) mutates continuous_brain() only.
+        _on = True
+        try:
+            _on = bool(self._tier_ctx(symbol, tf)[0])
+        except Exception:  # noqa: BLE001
+            _on = True
         out["brain"] = mutate_on_settle(
             symbol=symbol, tf=tf, won=bool(won),
-            p_hat=p_hat, confidence=float(confidence or 0.0))
+            p_hat=p_hat, confidence=float(confidence or 0.0),
+            cont=not _on)
     except ImportError:
         pass                       # brain mutator not landed yet
     except Exception:

@@ -285,16 +285,20 @@ class CCIEngine:
                 "agree": agree, "voices": voices}
 
     # -- persistence --------------------------------------------------------
-    def save(self) -> None:
+    def save(self, path: str | None = None) -> None:
+        """Persist weights. Part 3: ``path`` routes OFF-mode writes to
+        data/cci_state_continuous.json — the ON file stays untouched
+        by a pure-Continuous process."""
+        target = path or STATE_FILE
         try:
-            os.makedirs(os.path.dirname(STATE_FILE) or ".", exist_ok=True)
+            os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
             payload = {
                 "weights": {
                     f"{s}|{tf}": {str(k): v for k, v in w.items()}
                     for (s, tf), w in self.weights.items()
                 }
             }
-            with open(STATE_FILE, "w") as fh:
+            with open(target, "w") as fh:
                 json.dump(payload, fh)
         except OSError:
             pass

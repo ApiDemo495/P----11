@@ -1141,7 +1141,7 @@ async def _analyse_body(self, job: dict) -> None:
         try:
             from . import hold_policy as _hp_w
             from .config import asset_issue_floor as _aif_w
-            from .verdict import worth_the_trade as _worth_fn
+            from .verdict import worth_the_trade_routed as _worth_fn
             _wr_row = {}
             try:
                 _wr_row = _hp_w.summary(symbol, tf) or {}

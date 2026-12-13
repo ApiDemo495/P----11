@@ -851,8 +851,16 @@ class PredictionEngine:
         # context stashed by start_analyse, and the geometry each cell's
         # last passed gate selected (so settlement observes the SAME
         # ratio the trade ran at).  OFF by default — continuous mode.
-        from .calib import tier_calibrator
+        from .calib import continuous_calibrator, tier_calibrator
         self.tier_calib = tier_calibrator()
+        # PART 3 (2026-12-13) — OFF/ON decoupling: abstention=false
+        # settles observe THIS calibrator (own store), never calib /
+        # tier_calib, so an OFF-floor run cannot move the ON receipt
+        # (tests/test_part3_decouple.py pins the md5s).
+        self.continuous_calib = continuous_calibrator()
+        # which modes have written state this process (stop() routes
+        # the persistence files by these flags)
+        self._mode_seen = {"on": False, "off": False}
         self._analyse_ctx: dict = {}
         self._tier_rr: dict = {}
         # composite edge score S of the last passed tier gate per
@@ -934,9 +942,20 @@ class PredictionEngine:
         for t in self._tasks:
             t.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
-        self.cci.save()
-        self.physics.save()
-        self.learning.save(self)
+        # PART 3 persistence routing: ON writes the shipped state
+        # files; a pure-OFF process must not touch them (the OFF
+        # calibrator/brain save themselves at their own observe/save
+        # sites — cci gets the OFF path only, physics/learning state
+        # is ON-scoring state and stays unwritten in a pure-OFF run).
+        _seen = getattr(self, "_mode_seen", None) or {"on": True}
+        if _seen.get("on", True):
+            self.cci.save()
+            self.physics.save()
+            self.learning.save(self)
+        if _seen.get("off"):
+            self.cci.save(path=os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                "data", "cci_state_continuous.json"))
 
     async def _initialize_subsystems(self) -> None:
         # wait for the feed to deliver history
@@ -2119,7 +2138,8 @@ class PredictionEngine:
             # on settled ledger rows. Reported as None until the lane (or
             # the pooled map) has MIN_SAMPLES, never faked with a formula.
             try:
-                _cv = self.calib.apply(symbol, tf, fin.get("confidence"))
+                _cv = self._calib_for(symbol, tf).apply(
+                    symbol, tf, fin.get("confidence"))
                 fin["p_correct"] = _cv.get("p")
                 fin["calib_iso"] = _cv
             except Exception:
@@ -2386,7 +2406,7 @@ class PredictionEngine:
                         # the isotonic map must read the number that
                         # ships, not the pre-fusion one it was shown
                         try:
-                            _cv_f = self.calib.apply(
+                            _cv_f = self._calib_for(symbol, tf).apply(
                                 symbol, tf, fin["confidence"])
                             fin["p_correct"] = _cv_f.get("p")
                             fin["calib_iso"] = _cv_f
@@ -2468,7 +2488,7 @@ class PredictionEngine:
             # pre-fusion value beside the published one).
             try:
                 from .config import asset_issue_floor as _aif_g
-                from .verdict import worth_the_trade as _worth_g
+                from .verdict import worth_the_trade_routed as _worth_g
                 _rc_g = self.regime_conflict(symbol, int(_dir_final or 0))
                 fin["regime_conflict"] = _rc_g
                 # WR-tier gate (card side — settings-driven; the
@@ -4730,6 +4750,22 @@ class PredictionEngine:
         except OSError:
             pass
 
+    def _calib_for(self, symbol: str, tf: str):
+        """Part 3: which isotonic calibrator this cell reads.
+
+        abstention=true keeps the shipped `calib` (ON store, receipt
+        state); abstention=false reads `continuous_calib` — the OFF
+        learns and the OFF reads are the same instance, so a
+        Continuous cell never scores against ON-owned rows.
+        """
+        try:
+            on = bool(self._tier_ctx(symbol, tf)[0])
+        except Exception:  # noqa: BLE001 — fixtures without the gate
+            on = True
+        if on:
+            return self.calib
+        return getattr(self, "continuous_calib", self.calib)
+
     def calibration_delta(self) -> float:
         return _calibration_delta(self._prob_audit)
 
@@ -6035,29 +6071,47 @@ class PredictionEngine:
                 _ambiguous = bool(_row.get("ambiguous", _ambiguous))
             prev.pop("pending_settlement", None)
             # feed the isotonic calibrator a (confidence, outcome) sample —
-            # only settled, non-seeded rows, never the live window
+            # only settled, non-seeded rows, never the live window.
+            # PART 3 routing: abstention=true keeps the shipped ON
+            # stores (calib + tier_calib); abstention=false learns into
+            # continuous_calib only (own store, tier-shaped rows too).
             try:
                 if (not _row.get("seeded")) and _row.get("result") in ("win", "loss"):
-                    self.calib.observe(symbol, tf, _row.get("conf"),
-                                       _row.get("result") == "win")
+                    _on = True
+                    try:
+                        _on = bool(self._tier_ctx(symbol, tf)[0])
+                    except Exception:  # noqa: BLE001
+                        _on = True
+                    _ms = getattr(self, "_mode_seen", None)
+                    if _ms is not None:
+                        _ms["on" if _on else "off"] = True
+                    _won = _row.get("result") == "win"
+                    if _on:
+                        self.calib.observe(symbol, tf, _row.get("conf"), _won)
+                    else:
+                        self.continuous_calib.observe(
+                            symbol, tf, _row.get("conf"), _won)
                     # WR-tier lane: same settled row, observed against
                     # the geometry the passed gate actually ran at
                     try:
                         from .rr_geometry import regime_family as _rf
-                        self.tier_calib.observe(
-                            symbol, tf,
-                            self._tier_rr.get((symbol, tf), 2.0),
-                            _row.get("conf"),
-                            _row.get("result") == "win",
-                            fam=_rf(self.feed.state(symbol).closes[-60:]),
-                            s=(getattr(self, "_tier_s", None)
-                               or {}).get((symbol, tf)))
+                        _fam = _rf(self.feed.state(symbol).closes[-60:])
+                        _rr = self._tier_rr.get((symbol, tf), 2.0)
+                        if _on:
+                            self.tier_calib.observe(
+                                symbol, tf, _rr, _row.get("conf"), _won,
+                                fam=_fam,
+                                s=(getattr(self, "_tier_s", None)
+                                   or {}).get((symbol, tf)))
+                        else:
+                            self.continuous_calib.observe_tier(
+                                symbol, tf, _rr, _row.get("conf"), _won)
                     except Exception:  # noqa: BLE001, S110
                         pass
                     _clk = getattr(self, "_calib_saved_at", 0.0)
                     if time.time() - _clk > 120:
                         self._calib_saved_at = time.time()
-                        self.calib.save()
+                        (self.calib if _on else self.continuous_calib).save()
             except Exception:
                 pass
             # LIVE NN + BRAIN MUTATION (Parts 3/4): window-lock settles
