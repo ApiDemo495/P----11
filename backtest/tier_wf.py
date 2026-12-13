@@ -592,6 +592,11 @@ def run_asset(sym: str, data_root: str) -> dict:
             # the quoted p and WHICH rung answered — survive the
             # test/waits strip so p-vs-realized can be diagnosed
             "taken_rows": [r for r in test if not r.get("warmup")],
+            # Part 4 (2026-12-13): the TRAIN-split takes — the meta
+            # rule must be derived here and evaluated once on
+            # taken_rows (test), never the other way round
+            "train_rows": [r for r in rows
+                           if r.get("train") and not r.get("warmup")],
         }
     return {"sym": sym, "modes": out_modes,
             "wall_s": round(time.time() - t_start, 1),

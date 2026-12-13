@@ -187,6 +187,11 @@ def _features():
             float(np.log1p(_ns)),
             float(_pt),
             float(np.log1p(_nt)),
+            # Part 4 v3: the card's own numbers (captured additively
+            # by wr_continuous) — primary-signal confidence + calibrated P
+            float(tr.get("conf") or 0.0),
+            float(tr.get("p_correct") or 0.0),
+            float((tr.get("conf") or 0.0) * _ps),
         ]
         X.append(row)
         ys.append(int(tr["win"]))
@@ -199,7 +204,8 @@ def _features():
     names = ["side", "R", "is_chain", "fallback_sl", "tf", "sym", "source",
              "ret10_bp", "ret20_bp", "ret60_bp", "vol20_bp", "atr14_bp",
              "range_pos", "sweep_hi", "sweep_lo", "reynolds", "vpin", "fpt",
-             "regime", "hour", "src_prior", "src_n", "stf_prior", "stf_n"]
+             "regime", "hour", "src_prior", "src_n", "stf_prior", "stf_n",
+             "conf", "p_correct", "conf_x_srcprior"]
     return (np.asarray(X, dtype=np.float64), names,
             np.asarray(ys, dtype=np.int64), meta)
 
