@@ -1,0 +1,24 @@
+[package]
+name = "p11_fast_core"
+version = "0.1.0"
+edition = "2021"
+description = "Hot-path kernels for the P-11 engine (barriers, physics, connectome, EdgeNet, online AdamW)"
+license = "MIT"
+
+[lib]
+name = "p11_fast_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.22", optional = true, features = ["extension-module"] }
+
+[features]
+default = []
+# Normal environments: maturin build --features pyo3
+pyo3 = ["dep:pyo3"]
+# Direct rustc builds (no crates.io): scripts/build_rust_core.sh
+cabi = []
+
+[profile.release]
+opt-level = 3
+lto = true
