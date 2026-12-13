@@ -276,7 +276,7 @@ def run_asset(sym: str, data_root: str) -> dict:
                     else bool(win_off)
                 eng.observe_source_outcome(call.get("source") or "",
                                            tf, _raw_off)
-            except Exception:  # noqa: S110
+            except Exception:  # noqa: BLE001, S110
                 pass
             if last_take["off"] is not None:
                 acc["off"]["waits"].append(t - last_take["off"])
