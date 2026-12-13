@@ -31,6 +31,21 @@ def _src(rel: str) -> str:
 
 
 # ── the probe no longer rebuilds an SSL context per call ────────────────
+def _engine_src() -> str:
+    """app/engine.py plus the Part-1 extracted modules.
+
+    Source pins read the WHOLE engine: methods moved into
+    engine_features/tiers/analyse/serialize/continuous still carry
+    the exact code these tests assert on.
+    """
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "app"
+    return "".join((root / p).read_text() for p in (
+        "engine.py", "engine_features.py", "engine_tiers.py",
+        "engine_analyse.py", "engine_serialize.py",
+        "engine_continuous.py"))
+
+
 def test_ollama_probe_is_cached_and_reuses_one_client():
     src = _src("app/agents.py")
     assert "_HTTP_LOCAL = httpx.Client(" in src
@@ -326,7 +341,7 @@ def test_bulk_workers_call_the_governor():
     """The warm replay and the analyse stages must actually yield."""
     warm = _src("app/warmup.py")
     assert "loadgov.cooperate()" in warm
-    eng = _src("app/engine.py")
+    eng = _engine_src()
     assert eng.count("_gov.cooperate()") >= 4
     # the meter must feed it, or cooperate() is blind
     assert "loadgov.note_lag(" in _src("app/main.py")

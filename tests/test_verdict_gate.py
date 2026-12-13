@@ -29,6 +29,21 @@ def _clean_gate(monkeypatch):
 
 # ---------------------------------------------------------------- the badge
 
+def _engine_src() -> str:
+    """app/engine.py plus the Part-1 extracted modules.
+
+    Source pins read the WHOLE engine: methods moved into
+    engine_features/tiers/analyse/serialize/continuous still carry
+    the exact code these tests assert on.
+    """
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "app"
+    return "".join((root / p).read_text() for p in (
+        "engine.py", "engine_features.py", "engine_tiers.py",
+        "engine_analyse.py", "engine_serialize.py",
+        "engine_continuous.py"))
+
+
 def test_weak_confidence_is_disclosed_without_withholding_the_side():
     floor = config.asset_issue_floor("BTC")
     ok, verdict, note = eng_mod.public_verdict("BTC", "tf4", 1, 0.009, "full")
@@ -65,7 +80,7 @@ def test_verdict_has_a_single_derivation_site():
     """The rule lives in exactly one place and every path goes through it."""
     rule = inspect.getsource(__import__("app.verdict", fromlist=["x"]))
     assert rule.count('verdict = "ISSUE"') == 1
-    eng = inspect.getsource(eng_mod)
+    eng = _engine_src()
     # the engine must not re-derive the badge itself any more
     assert 'verdict = "ISSUE"' not in eng
     assert eng.count("public_verdict(") >= 3
@@ -428,7 +443,7 @@ def test_calibration_sample_is_booked_once_per_window():
 
 
 def test_both_grading_paths_use_the_dedup_rule():
-    eng = inspect.getsource(eng_mod)
+    eng = _engine_src()
     assert eng.count("calib_should_record(") >= 3   # def + two call sites
     # the paired rings and the lock-learning path must both be guarded
     paired = inspect.getsource(eng_mod.PredictionEngine._grade_settlement) \
