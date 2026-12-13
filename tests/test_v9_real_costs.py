@@ -185,11 +185,15 @@ def test_horizon_gate_charges_the_real_round_trip():
     assert classify(40.0, 28.872)["state"] == "untradable"
 
 
-def test_v8_net_reference_is_pinned_before_v9():
-    """Gate (ii)'s v8 reference — computed before the v9 run (§18.3)."""
-    import json
+def test_v8_net_reference_is_purged_and_gate_honest():
+    """The rejected v8 reference dump was purged in the Part-1 rebuild;
+    gate (ii) must degrade honestly (ref None -> never certifies)."""
     path = os.path.join(os.path.dirname(__file__), "..",
                         "backtest", "results", "v8_net_reference.json")
-    ref = json.load(open(path))
-    assert ref["n"] == 12
-    assert ref["mean_row_wr_net"] == pytest.approx(0.0080, abs=1e-4)
+    assert not os.path.exists(path)
+    from app import hold_policy as _hp
+    _hp._SHIP_CACHE = None
+    verdict = _hp.artifact_ship_verdict()
+    assert verdict["checked"] is True
+    assert verdict.get("v8_reference") is None
+    assert verdict["gate_ii_pass"] is False

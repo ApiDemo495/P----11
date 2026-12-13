@@ -3002,7 +3002,4 @@ def start_boot_worker(manager=None) -> dict:
     return {"started": True, "state": dict(_boot_state)}
 
 
-def boot_state() -> dict:
-    return dict(_boot_state)
-
 # [removed 2026-11-23] get_status — dead code: zero references anywhere

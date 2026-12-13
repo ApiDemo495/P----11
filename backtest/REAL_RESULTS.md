@@ -1,5 +1,14 @@
 # REAL BACKTEST RESULTS — Mode A (app logic on real Binance history)
 
+> **PURGED (2026-12-13, Part-1 architecture rebuild):** the rejected
+> experiment artifacts referenced below no longer exist in this checkout —
+> `probe_v10_train.py`, `backtest/v5_book.py`, `backtest/v5_research.py`,
+> `backtest/gates18.py`, `backtest/results/{v5_book,v5_is_leaderboard,
+> v5_locked,v8_net_reference,hold_wr_v9_rejected,hold_wr_v10_rejected}.json`
+> and the `/api/v5` endpoint + V5 RESEARCH panel were removed as dead code.
+> Narrative below is kept as the historical audit record.
+
+
 Run: 2026-11-07 (agent sandbox). This file is updated only by real
 runs; synthetic smoke runs never write here.
 

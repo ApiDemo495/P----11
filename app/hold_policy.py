@@ -390,12 +390,15 @@ _SHIP_CACHE: dict[str, Any] | None = None
 def artifact_ship_verdict() -> dict[str, Any]:
     """Did the shipped artifact pass its own pre-registered ship gates?
 
-    ``backtest/gates18.py`` is the acceptance bar these tiers were
-    defined against (gate (i) row+era viability, gate (ii) mean REAL
-    win rate beating the v8 reference, gate (iii) >= 4 holdout-verified
-    cells).  The tiers below used to be granted from the per-cell
-    ``targets`` flags alone, which let a FAILING artifact keep handing
-    out ``HOLD-OUT VERIFIED`` badges.  Cached: the artifact is a file
+    The pre-registered bar was gate (i) row+era viability, gate (ii)
+    mean REAL win rate beating the v8 reference, gate (iii) >= 4
+    holdout-verified cells.  The v8 reference artifact and its runner
+    (``backtest/gates18.py``) were purged in the 2026-12-13 Part-1
+    rebuild as rejected-experiment dumps, so gate (ii) now honestly
+    reports ``v8_reference: None`` and never certifies.  The tiers
+    below used to be granted from the per-cell ``targets`` flags
+    alone, which let a FAILING artifact keep handing out
+    ``HOLD-OUT VERIFIED`` badges.  Cached: the artifact is a file
     on disk, read once per process.
     """
     global _SHIP_CACHE
@@ -412,15 +415,9 @@ def artifact_ship_verdict() -> dict[str, Any]:
                     if isinstance(c, dict)
                     and (c.get("selected") or {}).get("full", {})
                     .get("row_wr_net") is not None]
+            # v8 reference artifact purged (2026-13 Part-1 rebuild: rejected
+            # experiment dump) — gate (ii) can no longer certify, honestly.
             ref = None
-            try:
-                ref_path = os.path.join(
-                    os.path.dirname(os.path.dirname(
-                        os.path.abspath(__file__))),
-                    "backtest", "results", "v8_net_reference.json")
-                ref = float(json.load(open(ref_path))["mean_row_wr_net"])
-            except Exception:
-                ref = None
             mean_net = (sum(nets) / len(nets)) if nets else None
             out = {
                 "checked": True,
