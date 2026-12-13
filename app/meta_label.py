@@ -171,9 +171,16 @@ _router: SourceCellRouter | None = None
 
 
 def source_router() -> SourceCellRouter:
-    """Process-wide router (engine + harnesses share this one)."""
+    """Process-wide router (engine + harnesses share this one).
+
+    ``P11_META_ROUTER_PATH`` points the tail at a per-harness file —
+    receipt runs start clean (delete the tail) so wr and tier never
+    ingest each other's rings; live keeps the default
+    data/meta_router.jsonl.
+    """
     global _router
     if _router is None:
-        _router = SourceCellRouter()
+        _router = SourceCellRouter(path=os.environ.get(
+            "P11_META_ROUTER_PATH") or STATE_FILE)
         _router.load()
     return _router

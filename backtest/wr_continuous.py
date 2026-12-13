@@ -99,6 +99,14 @@ def run_asset(sym: str, data_root: str) -> list[dict]:
     pred = AppPredictor()
     pred.boot()
     eng = pred.engine
+    # Part 4 determinism: the connectome normally loads on a
+    # background thread — the first packs then race its readiness and
+    # the walk's n drifts run-to-run (receipt: chain-R1 test n 385 →
+    # 390).  Load it synchronously before any decision.
+    try:
+        eng.brains.fw.ensure()
+    except Exception:  # noqa: BLE001
+        pass
 
     def set_state(sym2: str, bars2) -> None:
         st = pred.feed.state(sym2)
@@ -182,12 +190,14 @@ def run_asset(sym: str, data_root: str) -> list[dict]:
         path = [(b.h, b.l, b.c) for b in bars[t + 1:t + W + 1]]
         win, bps, exit_i = settle(entry, side, sl_d, R, path)
         # Part 4: feed the source-cell router the RAW published-side
-        # outcome (a meta flip inverts it) — walk-forward
-        try:
+        # outcome (a meta flip inverts it).  TRAIN-ONLY evidence — a
+        # test-fed ring crosses N_MIN mid-test and flips winners
+        # (receipt: tape-coherence n=84 train → crossed at test #16).
+        _train_row = t < t0 + int(EVAL_BARS * TRAIN_FRAC)
+        if _train_row:
+            # observe_source_outcome never raises (meta_label guards)
             _raw = (not win) if call.get("meta_flip") else bool(win)
             eng.observe_source_outcome(call.get("source") or "", tf, _raw)
-        except Exception:  # noqa: S110
-            pass
         # FULL round trip (fee + slippage both legs). Until 2026-11-29
         # this charged FRICTION_BPS once — half a round trip per
         # completed trade — flattering every equity number (see

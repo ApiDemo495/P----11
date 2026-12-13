@@ -140,6 +140,12 @@ def run_asset(sym: str, data_root: str) -> dict:
     pred = AppPredictor()
     pred.boot()
     eng = pred.engine
+    # Part 4 determinism: sync the connectome load before the walk
+    # (background load races the first decisions → n drift run-to-run)
+    try:
+        eng.brains.fw.ensure()
+    except Exception:  # noqa: BLE001
+        pass
     # ISOLATION: fresh in-memory calibrators — the live data/*.json
     # stores are never read (leakage) or written (pollution).
     tmp = tempfile.gettempdir()
@@ -271,13 +277,16 @@ def run_asset(sym: str, data_root: str) -> dict:
             # Part 4: feed the source-cell router the RAW published
             # side's outcome (flip inverts it) — walk-forward, so the
             # next slot's decision sees only outcomes already settled.
-            try:
+            # QUALIFICATION IS TRAIN-ONLY EVIDENCE: feeding test
+            # outcomes lets a cell cross N_MIN mid-test (the receipt's
+            # tape-coherence trap: train n=84, crosses at test #16 and
+            # flips winners) — rings cap at the train split.
+            if train:
+                # observe_source_outcome never raises (meta_label guards)
                 _raw_off = (not win_off) if call.get("meta_flip") \
                     else bool(win_off)
                 eng.observe_source_outcome(call.get("source") or "",
                                            tf, _raw_off)
-            except Exception:  # noqa: BLE001, S110
-                pass
             if last_take["off"] is not None:
                 acc["off"]["waits"].append(t - last_take["off"])
                 waits_tf["off"].append(t - last_take["off"])
