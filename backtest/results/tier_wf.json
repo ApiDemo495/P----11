@@ -1,6 +1,6 @@
 {
  "meta": {
-  "wall_s": 458.8,
+  "wall_s": 462.2,
   "eval_bars": 2600,
   "train_frac": 0.6,
   "interval": "1h",
@@ -104,7 +104,7 @@
  "per_asset": [
   {
    "sym": "BTC",
-   "wall_s": 382.0,
+   "wall_s": 381.8,
    "n_off_settles": 143,
    "modes": {
     "off": {
@@ -112,7 +112,7 @@
      "taken": 143,
      "taken_test": 54,
      "warmup": 0,
-     "wr": 0.5314685314685315,
+     "wr": 0.5384615384615384,
      "wr_test": 0.6481481481481481,
      "wr_test_gated": null,
      "pct_slots_traded": 1.0,
@@ -1393,8 +1393,8 @@
       },
       {
        "train": true,
-       "win": 0,
-       "bps": -67.67586199434649,
+       "win": 1,
+       "bps": 43.67586199434649,
        "r": 2.0,
        "p": null,
        "warmup": false,
@@ -4171,7 +4171,7 @@
   },
   {
    "sym": "ETH",
-   "wall_s": 384.8,
+   "wall_s": 388.6,
    "n_off_settles": 143,
    "modes": {
     "off": {
@@ -4179,7 +4179,7 @@
      "taken": 143,
      "taken_test": 54,
      "warmup": 0,
-     "wr": 0.5104895104895105,
+     "wr": 0.5244755244755245,
      "wr_test": 0.6296296296296297,
      "wr_test_gated": null,
      "pct_slots_traded": 1.0,
@@ -5394,8 +5394,8 @@
       },
       {
        "train": true,
-       "win": 0,
-       "bps": -420.36041099499454,
+       "win": 1,
+       "bps": 396.36041099499454,
        "r": 2.0,
        "p": null,
        "warmup": false,
@@ -5405,8 +5405,8 @@
       },
       {
        "train": true,
-       "win": 1,
-       "bps": 504.2812240809145,
+       "win": 0,
+       "bps": -514.7174510162977,
        "r": 2.0,
        "p": null,
        "warmup": false,
@@ -5416,8 +5416,8 @@
       },
       {
        "train": true,
-       "win": 0,
-       "bps": -309.9616921028361,
+       "win": 1,
+       "bps": 285.9616921028361,
        "r": 2.0,
        "p": null,
        "warmup": false,
@@ -5427,8 +5427,8 @@
       },
       {
        "train": true,
-       "win": 0,
-       "bps": -147.0281352603966,
+       "win": 1,
+       "bps": 123.0281352603966,
        "r": 2.0,
        "p": null,
        "warmup": false,
@@ -8539,7 +8539,7 @@
   },
   {
    "sym": "BNB",
-   "wall_s": 381.3,
+   "wall_s": 384.8,
    "n_off_settles": 143,
    "modes": {
     "off": {
@@ -9828,8 +9828,8 @@
       },
       {
        "train": true,
-       "win": 0,
-       "bps": -181.69060328331253,
+       "win": 1,
+       "bps": 153.69060328331253,
        "r": 2.0,
        "p": null,
        "warmup": false,
@@ -9839,8 +9839,8 @@
       },
       {
        "train": true,
-       "win": 1,
-       "bps": 76.96462120086524,
+       "win": 0,
+       "bps": -104.96462120086524,
        "r": 2.0,
        "p": null,
        "warmup": false,
@@ -10301,7 +10301,7 @@
   },
   {
    "sym": "SOL",
-   "wall_s": 383.5,
+   "wall_s": 381.5,
    "n_off_settles": 143,
    "modes": {
     "off": {
@@ -10309,7 +10309,7 @@
      "taken": 143,
      "taken_test": 54,
      "warmup": 0,
-     "wr": 0.5594405594405595,
+     "wr": 0.5664335664335665,
      "wr_test": 0.5555555555555556,
      "wr_test_gated": null,
      "pct_slots_traded": 1.0,
@@ -11557,8 +11557,8 @@
       },
       {
        "train": true,
-       "win": 1,
-       "bps": 1.0191152375744874,
+       "win": 0,
+       "bps": -29.01911523757449,
        "r": 2.0,
        "p": null,
        "warmup": false,
@@ -11568,8 +11568,8 @@
       },
       {
        "train": true,
-       "win": 0,
-       "bps": -49.55312457268034,
+       "win": 1,
+       "bps": 21.55312457268034,
        "r": 2.0,
        "p": null,
        "warmup": false,
@@ -11579,8 +11579,8 @@
       },
       {
        "train": true,
-       "win": 0,
-       "bps": -73.95367216242053,
+       "win": 1,
+       "bps": 45.95367216242053,
        "r": 2.0,
        "p": null,
        "warmup": false,
@@ -14681,7 +14681,7 @@
   },
   {
    "sym": "PAXG",
-   "wall_s": 384.5,
+   "wall_s": 385.5,
    "n_off_settles": 143,
    "modes": {
     "off": {
@@ -15948,8 +15948,8 @@
       },
       {
        "train": true,
-       "win": 1,
-       "bps": 1.3352979277814399,
+       "win": 0,
+       "bps": -41.33529792778144,
        "r": 2.0,
        "p": null,
        "warmup": false,
@@ -15959,8 +15959,8 @@
       },
       {
        "train": true,
-       "win": 0,
-       "bps": -294.86730702052125,
+       "win": 1,
+       "bps": 529.7346140410425,
        "r": 2.0,
        "p": null,
        "warmup": false,
