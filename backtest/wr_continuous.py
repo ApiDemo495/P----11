@@ -134,6 +134,12 @@ def run_asset(sym: str, data_root: str) -> list[dict]:
                     "source": str(r.get("direction_source") or "?"),
                     "conf": float(r.get("confidence") or 0.0),
                     "atr": float(r.get("atr") or 0.0),
+                    # Part 4 capture (additive): the card's own
+                    # calibrated P(win) — the primary signal the
+                    # meta-label stack needs
+                    "p_correct": (float(r.get("p_correct"))
+                                  if r.get("p_correct") is not None
+                                  else None),
                 }
             call_cache[(t, "*")] = {"ok": True}
         return call_cache[key]
@@ -188,6 +194,9 @@ def run_asset(sym: str, data_root: str) -> list[dict]:
             "entry": entry, "win": win, "bps": bps,
             "dur_bars": exit_bar - t, "fallback_sl": used_fallback,
             "train": t < t0 + int(EVAL_BARS * TRAIN_FRAC),
+            # Part 4 capture (additive — no lever touched)
+            "conf": call["conf"],
+            "p_correct": call.get("p_correct"),
         })
         if model == "chain":
             nxt = exit_bar + 1               # never out of the market
