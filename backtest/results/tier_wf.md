@@ -1,12 +1,12 @@
 # WR-tier walk-forward verification (abstention feature)
 
-Wall 456s · 2600 eval bars/asset · train/test 60/40 · tape 1h (1h stand-in for 1m unless WR_INTERVAL=1m)
+Wall 459s · 2600 eval bars/asset · train/test 60/40 · tape 1h (1h stand-in for 1m unless WR_INTERVAL=1m)
 
 Gate = CLOSED-LOOP empirical cutoff (solve_empirical_cutoff: OOS folds, WR ≥ target + 2.5pp, Wilson z=2.05) → `tier_geometry` (own rungs ≤ R_T, fee clearance) — the same functions the live engine calls. OFF = continuous 2:1 at every slot (never flat).
 
 | mode | target | taken (test) | realized WR (test) | WR gated | % slots traded | wait p50 | wait p90 |
 |---|---|---|---|---|---|---|---|
-| off | — | 270 | 51.9% | — | 100.0% | 60.0 bars | 247.0 bars |
+| off | — | 270 | 58.1% | — | 100.0% | 60.0 bars | 247.0 bars |
 | easy | 50% | 186 | 52.7% | 59.2% | 81.8% | 60.0 bars | 247.0 bars |
 | normal | 60% | 210 | 59.0% | 62.2% | 80.4% | 60.0 bars | 247.0 bars |
 | ok_ok | 70% | 156 | 62.2% | 72.0% | 60.4% | 40.0 bars | 150.99999999999966 bars |
