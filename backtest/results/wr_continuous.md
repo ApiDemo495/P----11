@@ -1,6 +1,6 @@
 # Continuous trading — trade after trade after trade
 
-4628 trades over the real tape — **no abstention**: every window that ends is followed by another trade.
+4629 trades over the real tape — **no abstention**: every window that ends is followed by another trade.
 
 * **chain** = strict continuous: a trade runs until TP/SL or its window close, and the next trade enters the very next bar — never out of the market.
 * **slot** = one trade per window slot, back to back (a trade closed early sits flat until the next slot).
@@ -17,24 +17,24 @@ Sides are the app's PUBLISHED calls (`res["direction"]`, mandate mask included) 
 
 | model | scope | R | trades | WR | cumulative bps | equity x |
 |---|---|---|---|---|---|---|
-| chain | all | 1.0:1 | 892 | 55.2% | +45134 | 52.410x |
-| chain | all | 1.5:1 | 807 | 53.9% | +48039 | 63.691x |
-| chain | all | 2.0:1 | 784 | 53.1% | +47061 | 54.708x |
-| chain | test | 1.0:1 | 385 | 59.5% | +33924 | 22.463x |
-| chain | test | 1.5:1 | 333 | 55.9% | +29755 | 14.355x |
-| chain | test | 2.0:1 | 311 | 55.3% | +27694 | 11.863x |
-| slot | all | 1.0:1 | 715 | 51.2% | +15516 | 3.180x |
-| slot | all | 1.5:1 | 715 | 50.5% | +26501 | 8.477x |
-| slot | all | 2.0:1 | 715 | 50.3% | +30639 | 11.915x |
-| slot | test | 1.0:1 | 270 | 51.9% | +9339 | 2.194x |
-| slot | test | 1.5:1 | 270 | 51.1% | +17216 | 4.552x |
-| slot | test | 2.0:1 | 270 | 50.7% | +18859 | 5.213x |
+| chain | all | 1.0:1 | 892 | 54.9% | +44244 | 47.902x |
+| chain | all | 1.5:1 | 808 | 53.6% | +47752 | 61.756x |
+| chain | all | 2.0:1 | 784 | 53.4% | +47681 | 58.235x |
+| chain | test | 1.0:1 | 385 | 59.0% | +33035 | 20.531x |
+| chain | test | 1.5:1 | 334 | 55.1% | +29468 | 13.919x |
+| chain | test | 2.0:1 | 311 | 56.3% | +28314 | 12.628x |
+| slot | all | 1.0:1 | 715 | 51.7% | +16134 | 3.384x |
+| slot | all | 1.5:1 | 715 | 51.0% | +27344 | 9.217x |
+| slot | all | 2.0:1 | 715 | 50.9% | +31757 | 13.286x |
+| slot | test | 1.0:1 | 270 | 53.7% | +10238 | 2.401x |
+| slot | test | 1.5:1 | 270 | 53.0% | +18340 | 5.091x |
+| slot | test | 2.0:1 | 270 | 52.6% | +20258 | 5.979x |
 
 ## Per asset x tf — chain model (strict continuous), test trades
 
 | cell | n | WR 1:1 | WR 1.5:1 | WR 2:1 | cum bps @2:1 | equity x @2:1 |
 |---|---|---|---|---|---|---|
-| BNB|tf1 | 30 | 64.9% | 64.5% | 53.3% | +661 | 1.055x |
+| BNB|tf1 | 29 | 64.9% | 59.4% | 55.2% | +1280 | 1.123x |
 | BNB|tf2 | 19 | 52.0% | 54.2% | 42.1% | +720 | 1.062x |
 | BNB|tf3 | 9 | 61.5% | 60.0% | 66.7% | +1409 | 1.135x |
 | BNB|tf4 | 5 | 71.4% | 60.0% | 80.0% | +1272 | 1.126x |
@@ -44,19 +44,19 @@ Sides are the app's PUBLISHED calls (`res["direction"]`, mandate mask included) 
 | BTC|tf3 | 8 | 75.0% | 72.7% | 75.0% | +1577 | 1.160x |
 | BTC|tf4 | 4 | 80.0% | 50.0% | 75.0% | +997 | 1.091x |
 | BTC|tf5 | 2 | 66.7% | 100.0% | 100.0% | +126 | 1.013x |
-| ETH|tf1 | 31 | 63.6% | 62.1% | 54.8% | +2526 | 1.260x |
+| ETH|tf1 | 31 | 63.6% | 58.6% | 54.8% | +2526 | 1.260x |
 | ETH|tf2 | 19 | 45.5% | 52.6% | 52.6% | +2002 | 1.200x |
 | ETH|tf3 | 7 | 70.0% | 54.5% | 57.1% | +1690 | 1.172x |
 | ETH|tf4 | 4 | 33.3% | 75.0% | 50.0% | +2248 | 1.221x |
 | ETH|tf5 | 2 | 100.0% | 100.0% | 100.0% | +677 | 1.069x |
-| PAXG|tf1 | 28 | 42.9% | 40.7% | 46.4% | -744 | 0.926x |
+| PAXG|tf1 | 28 | 42.9% | 44.4% | 50.0% | -75 | 0.989x |
 | PAXG|tf2 | 17 | 47.4% | 33.3% | 35.3% | -1397 | 0.868x |
 | PAXG|tf3 | 7 | 42.9% | 57.1% | 42.9% | -503 | 0.949x |
 | PAXG|tf4 | 3 | 66.7% | 66.7% | 66.7% | +115 | 1.011x |
 | PAXG|tf5 | 2 | 33.3% | 0.0% | 0.0% | -743 | 0.926x |
-| SOL|tf1 | 29 | 61.0% | 47.1% | 51.7% | +2511 | 1.252x |
-| SOL|tf2 | 18 | 67.9% | 75.0% | 61.1% | +1829 | 1.173x |
-| SOL|tf3 | 10 | 84.6% | 66.7% | 70.0% | +4135 | 1.454x |
+| SOL|tf1 | 29 | 58.5% | 50.0% | 55.2% | +2939 | 1.307x |
+| SOL|tf2 | 19 | 64.3% | 70.0% | 63.2% | +732 | 1.051x |
+| SOL|tf3 | 10 | 84.6% | 55.6% | 70.0% | +4135 | 1.454x |
 | SOL|tf4 | 3 | 66.7% | 60.0% | 66.7% | +2337 | 1.239x |
 | SOL|tf5 | 2 | 100.0% | 100.0% | 100.0% | +1133 | 1.116x |
 
@@ -74,19 +74,19 @@ Sides are the app's PUBLISHED calls (`res["direction"]`, mandate mask included) 
 | BTC|tf3 | 7 | 57.1% | 57.1% | 57.1% | +689 | 1.063x |
 | BTC|tf4 | 3 | 33.3% | 33.3% | 33.3% | -1047 | 0.898x |
 | BTC|tf5 | 2 | 50.0% | 50.0% | 50.0% | +835 | 1.083x |
-| ETH|tf1 | 25 | 56.0% | 56.0% | 56.0% | +2950 | 1.319x |
+| ETH|tf1 | 25 | 60.0% | 60.0% | 60.0% | +2953 | 1.319x |
 | ETH|tf2 | 17 | 47.1% | 47.1% | 47.1% | -1503 | 0.854x |
 | ETH|tf3 | 7 | 71.4% | 71.4% | 71.4% | +1435 | 1.142x |
 | ETH|tf4 | 3 | 66.7% | 66.7% | 66.7% | +873 | 1.087x |
 | ETH|tf5 | 2 | 100.0% | 100.0% | 100.0% | +956 | 1.098x |
-| PAXG|tf1 | 25 | 36.0% | 36.0% | 36.0% | -945 | 0.908x |
-| PAXG|tf2 | 17 | 35.3% | 35.3% | 35.3% | -1200 | 0.885x |
+| PAXG|tf1 | 25 | 44.0% | 44.0% | 44.0% | -379 | 0.960x |
+| PAXG|tf2 | 17 | 47.1% | 47.1% | 47.1% | -636 | 0.936x |
 | PAXG|tf3 | 7 | 42.9% | 42.9% | 42.9% | -313 | 0.966x |
 | PAXG|tf4 | 3 | 33.3% | 33.3% | 33.3% | -879 | 0.914x |
 | PAXG|tf5 | 2 | 0.0% | 0.0% | 0.0% | -495 | 0.951x |
-| SOL|tf1 | 25 | 68.0% | 68.0% | 68.0% | +4772 | 1.564x |
-| SOL|tf2 | 17 | 52.9% | 52.9% | 52.9% | +2468 | 1.249x |
-| SOL|tf3 | 7 | 57.1% | 57.1% | 57.1% | +2342 | 1.230x |
+| SOL|tf1 | 25 | 60.0% | 60.0% | 60.0% | +3303 | 1.351x |
+| SOL|tf2 | 17 | 58.8% | 58.8% | 58.8% | +4098 | 1.465x |
+| SOL|tf3 | 7 | 71.4% | 71.4% | 71.4% | +2446 | 1.243x |
 | SOL|tf4 | 3 | 66.7% | 66.7% | 66.7% | +2041 | 1.207x |
 | SOL|tf5 | 2 | 50.0% | 50.0% | 50.0% | +1614 | 1.155x |
 
@@ -94,16 +94,16 @@ Sides are the app's PUBLISHED calls (`res["direction"]`, mandate mask included) 
 
 | source | n | WR | cum bps |
 |---|---|---|---|
-| brain-consensus | 181 | 56.9% | +21726 |
-| mandate:fade_prev | 32 | 37.5% | -2983 |
-| impulse-rescue | 30 | 56.7% | +5939 |
-| PA rejection (anti-trap fade) | 19 | 63.2% | +1246 |
+| brain-consensus | 173 | 56.6% | +19937 |
+| impulse-rescue | 33 | 60.6% | +6157 |
+| mandate:fade_prev | 32 | 40.6% | -2893 |
+| PA rejection (anti-trap fade) | 20 | 65.0% | +1259 |
 | tape-coherence | 18 | 61.1% | +2699 |
-| weak-fused-score | 10 | 50.0% | +586 |
-| tape-drift-fade | 6 | 66.7% | +177 |
-| fused-score | 5 | 80.0% | +292 |
-| noise-gate fallback | 4 | 25.0% | -447 |
-| mandate:hold:mom43200 | 3 | 66.7% | -485 |
+| weak-fused-score | 13 | 69.2% | +3052 |
+| fused-score | 6 | 66.7% | +201 |
+| noise-gate fallback | 6 | 33.3% | -624 |
+| tape-drift-fade | 5 | 60.0% | +158 |
+| mandate:hold:mom43200 | 2 | 50.0% | -577 |
 | mandate:hold:mom10080 | 1 | 0.0% | -559 |
 | mandate:hold:mom7200 | 1 | 0.0% | -745 |
 | mandate:hold:mom129600 | 1 | 100.0% | +246 |

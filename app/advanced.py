@@ -92,8 +92,40 @@ def fracdiff_series(P: list[float], d: float = 0.4) -> list[float]:
     return out
 
 
+#: p11_fast_core (Part 2): compiled frac-diff when a native backend is
+#: loaded; None keeps the original list implementation. Parity <1e-6 is
+#: pinned by tests/test_fast_core_parity.py.
+_FC = None
+
+
+def _fracdiff_series_fast(P: list[float]) -> list[float]:
+    """fracdiff_series via p11_fast_core (ctypes/pyo3), original as
+    fallback — same de Prado weights, threshold and log-price math."""
+    global _FC
+    import os as _os
+    if _os.environ.get("P11_FRACDIFF") == "0":
+        return fracdiff_series(P)   # A/B knob: original python path
+    if _FC is None:
+        try:
+            import p11_fast_core as _fc_mod
+            _FC = _fc_mod if _fc_mod.BACKEND != "numpy" else False
+        except Exception:
+            _FC = False
+    if not _FC:
+        return fracdiff_series(P)
+    try:
+        import numpy as _np
+        arr = _np.asarray(P, dtype=_np.float64)
+        out = _FC.compute_physics_batch(
+            arr[None, :], prices=arr[None, :],
+            tf_minutes=_np.ones(1), sigma=_np.zeros(1))
+        return out["fracdiff"][0].tolist()
+    except Exception:
+        return fracdiff_series(P)
+
+
 def fracdiff_vote(P: list[float], horizon: int = 22) -> dict:
-    fd = fracdiff_series(P)
+    fd = _fracdiff_series_fast(P)
     if len(fd) < 20:
         return {"vote": 0.0, "why": "thin"}
     # slope window matched to the forecast horizon (22 bars is the
