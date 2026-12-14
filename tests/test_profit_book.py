@@ -153,6 +153,9 @@ def test_universe_grid_reaches_max_end_and_paxg_delists():
     import sys
     if "backtest" not in sys.path:
         sys.path.insert(0, os.path.join(ROOT, "backtest"))
+    if not os.path.exists(os.path.join(ROOT, "backtest", "cache",
+                                       "BTC_1d.csv")):
+        pytest.skip("daily tapes absent")
     import profit_book as pb
     names, grid, close, listed, last_close = pb.build_universe()
     end = np.datetime64(int(grid[-1]), "D")
