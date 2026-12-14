@@ -662,8 +662,11 @@ class MarketFeed:
         return [accepted[ts] for ts in sorted(accepted)][-wanted:]
 
     async def _fetch_backfill(self) -> int:
-        """Paginated real 1m history from Binance, then its official mirror."""
-        bases = [BINANCE_REST, BINANCE_REST_VISION]
+        """Paginated real 1m history — public data-stream.binance.vision
+        first (Part-4 mandate: quotes/candles sync cleanly with the
+        vision mirror when online), the main REST host as fallback, and
+        a raised error (→ local/sim continuation) when both are down."""
+        bases = [BINANCE_REST_VISION, BINANCE_REST]
         rows_by_sym: dict[str, list[tuple]] | None = None
         used_base = bases[0]
         last_exc: Exception | None = None

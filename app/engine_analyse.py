@@ -831,6 +831,32 @@ async def _analyse_body(self, job: dict) -> None:
             if _side_pa in (-1, 1) and _side_pa != int(direction or 0):
                 direction = _side_pa
                 _pa["structure_flipped"] = _note_pa
+            # Part-4 (2): counter-trend/counter-structure guard — a
+            # strong intraday own-move (LEVELS VS TAPE, own window
+            # <= -150 bp) with the TREND RULE against the bullish call
+            # and a verified negative pa_score blocks the opposite-side
+            # BULLISH entry; the continuous call aligns with structure
+            # (flip, never withhold — resolve() keeps grading it).
+            if int(direction or 0) > 0:
+                from . import lane_contract as _lcg2
+                from .trend_gate import check as _tg_check
+                _tape2 = _lcg2.tape_side(
+                    tf, list(getattr(self.feed.state(symbol),
+                                     "closes", []) or []),
+                    bar_minutes=1.0)
+                _mv2 = float(_tape2.get("move_bps")
+                             if _tape2.get("ok") else 0.0 or 0.0)
+                _tg2 = _tg_check(symbol, tf, int(direction or 0))
+                _tr2 = int(_tg2.get("trend") or 0)
+                _sc2 = float(_pa.get("pa_score") or 0.0)
+                if (_tape2.get("ok") and _mv2 <= -150.0
+                        and _tr2 == -1 and _sc2 < -0.05):
+                    direction = -1
+                    _pa["counter_structure_flip"] = True
+                    _pa["counter_structure_note"] = (
+                        f"own-move {_mv2:+.0f}bp + bearish TREND RULE "
+                        f"+ pa_score {_sc2:+.2f} — BULLISH entry "
+                        "blocked, aligned with structure")
         except Exception:
             log.exception("pa structure guard failed for %s|%s",
                           symbol, tf)
@@ -948,6 +974,94 @@ async def _analyse_body(self, job: dict) -> None:
                     _pa["level_snap_tp"] = True
             except Exception:
                 log.exception("pa tp snap failed for %s|%s", symbol, tf)
+        # ── Part-4 (1): 2.5× Net-Fee Clearance Floor — the OFF
+        # continuous order path. An ON tier owns its rung clearance
+        # (barriers.FEE_CLEAR_MULT at the certified geometry — never
+        # touched here); an OFF pair whose gross TP distance cannot
+        # clear 2.5× the round trip is widened to the tightest rung
+        # that can, or the slot is routed to the highest positive
+        # net-EV cell of the 25 (symbol, tf) matrix. Below the floor
+        # with no clearing rung the pair is NEVER published raw.
+        if (not _tgate2.get("enabled") and entry_used and _pub_tp
+                and _pub_sl):
+            try:
+                from .cost_gate import _venue_fee_bps as _vf2
+                from .cost_gate import best_net_ev_cell as _bnc2
+                from .cost_gate import fee_floor as _ff2
+                _e2 = float(entry_used)
+                _d2 = 1 if direction > 0 else -1
+                _rt2 = float(_vf2(symbol))
+                _tp_bps2 = abs(float(_pub_tp) - _e2) / _e2 * 1e4
+                _stop_bps2 = abs(float(_pub_sl) - _e2) / _e2 * 1e4
+                _ff0 = _ff2(_tp_bps2, _rt2)
+                _fee_ok2 = bool(_ff0["ok"])
+                _fee_note2 = ""
+                _route2 = None
+                if not _ff0["ok"] and _stop_bps2 > 0:
+                    # tightest rung (ascending r) whose gross distance
+                    # clears the floor; a verified wall between entry
+                    # and that rung caps the widening — the Part-3
+                    # guard wins and the slot routes instead.
+                    _wall_side2 = ("resistance" if _d2 > 0
+                                   else "support")
+                    _guard2 = _get_guard2(symbol, tf) or {}
+                    _wall_px2 = None
+                    for _lv2 in (_guard2.get("levels") or []):
+                        try:
+                            _lp2 = float(_lv2.get("price") or 0.0)
+                        except (TypeError, ValueError):
+                            continue
+                        if ((_lv2.get("side") == _wall_side2
+                             and ((_d2 > 0 and _lp2 > _e2)
+                                 or (_d2 < 0 and _lp2 < _e2)))
+                                and (_wall_px2 is None
+                                     or abs(_lp2 - _e2)
+                                     < abs(_wall_px2 - _e2))):
+                            _wall_px2 = _lp2
+                    _widened2 = None
+                    for _r2 in (1.05, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0):
+                        if _r2 * _stop_bps2 < _ff0["required_bps"]:
+                            continue
+                        _cand2 = _e2 + _d2 * _r2 * _stop_bps2 * _e2 / 1e4
+                        if _wall_px2 is not None and (
+                                (_d2 > 0 and _cand2 > _wall_px2)
+                                or (_d2 < 0 and _cand2 < _wall_px2)):
+                            break  # wall blocks every wider rung
+                        _widened2 = _cand2
+                        break
+                    if _widened2 is not None:
+                        _pub_tp = float(_widened2)
+                        _tp_bps2 = abs(_pub_tp - _e2) / _e2 * 1e4
+                        _ff0 = _ff2(_tp_bps2, _rt2)
+                        _fee_ok2 = bool(_ff0["ok"])
+                        _fee_note2 = (
+                            f"fee floor: TP widened to {_tp_bps2:.1f}bp "
+                            f"(>= {_ff0['required_bps']:.0f}bp = "
+                            f"{_ff0['mult']:g}x{_rt2:g}bp round trip)")
+                    if not _fee_ok2:
+                        _route2 = _bnc2()
+                        if _route2:
+                            _fee_note2 = (
+                                "fee floor: no clearing rung — slot "
+                                f"routed to {_route2['symbol']}|"
+                                f"{_route2['tf']} net "
+                                f"{_route2['net_bp']:+.1f}bp (this pair "
+                                "does not execute)")
+                        else:
+                            _fee_note2 = (
+                                "fee floor: no clearing rung and no "
+                                "positive net-EV cell — pair withheld "
+                                "from live execution")
+                _pa["fee_floor"] = {
+                    "ok": _fee_ok2, "tp_bps": round(_tp_bps2, 2),
+                    "required_bps": round(_ff0["required_bps"], 2),
+                    "round_trip_bps": _rt2, "route": _route2,
+                    "note": _fee_note2}
+                if _fee_note2:
+                    log.info("fee floor %s/%s: %s",
+                             symbol, tf, _fee_note2)
+            except Exception:
+                log.exception("fee floor failed for %s/%s", symbol, tf)
         _levels_ok = bool(_lv_valid({
             "entry": entry_used, "tp": _pub_tp, "sl": _pub_sl,
             "direction": int(direction or 0)})
@@ -1244,6 +1358,19 @@ async def _analyse_body(self, job: dict) -> None:
                 calibrated_n=int(_tgate2.get("base_n") or 0),
                 cutoff_pass=_tgate2.get("cutoff_passed"),
                 cutoff=_tgate2.get("cutoff"))
+            # Part-4 (1): stamp the ORDER-floor verdict for the
+            # execution path (engine.execution_eligible). ON mode is
+            # the tier's own certified clearance; OFF mode carries the
+            # widen/route result computed above.
+            try:
+                _cyc_m = self.cycles.get((symbol, tf))
+                if _cyc_m is not None:
+                    _cyc_m.fee_floor_ok = bool(
+                        True if _tgate2.get("enabled")
+                        else (_pa.get("fee_floor") or {}).get(
+                            "ok", True))
+            except Exception:  # noqa: BLE001, S110 — advisory stamp
+                pass
             _w2 = final.get("worth") or {}
             if _tgate2.get("enabled"):
                 _w2["abstention"] = {

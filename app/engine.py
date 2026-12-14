@@ -4596,6 +4596,21 @@ class PredictionEngine:
             cyc.tp_dist, cyc.sl_dist, cyc.ratio = saved["tp_dist"], saved["sl_dist"], saved["ratio"]
             if cyc.targets:
                 cyc.target(len(cyc.targets)).level = cyc.tp
+            # Part-4 (1): same order-floor rule as the restore path —
+            # cost-gate BLOCKED or fee-floor failed => never eligible.
+            _cost_ok2 = True
+            try:
+                from .config import TIMEFRAMES as _TFc2
+                from .cost_gate import _venue_fee_bps as _vfc2
+                from .cost_gate import bucket as _cbk2
+                from .cost_gate import gate as _cgk2
+                _mc2 = float((_TFc2.get(cyc.tf) or {}).get("minutes")
+                             or 0.0)
+                _cost_ok2 = _cgk2(cyc.symbol, _cbk2(_mc2),
+                                  _vfc2(cyc.symbol)).get(
+                                      "state") != "blocked"
+            except Exception:  # noqa: BLE001 — fail-open display only
+                _cost_ok2 = True
             cyc.execution_eligible = bool(
                 cyc.issued and cyc.tier != "watch-only"
                 and not cyc.direction_fallback
@@ -4603,7 +4618,9 @@ class PredictionEngine:
                 and not saved.get("below_floor") and not cyc.contract_tp_hit
                 and not cyc.sl_observed and not cyc.pending_reset
                 and not _dir_mismatch
-                and getattr(self.feed, "mode", None) == "binance")
+                and getattr(self.feed, "mode", None) == "binance"
+                and _cost_ok2
+                and getattr(cyc, "fee_floor_ok", True))
             return cyc.level_contract
 
         tp, sl = _levels._number(cyc.tp), _levels._number(cyc.sl)
@@ -4692,13 +4709,31 @@ class PredictionEngine:
                 contract["tp_dist"], contract["sl_dist"], contract["ratio"])
             if cyc.targets:
                 cyc.target(len(cyc.targets)).level = cyc.tp
+        # Part-4 (1): the cost gate can never be overridden into a
+        # live order — a BLOCKED gate (net EV negative at the measured
+        # gross) or a failed 2.5x fee-floor stamp kills eligibility.
+        _cost_ok1 = True
+        try:
+            from .config import TIMEFRAMES as _TFc1
+            from .cost_gate import _venue_fee_bps as _vfc1
+            from .cost_gate import bucket as _cbk1
+            from .cost_gate import gate as _cgk1
+            _mc1 = float((_TFc1.get(cyc.tf) or {}).get("minutes")
+                         or 0.0)
+            _cost_ok1 = _cgk1(cyc.symbol, _cbk1(_mc1),
+                              _vfc1(cyc.symbol)).get(
+                                  "state") != "blocked"
+        except Exception:  # noqa: BLE001 — fail-open display only
+            _cost_ok1 = True
         cyc.execution_eligible = bool(
             contract and cyc.issued and cyc.tier != "watch-only"
             and not cyc.direction_fallback
             and (cyc.market_regime or {}).get("state") != "MEAN_REVERTING_RANGE"
             and not contract.get("below_floor") and not cyc.contract_tp_hit
             and not cyc.sl_observed and not cyc.pending_reset
-            and getattr(self.feed, "mode", None) == "binance")
+            and getattr(self.feed, "mode", None) == "binance"
+            and _cost_ok1
+            and getattr(cyc, "fee_floor_ok", True))
         lock_row.update({
             "level_contract": dict(cyc.level_contract),
             "contract_lock": dict(contract_lock),

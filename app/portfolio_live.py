@@ -514,12 +514,15 @@ class LivePortfolio:
             held = bar_index - pos.entry_bar
             friction_bps = 12.0
             slip = friction_bps * SLIPPAGE_SHARE_OF_FRICTION
-            # Part 6: dynamic break-even protection — once the bar's
-            # favourable extreme covers >=60% of the frozen target,
-            # ratchet the stop to entry + round-trip fee buffer
-            # (app.barriers.breakeven_ratchet) so a winner that
-            # reverses never pays the full catastrophic stop-out.
-            if pos.target_price and not pos.be_ratcheted:
+            # Part 6 + Part-4: dynamic break-even protection — once
+            # the bar's favourable extreme covers >=60% of the frozen
+            # target, ratchet the stop to entry + round-trip fee
+            # buffer (app.barriers.breakeven_ratchet) and KEEP
+            # TRAILING it on every further favourable extreme (the
+            # ratchet is tighten-only, so re-calling it each bar is a
+            # high-water lock; be_ratcheted stays as the "has fired"
+            # indicator for the UI).
+            if pos.target_price:
                 try:
                     from .barriers import breakeven_ratchet
                     _ext = (float(px["h"]) if pos.direction > 0

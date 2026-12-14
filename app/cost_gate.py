@@ -41,6 +41,13 @@ from __future__ import annotations
 # lane tradable.  Half of one tick of slippage, so a lane cannot pass on
 # rounding noise.
 MIN_MARGIN_BP = 2.0
+# Part-4 mandate — the order-level Net-Fee Clearance Floor: an OFF-mode
+# published TP must gross at least 2.5x the round trip (e.g. 0.6 bp vs
+# 12.0 bp NEVER publishes raw). This is the ORDER floor; the ON-mode
+# certified clearance (barriers.FEE_CLEAR_MULT = 2.2 at every rung
+# geometry) is deliberately untouched — raising it would shrink ON
+# rungs and break the published tier floors.
+FEE_FLOOR_MULT = 2.5
 
 #: ONE cost source for every gate in this module. Previously each sleeve
 #: hardcoded ``fee_bp: 8.0`` and each gate defaulted ``friction_bps=8.0``,
@@ -51,7 +58,7 @@ def _venue_fee_bps(asset: str = "BTC") -> float:
     try:
         from backtest.data import venue_rt
         return float(venue_rt(str(asset).upper()))
-    except Exception:                                   # pragma: no cover
+    except Exception:                                   # noqa: BLE001
         return 12.0
 
 
@@ -304,3 +311,63 @@ def gate(asset: str, tf: str, friction_bps: float,
         "source": m["source"],
         "note": note,
     }
+
+
+# ── Part-4: order-level 2.5x fee floor + 25-cell net-EV router ────────
+
+def fee_floor(tp_bps: float, round_trip_bps: float,
+              mult: float = FEE_FLOOR_MULT) -> dict:
+    """2.5x Net-Fee Clearance Floor for one published order.
+
+    gross TP distance (bp, from entry) must clear ``mult`` x the round
+    trip BEFORE the slot is published. Below the floor the card is
+    widened to the tightest clearing rung first; if no rung can clear
+    it the slot is routed by :func:`best_net_ev_cell` — it is NEVER
+    published as a raw negative-EV order.
+    """
+    need = float(round_trip_bps) * mult
+    ok = bool(tp_bps > 0 and round_trip_bps >= 0 and tp_bps >= need)
+    return {"ok": ok, "tp_bps": float(tp_bps),
+            "required_bps": need, "round_trip_bps": float(round_trip_bps),
+            "mult": float(mult),
+            "note": (f"gross {tp_bps:g}bp >= {need:g}bp floor"
+                     if ok else
+                     f"gross {tp_bps:g}bp < {need:g}bp — widen or route")}
+
+
+def best_net_ev_cell(friction_bps_by_asset: dict | None = None) -> dict | None:
+    """Route an unwidenable OFF slot to the best net-EV cell of the
+    25 (symbol, tf) matrix — BTC, ETH, BNB, PAXG, SOL x tf1..tf5.
+
+    Net cell = the cell's MEASURED gross expectancy (the OOF number
+    that IS the cost gate, binned to its horizon lane) minus the round
+    trip friction at that asset. Positive cells only; assets/lanes
+    without a measurement are skipped — honest offline fallback, never
+    a fabricated pick. Returns None when nothing positive/known.
+    """
+    from .config import TIMEFRAMES
+    best: dict | None = None
+    for asset in ("BTC", "ETH", "BNB", "PAXG", "SOL"):
+        for tf in ("tf1", "tf2", "tf3", "tf4", "tf5"):
+            mins = float((TIMEFRAMES.get(tf) or {}).get("minutes") or 0)
+            if not mins:
+                continue
+            lane = next((name for lo, hi, name in _BUCKETS
+                         if lo <= mins < hi), None)
+            cell = MEASURED.get((asset, lane)) if lane else None
+            if not cell:
+                continue
+            g = cell.get("gross_bp")
+            if not isinstance(g, (int, float)) or not g:
+                continue
+            rt = _venue_fee_bps(asset)
+            if friction_bps_by_asset:
+                rt = float(friction_bps_by_asset.get(asset, rt) or rt)
+            net = float(g) - rt
+            if best is None or net > best.get("net_bp", float("-inf")):
+                best = {"symbol": asset, "tf": tf, "lane": lane,
+                        "gross_bp": float(g), "round_trip_bps": rt,
+                        "net_bp": net}
+    if best is None or best["net_bp"] <= 0:
+        return None
+    return best

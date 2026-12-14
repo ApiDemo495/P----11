@@ -130,8 +130,9 @@ fn matmul(a: &[f64], b: &[f64], n: usize, c: usize, m: usize) -> Vec<f64> {
 /// Per bar (order matters — mirrors wr_continuous.settle):
 ///   1. optional BE ratchet off the bar's favourable extreme
 ///      (app.barriers.breakeven_ratchet: progress ≥ ratchet_frac →
-///      stop := entry + direction·entry·rt_bps/1e4, never past target,
-///      only ever moved in the trade's favour);
+///      stop := entry + direction·entry·rt_bps/1e4 plus the trailing
+///      excess progress past the trigger, never past target, only
+///      ever moved in the trade's favour — a high-water lock);
 ///   2. SL test against the (possibly ratcheted) stop — SL wins
 ///      same-bar ties;
 ///   3. TP test;
@@ -179,28 +180,33 @@ pub unsafe extern "C" fn p11_simulate_barriers_batch(
         let orig_stop = e - sd * sl;
         let target = e + sd * tp_dist;
         let mut stop = orig_stop;
-        let mut ratcheted = false;
         let mut res: i32 = 0;
         let mut exit_i: i32 = (t - 1) as i32;
         let mut exit_px = cl[t - 1];
         let mut settled = false;
         for k in 0..t {
-            if ron && !ratcheted && e > 0.0 && target != e {
+            if ron && e > 0.0 && target != e {
+                // mirrors app.barriers.breakeven_ratchet: BE stop at
+                // the frac trigger, then TRAILS every favourable tick
+                // past it (excess progress added), tighten-only so the
+                // stop is a high-water lock.
                 let px = if sd > 0.0 { hi[k] } else { lo[k] };
                 let progress = (px - e) / (target - e);
                 if progress.is_finite() && progress + 1e-12 >= frac {
-                    let mut ns = e + sd * e * rt.max(0.0) / 1e4;
+                    let be = e + sd * e * rt.max(0.0) / 1e4;
+                    // (target−e)·sd = |target−entry| — direction-safe
+                    let excess = ((px - e) * sd
+                        - frac * (target - e) * sd).max(0.0);
+                    let mut ns = be + sd * excess;
                     if sd > 0.0 {
                         ns = ns.min(target);
                         if ns > stop {
                             stop = ns;
-                            ratcheted = true;
                         }
                     } else {
                         ns = ns.max(target);
                         if ns < stop {
                             stop = ns;
-                            ratcheted = true;
                         }
                     }
                 }

@@ -182,7 +182,17 @@ def breakeven_ratchet(entry: float, stop: float, target: float,
                 "note": f"below the {int(BE_RATCHET_FRAC * 100)}% trigger"}
     # entry + round-trip fee buffer: the winner locks a hair over
     # break-even, enough that a reversal closes at ≥ -fees, not -R.
-    new_stop = e + d * e * max(rt, 0.0) / 1e4
+    be_stop = e + d * e * max(rt, 0.0) / 1e4
+    # TRAILING (Part-4 mandate): beyond the 60% trigger the stop keeps
+    # every further favourable tick — excess progress past the trigger
+    # is added to the break-even stop, so at exactly 60% it sits at
+    # entry + fees and on any deeper excursion it rides the extreme.
+    # The tighten-only test below makes it a high-water lock: a
+    # pullback never moves the stop back.
+    # (t−e)·d = |target−entry| (the guard above puts the target on the
+    # trade's side), so the trigger distance is direction-safe.
+    excess = max(0.0, (px - e) * d - BE_RATCHET_FRAC * (t - e) * d)
+    new_stop = be_stop + d * excess
     # never past the target, never against the trade
     if d > 0:
         new_stop = min(new_stop, t)
@@ -197,7 +207,9 @@ def breakeven_ratchet(entry: float, stop: float, target: float,
     return {"ratchet": True, "stop": round(new_stop, 8),
             "progress": round(progress, 4),
             "note": (f"{progress * 100:.0f}% to target — stop ratcheted "
-                     f"to entry + {rt:g}bp round trip")}
+                     f"to entry + {rt:g}bp round trip"
+                     + (f" + {excess / max(t - e, 1e-12) * 100:.0f}% "
+                        "trailing progress" if excess > 0 else ""))}
 
 
 def levels(entry: float, direction: int, sigma_bps: float, tf: str = "TF1",
