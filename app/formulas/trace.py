@@ -41,7 +41,7 @@ SECONDARY_GUARD: dict[int, str] = {
     11: "gamma lag g must fit inside P",
     14: "needs ≥8 interval returns",
     31: "needs ≥5 R baseline samples",
-    18: "streak state from GRC history (cold start returns 0)",
+    18: "streak shorter than 3 candles (inner gate N>=3)",
     19: "needs aligned other-asset series",
     20: "volatility baseline ring cold start",
 }
@@ -85,7 +85,7 @@ EVENT_REASON: dict[int, str] = {
     2: "inversion counts equal across window quarters (no recent skew)",
     14: "no return exceeds 1.5× the median — nothing significant this window",
     15: "no qualifying drop > 0.5·ATR to recover from (formula abstains)",
-    18: "streak state from GRC history (cold start returns 0)",
+    18: "streak shorter than 3 candles — decay rate undefined this window",
     19: "aligned other-asset series not ready for this window",
     27: "volatility-cluster history needs ≥3 clusters before it speaks",
     # order-book / liquidation layer — cold feed reads as flat (cause 6)

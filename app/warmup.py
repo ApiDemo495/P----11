@@ -122,6 +122,68 @@ def _tape(engine, symbol: str, family: str) -> dict[str, list]:
     return out
 
 
+#: minutes of provider hole that the boot resample may bridge (a flat,
+#: zero-volume minute — never a synthesized move). Longer holes stay
+#: absent so windows crossing them fail the contiguity check honestly.
+MAX_FILL_GAP = 5
+
+
+def _dense(tape: dict, max_fill: int = MAX_FILL_GAP) -> tuple[dict, int]:
+    """Reindex a 1m tape onto a dense minute grid (2026-12 boot resample).
+
+    One absent provider minute anywhere inside a window used to kill it
+    (`_contiguous` + the exact `times[i+width] - g == step` edge), and a
+    tf5 window spans 721 minutes — so the tf3/tf4/tf5 forward-bucket
+    columns stayed empty while tf1/tf2 settled. Holes up to ``max_fill``
+    minutes are bridged from the last real bar with **zero volume** (a
+    tradeless flat minute); longer holes remain missing, which keeps the
+    crossing-window rejection exactly as honest as before. Off-minute
+    tapes are returned untouched (never regrid what we cannot verify).
+
+    Returns ``(dense_tape, filled_minutes)``.
+    """
+    times = tape.get("times") or []
+    if not times or any(t % 60 for t in times):
+        return tape, 0                 # off-minute bar anywhere: no regrid
+    idx = {t: i for i, t in enumerate(times)}
+    out_t: list[int] = []
+    out = {k: [] for k in ("opens", "highs", "lows", "closes", "volumes")}
+    filled = 0
+    prev_i: int | None = None
+    t = times[0]
+    end = times[-1]
+    while t <= end:
+        i = idx.get(t)
+        if i is not None:
+            out_t.append(t)
+            for k in ("opens", "highs", "lows", "closes", "volumes"):
+                out[k].append(tape[k][i])
+            prev_i = i
+            t += 60
+            continue
+        # measure the hole
+        hole = 0
+        tt = t
+        while tt <= end and tt not in idx:
+            hole += 1
+            tt += 60
+        if prev_i is not None and hole <= max_fill:
+            c = tape["closes"][prev_i]
+            for k in range(hole):
+                out_t.append(t + k * 60)
+                out["opens"].append(c)
+                out["highs"].append(c)
+                out["lows"].append(c)
+                out["closes"].append(c)
+                out["volumes"].append(0.0)
+            filled += hole
+        # hole > max_fill (or leading): skip — grid break stays a break
+        t = tt
+    if len(out_t) < len(times):
+        return tape, 0                 # defensive: never shrink the tape
+    return {"times": out_t, **out}, filled
+
+
 def _contiguous(times: list[int], lo: int, hi: int) -> bool:
     if lo < 0 or hi >= len(times) or lo >= hi:
         return False
@@ -223,6 +285,14 @@ def warm_history(engine, *, hours: int = 168,
         status.update(state="unavailable",
                       why="no closed candles of the active feed family")
         return status
+    # 2026-12 boot resample: bridge ≤5-minute provider holes so the long
+    # tf3–tf5 windows can settle walk-forward (see _dense).
+    filled_total = 0
+    for _s, _tape_s in list(tapes.items()):
+        tapes[_s], _nf = _dense(_tape_s)
+        filled_total += _nf
+    status["resample"] = {"filled_minutes": filled_total,
+                          "max_fill_gap_min": MAX_FILL_GAP}
 
     local_hist = HistoryStore()
     ledger = engine.ledger
@@ -309,6 +379,25 @@ def warm_history(engine, *, hours: int = 168,
                     _tg_w.observe(symbol, tf, float(closes[start_i]))
                 except Exception:
                     log.exception("warm trend-gate seed failed %s/%s",
+                                  symbol, tf)
+                # F18/F27 auto-learning rings: compute_all(record=False)
+                # skips the GRC-cadence commits, so lambda_critical and
+                # the volatility-cluster baseline stayed cold until hours
+                # of live GRCs ("streak state ... cold start"). The replay
+                # commits them walk-forward, exactly like the live pass.
+                try:
+                    from .formulas.f11_f20 import current_streak as _cs_w
+                    _ss, _nn, _ll = _cs_w(ctx)
+                    engine.hist.commit_streak(symbol, _ss, _nn, _ll)
+                except Exception:
+                    log.exception("warm streak seed failed %s/%s",
+                                  symbol, tf)
+                try:
+                    from .formulas.f22_f31 import analyze_vol_clusters
+                    engine.hist.commit_vol_cluster(
+                        symbol, analyze_vol_clusters(ctx))
+                except Exception:
+                    log.exception("warm vol-cluster seed failed %s/%s",
                                   symbol, tf)
                 try:
                     import collections as _coll

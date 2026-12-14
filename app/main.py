@@ -263,6 +263,32 @@ def _spawn_history_seed() -> None:
             engine.seed_info = {"state": "seeding"}
             from .warmup import warm_history
             info = warm_history(engine, hours=168)
+            # 2026-12 tape race: the REST backfill lands SECONDS after
+            # this first pass (the probe caught it at 0.6 s / 0 rows),
+            # and tf3-tf5 windows span 261-721 minutes - with no re-warm
+            # they stayed empty until a live lock settled hours later,
+            # so the tf3/tf4/tf5 P(up) columns read "—" all day while
+            # tf1/tf2 filled. When the first pass found no settled rows,
+            # wait for the 1m tape to carry the long windows and replay
+            # once: same grid anchors + record ids, so the ledger
+            # duplicate guard and forward record-id dedup keep it
+            # idempotent.
+            try:
+                if int(info.get("settled") or 0) == 0:
+                    from .config import TIMEFRAMES as _TF_W
+                    _long = max(_TF_W[t]["minutes"]
+                                for t in ("tf3", "tf4", "tf5")) * 2 + 1
+                    for _attempt in range(12):
+                        if min(len(engine.feed.state(s).closes)
+                               for s in SYMBOL_ORDER) >= _long:
+                            log.info("warm-history: tape arrived - "
+                                     "re-warming the walk-forward "
+                                     "buckets")
+                            info = warm_history(engine, hours=168)
+                            break
+                        _th.sleep(5.0)
+            except Exception:
+                log.exception("warm-history re-warm wait failed")
             if fresh and rows >= 200:
                 info["state"] = ("fresh-sim" if info.get("family") == "sim"
                                  else "fresh")

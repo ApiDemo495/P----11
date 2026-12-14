@@ -527,3 +527,113 @@ def test_cycle_contract_floors_only_sub_one_to_one_geometry():
     assert 'if old_ratio < 1.0:' in src
     assert 'tp_dist = sl_dist' in src
     assert 'cyc.ratio = tp_dist / sl_dist' in src
+
+
+# ── boot resample + re-warm (2026-12: tf3/tf4/tf5 stayed "—" all day) ────
+def test_dense_bridge_fills_short_holes_and_keeps_long_breaks():
+    """A one-minute provider hole killed ANY window containing it —
+    `times[i + width] - g == step` plus `_contiguous` both demand an
+    exact 60-second spine — and a tf5 window spans 721 minutes, so the
+    long lanes settled a fraction of what tf1/tf2 did. Holes up to 5
+    minutes are now bridged from the last real bar with ZERO volume
+    (a tradeless flat minute, never a synthesized move); a 6-minute
+    hole still breaks the grid so windows crossing it stay excluded.
+    """
+    from app.warmup import _dense
+
+    def tape_with(holes: set[int]) -> dict:
+        times, closes = [], []
+        for m in range(600):
+            if m in holes:
+                continue
+            times.append(1_800_000_000 + m * 60)
+            closes.append(100.0 + m * 0.01)
+        n = len(times)
+        return {"times": times,
+                "opens": closes[:], "highs": [c + 1 for c in closes],
+                "lows": [c - 1 for c in closes],
+                "closes": closes, "volumes": [5.0] * n}
+
+    # short hole: bridged, grid exact, volume honestly zero
+    dense, filled = _dense(tape_with({120}))
+    assert filled == 1
+    assert dense["times"] == list(range(1_800_000_000,
+                                        1_800_000_000 + 600 * 60, 60))
+    i = dense["times"].index(1_800_000_000 + 120 * 60)
+    assert dense["volumes"][i] == 0.0
+    assert dense["closes"][i] == 100.0 + 119 * 0.01   # ffill, no move
+    # long hole: left absent (the gap stays a gap)
+    dense2, filled2 = _dense(tape_with({120, 121, 122, 123, 124, 125}))
+    assert filled2 == 0
+    assert 1_800_000_000 + 120 * 60 not in dense2["times"]
+    # off-minute tape is never regridded
+    odd = tape_with(set())
+    odd["times"][10] += 7
+    dense3, filled3 = _dense(odd)
+    assert filled3 == 0 and dense3 is odd
+
+
+def test_warm_resample_populates_tf3_tf5_through_provider_holes(monkeypatch):
+    """End to end: a 24 h tape with three one-minute provider holes must
+    settle the SAME tf3/tf4/tf5 walk-forward buckets as a clean tape —
+    before the resample every hole crossing window was silently dropped
+    and the Formula Lab tf3(130m)/tf4(247m)/tf5(360m) columns read '—'.
+    The replay must also seed the F18 streak/lambda ring (compute_all
+    runs with record=False, so lambda_critical used to stay cold until
+    hours of live GRCs).
+    """
+    import sys
+    import time as _time
+
+    sys.path.insert(0, "tests")
+    from tests.test_engine import _boot, make_engine, run
+
+    def build(holes: set[int]):
+        eng, _f, _e = make_engine()
+        run(_boot(eng))
+        now = int(_time.time() // 60) * 60
+        t0 = now - 24 * 3600
+        rng = random.Random(11)
+        for sym in ("BTC", "PAXG"):
+            st = eng.feed.states[sym]
+            st.times.clear(); st.closes.clear(); st.opens.clear()
+            st.highs.clear(); st.lows.clear(); st.volumes.clear()
+            st.sources.clear()
+            px = 68000.0 if sym == "BTC" else 3500.0
+            for t in range(t0, now, 60):
+                if (t - t0) // 60 in holes:
+                    continue
+                px *= math.exp(rng.gauss(0, 0.0007))
+                st.times.append(t); st.opens.append(px)
+                st.highs.append(px * 1.0004); st.lows.append(px * 0.9996)
+                st.closes.append(px)
+                st.volumes.append(abs(rng.gauss(12, 4)))
+                st.sources.append("sim")
+        return eng
+
+    import app.warmup as _wu
+    monkeypatch.setattr(_wu, "SYMBOL_ORDER", ("BTC", "PAXG"))
+
+    # hole minutes chosen inside the long-lane windows (offsets 100/700/1300
+    # sit inside tf5 windows anchored ~6 h apart)
+    holes = {100, 700, 1300}
+    clean = build(set())
+    holed = build(holes)
+    try:
+        from app.warmup import warm_history
+        info_clean = warm_history(clean, hours=24)
+        info_holed = warm_history(holed, hours=24)
+        assert info_holed["resample"]["filled_minutes"] >= 3
+        for tf in ("tf3", "tf4", "tf5"):
+            got = info_holed["symbols"]["BTC"][tf]["available"]
+            want = info_clean["symbols"]["BTC"][tf]["available"]
+            assert got == want, (
+                f"{tf}: holed tape settled {got}, clean tape {want} — "
+                "the boot resample must bridge provider holes")
+            assert got > 0, f"{tf}: no walk-forward buckets settled"
+        # F18 learning ring is seeded by the replay
+        assert holed.hist.streak_lams.get("BTC")
+        assert holed.hist.lambda_critical("BTC", 5) is not None
+    finally:
+        run(clean.stop())
+        run(holed.stop())
