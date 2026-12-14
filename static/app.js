@@ -238,6 +238,7 @@ function setSymbol(sym) {
   $$(".asset-btn").forEach(b => b.classList.toggle("active", b.dataset.sym === sym));
   syncToolbar();
   refreshAnalyseIdle();                     // IDLE names the NEW asset
+  S.paReport = null; S.paReportKey = ""; S.paFetchAt = 0;  // PA is per-asset
   // ATOMIC SWITCH (defect: the hero kept BTC's locked TP/SL, its
   // "ANALYSING …" card and the sub-timeframe strip until the next
   // snapshot landed). Wipe every asset-bound surface NOW, so nothing can
@@ -1048,9 +1049,16 @@ function renderBranches() {
       + `<span class="lg"><i style="background:#c9a227"></i>NOW</span>`;
   }
   if (!cvHost._pc) { cvHost.innerHTML = ""; cvHost._pc = new PriceChart(cvHost); }
+  // Part-3: keep the PA report fresh (≤1/min) so the main chart can
+  // draw S/R, FVG/OB zones, trendlines, sweeps and named patterns.
+  if (Date.now() - (S.paFetchAt || 0) > 60000) loadPriceAction();
+  const _paX = paMainChartExtras(
+    { t: tN, p: lastP },
+    ({ tf1: 40, tf2: 60, tf3: 130, tf4: 247, tf5: 360 }[S.focusTf]) || 40);
   cvHost._pc.setModel({
     series: [{ pts: hist, color: "#f2f2fa" }],
-    zones,
+    zones: zones.concat(_paX.zones),
+    overlays: _paX.overlays,
     levels: [
       ...(b.tp ? [{ p: b.tp, label: "TP", color: "#26a69a", dash: true, contract: true }] : []),
       ...(b.entry ? [{ p: b.entry, label: "ENTRY", color: "#e6b93d", contract: true }] : []),
@@ -1233,6 +1241,7 @@ function syncToolbar() {
 function setFocusTf(tf) {
   if (!TF.includes(tf)) return;
   S.focusTf = tf;
+  S.paReportKey = ""; S.paFetchAt = 0;   // PA report is per-timeframe
   try { localStorage.setItem("focusTf", tf); } catch (e) { /* private */ }
   // choosing a timeframe switches the DASHBOARD to focus mode:
   // that window + its sub-timeframe TPs only (⊞ all timeframes reverts)
@@ -6046,12 +6055,93 @@ async function drawPaStructChart(rep, sym, tf) {
   }
 }
 
+/* Part-3: PA structure for the MAIN LineChart — S/R levels, FVG/OB
+   zones, trendlines, sweep markers and NAMED pattern markers, built
+   from the cached /api/price-action report (VERIFIED + STEP-1, the
+   same set the PA tab draws). Non-contract levels stay annotations —
+   they never scale the Y domain (see LineChart domain block). */
+function paMainChartExtras(lastT, tfm) {
+  const out = { levels: [], zones: [], overlays: [] };
+  const rep = S.paReport;
+  if (!rep || S.paReportKey !== `${S.symbol}|${S.focusTf}`) return out;
+  const events = rep.events || [];
+  const ok = e => {
+    const st = String(e.status || "");
+    return st.startsWith("VERIFIED") || st.startsWith("STEP-1");
+  };
+  // ── S/R + swing matrix levels ──
+  const sw = rep.swings || {};
+  for (const [k, n, color] of [["1d", 1, "#667eea"], ["3d", 3, "#e6b93d"],
+                               ["7d", 7, "#2eb67d"]]) {
+    const w = sw[k];
+    if (!w || !w.available) continue;
+    if (Number.isFinite(Number(w.high)))
+      out.levels.push({ p: Number(w.high), color, label: `${n}D H`, dash: true });
+    if (Number.isFinite(Number(w.low)))
+      out.levels.push({ p: Number(w.low), color, label: `${n}D L`, dash: true });
+  }
+  for (const e of events) {
+    if (!ok(e)) continue;
+    if (e.type === "ROLE_FLIP" && Number.isFinite(Number(e.level)))
+      out.levels.push({ p: Number(e.level), color: "#f472b6",
+        label: (e.direction > 0 ? "S↑" : "R↓") + " flip", dash: true });
+    if (e.type === "LIQUIDITY" && Number.isFinite(Number(e.level)))
+      out.levels.push({ p: Number(e.level), color: "#94a3b8",
+        label: String(e.kind || "LIQ").slice(0, 14), dash: true });
+    // ── FVG / OB zones (time-bounded, fill % vs last price) ──
+    if (Array.isArray(e.zone) && e.zone.length === 2
+        && Number.isFinite(Number(e.zone[0])) && Number.isFinite(Number(e.zone[1]))
+        && Number.isFinite(Number(e.bar_t))) {
+      const zlo = Number(e.zone[0]), zhi = Number(e.zone[1]);
+      if (zhi > zlo) {
+        const bull = Number(e.direction || 0) > 0;
+        const fill = Math.max(0, Math.min(1,
+          bull ? (zhi - lastT.p) / (zhi - zlo) : (lastT.p - zlo) / (zhi - zlo)));
+        out.zones.push({ from: zlo, to: zhi, t0: Number(e.bar_t), t1: lastT.t,
+          bull, fillPct: fill,
+          color: bull ? "rgba(38,166,154,.10)" : "rgba(239,83,80,.10)",
+          fillColor: bull ? "rgba(38,166,154,.30)" : "rgba(239,83,80,.30)",
+          label: `${String(e.type || "zone").toUpperCase()}${e.step2_ok ? "" : " ·pend"}` });
+      }
+    }
+    // ── sweeps + named patterns as point markers ──
+    if (e.type === "SWEEP" && Number.isFinite(Number(e.level))
+        && Number.isFinite(Number(e.bar_t)))
+      out.overlays.push({ mark: true, color: "#f472b6", label: "SWEEP",
+        pts: [{ t: Number(e.bar_t), p: Number(e.level) }] });
+    if (e.type === "PATTERN" && Number.isFinite(Number(e.price))
+        && Number.isFinite(Number(e.bar_t)))
+      out.overlays.push({ mark: true,
+        color: Number(e.direction || 0) < 0 ? "#ef4444" : "#26a69a",
+        label: String(e.pattern || "PATTERN").slice(0, 16),
+        pts: [{ t: Number(e.bar_t), p: Number(e.price) }] });
+    // ── trendlines: segment + slope extension to now ──
+    if (e.type === "TRENDLINE" && e.line
+        && Number.isFinite(Number(e.line.t0)) && Number.isFinite(Number(e.line.t1))) {
+      const mps = Number(e.line.m || 0) / Math.max(1, tfm * 60); // price/sec
+      const t1 = Number(e.line.t1), p1 = Number(e.line.p1);
+      out.overlays.push({ color: "#60a5fa", dash: true,
+        label: String(e.kind || "trendline").slice(0, 18),
+        pts: [{ t: Number(e.line.t0), p: Number(e.line.p0) },
+              { t: t1, p: p1 },
+              { t: lastT.t, p: p1 + mps * Math.max(0, lastT.t - t1) }] });
+    }
+  }
+  // keep the main chart readable
+  out.overlays = out.overlays.slice(-14);
+  out.levels = out.levels.slice(-10);
+  return out;
+}
+
 async function loadPriceAction() {
-  const sym = S.sym || "ETH";
-  const tf = S.tf || "tf1";
+  const sym = S.symbol || "ETH";          // was S.sym — never assigned,
+  const tf = S.focusTf || "tf1";          // the tab fetched ETH|tf1 always
   try {
     const r = await api(`/api/price-action/${sym}?tf=${tf}`);
     if (!r || r.ok === false) throw new Error((r && r.error) || "failed");
+    S.paReport = r;                       // fed to the MAIN chart too
+    S.paReportKey = `${sym}|${tf}`;
+    S.paFetchAt = Date.now();
     const tfm = ({ tf1: 40, tf2: 60, tf3: 130, tf4: 247, tf5: 360 }[tf]) || 40;
     const scope = $("#pa-scope");
     if (scope) scope.textContent =
@@ -6105,7 +6195,7 @@ async function loadPriceAction() {
         const ts = [e.created_utc, e.confirmed_ist].filter(Boolean)
           .join(" · ") || e.created_ist || "—";
         return `<tr><td>${e.type || ""}</td>` +
-          `<td>${e.detail || ""}</td><td>${lvl}</td><td>${dir}</td>` +
+          `<td>${e.detail || e.pattern || "—"}</td><td>${lvl}</td><td>${dir}</td>` +
           `<td>${delta}</td><td>${b1}${b2}</td><td>${trig}</td>` +
           `<td style="font-size:10px;white-space:nowrap">${ts}</td>` +
           `<td>${e.status || ""}</td></tr>`;
@@ -6165,7 +6255,7 @@ function drawPaChart(rep) {
   evs.slice(0, 8).forEach(e => {
     const up = (e.direction || 0) > 0;
     ctx.fillStyle = up ? "#22c55e" : "#ef4444";
-    ctx.fillText(`${(e.type || "").slice(0, 12)} ${up ? "▲" : "▼"}`, x, 150);
+    ctx.fillText(`${(e.pattern || e.type || "").slice(0, 12)} ${up ? "▲" : "▼"}`, x, 150);
     x += 130;
     if (x > W - 110) x = 120;
   });

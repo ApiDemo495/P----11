@@ -630,3 +630,36 @@ def test_intermediate_rungs_are_priced_on_the_canonical_contract():
     seg = src[src.index("_rungs = _build_ladder("):]
     seg = seg[:seg.index("cyc = TFCycle(")]
     assert '_level, _status = None, "pending"' in seg
+
+
+# ── Part-3: PA structure side rule (flip, never withhold) ──────────────
+def test_pa_structure_side_flips_into_walls_and_never_returns_no_call():
+    from app import price_action as pa
+    from app.verdict import pa_structure_side
+
+    # fail-open with no stashed guard
+    assert pa_structure_side("BTC", "tf1", 1) == (1, "")
+
+    pa.set_guard("BTC", "tf1", {"block_bull": True, "block_bear": False,
+                                "reasons": ["verified supply overhead"],
+                                "levels": []})
+    side, note = pa_structure_side("BTC", "tf1", 1)
+    assert side == -1 and "flipped SHORT" in note
+    # the mirrored call already agrees → unchanged
+    assert pa_structure_side("BTC", "tf1", -1)[0] == -1
+
+    pa.set_guard("BTC", "tf1", {"block_bull": False, "block_bear": True,
+                                "reasons": ["verified demand"],
+                                "levels": []})
+    side, note = pa_structure_side("BTC", "tf1", -1)
+    assert side == 1 and "flipped LONG" in note
+
+    # both walls walled = range: side kept (still a side, never withheld)
+    pa.set_guard("BTC", "tf1", {"block_bull": True, "block_bear": True,
+                                "reasons": ["chop"], "levels": []})
+    side, note = pa_structure_side("BTC", "tf1", 1)
+    assert side == 1 and "range" in note
+    # neutral want stays neutral (the rule never invents a side)
+    assert pa_structure_side("BTC", "tf1", 0)[0] == 0
+    # clean up the module stash
+    pa._GUARDS.pop(("BTC", "tf1"), None)

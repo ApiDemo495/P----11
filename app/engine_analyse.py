@@ -773,6 +773,7 @@ async def _analyse_body(self, job: dict) -> None:
         # data, broken levels, a split vote, or sub-floor confidence.
         _pa = {"direction": 0, "score": 0.0, "strong": False,
                "reason": "price action unavailable"}
+        _rep = None
         try:
             from .price_action import read as _price_action_read
             _pa_state = self.feed.state(symbol)
@@ -810,6 +811,29 @@ async def _analyse_body(self, job: dict) -> None:
                                       ).get("verified", 0)
         except Exception:
             log.exception("price-action read failed for %s|%s", symbol, tf)
+        # Part-3: stash the verified-structure guard (or clear it when
+        # this cycle produced no full report — fail-open) and apply the
+        # side rule: never BULLISH into verified supply / bearish CHoCH.
+        try:
+            from .price_action import set_guard as _set_guard
+            from .price_action import structure_guard as _struct_guard
+            if _rep is not None:
+                _set_guard(symbol, tf, _struct_guard(
+                    _rep, float(price or 0.0),
+                    float(_pa.get("atr") or 0.0)))
+            else:
+                _set_guard(symbol, tf, {"block_bull": False,
+                                        "block_bear": False,
+                                        "reasons": [], "levels": []})
+            from .verdict import pa_structure_side as _pa_side
+            _side_pa, _note_pa = _pa_side(symbol, tf,
+                                          int(direction or 0))
+            if _side_pa in (-1, 1) and _side_pa != int(direction or 0):
+                direction = _side_pa
+                _pa["structure_flipped"] = _note_pa
+        except Exception:
+            log.exception("pa structure guard failed for %s|%s",
+                          symbol, tf)
         _voters = {
             "fused": int(res.get("direction") or 0),
             "price_action": int(_pa.get("direction") or 0),
@@ -891,7 +915,39 @@ async def _analyse_body(self, job: dict) -> None:
                                 + int(direction) * _r_sel2 * _sd2, 6)
                 _ratio_canonical = _r_sel2
                 _tgate2["published_rr"] = _r_sel2
+        # Part-3 SL snap: the stop sits at verified structure before
+        # the tier gate measures its ratio off it.
+        try:
+            from .price_action import get_guard as _get_guard
+            from .price_action import snap_levels as _snap_lv
+            _snap0 = _snap_lv(float(entry_used or 0.0),
+                              int(direction or 0),
+                              None, _pub_sl,
+                              _get_guard(symbol, tf),
+                              snap_sl=True, snap_tp=False)
+            if _snap0.get("snapped_sl") and _snap0.get("sl"):
+                _pub_sl = float(_snap0["sl"])
+                _pa["level_snap_sl"] = True
+        except Exception:
+            log.exception("pa sl snap failed for %s|%s", symbol, tf)
         from .levels import valid as _lv_valid
+        # Part-3 TP snap: never target THROUGH a nearer verified wall
+        # — but the WR-tier geometry wins when it published its own r
+        # (standing tier gates stay untouched).
+        if not _tgate2.get("published_rr"):
+            try:
+                from .price_action import get_guard as _get_guard2
+                from .price_action import snap_levels as _snap_lv2
+                _snap1 = _snap_lv2(float(entry_used or 0.0),
+                                   int(direction or 0),
+                                   _pub_tp, _pub_sl,
+                                   _get_guard2(symbol, tf),
+                                   snap_sl=False, snap_tp=True)
+                if _snap1.get("snapped_tp") and _snap1.get("tp"):
+                    _pub_tp = float(_snap1["tp"])
+                    _pa["level_snap_tp"] = True
+            except Exception:
+                log.exception("pa tp snap failed for %s|%s", symbol, tf)
         _levels_ok = bool(_lv_valid({
             "entry": entry_used, "tp": _pub_tp, "sl": _pub_sl,
             "direction": int(direction or 0)})

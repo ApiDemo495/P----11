@@ -524,6 +524,203 @@ def _rng(b: dict) -> float:
     return max(float(b["h"]) - float(b["l"]), 1e-12)
 
 
+def _atr_roll(highs: list[float], lows: list[float],
+              closes: list[float], period: int = 14) -> list[float]:
+    """Rolling ATR (Wilder mean of true ranges), one entry per bar from
+    index `period` on — feeds the ATR-compression detector."""
+    out: list[float] = []
+    trs: list[float] = []
+    for i in range(1, len(highs)):
+        trs.append(max(highs[i] - lows[i],
+                       abs(highs[i] - closes[i - 1]),
+                       abs(lows[i] - closes[i - 1])))
+        if len(trs) >= period:
+            out.append(sum(trs[-period:]) / period)
+    return out
+
+
+def _leg_strength(win: list[dict], atr: float, direction: int) -> dict:
+    """Impulse size (ATR units) + pullback depth (% of the leg) of the
+    move that produced a BOS/CHoCH — the mandate's impulse/pullback
+    strength readout."""
+    if not win or atr <= 0:
+        return {"impulse_atr": None, "pullback_pct": None}
+    closes = [float(b["c"]) for b in win]
+    if direction > 0:
+        origin = min(float(b["l"]) for b in win)
+        leg = closes[-1] - origin
+        peak, deepest = origin, 0.0
+        for b in win:
+            peak = max(peak, float(b["h"]))
+            deepest = max(deepest, peak - float(b["l"]))
+    else:
+        origin = max(float(b["h"]) for b in win)
+        leg = origin - closes[-1]
+        trough, deepest = origin, 0.0
+        for b in win:
+            trough = min(trough, float(b["l"]))
+            deepest = max(deepest, float(b["h"]) - trough)
+    if leg <= 0:
+        return {"impulse_atr": 0.0, "pullback_pct": None}
+    return {"impulse_atr": round(leg / atr, 2),
+            "pullback_pct": round(min(1.0, deepest / leg) * 100, 1)}
+
+
+def _classical_patterns(bars: list[dict], base: int, hs: list[float],
+                        ls: list[float], hi_p: list[int], lo_p: list[int],
+                        atr: float, price: float) -> list[dict]:
+    """Double/triple tops & bottoms, head & shoulders (incl. inverse),
+    wedges, flags, pennants, rectangles, triangles.
+
+    Pure geometry on the pivot lists of the 120-bar window: clustered
+    peaks/troughs within tolerance, a head beyond both shoulders, a
+    pole-then-consolidation for flags/pennants, converging pivots for
+    triangles, flat dual clusters for rectangles. Every pattern carries
+    a level (neckline / consolidation edge) so the 2-step verifier can
+    grade it; anything ambiguous emits nothing — a wrong name is worse
+    than no name.
+    """
+    out: list[dict] = []
+    if atr <= 0 or len(hs) < 30:
+        return out
+    tol = max(0.003 * max(price, 1e-12), 0.5 * atr)
+
+    def _abs(i: int) -> int:
+        return base + i
+
+    def _emit(pattern: str, direction: int, level: float,
+              detail: str, at: int) -> None:
+        out.append({"type": "PATTERN", "pattern": pattern,
+                    "direction": direction,
+                    "level": round(level, 8),
+                    "detail": detail, "bar_t": int(bars[at]["t"]),
+                    "step1": {"geometry": True, "kind": "classical"}})
+
+    # ── double / triple top & bottom (clustered pivots + neckline) ──
+    for peaks, troughs, direction, name in (
+            (hi_p, lo_p, -1, "Double Top"),
+            (lo_p, hi_p, 1, "Double Bottom")):
+        series = hs if direction < 0 else ls
+        other = ls if direction < 0 else hs
+        recent = peaks[-6:]
+        if len(recent) < 2:
+            continue
+        clustered = [recent[0]]
+        for i in recent[1:]:
+            if abs(series[i] - series[clustered[-1]]) <= tol:
+                clustered.append(i)
+            else:
+                clustered = [i]
+        if len(clustered) < 2:
+            continue
+        # trough/peak BETWEEN the first and last clustered pivot
+        lo_i, hi_i = min(clustered), max(clustered)
+        if hi_i - lo_i < 5:
+            continue
+        if direction < 0:
+            neck = min(other[lo_i:hi_i + 1])
+            if series[clustered[0]] - neck < 1.0 * atr:
+                continue
+            name = "Triple Top" if len(clustered) >= 3 else name
+        else:
+            neck = max(other[lo_i:hi_i + 1])
+            if neck - series[clustered[0]] < 1.0 * atr:
+                continue
+            name = "Triple Bottom" if len(clustered) >= 3 else name
+        _emit(name, direction, neck,
+              f"{name}: neckline {neck:.6g}", _abs(hi_i))
+
+    # ── head & shoulders / inverse (three pivots, head extreme) ──
+    if len(hi_p) >= 3:
+        h1, h2, h3 = hi_p[-3], hi_p[-2], hi_p[-1]
+        if (hs[h2] > hs[h1] + 0.5 * atr and hs[h2] > hs[h3] + 0.5 * atr
+                and abs(hs[h1] - hs[h3]) <= tol
+                and h1 < h2 < h3):
+            neck = max(ls[min(h1, h2):max(h1, h2) + 1] +
+                       ls[min(h2, h3):max(h2, h3) + 1])
+            _emit("Head and Shoulders", -1, neck,
+                  f"H&S: neckline {neck:.6g}", _abs(h3))
+    if len(lo_p) >= 3:
+        l1, l2, l3 = lo_p[-3], lo_p[-2], lo_p[-1]
+        if (ls[l2] < ls[l1] - 0.5 * atr and ls[l2] < ls[l3] - 0.5 * atr
+                and abs(ls[l1] - ls[l3]) <= tol
+                and l1 < l2 < l3):
+            neck = min(hs[min(l1, l2):max(l1, l2) + 1] +
+                       hs[min(l2, l3):max(l2, l3) + 1])
+            _emit("Inverse Head and Shoulders", 1, neck,
+                  f"inverse H&S: neckline {neck:.6g}", _abs(l3))
+
+    # ── wedges / triangle: slope + convergence of the channel ──
+    seg = min(40, len(hs))
+    if seg >= 20:
+        xs = list(range(seg))
+        mh = sum(xs) / seg
+
+        def _slope(vals: list[float]) -> float:
+            cov = sum((i - mh) * (v - sum(vals) / seg)
+                      for i, v in enumerate(vals))
+            var = sum((i - mh) ** 2 for i in xs) or 1.0
+            return cov / var
+
+        sh = _slope(hs[-seg:])
+        sl = _slope(ls[-seg:])
+        width_first = (sum(hs[-seg:-seg // 2]) - sum(ls[-seg:-seg // 2]))             / (seg // 2)
+        width_last = (sum(hs[-seg // 2:]) - sum(ls[-seg // 2:]))             / (seg // 2)
+        narrowing = width_last < 0.8 * width_first
+        recent_lo = min(ls[-20:])
+        recent_hi = max(hs[-20:])
+        if narrowing and sh > 0 and sl > 0:
+            _emit("Rising Wedge", -1, recent_lo,
+                  "rising wedge: higher highs/lows converging", len(bars) - 1)
+        elif narrowing and sh < 0 and sl < 0:
+            _emit("Falling Wedge", 1, recent_hi,
+                  "falling wedge: lower highs/lows converging", len(bars) - 1)
+        elif narrowing and abs(sh) < 0.2 * atr and abs(sl) < 0.2 * atr:
+            _emit("Symmetrical Triangle", 0, (recent_hi + recent_lo) / 2,
+                  "symmetrical triangle: converging flat pivots",
+                  len(bars) - 1)
+
+    # ── rectangle: flat dual clusters, range ≥ 1 ATR ──
+    if len(hi_p) >= 2 and len(lo_p) >= 2:
+        top = [hs[i] for i in hi_p[-2:]]
+        bot = [ls[i] for i in lo_p[-2:]]
+        if (max(top) - min(top) <= 0.5 * atr
+                and max(bot) - min(bot) <= 0.5 * atr
+                and min(top) - max(bot) >= 1.0 * atr):
+            _emit("Rectangle", 0, (min(top) + max(bot)) / 2,
+                  "rectangle: flat resistance and support", len(bars) - 1)
+
+    # ── flag / pennant: impulse pole then tight counter-consolidation ──
+    if len(bars) >= 30 and atr > 0:
+        best_i, best_move = None, 0.0
+        for i in range(len(bars) - 30, len(bars) - 6):
+            move = float(bars[i + 5]["c"]) - float(bars[i]["c"])
+            if abs(move) > abs(best_move):
+                best_i, best_move = i, move
+        if best_i is not None and abs(best_move) >= 2.0 * atr:
+            pole_dir = 1 if best_move > 0 else -1
+            cons = bars[best_i + 6:]
+            if len(cons) >= 4:
+                c_hi = max(float(b["h"]) for b in cons)
+                c_lo = min(float(b["l"]) for b in cons)
+                if c_hi - c_lo <= 0.5 * abs(best_move):
+                    half = max(1, len(cons) // 2)
+                    w1 = (max(float(b["h"]) for b in cons[:half])
+                          - min(float(b["l"]) for b in cons[:half]))
+                    w2 = (max(float(b["h"]) for b in cons[half:])
+                          - min(float(b["l"]) for b in cons[half:]))
+                    if w2 < 0.75 * w1:
+                        name = "Pennant"
+                    else:
+                        name = "Flag"
+                    level = c_lo if pole_dir > 0 else c_hi
+                    _emit(f"{name} ({'bullish' if pole_dir > 0 else 'bearish'})",
+                          pole_dir, level,
+                          f"{name}: {abs(best_move):.6g} pole then "
+                          "tight consolidation", len(bars) - 1)
+    return out
+
+
 def detect_events(bars: list[dict], daily: list[dict],
                   price: float) -> list[dict]:
     """BOS/CHoCH, Order Blocks, FVGs, liquidity sweeps, multi-candle
@@ -536,22 +733,46 @@ def detect_events(bars: list[dict], daily: list[dict],
     atr = _atr([b["h"] for b in bars], [b["l"] for b in bars], closes, 14)
     n = len(bars)
     last_close = closes[-1]
-    # ── BOS / CHoCH ──
-    swing_hi_level = max((bars[i]["h"] for i in range(max(0, n - 60), n)),
-                         default=0.0)
-    swing_lo_level = min((bars[i]["l"] for i in range(max(0, n - 60), n)),
-                         default=0.0)
+    # ── structure breaks: BOS (with the trend) vs CHoCH (against it) ──
+    # The old detector labelled every 60-bar max/min break "BOS". The
+    # mandate needs the distinction: a break OF the last swing in the
+    # prevailing direction is continuation (BOS); the FIRST break
+    # AGAINST a settled HH/HL or LH/LL structure is the change of
+    # character (CHoCH) — that is the one that must veto a BULLISH
+    # verdict into verified supply.
+    win_n = min(120, n)
+    base = n - win_n
+    hs = [float(bars[base + i]["h"]) for i in range(win_n)]
+    ls = [float(bars[base + i]["l"]) for i in range(win_n)]
+    hi_p, lo_p = _pivots(hs, ls)
+    st_code, st_txt = _structure(hi_p, lo_p, hs, ls)
+    swing_hi_level = max(hs) if hs else 0.0
+    swing_lo_level = min(ls) if ls else 0.0
+    if hi_p:
+        swing_hi_level = hs[hi_p[-1]]
+    if lo_p:
+        swing_lo_level = ls[lo_p[-1]]
     if last_close > swing_hi_level and atr > 0:
+        kind = "CHoCH" if st_code < 0 else "BOS"
         events.append({
-            "type": "BOS", "direction": 1,
+            "type": kind, "direction": 1,
             "level": round(swing_hi_level, 8),
-            "detail": "close broke the 60-bar swing high",
+            "detail": (f"close broke the last swing high against "
+                       f"{st_txt}" if kind == "CHoCH"
+                       else f"close broke the swing high — {st_txt}"),
+            "strength": _leg_strength(bars[-20:], atr, 1),
+            "structure": st_txt,
             "step1": {"geometry": True, "kind": "breakout"}})
     if last_close < swing_lo_level and atr > 0:
+        kind = "CHoCH" if st_code > 0 else "BOS"
         events.append({
-            "type": "BOS", "direction": -1,
+            "type": kind, "direction": -1,
             "level": round(swing_lo_level, 8),
-            "detail": "close broke the 60-bar swing low",
+            "detail": (f"close broke the last swing low against "
+                       f"{st_txt}" if kind == "CHoCH"
+                       else f"close broke the swing low — {st_txt}"),
+            "strength": _leg_strength(bars[-20:], atr, -1),
+            "structure": st_txt,
             "step1": {"geometry": True, "kind": "breakout"}})
     # ── Fair Value Gaps (3-candle imbalance) + fill % ──
     for i in range(max(2, n - 120), n):
@@ -608,6 +829,8 @@ def detect_events(bars: list[dict], daily: list[dict],
                 "type": "Breaker" if broken else "OrderBlock",
                 "direction": 1, "bar_t": int(prev["t"]),
                 "zone": [round(zone[0], 8), round(zone[1], 8)],
+                "zone_kind": ("breaker (failed demand)"
+                              if broken else "demand zone"),
                 "detail": "bullish displacement from a down candle",
                 "step1": {"geometry": True, "kind": "ob"}})
         if float(disp["c"]) < float(disp["o"]) and \
@@ -619,6 +842,8 @@ def detect_events(bars: list[dict], daily: list[dict],
                 "type": "Breaker" if broken else "OrderBlock",
                 "direction": -1, "bar_t": int(prev["t"]),
                 "zone": [round(zone[0], 8), round(zone[1], 8)],
+                "zone_kind": ("breaker (failed supply)"
+                              if broken else "supply zone"),
                 "detail": "bearish displacement from an up candle",
                 "step1": {"geometry": True, "kind": "ob"}})
     # ── liquidity pools & stop-hunt sweeps ──
@@ -665,43 +890,240 @@ def detect_events(bars: list[dict], daily: list[dict],
             "type": "LIQUIDITY", "direction": 0,
             "level": round(eq_lo, 8), "kind": "equal lows pool",
             "step1": {"geometry": True, "kind": "level"}})
-    # ── multi-candle patterns (closed bars only) ──
+    # ── ATR compression: ATR pinned near its 50-bar floor ──
+    if n >= 60 and atr > 0:
+        series = _atr_roll(hs, ls, closes[base:], 14)
+        if len(series) >= 50:
+            recent50 = series[-50:]
+            floor_, ceil_ = min(recent50), max(recent50)
+            if atr <= 1.1 * floor_ and floor_ < ceil_:
+                events.append({
+                    "type": "ATR_COMPRESSION", "direction": 0,
+                    "detail": (f"ATR {atr:.6g} at "
+                               f"{round(atr / ceil_ * 100, 1)}% of its "
+                               "50-bar peak — expansion pending"),
+                    "compression_ratio": round(atr / ceil_, 4),
+                    "step1": {"geometry": True, "kind": "compression"}})
+    # ── S/R role reversal: a broken swing retested from the new side ──
+    for piv_i, piv_lv, broke_up in (
+            [(i, hs[i], True) for i in hi_p[-6:]] +
+            [(i, ls[i], False) for i in lo_p[-6:]]):
+        abs_i = base + piv_i
+        after = bars[abs_i + 1:]
+        if len(after) < 4:
+            continue
+        if broke_up:
+            brk = next((k for k, b in enumerate(after)
+                        if float(b["c"]) > piv_lv), None)
+            if brk is None or brk < 2:
+                continue
+            retest = [b for b in after[brk + 1:]
+                      if abs(float(b["l"]) - piv_lv) <= 0.5 * max(atr, 1e-12)]
+            if retest and float(retest[-1]["c"]) > piv_lv:
+                events.append({
+                    "type": "ROLE_FLIP", "direction": 1,
+                    "level": round(piv_lv, 8),
+                    "detail": ("old resistance retested as support "
+                               "(role reversal)"),
+                    "bar_t": int(retest[-1]["t"]),
+                    "step1": {"geometry": True, "kind": "level"}})
+        else:
+            brk = next((k for k, b in enumerate(after)
+                        if float(b["c"]) < piv_lv), None)
+            if brk is None or brk < 2:
+                continue
+            retest = [b for b in after[brk + 1:]
+                      if abs(float(b["h"]) - piv_lv) <= 0.5 * max(atr, 1e-12)]
+            if retest and float(retest[-1]["c"]) < piv_lv:
+                events.append({
+                    "type": "ROLE_FLIP", "direction": -1,
+                    "level": round(piv_lv, 8),
+                    "detail": ("old support retested as resistance "
+                               "(role reversal)"),
+                    "bar_t": int(retest[-1]["t"]),
+                    "step1": {"geometry": True, "kind": "level"}})
+    # ── trendlines / channel edge through the last two pivots ──
+    if len(lo_p) >= 2 and lo_p[-1] > lo_p[-2]:
+        i1, i2 = lo_p[-2], lo_p[-1]
+        m = (ls[i2] - ls[i1]) / (i2 - i1)
+        b0 = ls[i1] - m * i1
+        val = m * (win_n - 1) + b0
+        events.append({
+            "type": "TRENDLINE", "direction": 0,
+            "level": round(val, 8),
+            "kind": "rising support trendline",
+            "line": {"m": round(m, 8), "b": round(b0, 8),
+                     "t0": int(bars[base + i1]["t"]),
+                     "t1": int(bars[base + i2]["t"]),
+                     "p0": round(ls[i1], 8), "p1": round(ls[i2], 8)},
+            "bar_t": int(bars[-1]["t"]),
+            "step1": {"geometry": True, "kind": "trendline"}})
+    if len(hi_p) >= 2 and hi_p[-1] > hi_p[-2]:
+        i1, i2 = hi_p[-2], hi_p[-1]
+        m = (hs[i2] - hs[i1]) / (i2 - i1)
+        b0 = hs[i1] - m * i1
+        val = m * (win_n - 1) + b0
+        events.append({
+            "type": "TRENDLINE", "direction": 0,
+            "level": round(val, 8),
+            "kind": "falling resistance trendline",
+            "line": {"m": round(m, 8), "b": round(b0, 8),
+                     "t0": int(bars[base + i1]["t"]),
+                     "t1": int(bars[base + i2]["t"]),
+                     "p0": round(hs[i1], 8), "p1": round(hs[i2], 8)},
+            "bar_t": int(bars[-1]["t"]),
+            "step1": {"geometry": True, "kind": "trendline"}})
+    # ── classical chart patterns (geometric, last 120 bars) ──
+    events.extend(_classical_patterns(
+        bars, base, hs, ls, hi_p, lo_p, atr, price))
+    # ── failed breakout: break reclaimed within 3 bars ──
+    if atr > 0 and hi_p and lo_p:
+        ph = hs[hi_p[-1]]
+        pl = ls[lo_p[-1]]
+        tail = bars[-6:]
+        broke_hi = next((b for b in tail
+                         if float(b["c"]) > ph + 0.5 * atr), None)
+        if broke_hi is not None and float(bars[-1]["c"]) < ph:
+            events.append({
+                "type": "FAILED_BREAKOUT", "direction": -1,
+                "level": round(ph, 8),
+                "detail": "high broken then reclaimed — failed breakout",
+                "bar_t": int(bars[-1]["t"]),
+                "step1": {"geometry": True, "kind": "fakeout"}})
+        broke_lo = next((b for b in tail
+                         if float(b["c"]) < pl - 0.5 * atr), None)
+        if broke_lo is not None and float(bars[-1]["c"]) > pl:
+            events.append({
+                "type": "FAILED_BREAKOUT", "direction": 1,
+                "level": round(pl, 8),
+                "detail": "low broken then reclaimed — failed breakout",
+                "bar_t": int(bars[-1]["t"]),
+                "step1": {"geometry": True, "kind": "fakeout"}})
+    # ── single + multi-candle patterns (closed bars only) ──
+    # Every PATTERN event carries `pattern` AND `detail` (the mandate
+    # forbids the generic "PATTERN | —" row) and each geometry is the
+    # classic definition: marubozu body ≥90% of range, doji ≤10%,
+    # hammer/shooting-star wick ≥2× body with the body at the opposite
+    # end, three-bar reversal = push, lower-low/inside, reclaim.
     for i in range(max(4, n - 60), n):
-        p2, p1, b = bars[i - 2], bars[i - 1], bars[i]
+        p3, p2, p1, b = bars[i - 3], bars[i - 2], bars[i - 1], bars[i]
         o1, c1 = float(p1["o"]), float(p1["c"])
         o2, c2 = float(b["o"]), float(b["c"])
         body1 = abs(c1 - o1)
         body2 = abs(c2 - o2)
+        hi_b, lo_b = float(b["h"]), float(b["l"])
+        rng_b = _rng(b)
+        named = False
+        lower_w = min(o2, c2) - lo_b
+        upper_w = hi_b - max(o2, c2)
+        # marubozu: no meaningful wicks
+        if rng_b > 0 and body2 >= 0.9 * rng_b:
+            events.append({"type": "PATTERN",
+                           "pattern": ("Bullish Marubozu" if c2 > o2
+                                       else "Bearish Marubozu"),
+                           "detail": ("marubozu — body ≥90% of range, "
+                                      "no wicks"),
+                           "direction": 1 if c2 > o2 else -1,
+                           "bar_t": int(b["t"]),
+                           "step1": {"geometry": True, "kind": "candle"}})
+            named = True
+        # hammer / shooting star BEFORE the doji gate: their bodies are
+        # small too, but the 2× wick makes them the specific reading
+        elif body2 > 0 and lower_w >= 2 * body2 and \
+                upper_w <= 1.0 * body2 and \
+                (max(o2, c2) - lo_b) >= 0.65 * rng_b:
+            events.append({"type": "PATTERN", "pattern": "Hammer",
+                           "detail": "hammer — lower wick ≥2× body, "
+                                     "close at the top",
+                           "direction": 1, "bar_t": int(b["t"]),
+                           "step1": {"geometry": True, "kind": "candle"}})
+            named = True
+        elif body2 > 0 and upper_w >= 2 * body2 and \
+                lower_w <= 1.0 * body2 and \
+                (hi_b - min(o2, c2)) >= 0.65 * rng_b:
+            events.append({"type": "PATTERN",
+                           "pattern": "Shooting Star",
+                           "detail": "shooting star — upper wick "
+                                     "≥2× body, close at the bottom",
+                           "direction": -1, "bar_t": int(b["t"]),
+                           "step1": {"geometry": True, "kind": "candle"}})
+            named = True
+        # doji: indecision, no direction vote
+        elif rng_b > 0 and body2 <= 0.1 * rng_b:
+            events.append({"type": "PATTERN", "pattern": "Doji",
+                           "detail": "doji — body ≤10% of range "
+                                     "(indecision)",
+                           "direction": 0, "bar_t": int(b["t"]),
+                           "step1": {"geometry": True, "kind": "candle"}})
+            named = True
+        else:
+            # pin bar / rejection wick (wick ≥ 2× body, close back)
+            if not named and body2 > 0 and \
+                    (hi_b - max(o2, c2)) >= 2 * body2 and \
+                    (c2 - lo_b) > (hi_b - c2):
+                events.append({"type": "PATTERN",
+                               "pattern": "Bullish Pin Bar",
+                               "detail": "pin bar — upper wick ≥2× body, "
+                                         "close back inside",
+                               "direction": 1, "bar_t": int(b["t"]),
+                               "step1": {"geometry": True,
+                                         "kind": "candle"}})
+                named = True
+            if not named and body2 > 0 and \
+                    (min(o2, c2) - lo_b) >= 2 * body2 and \
+                    (hi_b - c2) > (c2 - lo_b):
+                events.append({"type": "PATTERN",
+                               "pattern": "Bearish Pin Bar",
+                               "detail": "pin bar — lower wick ≥2× body, "
+                                         "close back inside",
+                               "direction": -1, "bar_t": int(b["t"]),
+                               "step1": {"geometry": True,
+                                         "kind": "candle"}})
+                named = True
+        # three-bar reversal: push, lower-low/inside, reclaim
+        o3, c3 = float(p3["o"]), float(p3["c"])
+        if (c3 < o3 and float(p2["c"]) < float(p2["o"])
+                and float(p2["l"]) <= float(p3["l"])
+                and c2 > o2 and c2 > o3):
+            events.append({"type": "PATTERN",
+                           "pattern": "Bullish Three-Bar Reversal",
+                           "detail": "three-bar reversal — down, "
+                                     "lower low, reclaim above bar-1 open",
+                           "direction": 1, "bar_t": int(b["t"]),
+                           "step1": {"geometry": True, "kind": "candle"}})
+        elif (c3 > o3 and float(p2["c"]) > float(p2["o"])
+              and float(p2["h"]) >= float(p3["h"])
+              and c2 < o2 and c2 < o3):
+            events.append({"type": "PATTERN",
+                           "pattern": "Bearish Three-Bar Reversal",
+                           "detail": "three-bar reversal — up, higher "
+                                     "high, rejection below bar-1 open",
+                           "direction": -1, "bar_t": int(b["t"]),
+                           "step1": {"geometry": True, "kind": "candle"}})
         # engulfing
         if c2 > o2 and c1 < o1 and body2 > body1 and \
                 o2 <= c1 and c2 >= o1:
             events.append({"type": "PATTERN", "pattern": "Bullish Engulfing",
+                           "detail": "bullish engulfing — body fully "
+                                     "envelopes the prior down candle",
                            "direction": 1, "bar_t": int(b["t"]),
                            "step1": {"geometry": True, "kind": "candle"}})
         if c2 < o2 and c1 > o1 and body2 > body1 and \
                 o2 >= c1 and c2 <= o1:
             events.append({"type": "PATTERN", "pattern": "Bearish Engulfing",
-                           "direction": -1, "bar_t": int(b["t"]),
-                           "step1": {"geometry": True, "kind": "candle"}})
-        # pin bar / rejection wick (wick ≥ 2× body, close back)
-        hi_b, lo_b = float(b["h"]), float(b["l"])
-        if body2 > 0 and (hi_b - max(o2, c2)) >= 2 * body2 and \
-                (c2 - lo_b) > (hi_b - c2):
-            events.append({"type": "PATTERN", "pattern": "Bullish Pin Bar",
-                           "direction": 1, "bar_t": int(b["t"]),
-                           "step1": {"geometry": True, "kind": "candle"}})
-        if body2 > 0 and (min(o2, c2) - lo_b) >= 2 * body2 and \
-                (hi_b - c2) > (c2 - lo_b):
-            events.append({"type": "PATTERN", "pattern": "Bearish Pin Bar",
+                           "detail": "bearish engulfing — body fully "
+                                     "envelopes the prior up candle",
                            "direction": -1, "bar_t": int(b["t"]),
                            "step1": {"geometry": True, "kind": "candle"}})
         # inside-bar compression
-        if float(p1["h"]) <= float(bars[i - 2]["h"]) and \
-                float(p1["l"]) >= float(bars[i - 2]["l"]) and \
+        if float(p1["h"]) <= float(p2["h"]) and \
+                float(p1["l"]) >= float(p2["l"]) and \
                 float(b["h"]) <= float(p1["h"]) and \
                 float(b["l"]) >= float(p1["l"]):
             events.append({"type": "PATTERN",
                            "pattern": "Inside-Bar Compression",
+                           "detail": "inside bar — range contracting "
+                                     "inside the prior candle",
                            "direction": 0, "bar_t": int(b["t"]),
                            "step1": {"geometry": True, "kind": "candle"}})
         # morning / evening star (3-candle)
@@ -712,6 +1134,8 @@ def detect_events(bars: list[dict], daily: list[dict],
                     float(b["c"]) > float(p2["o"]):
                 events.append({"type": "PATTERN",
                                "pattern": "Morning Star",
+                               "detail": "morning star — downtrend "
+                                         "star then bullish reclaim",
                                "direction": 1, "bar_t": int(b["t"]),
                                "step1": {"geometry": True,
                                          "kind": "candle"}})
@@ -720,12 +1144,22 @@ def detect_events(bars: list[dict], daily: list[dict],
                     float(b["c"]) < float(p2["o"]):
                 events.append({"type": "PATTERN",
                                "pattern": "Evening Star",
+                               "detail": "evening star — uptrend star "
+                                         "then bearish rejection",
                                "direction": -1, "bar_t": int(b["t"]),
                                "step1": {"geometry": True,
                                          "kind": "candle"}})
+    # every PATTERN carries the bar's close so the chart can place a
+    # named marker even when the pattern has no level of its own
+    _close_by_t = {int(b["t"]): float(b["c"]) for b in bars}
+    for e in events:
+        if e.get("type") == "PATTERN" and e.get("price") is None:
+            pc = _close_by_t.get(int(e.get("bar_t") or -1))
+            if pc is not None:
+                e["price"] = round(pc, 8)
     # newest-first, cap the payload
     events.reverse()
-    return events[:40]
+    return events[:60]
 
 
 # ── 2-step verification ─────────────────────────────────────────────
@@ -983,6 +1417,164 @@ def forecast(bars: list[dict], tf_minutes: int, price: float,
         "note": ("probabilities measured on this tape's own last 120 "
                  "bars — reported only at n≥5 approaches, else null"),
     }
+
+
+# ── structure guard (verdict wiring) ────────────────────────────────────
+# Stashed per (symbol, tf) at every analyse cycle; verdict.resolve and
+# the analyse side-resolution consult it. Absent = fail-open (no guard).
+_GUARDS: dict[tuple[str, str], dict] = {}
+
+
+def set_guard(symbol: str, tf: str, guard: dict) -> None:
+    _GUARDS[(symbol, tf)] = guard
+
+
+def get_guard(symbol: str, tf: str) -> dict:
+    return _GUARDS.get((symbol, tf)) or {}
+
+
+def structure_guard(rep: dict, price: float, atr: float) -> dict:
+    """Verified structure that vetoes the opposite side.
+
+    Mandate (Part-3): never BULLISH into verified HTF supply/resistance
+    or a verified bearish CHoCH — and the mirror for shorts. A level
+    counts as a wall only within ``2 × ATR`` of price ("into" the wall);
+    a CHoCH is structural and counts regardless of distance. Returns
+    ``{block_bull, block_bear, reasons, levels}`` where ``levels`` are
+    the verified snap targets TP/SL geometry uses.
+    """
+    block_bull = block_bear = False
+    reasons: list[str] = []
+    levels: list[dict] = []
+    reach = 2.0 * atr if atr > 0 else 0.0
+    for e in rep.get("events") or []:
+        if not str(e.get("status") or "").startswith("VERIFIED"):
+            continue
+        d = int(e.get("direction") or 0)
+        typ = str(e.get("type") or "")
+        lv: float | None = None
+        zone = e.get("zone")
+        if isinstance(zone, (list, tuple)) and len(zone) == 2:
+            try:
+                lv = float(zone[0]) if d > 0 else float(zone[1])
+                if d == 0:
+                    lv = (float(zone[0]) + float(zone[1])) / 2.0
+            except (TypeError, ValueError):
+                lv = None
+        if lv is None and e.get("level") is not None:
+            try:
+                lv = float(e["level"])
+            except (TypeError, ValueError):
+                lv = None
+        if typ == "CHoCH" and d < 0 and not block_bull:
+            block_bull = True
+            reasons.append("verified bearish CHoCH overhead")
+        if typ == "CHoCH" and d > 0 and not block_bear:
+            block_bear = True
+            reasons.append("verified bullish CHoCH underneath")
+        if lv is None or price <= 0:
+            continue
+        wall = None
+        if d < 0 and price < lv <= price + reach:
+            wall = "verified supply/resistance within 2×ATR overhead"
+            block_bull = True
+        elif d > 0 and price - reach <= lv < price:
+            wall = "verified demand/support within 2×ATR underneath"
+            block_bear = True
+        elif d == 0 and typ == "LIQUIDITY":
+            # liquidity pools are the classic support/resistance rests
+            if price < lv <= price + reach:
+                wall = "verified liquidity pool overhead"
+                block_bull = True
+            elif price - reach <= lv < price:
+                wall = "verified liquidity pool underneath"
+                block_bear = True
+        if wall:
+            if wall not in reasons:
+                reasons.append(wall)
+            levels.append({"level": round(lv, 8),
+                           "side": "resistance" if d < 0 or
+                           (d == 0 and lv > price) else "support",
+                           "type": typ,
+                           "detail": e.get("detail") or e.get("kind") or ""})
+        elif d in (-1, 1):
+            # verified swing level kept for TP/SL snapping even when it
+            # is not currently a veto wall
+            levels.append({"level": round(lv, 8),
+                           "side": "resistance" if d < 0 else "support",
+                           "type": typ,
+                           "detail": e.get("detail") or e.get("kind") or ""})
+    return {"block_bull": bool(block_bull), "block_bear": bool(block_bear),
+            "reasons": reasons[:4], "levels": levels[:12],
+            "price": round(price, 8), "atr": round(atr, 8)}
+
+
+def snap_levels(entry: float, direction: int, tp: float | None,
+                sl: float | None, guard: dict,
+                max_stop_widen: float = 1.5,
+                min_stop_keep: float = 0.5,
+                snap_sl: bool = True, snap_tp: bool = True) -> dict:
+    """Snap TP/SL to the nearest VERIFIED liquidity/swing level.
+
+    * SL: the nearest verified support (long) / resistance (short)
+      within ``max_stop_widen`` × the intended stop is adopted only
+      when the new stop distance stays within
+      ``[min_stop_keep, max_stop_widen]`` × the intended distance —
+      structure wins, but never collapses or balloons the risk.
+    * TP: never target THROUGH a nearer verified wall — the target is
+      shortened to it when the resulting ratio stays ≥ 1:1; walls that
+      would push the ratio below 1:1 are ignored (the fee floor in
+      Part-4 owns that decision).
+    """
+    out = {"tp": tp, "sl": sl, "snapped_tp": False, "snapped_sl": False,
+           "note": ""}
+    if direction not in (-1, 1) or entry <= 0:
+        return out
+    intend = abs(entry - float(sl)) if sl is not None else 0.0
+    want_side = "support" if direction > 0 else "resistance"
+    wall_side = "resistance" if direction > 0 else "support"
+    # nearest qualifying structure stop (one pass, closest wins)
+    best_sl: float | None = None
+    best_sl_dist = float("inf")
+    best_tp: float | None = None
+    best_tp_dist = float("inf")
+    for lv in guard.get("levels") or []:
+        try:
+            level = float(lv.get("level") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if level <= 0:
+            continue
+        # SL: level on the stop side of entry, tagged as that side
+        below = level < entry if direction > 0 else level > entry
+        if (snap_sl and below and intend > 0
+                and lv.get("side") == want_side):
+            buffer_ = 0.15 * float(guard.get("atr") or 0.0)
+            cand = level - buffer_ if direction > 0 else level + buffer_
+            dist = abs(entry - cand)
+            if (min_stop_keep * intend <= dist <= max_stop_widen * intend
+                    and dist < best_sl_dist):
+                best_sl, best_sl_dist = cand, dist
+        # TP: the OPPOSITE-side wall beyond entry, nearer than target
+        if (snap_tp and tp is not None
+                and lv.get("side") == wall_side):
+            beyond = level > entry if direction > 0 else level < entry
+            nearer = ((direction > 0 and level < float(tp))
+                      or (direction < 0 and level > float(tp)))
+            if beyond and nearer:
+                dist_tp = abs(level - entry)
+                if dist_tp < best_tp_dist:
+                    best_tp, best_tp_dist = level, dist_tp
+    if best_sl is not None:
+        out["sl"] = round(best_sl, 8)
+        out["snapped_sl"] = True
+    if best_tp is not None and intend > 0 and best_tp_dist >= intend:
+        # shortening to the wall keeps at least 1:1
+        out["tp"] = round(best_tp, 8)
+        out["snapped_tp"] = True
+    if out["snapped_tp"] or out["snapped_sl"]:
+        out["note"] = "TP/SL snapped to verified structure"
+    return out
 
 
 def refresh_vision_cache(symbols: list[str],

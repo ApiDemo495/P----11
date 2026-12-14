@@ -83,6 +83,38 @@ def public_verdict(symbol: str, tf: str, direction: int, confidence: float,
     return ok, verdict, note
 
 
+def pa_structure_side(symbol: str, tf: str, want: int) -> tuple[int, str]:
+    """Never BULLISH into verified HTF supply/resistance or a verified
+    bearish CHoCH (and never BEARISH into verified demand + bullish
+    CHoCH) — the Part-3 PA guard.
+
+    Same contract as the trend interaction: the side FLIPS rather than
+    being withheld (no panel may print NO CALL for a side it has). A
+    guard where BOTH sides are walled is a range — the original side is
+    kept and the reason says so. No stashed guard (idle / first boot)
+    = fail-open, side unchanged.
+    """
+    try:
+        from .price_action import get_guard
+        guard = get_guard(symbol, tf) or {}
+    except Exception:  # noqa: BLE001 - never break a card on PA
+        return int(want), ""
+    if int(want) not in (-1, 1):
+        return int(want), ""
+    block_bull = bool(guard.get("block_bull"))
+    block_bear = bool(guard.get("block_bear"))
+    reasons = ", ".join(guard.get("reasons") or []) or "verified structure"
+    if want > 0 and block_bull and not block_bear:
+        return -1, f"PA structure guard: {reasons} — side flipped SHORT"
+    if want < 0 and block_bear and not block_bull:
+        return 1, f"PA structure guard: {reasons} — side flipped LONG"
+    if want > 0 and block_bull and block_bear:
+        return 1, f"PA structure guard: both sides walled ({reasons}) — range, side kept"
+    if want < 0 and block_bear and block_bull:
+        return -1, f"PA structure guard: both sides walled ({reasons}) — range, side kept"
+    return int(want), ""
+
+
 def resolve(symbol: str, tf: str, direction: int, confidence: float,
             tier: str | None, issue_note: str | None = None,
             ) -> tuple[bool, str, str, int]:
@@ -135,6 +167,12 @@ def resolve(symbol: str, tf: str, direction: int, confidence: float,
         if _flipped in (-1, 1) and _flipped != want:
             side_out = _flipped
 
+    # Part-3 PA structure guard: the SAME flip contract as the trend
+    # rule — verified supply/CHoCH overhead may never print BULLISH.
+    _pa_side, _pa_note = pa_structure_side(symbol, tf, side_out)
+    if _pa_side in (-1, 1) and _pa_side != side_out:
+        side_out = _pa_side
+
     verdict = "ISSUE" if gate_ok else "NO CALL"
 
     # The floor is shown as a risk reference, never as a trade veto.
@@ -142,7 +180,10 @@ def resolve(symbol: str, tf: str, direction: int, confidence: float,
                   if conf > floor else
                   f"weak confidence {conf:.3f} below reference floor "
                   f"{floor:.3f}; side issued at full size, risk accepted")
-    if trend.get("blocked"):
+    if _pa_note and side_out != want:
+        # the PA flip is the headline when it changed the call
+        note = _pa_note + f"; {floor_note}"
+    elif trend.get("blocked"):
         note = str(trend.get("why") or "trend-interaction rule withheld")
         note += f"; {floor_note}; side issued at full size"
     elif trend.get("flipped"):

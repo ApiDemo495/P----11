@@ -52,3 +52,28 @@ def test_contract_levels_are_the_branch_entry_tps_sl():
     app = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
     # branch level payloads carry the contract flag
     assert "contract: true" in app
+
+
+def test_main_chart_draws_pa_structure_and_fetches_the_right_asset():
+    """Part-3: the MAIN LineChart gets S/R levels, FVG/OB zones,
+    trendlines, sweeps and NAMED patterns from the cached PA report —
+    and the PA fetch must follow S.symbol/S.focusTf (it used to read
+    S.sym/S.tf, which are never assigned, so the tab always fetched
+    ETH|tf1)."""
+    app = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    # the fetch reads the live state fields
+    assert 'S.sym || "ETH"' not in app
+    assert 'const sym = S.symbol || "ETH"' in app
+    assert 'const tf = S.focusTf || "tf1"' in app
+    # the report is cached for the main chart and keyed per asset/tf
+    assert "S.paReport = r" in app
+    assert "S.paReportKey" in app
+    # extras helper builds all four overlay kinds
+    assert "function paMainChartExtras" in app
+    for needle in ('label: "SWEEP"', "e.type === \"TRENDLINE\"",
+                   "e.type === \"ROLE_FLIP\"", "zones: zones.concat(_paX.zones)"):
+        assert needle in app, needle
+    # the branch chart model receives them
+    assert "overlays: _paX.overlays" in app
+    # symbol/tf switches invalidate the cached report
+    assert "S.paReport = null; S.paReportKey = \"\"; S.paFetchAt = 0" in app
