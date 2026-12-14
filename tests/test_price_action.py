@@ -107,3 +107,64 @@ def test_pa_analysis_runs_offline_from_cache_only():
     payload = json.dumps(rep, default=str)
     assert "http" not in payload.lower() or "binance" not in payload.lower()
     assert rep["counts"]["total"] >= 1
+
+
+# ── Part-3 (2026-12): Swing Matrix populated from the tape ──────────────
+def test_daily_from_tape_groups_utc_days_seconds_and_ms():
+    from app.price_action import _daily_from_tape
+    # seconds tape: two UTC days, aggregation o/h/l/c/v
+    bars = [
+        {"t": 1700000000 - 1700000000 % 86400 + 3600, "o": 10, "h": 12,
+         "l": 9, "c": 11, "v": 1},
+        {"t": 1700000000 - 1700000000 % 86400 + 7200, "o": 11, "h": 15,
+         "l": 10, "c": 14, "v": 2},
+        {"t": 1700000000 - 1700000000 % 86400 + 86400 + 60, "o": 14,
+         "h": 16, "l": 13, "c": 15, "v": 3},
+    ]
+    days = _daily_from_tape(bars)
+    assert len(days) == 2
+    assert days[0]["o"] == 10 and days[0]["h"] == 15
+    assert days[0]["l"] == 9 and days[0]["c"] == 14
+    assert days[0]["v"] == 3 and days[1]["c"] == 15
+    # ms tape (tests feed ms) normalises to the same seconds slots
+    ms = [{**b, "t": b["t"] * 1000} for b in bars]
+    assert _daily_from_tape(ms) == days
+    assert _daily_from_tape([]) == []
+
+
+def test_swing_matrix_is_populated_from_tape_without_vision_cache():
+    """1D/3D/7D must come alive from the local tape alone — the old
+    code read only backtest/cache/{sym}_1d.csv and the PA chart then
+    printed 'daily swing unavailable - intraday fallback'."""
+    from app.price_action import analyze, swing_matrix
+    base = 1700000000 - 1700000000 % 86400
+    bars = []
+    for i in range(9 * 1440):                 # 9 days of 1m bars
+        c = 3000 + (i // 1440) * 5 + (i % 1440) * 0.01
+        bars.append({"t": base + i * 60, "o": c, "h": c + 2,
+                     "l": c - 2, "c": c, "v": 3.0})
+    # empty Vision cache (fresh clone): daily=[] must NOT empty the matrix
+    rep = analyze("ETH", "tf1", bars_1m=bars, price=bars[-1]["c"],
+                  tf_minutes=40, daily=[], now=bars[-1]["t"] + 600.0)
+    sw = rep["swings"]
+    for key in ("1d", "3d", "7d"):
+        assert sw[key]["available"], f"{key} swing missing from tape"
+        assert sw[key]["high"] > sw[key]["low"]
+        assert sw[key]["structure"]
+    assert rep["fib"]["available"]
+    # matrix direct call on the same tape agrees with the report
+    from app.price_action import _daily_from_tape, resample
+    sw2 = swing_matrix(_daily_from_tape(bars), resample(bars, 40))
+    assert sw2["1d"]["available"] and sw2["7d"]["available"]
+    # cross-TF block exists and is honest when no Vision cache is present
+    xt = rep["sources"].get("cross_tf") or {}
+    assert set(xt) >= {"15m", "1h", "4h", "1d", "3d", "1w"}
+    for key, row in xt.items():
+        assert row["status"] in ("compared", "no-overlap", "unavailable"), key
+
+
+def test_ui_never_claims_daily_swing_fallback():
+    import pathlib
+    js = pathlib.Path(__file__).resolve().parent.parent / "static" / "app.js"
+    src = js.read_text(encoding="utf-8")
+    assert "daily swing unavailable" not in src

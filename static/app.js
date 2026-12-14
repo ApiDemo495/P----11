@@ -6157,7 +6157,7 @@ function drawPaChart(rep) {
     ctx.fillText(`equilibrium @ ${fmt((f.low + f.high) / 2)}`, 8, 112);
     ctx.fillText(`discount ≤ ${fmt(f.low)}`, 8, 200);
   } else {
-    ctx.fillText("daily swing unavailable — intraday fallback", 8, 18);
+    ctx.fillText("collecting daily swing — tape resample fills 1D/3D/7D", 8, 18);
   }
   const evs = (rep.events || []).filter(e =>
     (e.status || "").startsWith("VERIFIED"));

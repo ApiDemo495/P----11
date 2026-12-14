@@ -291,6 +291,7 @@ def read(times: list | None, opens: list, closes: list, highs: list, lows: list,
 # ════════════════════════════════════════════════════════════════════
 import csv as _csv
 import os as _os
+import time
 from datetime import UTC
 from datetime import datetime as _dt
 from datetime import timedelta as _td
@@ -332,6 +333,44 @@ def _cache_csv(symbol: str, tf: str) -> list[dict]:
         return []
     _CSV_MEMO[path] = (mtime, out)
     return out
+
+
+def _daily_from_tape(bars_1m: list[dict]) -> list[dict]:
+    """Daily bars aggregated from the local 1m tape (UTC days).
+
+    The Swing Matrix (1D/3D/7D) used to read ONLY the Vision daily CSV —
+    on a fresh clone / offline box it was empty and the PA chart printed
+    "daily swing unavailable - intraday fallback". The tape always has
+    the last backfill window, so the matrix stays populated everywhere;
+    when the Vision cache lands it wins per-day (see ``analyze``).
+    Timestamps are normalised to seconds (tests feed ms).
+    """
+    if not bars_1m:
+        return []
+    day_ms = 86400
+    out: dict[int, dict] = {}
+    for b in bars_1m:
+        try:
+            t = int(b["t"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if t > 10**11:                       # milliseconds
+            t //= 1000
+        slot = t - (t % day_ms)
+        cur = out.get(slot)
+        h = float(b.get("h") or 0)
+        l = float(b.get("l") or 0)
+        c = float(b.get("c") or 0)
+        v = float(b.get("v") or 0)
+        if cur is None:
+            out[slot] = {"t": slot, "o": float(b.get("o") or c),
+                         "h": h, "l": l, "c": c, "v": v}
+        else:
+            cur["h"] = max(cur["h"], h)
+            cur["l"] = min(cur["l"] or l, l) if cur["l"] else l
+            cur["c"] = c or cur["c"]
+            cur["v"] += v
+    return [out[k] for k in sorted(out)]
 
 
 def resample(bars_1m: list[dict], minutes: int) -> list[dict]:
@@ -392,6 +431,37 @@ def _source_agree(a: list[dict], b: list[dict],
 
 
 # ── multi-day swings + intraday structure state ─────────────────────
+#: intervals the mandate cross-checks (7D maps to Binance's 1w).
+CROSS_TF_KEYS: tuple[tuple[str, int], ...] = (
+    ("15m", 15), ("1h", 60), ("4h", 240), ("1d", 1440),
+    ("3d", 4320), ("1w", 10080),
+)
+
+
+def _cross_tf_agree(symbol: str, bars_1m: list[dict]) -> dict:
+    """Close agreement between Vision-cached TF bars and the tape.
+
+    Per interval: Vision CSV (when the cache file exists) versus our own
+    1m resample over the newest overlapping slots. Missing cache files
+    report ``status: "unavailable"`` — never a fake agreement.
+    """
+    out: dict[str, dict] = {}
+    for key, minutes in CROSS_TF_KEYS:
+        cached = _cache_csv(symbol, key)
+        if not cached:
+            out[key] = {"status": "unavailable",
+                        "why": "no Vision cache file"}
+            continue
+        ours = resample(bars_1m, minutes)
+        agree = _source_agree(ours, cached, n=8)
+        out[key] = {"status": "compared" if agree["compared"] else
+                    "no-overlap",
+                    "compared": agree["compared"],
+                    "max_bps": agree["max_bps"],
+                    "agree": bool(agree["agree"])}
+    return out
+
+
 def swing_matrix(daily: list[dict], intraday: list[dict]) -> dict:
     """1D/3D/7D swing ranges + HH/HL vs LH/LL structure state."""
     out: dict = {}
@@ -915,6 +985,60 @@ def forecast(bars: list[dict], tf_minutes: int, price: float,
     }
 
 
+def refresh_vision_cache(symbols: list[str],
+                         intervals: tuple[str, ...] = (
+                             "15m", "1h", "4h", "1d", "3d", "1w"),
+                         timeout: float = 8.0) -> dict:
+    """Fetch Binance Vision klines into backtest/cache/ (best-effort).
+
+    Runs ONLY from a background thread (never inside the async /api/pa
+    path): ``data-api.binance.vision`` is the mandate's candle source and
+    this is the only place that talks to it. Every failure is swallowed
+    with a count — the Swing Matrix falls back to the tape resample, so
+    an offline box keeps 1D/3D/7D populated instead of showing the old
+    "daily swing unavailable" line. Returns {fetched, failed, skipped}.
+    """
+    import httpx as _httpx
+    root = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+    cache_dir = _os.path.join(root, "backtest", "cache")
+    _os.makedirs(cache_dir, exist_ok=True)
+    fetched = failed = skipped = 0
+    for sym in symbols:
+        for interval in intervals:
+            path = _os.path.join(cache_dir, f"{sym}_{interval}.csv")
+            try:
+                if (_os.path.exists(path)
+                        and time.time() - _os.path.getmtime(path) < 21600):
+                    skipped += 1
+                    continue
+            except OSError:
+                pass
+            url = ("https://data-api.binance.vision/data/klines"
+                   f"?symbol={sym}USDT&interval={interval}&limit=1000")
+            try:
+                with _httpx.Client(timeout=timeout) as client:
+                    resp = client.get(url)
+                    resp.raise_for_status()
+                    rows = resp.json()
+                if not isinstance(rows, list) or not rows:
+                    failed += 1
+                    continue
+                tmp = path + ".tmp"
+                # Vision rows: [open_time, o, h, l, c, v, ...]
+                body = "".join(
+                    f"{int(r[0]) // 1000},{r[1]},{r[2]},"
+                    f"{r[3]},{r[4]},{r[5]}\n" for r in rows)
+                with open(tmp, "w", newline="", encoding="utf-8") as fh:
+                    fh.write("t,o,h,l,c,v\n")
+                    fh.write(body)
+                _os.replace(tmp, path)
+                _CSV_MEMO.pop(path, None)   # mtime memo invalidates anyway
+                fetched += 1
+            except Exception:  # noqa: BLE001 - offline fail-open by design
+                failed += 1
+    return {"fetched": fetched, "failed": failed, "skipped": skipped}
+
+
 def _time_now() -> float:
     import time as _t
     return _t.time()
@@ -929,6 +1053,18 @@ def analyze(symbol: str, tf: str, *, bars_1m: list[dict],
     """One complete Price Action report with 2-step verification."""
     now = float(now if now is not None else _time_now())
     daily = daily if daily is not None else _cache_csv(symbol, "1d")
+    # Swing Matrix must be populated everywhere: merge the local tape's
+    # daily bars UNDER the Vision CSV (Vision wins per-day when present)
+    # so a missing/short cache can never empty the 1D/3D/7D rows.
+    tape_daily = _daily_from_tape(bars_1m)
+    if tape_daily:
+        merged = {int(d["t"]): dict(d) for d in tape_daily}
+        for d in (daily or []):
+            try:
+                merged[int(d["t"])] = dict(d)
+            except (KeyError, TypeError, ValueError):
+                continue
+        daily = [merged[k] for k in sorted(merged)]
     bars = resample(bars_1m, tf_minutes)
     # source B: the caller's independently-built tf series (engine
     # aggregation path) when present, else our own resample pass
@@ -969,6 +1105,9 @@ def analyze(symbol: str, tf: str, *, bars_1m: list[dict],
                                   "real feed is connected)",
             "agreement": agree,
             "tolerance_pct": _TOLERANCE * 100,
+            # mandate: secondary cross-check across 15m/1H/4H/1D/3D/7D
+            "cross_tf": _cross_tf_agree(symbol, bars_1m),
+            "daily_from": ("vision-cache+tape" if daily else "tape"),
         },
         "bars": len(bars),
         "swings": swings,

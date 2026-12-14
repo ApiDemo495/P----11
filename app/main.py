@@ -303,6 +303,23 @@ def _spawn_history_seed() -> None:
 
     _th.Thread(target=work, daemon=True, name="warm-history").start()
 
+    # Part-3: Binance Vision candle cache (15m/1H/4H/1D/3D/7D→1w) —
+    # refreshed on this background thread ONLY; /api/pa never waits on
+    # the network, and when the mirror is unreachable the Swing Matrix
+    # keeps its 1D/3D/7D rows from the tape resample (fail-open).
+    def _vision_worker() -> None:
+        from . import price_action as _pa_v
+        while True:
+            try:
+                info = _pa_v.refresh_vision_cache(list(SYMBOLS))
+                log.info("pa vision cache: %s", info)
+            except Exception:
+                log.exception("pa vision cache refresh failed")
+            _th.sleep(6 * 3600)
+
+    _th.Thread(target=_vision_worker, daemon=True,
+               name="pa-vision-cache").start()
+
 
 @app.get("/api/history/seed")
 async def history_seed_status() -> JSONResponse:
