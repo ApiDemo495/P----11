@@ -195,9 +195,10 @@ class PriceChart {
     /* ── domains ──
        Y = VISIBLE candles (this model's t0..t1 window) + the active
        contract levels (locked Entry/TP/SL) — nothing else scales.
-       FAN off (domainFan "none"): the fan contributes ZERO to the
-       range. FAN on ("inner"): the median may enter and the q25/q75
-       band may widen the frame by at most 80% of the data range per
+       The fan is NEVER in the domain unclipped: FAN off (domainFan
+       "none") contributes ZERO — the fan is never in the domain at
+       all; FAN on ("inner") lets the median enter and the q25/q75
+       band widen the frame by at most 80% of the data range per
        side (research rule 7: fans get clipped, prices set the range).
        Uninitialized (≤0 / non-finite) quantile points never scale. */
     let lo = Infinity, hi = -Infinity;
