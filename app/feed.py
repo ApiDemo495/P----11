@@ -20,6 +20,7 @@ import logging
 import math
 import random
 import time
+from collections import deque
 
 import httpx
 
@@ -43,6 +44,16 @@ BINANCE_WS_VISION = "wss://data-stream.binance.vision"
 # the instant a real feed is healthy again (D-1).
 FEED_GRACE_S = 120.0
 REAL_STALE_S = 120.0          # binance silent this long -> demote to sim
+# 2026-12 upgrade: live derivatives + trade-size REST for E10/F41.
+# fapi carries funding (F41 carry) and aggTrades size rings (E10 whale
+# skew) when the WS micro ring is cold. Every call FAILS OPEN: a blocked
+# region (or an absent PAXG perp) keeps the offline path — zero_reason
+# / derivs.py — instead of raising into the feed.
+FAPI_REST = "https://fapi.binance.com"
+FAPI_POLL_S = 90.0            # funding refresh cadence (settles 3×/day)
+FAPI_TIMEOUT_S = 4.0          # fail-open fast; the tape never waits
+FAPI_QTY_SEED = 500           # aggTrades rows pulled per symbol at seed
+FAPI_QTY_MIN = 20             # E10 needs this many sizes to measure
 # SOL ~$150 as of the 2026-11-27 swap for PAXG. Reference price only:
 # the sim feed is a fallback, never a quote.
 SIM_BASE_PRICES = {"BTC": 68000.0, "SOL": 150.0, "ETH": 3500.0, "BNB": 600.0, "PAXG": 3000.0}
@@ -251,6 +262,12 @@ class MarketFeed:
         self.micro = MicroPhysics()
         self.book = DepthBook()                    # live top-20 L2 book
         self._fo_task: asyncio.Task | None = None   # forceOrder listener
+        # live fapi rings (2026-12): funding rates + aggTrades sizes
+        self._fapi_funding: dict[str, deque] = {}
+        self._fapi_qty: dict[str, deque] = {}
+        self._fapi_task: asyncio.Task | None = None
+        self._fapi_seeded: set[str] = set()
+        self._fapi_last_ok = 0.0
 
     # ------------------------------------------------------------------ API
     def state(self, symbol: str) -> SymbolState:
@@ -724,6 +741,10 @@ class MarketFeed:
         if self._fo_task is None or self._fo_task.done():
             self._fo_task = asyncio.create_task(self._forceorder_loop())
             self._tasks.append(self._fo_task)
+        # live funding + aggTrades size rings for F41/E10 (fail open)
+        if self._fapi_task is None or self._fapi_task.done():
+            self._fapi_task = asyncio.create_task(self._fapi_loop())
+            self._tasks.append(self._fapi_task)
 
     async def _binance_ws_loop(self) -> None:  # pragma: no cover - network
         # kline (tape) + aggTrade (micro telemetry: T/E clocks + trade-id
@@ -901,6 +922,112 @@ class MarketFeed:
         if not self.micro.agg_count and not self.micro.liq_count:
             return None
         return self.micro.flow(symbol)
+
+    # ------------------------------------------- live fapi (E10 / F41)
+    def trade_sizes(self, symbol: str) -> list[float]:
+        """Per-trade size ring for E10 whale-vs-retail skew.
+
+        Live WS ``aggTrade`` ring first (the real-time tape); the fapi
+        REST ``aggTrades`` seed ring next (populated at boot + on poll
+        when the WS micro ring is cold); ``[]`` when neither reached —
+        the honest zero_reason, never a fabricated size.
+        """
+        try:
+            live = list(self.micro._qty.get(symbol) or [])
+        except (AttributeError, TypeError):
+            live = []
+        if len(live) >= FAPI_QTY_MIN:
+            return live
+        seeded = list(self._fapi_qty.get(symbol) or [])
+        if len(seeded) >= FAPI_QTY_MIN:
+            return seeded + live
+        return []
+
+    def funding_rates(self, symbol: str) -> list[float] | None:
+        """Recent funding rates (newest last, ≤8) from the live fapi
+        poll — None before the first successful poll, so callers fall
+        back to the offline derivs archive (or their honest zero)."""
+        ring = self._fapi_funding.get(symbol)
+        if not ring:
+            return None
+        vals = [float(v) for v in list(ring)[-8:]]
+        return vals or None
+
+    async def _fapi_loop(self) -> None:  # pragma: no cover - network
+        """Poll fapi for funding + aggTrades seeds; fail open forever."""
+        while not self._stop.is_set():
+            try:
+                await self._fapi_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - fail open by design
+                log.debug("fapi poll failed (fail open): %s", exc)
+            try:
+                await asyncio.wait_for(self._stop.wait(),
+                                       timeout=FAPI_POLL_S)
+            except TimeoutError:
+                pass
+
+    async def _fapi_once(self) -> None:
+        """One fapi pass: all-symbol premiumIndex + per-symbol funding
+        history seed + aggTrades size seed. Raises only upward to the
+        loop, which swallows — a partial pass keeps whatever landed."""
+        rev = {v: k for k, v in SYMBOLS.items()}
+        async with httpx.AsyncClient(timeout=FAPI_TIMEOUT_S) as client:
+            r = await client.get(f"{FAPI_REST}/fapi/v1/premiumIndex")
+            if r.status_code == 200:
+                rows = r.json()
+                if isinstance(rows, dict):
+                    rows = [rows]
+                for row in rows:
+                    eng = rev.get(str(row.get("symbol") or ""))
+                    if eng is None:
+                        continue
+                    try:
+                        rate = float(row.get("lastFundingRate"))
+                    except (TypeError, ValueError):
+                        continue
+                    if not math.isnan(rate):
+                        ring = self._fapi_funding.setdefault(eng, deque())
+                        ring.append(rate)
+                        while len(ring) > 64:
+                            ring.popleft()
+                self._fapi_last_ok = time.time()
+            for eng, ex in SYMBOLS.items():
+                # funding history seed: F41 averages the last 8 rates
+                if eng not in self._fapi_seeded:
+                    fr = await client.get(
+                        f"{FAPI_REST}/fapi/v1/fundingRate",
+                        params={"symbol": ex, "limit": 8})
+                    if fr.status_code == 200 and isinstance(fr.json(), list):
+                        ring = self._fapi_funding.setdefault(eng, deque())
+                        for row in reversed(fr.json()):
+                            try:
+                                rate = float(row.get("fundingRate"))
+                            except (TypeError, ValueError):
+                                continue
+                            if not math.isnan(rate):
+                                ring.append(rate)
+                        while len(ring) > 64:
+                            ring.popleft()
+                # aggTrades size seed for E10 (WS ring stays authoritative)
+                if len(self._fapi_qty.get(eng) or ()) < FAPI_QTY_MIN:
+                    ar = await client.get(
+                        f"{FAPI_REST}/fapi/v1/aggTrades",
+                        params={"symbol": ex, "limit": FAPI_QTY_SEED})
+                    if ar.status_code == 200 and isinstance(ar.json(), list):
+                        ring = self._fapi_qty.setdefault(eng, deque())
+                        for tr in ar.json():
+                            try:
+                                q = float(tr.get("q"))
+                            except (TypeError, ValueError):
+                                continue
+                            if q > 0:
+                                ring.append(q)
+                        while len(ring) > FAPI_QTY_SEED:
+                            ring.popleft()
+                if eng in self._fapi_funding and eng in self._fapi_qty:
+                    self._fapi_seeded.add(eng)
 
     # ---------------------------------------------------------- Simulator
     async def _start_sim(self) -> None:

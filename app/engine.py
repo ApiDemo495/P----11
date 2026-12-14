@@ -4835,6 +4835,16 @@ class PredictionEngine:
         cache = getattr(self, "_funding_cache", None)
         if cache is None:
             cache = self._funding_cache = {}
+        # live fapi ring first (2026-12: premiumIndex poll in feed.py) —
+        # it refreshes every FAPI_POLL_S, so it outranks any cached value
+        try:
+            live = (self.feed.funding_rates(symbol)
+                    if hasattr(self.feed, "funding_rates") else None)
+        except Exception:  # noqa: BLE001 - feed without fapi
+            live = None
+        if live:
+            cache[symbol] = list(live)
+            return list(live)
         if symbol in cache:
             return cache[symbol]
         series: list[float] | None = None

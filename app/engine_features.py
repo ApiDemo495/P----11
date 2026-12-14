@@ -158,12 +158,17 @@ def _build_market(self, symbol: str) -> dict:
     except Exception:
         herd_corr = None
 
-    # E10 whale-vs-retail trade sizes from the micro structure ring
+    # E10 whale-vs-retail trade sizes: live WS micro ring first, the
+    # fapi aggTrades seed ring next (feed.trade_sizes, 2026-12), [] when
+    # neither reached — the honest zero_reason, never a fabricated size.
     trade_sizes: list[float] = []
     try:
-        trade_sizes = list(
-            getattr(self.feed, "micro", None)._qty.get(symbol)  # type: ignore[union-attr]
-             or [])
+        if hasattr(self.feed, "trade_sizes"):
+            trade_sizes = list(self.feed.trade_sizes(symbol) or [])
+        else:
+            trade_sizes = list(
+                getattr(self.feed, "micro", None)._qty.get(symbol)  # type: ignore[union-attr]
+                 or [])
     except Exception:
         trade_sizes = []
 

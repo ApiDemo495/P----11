@@ -113,3 +113,135 @@ def test_connect_route_exists():
     assert '@app.post("/api/feeds/connect")' in src
     js = open("static/app.js").read()
     assert 'api("/api/feeds/connect"' in js, "the button must hit the route"
+
+
+# ─────────────── 2026-12: live fapi rings for E10 / F41 ───────────────
+# The fetcher's whole network boundary is httpx.AsyncClient — mocked
+# here. Every path fails OPEN: blocked fapi keeps the offline
+# zero_reason / derivs archive, never a fabricated input.
+
+def test_trade_sizes_prefers_live_ring_then_fapi_seed_then_empty():
+    from collections import deque
+
+    import app.feed as F
+    feed = F.MarketFeed()
+    assert feed.trade_sizes("BTC") == []          # honest empty
+    feed._fapi_qty["BTC"] = deque([0.5] * 30)     # fapi aggTrades seed
+    got = feed.trade_sizes("BTC")
+    assert len(got) == 30 and got[0] == 0.5
+    feed.micro._qty["BTC"] = deque([2.0] * 25)    # live WS ring wins
+    got = feed.trade_sizes("BTC")
+    assert len(got) == 25 and got[0] == 2.0
+    feed.micro._qty["BTC"] = deque([2.0] * 5)     # thin live ring
+    got = feed.trade_sizes("BTC")
+    assert len(got) == 35                          # seed + live tail
+
+
+def test_funding_rates_ring_bounds():
+    from collections import deque
+
+    import app.feed as F
+    feed = F.MarketFeed()
+    assert feed.funding_rates("BTC") is None      # before the first poll
+    feed._fapi_funding["BTC"] = deque(
+        [0.0001 * i for i in range(12)])
+    got = feed.funding_rates("BTC")
+    assert got is not None and len(got) == 8       # F41 reads the last 8
+    assert got[-1] == pytest.approx(0.0001 * 11)   # newest last
+
+
+class _Resp:
+    def __init__(self, status_code=200, payload=None):
+        self.status_code = status_code
+        self._payload = payload
+
+    def json(self):
+        if isinstance(self._payload, Exception):
+            raise self._payload
+        return self._payload
+
+
+class _Client:
+    """Mocked httpx.AsyncClient — first matching URL fragment wins."""
+
+    def __init__(self, routes):
+        self.routes = routes
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def get(self, url, params=None):
+        for key, resp in self.routes.items():
+            if key in url:
+                return resp
+        return _Resp(404, None)
+
+
+def test_fapi_once_populates_rings_from_mocked_fapi(monkeypatch):
+    import app.feed as F
+    feed = F.MarketFeed()
+    prem = _Resp(200, [{"symbol": "BTCUSDT", "lastFundingRate": "0.0001"},
+                       {"symbol": "ETHUSDT", "lastFundingRate": "-0.0002"}])
+    # fundingRate history is newest-first (Binance reverse chronology)
+    fund = _Resp(200, [{"fundingRate": f"0.000{7 - i}"} for i in range(8)])
+    agg = _Resp(200, [{"q": str(0.1 * (i + 1))} for i in range(30)])
+    routes = {"premiumIndex": prem,
+              "fapi/v1/fundingRate": fund,
+              "aggTrades": agg}
+    monkeypatch.setattr(F.httpx, "AsyncClient", lambda **kw: _Client(routes))
+    asyncio.run(feed._fapi_once())
+    got = feed.funding_rates("BTC")
+    assert got is not None and len(got) == 8
+    assert got[-1] == pytest.approx(0.0007)        # newest last
+    assert feed.funding_rates("ETH") is not None
+    sizes = feed.trade_sizes("BTC")
+    assert len(sizes) >= 20                        # E10 measurable now
+    assert sizes[-1] == pytest.approx(3.0)
+    # a second pass must not double-seed history
+    asyncio.run(feed._fapi_once())
+    assert len(feed._fapi_funding["BTC"]) <= 64
+
+
+def test_fapi_loop_fails_open_when_fapi_is_blocked(monkeypatch):
+    import app.feed as F
+    feed = F.MarketFeed()
+
+    class _Boom:
+        async def __aenter__(self):
+            raise ConnectionError("blocked region")
+
+        async def __aexit__(self, *a):
+            return False
+
+    monkeypatch.setattr(F.httpx, "AsyncClient", lambda **kw: _Boom())
+
+    async def _run():
+        task = asyncio.create_task(feed._fapi_loop())
+        await asyncio.sleep(0.05)
+        alive = not task.done()                   # still polling, not dead
+        feed._stop.set()
+        await asyncio.wait_for(task, timeout=2)
+        return alive
+
+    assert asyncio.run(_run()), (
+        "a blocked fapi must never kill the poll loop")
+
+
+def test_funding_series_prefers_live_feed_ring():
+    from types import SimpleNamespace
+
+    from app.engine import PredictionEngine
+    eng = PredictionEngine.__new__(PredictionEngine)
+    eng._funding_cache = {}
+    eng.feed = SimpleNamespace(funding_rates=lambda s: [0.0009, 0.0008])
+    assert PredictionEngine._funding_series(eng, "BTC") == [0.0009, 0.0008]
+    # live gone → the cached/offline path, honestly None without archive
+    eng.feed = SimpleNamespace(funding_rates=lambda s: None)
+    assert PredictionEngine._funding_series(eng, "BTC") == [0.0009, 0.0008]
+    eng2 = PredictionEngine.__new__(PredictionEngine)
+    eng2._funding_cache = {}
+    eng2.feed = SimpleNamespace()                 # no fapi accessor at all
+    assert PredictionEngine._funding_series(eng2, "ETH") is None
