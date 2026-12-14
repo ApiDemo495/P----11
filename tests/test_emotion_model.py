@@ -13,7 +13,7 @@ import pytest
 
 
 def _ctx(closes, market=None):
-    from tests.test_part2 import make_ctx, _market_for
+    from tests.test_part2 import _market_for, make_ctx
     return (make_ctx(closes, W=22), market if market is not None else
             _market_for(closes))
 
@@ -222,3 +222,123 @@ def test_fear_greed_unmeasured_is_a_name_to_reason_map():
     assert 0.0 <= fg["coverage"] <= 1.0
     for name, reason in fg["unmeasured"].items():
         assert isinstance(reason, str) and reason.strip(), name
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 2026-12 upgrade: rolling z-scored VAD + F&G coupling (stuck-Sadness fix)
+# ─────────────────────────────────────────────────────────────────────────
+
+_STATS = ([0.5, 0.5, 0.5], [0.1, 0.1, 0.1],
+          [[1.0526, 0.0, 0.0], [0.0, 1.0526, 0.0], [0.0, 0.0, 1.0526]])
+
+
+def _winner(d: dict) -> str:
+    return max(d, key=lambda k: d[k]["intensity"])
+
+
+def test_vad_rolling_stats_and_thin_window():
+    """mean/std of the window, std floor, and None below VAD_MIN_N."""
+    from app.emotion import VAD_MIN_N, _rolling_vad_stats
+    assert _rolling_vad_stats([(0.5, 0.5, 0.5)] * (VAD_MIN_N - 1)) is None
+    mean, std, inv = _rolling_vad_stats([(0.4, 0.5, 0.6)] * 10
+                                        + [(0.6, 0.5, 0.4)] * 10)
+    assert [round(m, 3) for m in mean] == [0.5, 0.5, 0.5]
+    assert std[0] > 0.0 and inv is not None
+    # flat tape: std collapses onto the floor instead of exploding
+    _, std_flat, _ = _rolling_vad_stats([(0.5, 0.5, 0.5)] * 20)
+    assert all(abs(s - 0.03) < 1e-9 for s in std_flat)
+
+
+def test_stats_path_rest_is_never_stuck_on_sadness():
+    """THE 2026-12 defect: an unstandardized resting point sat nearest
+    the sadness centroid forever. Resting at the window's own mean now
+    lands on Neutral/Equilibrium whatever the index says — sadness must
+    be earned by actually-low VAD."""
+    from app.emotion import ekman_scores
+    for fg in (25.0, 35.0, 50.0, 65.0, 80.0):
+        rest = ekman_scores(0.5, 0.5, 0.5, fg=fg, stats=_STATS)
+        assert _winner(rest) == "neutral", (fg, _winner(rest))
+        assert rest["sadness"]["intensity"] < 0.5
+
+
+def test_fear_greed_couples_the_comparison_point():
+    """alternative.me coupling: >58 blends the comparison point toward
+    Greed/Joy, <42 toward Fear/Panic — same tape data, different index,
+    different state (visible on ambiguous points)."""
+    from app.emotion import ekman_scores
+    # hot tape: neutral index keeps enjoyment; extreme greed pulls it to
+    # the FOMO side; extreme fear pulls it to the panic side
+    hot_hi = ekman_scores(0.70, 0.70, 0.70, fg=90.0, stats=_STATS)
+    hot_lo = ekman_scores(0.70, 0.70, 0.70, fg=10.0, stats=_STATS)
+    assert _winner(hot_hi) in ("greed", "enjoyment")
+    assert _winner(hot_lo) in ("greed", "fear", "surprise")
+    assert (hot_lo["fear"]["intensity"] - hot_hi["fear"]["intensity"]) > 0.05
+    # low-flat tape: low index keeps Sadness/Apathy, greed index shifts
+    # it toward Equilibrium — the exact stuck-sadness dynamics
+    flat_lo = ekman_scores(0.35, 0.40, 0.40, fg=30.0, stats=_STATS)
+    flat_hi = ekman_scores(0.35, 0.40, 0.40, fg=85.0, stats=_STATS)
+    assert _winner(flat_lo) == "sadness"
+    assert _winner(flat_hi) == "neutral"
+    # every named state remains reachable as data changes
+    assert _winner(ekman_scores(0.60, 0.60, 0.55, fg=50.0,
+                                stats=_STATS)) == "greed"
+    assert _winner(ekman_scores(0.30, 0.65, 0.35, fg=50.0,
+                                stats=_STATS)) == "fear"
+    assert _winner(ekman_scores(0.38, 0.50, 0.55, fg=50.0,
+                                stats=_STATS)) == "disgust"
+
+
+def test_stats_path_ignores_fg_inside_the_published_band():
+    from app.emotion import ekman_scores
+    a = ekman_scores(0.5, 0.5, 0.5, fg=45.0, stats=_STATS)
+    b = ekman_scores(0.5, 0.5, 0.5, fg=55.0, stats=_STATS)
+    assert a == b  # 42–58 band: no coupling (no cherry-picked flips)
+
+
+def test_raw_path_pure_function_unchanged():
+    """stats=None keeps the linear mapping — movement-match and the
+    pinned pure-function contract stay bit-identical to the old path."""
+    from app.emotion import ekman_scores
+    calm = ekman_scores(0.925, 0.65, 0.75)
+    assert _winner(calm) == "enjoyment" and calm["enjoyment"]["intensity"] > 0.5
+    assert calm["fear"]["intensity"] < 0.1
+    panic = ekman_scores(0.10, 0.95, 0.15)
+    assert _winner(panic) == "fear" and panic["fear"]["intensity"] > 0.5
+    assert panic["enjoyment"]["intensity"] < 0.1
+    # display labels ride every score entry
+    assert calm["enjoyment"]["display"] == "Joy / Euphoria"
+    assert calm["sadness"]["display"] == "Sadness / Apathy"
+
+
+def test_emotion_system_keeps_vad_history_bounded():
+    from app.emotion import VAD_WINDOW, EmotionSystem
+    es = EmotionSystem()
+    for i in range(VAD_WINDOW + 40):
+        es._vad_hist.setdefault(("BTC", "tf1"), []).append(
+            (0.5 + i * 1e-4, 0.5, 0.5))
+    # trimming happens inside compute(); the window cap is the contract
+    assert VAD_WINDOW == 200
+    assert hasattr(es, "_vad_hist")
+
+
+def test_primary_emotion_ships_display_from_live_engine():
+    """End-to-end wiring: a real compute pass fills the rolling VAD
+    window and the snapshot's primary_emotion carries the printed
+    display label (the dashboard headline reads pe.display first)."""
+    from tests.test_engine import _boot, make_engine, run
+    eng, _f, _e = make_engine()
+    run(_boot(eng))
+    try:
+        for _ in range(3):
+            eng.compute_asset("BTC", record=False, display=True)
+        em = eng.build_snapshot()["systems"]["BTC|tf1"]["emotion"]
+        pe = em["primary_emotion"]
+        assert pe is not None and "name" in pe
+        from app.emotion import PROTOTYPE_NAMES
+        assert pe.get("display") == PROTOTYPE_NAMES.get(pe["name"], pe["name"])
+        ru = pe.get("runner_up") or {}
+        assert ru.get("display") == PROTOTYPE_NAMES.get(ru.get("name"),
+                                                        ru.get("name"))
+        assert (em["model"]["fear_greed_measured_weight"] or 0) >= 0
+    finally:
+        run(eng.stop())

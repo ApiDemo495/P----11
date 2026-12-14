@@ -770,6 +770,9 @@ pub unsafe extern "C" fn p11_nn_online_step(
     }
 }
 
+// ════════════════════ emotion kernels ════════════════════
+pub mod emotion;
+
 // ═══════════════ feature-gated ABI layers ═══════════════
 
 #[cfg(feature = "pyo3")]
@@ -928,6 +931,72 @@ mod pyo3_layer {
         Ok((th, mm, vv))
     }
 
+    #[pyfunction]
+    #[pyo3(signature = (valence, arousal, dominance, fg=None, stats=None))]
+    fn emotion_ekman(
+        valence: f64,
+        arousal: f64,
+        dominance: f64,
+        fg: Option<f64>,
+        stats: Option<Vec<f64>>,
+    ) -> PyResult<(Vec<f64>, Vec<f64>)> {
+        let st: Option<([f64; 3], [f64; 3], [[f64; 3]; 3])> = match stats {
+            None => None,
+            Some(s) if s.len() == 15 => {
+                let mut mean = [0.0f64; 3];
+                let mut std = [0.0f64; 3];
+                let mut r = [[0.0f64; 3]; 3];
+                for k in 0..3 {
+                    mean[k] = s[k];
+                    std[k] = s[3 + k];
+                }
+                for i in 0..3 {
+                    for j in 0..3 {
+                        r[i][j] = s[6 + i * 3 + j];
+                    }
+                }
+                Some((mean, std, r))
+            }
+            Some(_) => {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "stats must be 15 doubles: mean[3] std[3] rinv[9]",
+                ))
+            }
+        };
+        let (inten, dist) = match &st {
+            Some((m, sd, r)) => {
+                emotion::ekman_scores(valence, arousal, dominance, fg, Some((m, sd, r)))
+            }
+            None => emotion::ekman_scores(valence, arousal, dominance, fg, None),
+        };
+        Ok((inten.to_vec(), dist.to_vec()))
+    }
+
+    #[pyfunction]
+    fn emotion_vad_stats(hist: Vec<f64>) -> PyResult<(Vec<f64>, Vec<f64>, Vec<f64>)> {
+        if hist.len() % 3 != 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "hist length must be a multiple of 3",
+            ));
+        }
+        let pts: Vec<[f64; 3]> = hist
+            .chunks_exact(3)
+            .map(|c| [c[0], c[1], c[2]])
+            .collect();
+        match emotion::rolling_vad_stats(&pts) {
+            Some((m, s, rinv)) => {
+                let mut r = Vec::with_capacity(9);
+                for i in 0..3 {
+                    for j in 0..3 {
+                        r.push(rinv[i][j]);
+                    }
+                }
+                Ok((m.to_vec(), s.to_vec(), r))
+            }
+            None => Ok((vec![], vec![], vec![])),
+        }
+    }
+
     #[pymodule]
     fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(simulate_barriers_batch, m)?)?;
@@ -935,6 +1004,8 @@ mod pyo3_layer {
         m.add_function(wrap_pyfunction!(propagate_connectome, m)?)?;
         m.add_function(wrap_pyfunction!(nn_forward_batch, m)?)?;
         m.add_function(wrap_pyfunction!(nn_online_step, m)?)?;
+        m.add_function(wrap_pyfunction!(emotion_ekman, m)?)?;
+        m.add_function(wrap_pyfunction!(emotion_vad_stats, m)?)?;
         Ok(())
     }
 }

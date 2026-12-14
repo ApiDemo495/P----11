@@ -13,6 +13,8 @@ import numpy as np
 
 __all__ = [
     "compute_physics_batch",
+    "emotion_scores",
+    "emotion_vad_stats",
     "nn_forward_batch",
     "nn_online_step",
     "propagate_connectome",
@@ -302,3 +304,115 @@ def nn_online_step(
         vh = vv[s:e] / b2t
         th[s:e] = th[s:e] - lr * (mh / (np.sqrt(vh) + 1e-8) + wd * th[s:e])
     return th, mm, vv
+
+
+# ═══════════════ emotion (2026-12 Sadness-fix kernels) ═══════════════
+# Mirror of app/emotion._rolling_vad_stats + ekman_scores: rolling
+# z-scored VAD statistics and 8-prototype cosine+Mahalanobis scoring
+# with the Fear & Greed comparison-point coupling. Plain floats, Python
+# half-even round() — bit-identical to the reference by construction.
+
+_EKMAN_SIGMA = 0.55
+_FG_BIAS_HI, _FG_BIAS_LO = 58.0, 42.0
+_FG_BIAS_STRENGTH = 0.75
+_VAD_MIN_N = 8
+_VAD_STD_FLOOR = 0.03
+_COS_W, _MAHA_W = 1.0, 1.0
+_PROTOTYPES = (
+    (0.75, 0.35, 0.45),      # enjoyment
+    (0.55, 0.75, 0.25),      # greed
+    (-0.55, 0.70, -0.65),    # fear
+    (-0.55, 0.60, 0.45),     # anger
+    (-0.60, 0.05, 0.25),     # disgust
+    (0.00, 0.85, -0.15),     # surprise
+    (-0.65, -0.55, -0.55),   # sadness
+    (0.00, 0.00, 0.00),      # neutral
+)
+_GREED_IDX, _FEAR_IDX = 1, 2
+
+
+def _inv3(m):
+    a, b, c = m[0]
+    d, e, f = m[1]
+    g, h, i = m[2]
+    A = e * i - f * h
+    B = -(d * i - f * g)
+    C = d * h - e * g
+    det = a * A + b * B + c * C
+    if abs(det) < 1e-12:
+        return None
+    return [[A / det, (c * h - b * i) / det, (b * f - c * e) / det],
+            [B / det, (a * i - c * g) / det, (c * d - a * f) / det],
+            [C / det, (b * g - a * h) / det, (a * e - b * d) / det]]
+
+
+def emotion_vad_stats(hist):
+    """(mean[3], std[3], R⁻¹ 3×3) or None below the minimum window."""
+    pts = [(float(p[0]), float(p[1]), float(p[2])) for p in hist]
+    n = len(pts)
+    if n < _VAD_MIN_N:
+        return None
+    mean = [sum(p[k] for p in pts) / n for k in range(3)]
+    var = [sum((p[k] - mean[k]) ** 2 for p in pts) / n for k in range(3)]
+    std = [max(v ** 0.5, _VAD_STD_FLOOR) for v in var]
+    R = [[0.0] * 3 for _ in range(3)]
+    for i in range(3):
+        for j in range(3):
+            if i == j:
+                R[i][j] = var[i] / (std[i] * std[i]) + 0.05
+            else:
+                cv = sum((p[i] - mean[i]) * (p[j] - mean[j])
+                         for p in pts) / n
+                R[i][j] = cv / (std[i] * std[j])
+    rinv = _inv3(R)
+    if rinv is None:
+        return None
+    return mean, std, rinv
+
+
+def emotion_scores(valence, arousal, dominance, *, fg=None, stats=None):
+    """(intensity[8], distance[8]) in PROTOTYPES order."""
+    if stats is not None:
+        mean, std, cov_inv = stats
+        z = [math.tanh((float(x) - mean[k]) / std[k])
+             for k, x in enumerate((valence, arousal, dominance))]
+    else:
+        cov_inv = None
+        z = [2.0 * float(valence) - 1.0,
+             2.0 * float(arousal) - 1.0,
+             2.0 * float(dominance) - 1.0]
+    if fg is not None:
+        if fg > _FG_BIAS_HI:
+            t = min(1.0, (fg - _FG_BIAS_HI) / (100.0 - _FG_BIAS_HI))
+            target = _PROTOTYPES[_GREED_IDX]
+        elif fg < _FG_BIAS_LO:
+            t = min(1.0, (_FG_BIAS_LO - fg) / _FG_BIAS_LO)
+            target = _PROTOTYPES[_FEAR_IDX]
+        else:
+            t, target = 0.0, None
+        if target is not None:
+            w = _FG_BIAS_STRENGTH * t
+            z = [(1.0 - w) * z[k] + w * target[k] for k in range(3)]
+        z = [max(-1.0, min(1.0, v)) for v in z]
+    nz = sum(v * v for v in z) ** 0.5
+    inten: list[float] = []
+    dist: list[float] = []
+    for p in _PROTOTYPES:
+        diff = [z[k] - p[k] for k in range(3)]
+        np_ = sum(v * v for v in p) ** 0.5
+        if nz > 1e-9 and np_ > 1e-9:
+            cos = sum(z[k] * p[k] for k in range(3)) / (nz * np_)
+        else:
+            cos = 1.0
+        cos_d = 1.0 - max(-1.0, min(1.0, cos))
+        if cov_inv is not None:
+            mv = [sum(cov_inv[i][k] * diff[k] for k in range(3))
+                  for i in range(3)]
+            maha = sum(diff[k] * mv[k] for k in range(3))
+        else:
+            maha = sum(v * v for v in diff)
+        d2 = _COS_W * cos_d + _MAHA_W * max(maha, 0.0)
+        inten.append(round(max(0.0, min(0.99,
+                math.exp(-d2 / (2.0 * _EKMAN_SIGMA ** 2)))), 4))
+        dist.append(round(max(d2, 0.0) ** 0.5, 4))
+    return inten, dist

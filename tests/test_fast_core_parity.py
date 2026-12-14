@@ -30,7 +30,8 @@ def test_backend_is_compiled_and_active():
 def test_public_api_present():
     for fn in (fc.simulate_barriers_batch, fc.compute_physics_batch,
                fc.propagate_connectome, fc.nn_forward_batch,
-               fc.nn_online_step):
+               fc.nn_online_step, fc.emotion_scores,
+               fc.emotion_vad_stats):
         assert callable(fn)
 
 
@@ -278,3 +279,89 @@ def test_numpy_fallback_forward_matches_too():
         out = net.forward(seqs[r], train=False)
         assert float(np.max(np.abs(ref["dir"][r] - out["dir"]))) < TOL
         assert float(np.max(np.abs(ref["gate"][r] - out["gate"]))) < TOL
+
+
+# ───────────────────── 6. emotion kernels (2026-12) ─────────────────────
+
+def _emotion_reference(v, a, d, *, fg=None, stats=None):
+    """app.emotion.ekman_scores with the compiled kernel disabled."""
+    import os
+
+    from app.emotion import ekman_scores
+    had = os.environ.get("P11_EMOTION")
+    os.environ["P11_EMOTION"] = "0"
+    try:
+        return ekman_scores(v, a, d, fg=fg, stats=stats)
+    finally:
+        if had is None:
+            os.environ.pop("P11_EMOTION", None)
+        else:
+            os.environ["P11_EMOTION"] = had
+
+
+def test_emotion_scores_match_reference():
+    """ctypes/pyo3 kernel vs the reference Python math — raw path, rolling
+    z-score path, and the Fear & Greed coupling, all < 1e-6."""
+    from app.emotion import PROTOTYPES, _rolling_vad_stats
+    hist = [(0.5, 0.5, 0.5), (0.6, 0.4, 0.5), (0.5, 0.5, 0.6),
+            (0.4, 0.5, 0.5), (0.55, 0.45, 0.5), (0.5, 0.55, 0.45),
+            (0.45, 0.5, 0.55), (0.5, 0.5, 0.5), (0.52, 0.48, 0.5),
+            (0.48, 0.52, 0.5), (0.3, 0.7, 0.4), (0.7, 0.3, 0.6)]
+    stats = _rolling_vad_stats(hist)
+    pts = [(0.925, 0.65, 0.75), (0.10, 0.95, 0.15), (0.5, 0.5, 0.5),
+           (0.35, 0.40, 0.40), (0.70, 0.70, 0.70), (0.60, 0.60, 0.55)]
+    fgs = [None, 10.0, 35.0, 50.0, 65.0, 90.0]
+    order = list(PROTOTYPES)
+    for use_stats in (None, stats):
+        for pt in pts:
+            for fg in fgs:
+                inten, dist = fc.emotion_scores(*pt, fg=fg, stats=use_stats)
+                ref = _emotion_reference(*pt, fg=fg, stats=use_stats)
+                for i, name in enumerate(order):
+                    assert abs(inten[i] - ref[name]["intensity"]) < TOL, (
+                        name, pt, fg, inten[i], ref[name]["intensity"])
+                    assert abs(dist[i] - ref[name]["distance"]) < TOL, (
+                        name, pt, fg, dist[i], ref[name]["distance"])
+
+
+def test_emotion_vad_stats_match_reference():
+    from app.emotion import _rolling_vad_stats
+    hist = [(0.5, 0.5, 0.5), (0.6, 0.4, 0.5), (0.5, 0.5, 0.6),
+            (0.4, 0.5, 0.5), (0.55, 0.45, 0.5), (0.5, 0.55, 0.45),
+            (0.45, 0.5, 0.55), (0.5, 0.5, 0.5), (0.9, 0.1, 0.2),
+            (0.2, 0.9, 0.8)]
+    assert fc.emotion_vad_stats(hist[:5]) is None   # thin window
+    got = fc.emotion_vad_stats(hist)
+    had = __import__("os").environ.get("P11_EMOTION")
+    __import__("os").environ["P11_EMOTION"] = "0"
+    try:
+        ref = _rolling_vad_stats(hist)
+    finally:
+        if had is None:
+            __import__("os").environ.pop("P11_EMOTION", None)
+        else:
+            __import__("os").environ["P11_EMOTION"] = had
+    assert ref is not None and got is not None
+    for k in range(3):
+        assert abs(got[0][k] - ref[0][k]) < TOL
+        assert abs(got[1][k] - ref[1][k]) < TOL
+        for j in range(3):
+            assert abs(got[2][k][j] - ref[2][k][j]) < TOL
+
+
+def test_emotion_numpy_fallback_matches_reference():
+    from app.emotion import PROTOTYPES, _rolling_vad_stats
+    hist = [(0.5, 0.5, 0.5)] * 8 + [(0.7, 0.3, 0.6)] * 4
+    stats = _rolling_vad_stats(hist)
+    order = list(PROTOTYPES)
+    for pt, fg in (((0.925, 0.65, 0.75), None),
+                   ((0.5, 0.5, 0.5), 72.0),
+                   ((0.35, 0.40, 0.40), 30.0),
+                   ((0.70, 0.70, 0.70), 10.0)):
+        inten, dist = fc._numpy_backend.emotion_scores(
+            *pt, fg=fg, stats=stats)
+        ref = _emotion_reference(*pt, fg=fg, stats=stats)
+        for i, name in enumerate(order):
+            assert abs(inten[i] - ref[name]["intensity"]) < TOL
+            assert abs(dist[i] - ref[name]["distance"]) < TOL
+    assert fc._numpy_backend.emotion_vad_stats(hist[:3]) is None

@@ -35,6 +35,7 @@ machine-readable cause instead of a middle-of-the-road number:
 from __future__ import annotations
 
 import math
+import os
 import time
 
 from .formulas._helpers import sign, std_pop
@@ -53,6 +54,18 @@ CERC_WEIGHT_ID = 22
 # ── literature constants ────────────────────────────────────────────────
 LOSS_LAMBDA = 2.25        # Tversky & Kahneman (1992) median λ
 EKMAN_SIGMA = 0.55        # prototype kernel width in (v,a,d) ∈ [-1,1]³
+#: F&G coupling (alternative.me): >58 biases the comparison point toward
+#: Greed/Joy, <42 toward Fear/Panic — the published index is the ABSOLUTE
+#: anchor a rolling z-score cannot see by construction.
+FG_BIAS_HI, FG_BIAS_LO = 58.0, 42.0
+FG_BIAS_STRENGTH = 0.75   # max blend weight of the comparison point toward
+                          # the target centroid at the index extremes
+#: rolling z-score window for the (valence, arousal, dominance) axes
+VAD_WINDOW = 200
+VAD_MIN_N = 8             # below this the raw linear mapping is used
+VAD_STD_FLOOR = 0.03      # [0,1]-unit std floor — a flat tape must not explode
+#: distance blend: cosine (direction) + Mahalanobis (rolling correlation)
+COS_W, MAHA_W = 1.0, 1.0
 #: mood-movement re-ranking of a stuck prototype label (2026-11-29):
 #: EMA baseline speed, how long a label may sit before it is re-ranked,
 #: and the minimum movement-match intensity required to replace it.
@@ -81,12 +94,29 @@ FG_MISSING = {
 # displeasure 180°, depression 225°) plus Mehrabian & Russell (1974) for the
 # dominance axis (anger dominates, fear submits).
 PROTOTYPES = {
-    "fear":      (-0.70, 0.80, -0.60),
-    "anger":     (-0.50, 0.70, 0.70),
-    "disgust":   (-0.60, 0.20, 0.40),
-    "sadness":   (-0.70, -0.50, -0.60),
-    "surprise":  (0.00, 0.90, 0.00),
-    "enjoyment": (0.80, 0.30, 0.50),
+    # centroids in the STANDARDIZED (rolling z-scored, tanh-squashed)
+    # (v, a, d) ∈ [-1,1]³ space — recalibrated 2026-12 for the stuck-
+    # "Sadness" defect (raw unstandardized resting points sat nearest
+    # the sadness centroid whatever Fear & Greed said).
+    "enjoyment": (0.75, 0.35, 0.45),    # Joy / Euphoria
+    "greed":     (0.55, 0.75, 0.25),    # Greed / FOMO
+    "fear":      (-0.55, 0.70, -0.65),  # Fear / Panic
+    "anger":     (-0.55, 0.60, 0.45),   # Anger / Capitulation
+    "disgust":   (-0.60, 0.05, 0.25),   # Disgust / Rejection
+    "surprise":  (0.00, 0.85, -0.15),   # Surprise / Shock
+    "sadness":   (-0.65, -0.55, -0.55), # Sadness / Apathy
+    "neutral":   (0.00, 0.00, 0.00),    # Neutral / Equilibrium
+}
+#: printed names for the panel (keys stay stable for the history rings)
+PROTOTYPE_NAMES = {
+    "enjoyment": "Joy / Euphoria",
+    "greed": "Greed / FOMO",
+    "fear": "Fear / Panic",
+    "anger": "Anger / Capitulation",
+    "disgust": "Disgust / Rejection",
+    "surprise": "Surprise / Shock",
+    "sadness": "Sadness / Apathy",
+    "neutral": "Neutral / Equilibrium",
 }
 
 #: alternative.me Crypto Fear & Greed published component weights.
@@ -118,12 +148,29 @@ MOVE_BAND = 0.10
 #: displeasure 180°, depression 225°) plus Mehrabian & Russell (1974) for the
 #: dominance axis (anger dominates, fear submits).
 PROTOTYPES = {
-    "fear":      (-0.70, 0.80, -0.60),
-    "anger":     (-0.50, 0.70, 0.70),
-    "disgust":   (-0.60, 0.20, 0.40),
-    "sadness":   (-0.70, -0.50, -0.60),
-    "surprise":  (0.00, 0.90, 0.00),
-    "enjoyment": (0.80, 0.30, 0.50),
+    # centroids in the STANDARDIZED (rolling z-scored, tanh-squashed)
+    # (v, a, d) ∈ [-1,1]³ space — recalibrated 2026-12 for the stuck-
+    # "Sadness" defect (raw unstandardized resting points sat nearest
+    # the sadness centroid whatever Fear & Greed said).
+    "enjoyment": (0.75, 0.35, 0.45),    # Joy / Euphoria
+    "greed":     (0.55, 0.75, 0.25),    # Greed / FOMO
+    "fear":      (-0.55, 0.70, -0.65),  # Fear / Panic
+    "anger":     (-0.55, 0.60, 0.45),   # Anger / Capitulation
+    "disgust":   (-0.60, 0.05, 0.25),   # Disgust / Rejection
+    "surprise":  (0.00, 0.85, -0.15),   # Surprise / Shock
+    "sadness":   (-0.65, -0.55, -0.55), # Sadness / Apathy
+    "neutral":   (0.00, 0.00, 0.00),    # Neutral / Equilibrium
+}
+#: printed names for the panel (keys stay stable for the history rings)
+PROTOTYPE_NAMES = {
+    "enjoyment": "Joy / Euphoria",
+    "greed": "Greed / FOMO",
+    "fear": "Fear / Panic",
+    "anger": "Anger / Capitulation",
+    "disgust": "Disgust / Rejection",
+    "surprise": "Surprise / Shock",
+    "sadness": "Sadness / Apathy",
+    "neutral": "Neutral / Equilibrium",
 }
 EKMAN_DIR = {"fear": -1, "anger": -1, "disgust": -1, "sadness": -1,
              "surprise": 0, "enjoyment": 1}
@@ -365,23 +412,156 @@ def _ev(z: float, dead: float = 0.35, gain: float = 1.0) -> float:
     return _clamp(0.02 + 0.96 * math.tanh(gain * x), 0.02, 0.98)
 
 
-def ekman_scores(valence: float, arousal: float,
-                 dominance: float) -> dict[str, dict]:
-    """Similarity of the current affect to Ekman's basic-emotion prototypes.
+def _inv3(m: list) -> list | None:
+    """Inverse of a 3×3 matrix (adjugate form); None if singular."""
+    a, b, c = m[0]
+    d, e, f = m[1]
+    g, h, i = m[2]
+    A = e * i - f * h
+    B = -(d * i - f * g)
+    C = d * h - e * g
+    det = a * A + b * B + c * C
+    if abs(det) < 1e-12:
+        return None
+    return [[A / det, (c * h - b * i) / det, (b * f - c * e) / det],
+            [B / det, (a * i - c * g) / det, (c * d - a * f) / det],
+            [C / det, (b * g - a * h) / det, (a * e - b * d) / det]]
 
-    valence/arousal/dominance arrive in [0,1]; prototypes live in [-1,1]³.
+
+def _mv3(m: list, v: list) -> list:
+    return [m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+            m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+            m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2]]
+
+
+def _rolling_vad_stats(hist: list) -> tuple | None:
+    """(mean, std, R⁻¹) of the rolling VAD window; None when too thin.
+
+    The point is z-scored per axis and tanh-squashed into [-1,1]; the
+    Mahalanobis term runs on the regularized correlation matrix of the
+    same window, so a tape that has *rested* low collapses onto
+    Neutral instead of parking on Sadness for days.
     """
-    v = 2.0 * float(valence) - 1.0
-    a = 2.0 * float(arousal) - 1.0
-    d = 2.0 * float(dominance) - 1.0
+    if os.environ.get("P11_EMOTION", "1") != "0":
+        try:
+            from p11_fast_core import emotion_vad_stats as _kernel
+            got = _kernel(hist)
+            if got is None:
+                return None
+            m, s, r = got
+            return list(m), list(s), [list(row) for row in r]
+        except (ImportError, OSError, AttributeError, RuntimeError,
+                ValueError, TypeError):
+            pass  # no backend → reference implementation
+    n = len(hist)
+    if n < VAD_MIN_N:
+        return None
+    mean = [sum(p[k] for p in hist) / n for k in range(3)]
+    var = [sum((p[k] - mean[k]) ** 2 for p in hist) / n for k in range(3)]
+    std = [max(math.sqrt(v), VAD_STD_FLOOR) for v in var]
+    R = [[0.0] * 3 for _ in range(3)]
+    for i in range(3):
+        for j in range(3):
+            if i == j:
+                R[i][j] = var[i] / (std[i] * std[i]) + 0.05
+            else:
+                cv = sum((p[i] - mean[i]) * (p[j] - mean[j])
+                         for p in hist) / n
+                R[i][j] = cv / (std[i] * std[j])
+    return mean, std, _inv3(R)
+
+
+def ekman_scores(valence: float, arousal: float, dominance: float, *,
+                 fg: float | None = None,
+                 stats: tuple | None = None) -> dict[str, dict]:
+    """Similarity of the current affect to the Ekman prototype set.
+
+    valence/arousal/dominance arrive in [0,1]; centroids live in the
+    standardized [-1,1]³ space.
+
+    * ``stats`` present → the point is z-scored against its own rolling
+      window and tanh-squashed to [-1,1] (the stuck-"Sadness" fix: an
+      unstandardized resting point sits nearest the sadness centroid
+      forever), with the Mahalanobis term on the window's correlation
+      matrix;
+    * ``stats`` None → the linear [0,1]→[-1,1] mapping (pure-function
+      path; also used for the mood-MOVEMENT match, where the axes are
+      already baseline-centred);
+    * ``fg`` → published Fear & Greed index: >58 biases the point toward
+      Greed/Joy, <42 toward Fear/Panic (absolute anchor).
+
+    The arithmetic runs in the compiled ``p11_fast_core`` kernel when a
+    backend is active (bit-identical: both sides round to 4 decimals);
+    ``P11_EMOTION=0`` forces this reference implementation (parity
+    harness in tests/test_fast_core_parity.py).
+    """
+    if os.environ.get("P11_EMOTION", "1") != "0":
+        try:
+            from p11_fast_core import emotion_scores as _kernel
+            inten, dist = _kernel(valence, arousal, dominance,
+                                  fg=fg, stats=stats)
+            out: dict[str, dict] = {}
+            for i, name in enumerate(PROTOTYPES):
+                p = PROTOTYPES[name]
+                out[name] = {
+                    "intensity": inten[i],
+                    "distance": dist[i],
+                    "prototype": {"valence": p[0], "arousal": p[1],
+                                  "dominance": p[2]},
+                    "display": PROTOTYPE_NAMES.get(name, name),
+                }
+            return out
+        except (ImportError, OSError, AttributeError, RuntimeError,
+                ValueError, TypeError):
+            pass  # no compiler / no backend → reference implementation
+    if stats is not None:
+        mean, std, cov_inv = stats
+        z = [math.tanh((float(x) - mean[k]) / std[k])
+             for k, x in enumerate((valence, arousal, dominance))]
+    else:
+        cov_inv = None
+        z = [2.0 * float(valence) - 1.0,
+             2.0 * float(arousal) - 1.0,
+             2.0 * float(dominance) - 1.0]
+    if fg is not None:
+        # comparison-point coupling: the point itself is blended toward
+        # the target centroid (greed for >58, fear for <42) so the
+        # published index can flip a moderate tape, while strong tape
+        # data still resists a light blend.
+        if fg > FG_BIAS_HI:
+            t = min(1.0, (fg - FG_BIAS_HI) / (100.0 - FG_BIAS_HI))
+            target = PROTOTYPES["greed"]
+        elif fg < FG_BIAS_LO:
+            t = min(1.0, (FG_BIAS_LO - fg) / FG_BIAS_LO)
+            target = PROTOTYPES["fear"]
+        else:
+            t, target = 0.0, None
+        if target is not None:
+            w = FG_BIAS_STRENGTH * t
+            z = [(1.0 - w) * z[k] + w * target[k] for k in range(3)]
+        z = [max(-1.0, min(1.0, v)) for v in z]
+    nz = math.sqrt(sum(v * v for v in z))
     out: dict[str, dict] = {}
-    for name, (pv, pa, pd_) in PROTOTYPES.items():
-        dist = math.sqrt((v - pv) ** 2 + (a - pa) ** 2 + (d - pd_) ** 2)
-        intensity = math.exp(-(dist ** 2) / (2.0 * EKMAN_SIGMA ** 2))
+    for name, p in PROTOTYPES.items():
+        diff = [z[k] - p[k] for k in range(3)]
+        np_ = math.sqrt(sum(v * v for v in p))
+        if nz > 1e-9 and np_ > 1e-9:
+            cos = sum(z[k] * p[k] for k in range(3)) / (nz * np_)
+        else:
+            cos = 1.0
+        cos_d = 1.0 - max(-1.0, min(1.0, cos))
+        if cov_inv is not None:
+            mv = _mv3(cov_inv, diff)
+            maha = sum(diff[k] * mv[k] for k in range(3))
+        else:
+            maha = sum(v * v for v in diff)
+        dist2 = COS_W * cos_d + MAHA_W * max(maha, 0.0)
+        intensity = math.exp(-dist2 / (2.0 * EKMAN_SIGMA ** 2))
         out[name] = {"intensity": round(_clamp(intensity, 0.0, 0.99), 4),
-                     "distance": round(dist, 4),
-                     "prototype": {"valence": pv, "arousal": pa,
-                                   "dominance": pd_}}
+                     "distance": round(math.sqrt(max(dist2, 0.0)), 4),
+                     "prototype": {"valence": p[0], "arousal": p[1],
+                                   "dominance": p[2]},
+                     "display": PROTOTYPE_NAMES.get(name, name)}
     return out
 
 
@@ -529,6 +709,9 @@ class EmotionSystem:
         # hours while the channels move is re-ranked from the movement).
         self._affect_base: dict = {}   # (sym, tf) -> [v, a, d] EMA baseline
         self._prim_hold: dict = {}     # (sym, tf) -> (label, since ts)
+        # rolling VAD window for the z-scored prototype match (2026-12
+        # stuck-"Sadness" fix): (sym, tf) -> [(v, a, d), ...] ≤ VAD_WINDOW
+        self._vad_hist: dict = {}
 
     @property
     def ready(self) -> bool:
@@ -1128,7 +1311,42 @@ class EmotionSystem:
         # derived affect (Russell/Ekman DISPLAY): the new channels are
         # behavioral, so the classic (v, a, d) axes are recomputed from
         # the tape aggregates rather than borrowed from channel ids
-        ek = ekman_scores(v_aff, a_aff, d_aff)
+        # rolling z-scored VAD + F&G-anchored prototype match
+        # (2026-12 stuck-"Sadness" defect: an UNSCORED resting point
+        # sat nearest the Sadness centroid for days whatever Fear &
+        # Greed said — standardize the axes against their own rolling
+        # window and let the published index anchor the level.)
+        _vad_key = (ctx.symbol, ctx.tf)
+        _hist = self._vad_hist.setdefault(_vad_key, [])
+        _hist.append((float(v_aff), float(a_aff), float(d_aff)))
+        del _hist[:-VAD_WINDOW]
+        _stats = _rolling_vad_stats(_hist)
+        fg = fear_greed_index(vol_stress=vol_stress, momentum=momentum_fg,
+                              herding=emos[11])
+        # herd reading is its own internal reading (peer cross-section),
+        # NOT the published BTC-dominance component
+        fg["breadth_component"] = round(float(emos[11]), 4)
+        # core affect and the index answer different questions (fast price
+        # affect vs volatility/momentum survey). When they disagree, say WHY
+        # instead of letting the panel look self-contradictory.
+        _v_raw = 2.0 * v_aff - 1.0
+        if _v_raw > 0.3 and fg["index"] < 45:
+            fg["vs_affect"] = (
+                f"affect is positive (valence {_v_raw:+.2f}) while the index "
+                f"reads {fg['label'].lower()} {fg['index']:.0f}: momentum is "
+                f"{fg['components']['momentum_volume']:.0f}/100 (below its "
+                f"mean) and volatility {fg['components']['volatility']:.0f}/100 "
+                f"— the drift is up but the tape is not confirming it")
+        elif _v_raw < -0.3 and fg["index"] > 55:
+            fg["vs_affect"] = (
+                f"affect is negative (valence {_v_raw:+.2f}) while the index "
+                f"reads {fg['label'].lower()} {fg['index']:.0f}: momentum "
+                f"{fg['components']['momentum_volume']:.0f}/100 is still above "
+                f"its mean — greed in a falling drift")
+        else:
+            fg["vs_affect"] = None
+        ek = ekman_scores(v_aff, a_aff, d_aff,
+                          fg=float(fg["index"]), stats=_stats)
         prim = max(ek, key=lambda k: ek[k]["intensity"])
         runner = max((k for k in ek if k != prim),
                      key=lambda k: ek[k]["intensity"])
@@ -1168,30 +1386,6 @@ class EmotionSystem:
             # the level label is stuck but the mood has MOVED somewhere the
             # prototypes can see — publish the movement, labelled as such
             prim_final, prim_basis = shift_name, "mood-shift"
-        fg = fear_greed_index(vol_stress=vol_stress, momentum=momentum_fg,
-                              herding=emos[11])
-        # herd reading is its own internal reading (peer cross-section),
-        # NOT the published BTC-dominance component
-        fg["breadth_component"] = round(float(emos[11]), 4)
-        # core affect and the index answer different questions (fast price
-        # affect vs volatility/momentum survey). When they disagree, say WHY
-        # instead of letting the panel look self-contradictory.
-        _v_raw = 2.0 * v_aff - 1.0
-        if _v_raw > 0.3 and fg["index"] < 45:
-            fg["vs_affect"] = (
-                f"affect is positive (valence {_v_raw:+.2f}) while the index "
-                f"reads {fg['label'].lower()} {fg['index']:.0f}: momentum is "
-                f"{fg['components']['momentum_volume']:.0f}/100 (below its "
-                f"mean) and volatility {fg['components']['volatility']:.0f}/100 "
-                f"— the drift is up but the tape is not confirming it")
-        elif _v_raw < -0.3 and fg["index"] > 55:
-            fg["vs_affect"] = (
-                f"affect is negative (valence {_v_raw:+.2f}) while the index "
-                f"reads {fg['label'].lower()} {fg['index']:.0f}: momentum "
-                f"{fg['components']['momentum_volume']:.0f}/100 is still above "
-                f"its mean — greed in a falling drift")
-        else:
-            fg["vs_affect"] = None
         act = action_tendency(fear=ek["fear"]["intensity"],
                               anger=ek["anger"]["intensity"],
                               sadness=ek["sadness"]["intensity"],
@@ -1321,23 +1515,31 @@ class EmotionSystem:
             "ekman": ek,
             "primary_emotion": {
                 "name": prim_final,
+                "display": PROTOTYPE_NAMES.get(prim_final, prim_final),
                 "intensity": ek[prim_final]["intensity"],
                 "runner_up": {"name": runner,
+                              "display": PROTOTYPE_NAMES.get(runner, runner),
                               "intensity": ek[runner]["intensity"]},
                 "basis": prim_basis,
                 "level_name": prim,
+                "level_display": PROTOTYPE_NAMES.get(prim, prim),
                 "sticky_s": round(prim_sticky_s, 1),
                 "shift": {
                     "name": shift_name,
+                    "display": PROTOTYPE_NAMES.get(shift_name, shift_name),
                     "intensity": ek_shift[shift_name]["intensity"],
-                    "runner_up": {"name": shift_runner,
-                                  "intensity": ek_shift[shift_runner]["intensity"]},
+                    "runner_up": {
+                        "name": shift_runner,
+                        "display": PROTOTYPE_NAMES.get(shift_runner,
+                                                       shift_runner),
+                        "intensity": ek_shift[shift_runner]["intensity"]},
                     "note": ("prototype nearest the mood's MOVEMENT against "
                              "its own slow baseline — this is what changes "
                              "when the level affect sits still"),
                 },
                 "note": ("Ekman (1992) prototype nearest the measured "
-                         "(valence, arousal, dominance)"
+                         "(valence, arousal, dominance), z-scored against "
+                         "the rolling VAD window and anchored to Fear & Greed"
                          + (" — label re-ranked to the mood's movement: the "
                             f"level label '{prim}' held {prim_sticky_s / 60:.0f} "
                             f"min while the movement matched '{shift_name}'"

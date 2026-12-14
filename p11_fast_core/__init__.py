@@ -27,7 +27,10 @@ from . import _numpy_backend
 
 __all__ = [
     "BACKEND",
+    "EMOTION_PROTOTYPE_ORDER",
     "compute_physics_batch",
+    "emotion_scores",
+    "emotion_vad_stats",
     "nn_forward_batch",
     "nn_online_step",
     "numpy_backend",
@@ -140,11 +143,21 @@ def _load_ctypes() -> ctypes.CDLL | None:
             ctypes.c_int64, ctypes.c_int64,
             ctypes.c_double, ctypes.c_double, ctypes.c_double,
             ctypes.c_double, ctypes.c_double]
+        lib.p11_emotion_vad_stats.argtypes = [
+            ctypes.c_void_p, ctypes.c_size_t,
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+        lib.p11_emotion_vad_stats.restype = ctypes.c_int32
+        lib.p11_emotion_ekman.argtypes = [
+            ctypes.c_double, ctypes.c_double, ctypes.c_double,
+            ctypes.c_double, ctypes.c_int32, ctypes.c_void_p,
+            ctypes.c_void_p, ctypes.c_void_p]
+        lib.p11_emotion_ekman.restype = ctypes.c_int32
         for name in (
             "p11_simulate_barriers_batch", "p11_reynolds_batch",
             "p11_vpin_batch", "p11_fpt_batch", "p11_fracdiff_batch",
             "p11_propagate_connectome", "p11_nn_forward_batch",
-            "p11_nn_online_step",
+            "p11_nn_online_step", "p11_emotion_vad_stats",
+            "p11_emotion_ekman",
         ):
             getattr(lib, name)
     except AttributeError:
@@ -407,3 +420,80 @@ def nn_online_step(
         _ptr(gg), _ptr(fi), _ptr(an), int(n_batch), int(step),
         float(lr), float(beta1), float(beta2), float(ewc_l), float(wd))
     return th, mm, vv
+
+
+# ═══════════════════ emotion kernels (2026-12) ═══════════════════
+
+#: centroid order of every returned intensity/distance vector — MUST
+#: match app.emotion.PROTOTYPES insertion order
+EMOTION_PROTOTYPE_ORDER = (
+    "enjoyment", "greed", "fear", "anger",
+    "disgust", "surprise", "sadness", "neutral",
+)
+
+
+def emotion_vad_stats(hist) -> list | None:
+    """(mean[3], std[3], R⁻¹ 3×3) of the rolling VAD window.
+
+    Returns None when the window is thinner than VAD_MIN_N (8). Flat
+    ``hist`` of n×3 (valence, arousal, dominance) samples.
+    """
+    if BACKEND == "numpy":
+        return _numpy_backend.emotion_vad_stats(hist)
+    flat = np.ascontiguousarray(
+        np.asarray(hist, dtype=np.float64).reshape(-1))
+    if flat.size % 3:
+        raise ValueError("hist length must be a multiple of 3")
+    if BACKEND == "pyo3":
+        m, s, r = _PYO3.emotion_vad_stats(flat.tolist())
+        if not m:
+            return None
+        return list(m), list(s), [
+            [r[i * 3 + j] for j in range(3)] for i in range(3)]
+    mean = np.zeros(3, dtype=np.float64)
+    std = np.zeros(3, dtype=np.float64)
+    rinv = np.zeros(9, dtype=np.float64)
+    rc = _LIB.p11_emotion_vad_stats(
+        _ptr(flat), flat.size // 3, _ptr(mean), _ptr(std), _ptr(rinv))
+    if rc != 0:
+        return None
+    return (mean.tolist(), std.tolist(),
+            [[rinv[i * 3 + j] for j in range(3)] for i in range(3)])
+
+
+def emotion_scores(valence: float, arousal: float, dominance: float, *,
+                   fg: float | None = None,
+                   stats: list | None = None) -> tuple[list, list]:
+    """(intensity[8], distance[8]) in EMOTION_PROTOTYPE_ORDER order.
+
+    ``stats`` is the ``(mean[3], std[3], R⁻¹ 3×3)`` triple from
+    :func:`emotion_vad_stats` (rolling z-score path) or None for the
+    linear [0,1]→[-1,1] mapping. ``fg`` enables the Fear & Greed
+    comparison-point coupling (>58 → Greed, <42 → Fear).
+    """
+    if BACKEND == "numpy":
+        return _numpy_backend.emotion_scores(
+            valence, arousal, dominance, fg=fg, stats=stats)
+    flat_stats: list | None = None
+    if stats is not None:
+        mean, std, rinv = stats
+        flat_stats = ([float(x) for x in mean] + [float(x) for x in std]
+                      + [float(rinv[i][j]) for i in range(3)
+                         for j in range(3)])
+    if BACKEND == "pyo3":
+        inten, dist = _PYO3.emotion_ekman(
+            float(valence), float(arousal), float(dominance),
+            float(fg) if fg is not None else 0.0, fg is not None,
+            flat_stats)
+        return [float(x) for x in inten], [float(x) for x in dist]
+    inten = np.zeros(8, dtype=np.float64)
+    dist = np.zeros(8, dtype=np.float64)
+    rc = _LIB.p11_emotion_ekman(
+        float(valence), float(arousal), float(dominance),
+        float(fg) if fg is not None else 0.0, 1 if fg is not None else 0,
+        None if flat_stats is None else
+        np.ascontiguousarray(flat_stats, dtype=np.float64).ctypes.data,
+        _ptr(inten), _ptr(dist))
+    if rc != 0:
+        raise RuntimeError(f"p11_emotion_ekman failed rc={rc}")
+    return inten.tolist(), dist.tolist()
