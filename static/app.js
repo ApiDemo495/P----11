@@ -237,6 +237,7 @@ function setSymbol(sym) {
   try { localStorage.setItem("symbol", sym); } catch (e) { /* private */ }
   $$(".asset-btn").forEach(b => b.classList.toggle("active", b.dataset.sym === sym));
   syncToolbar();
+  refreshAnalyseIdle();                     // IDLE names the NEW asset
   // ATOMIC SWITCH (defect: the hero kept BTC's locked TP/SL, its
   // "ANALYSING …" card and the sub-timeframe strip until the next
   // snapshot landed). Wipe every asset-bound surface NOW, so nothing can
@@ -1051,17 +1052,20 @@ function renderBranches() {
     series: [{ pts: hist, color: "#f2f2fa" }],
     zones,
     levels: [
-      ...(b.tp ? [{ p: b.tp, label: "TP", color: "#26a69a", dash: true }] : []),
-      ...(b.entry ? [{ p: b.entry, label: "ENTRY", color: "#e6b93d" }] : []),
-      ...(b.sl ? [{ p: b.sl, label: "SL", color: "#f0385a", dash: true }] : []),
+      ...(b.tp ? [{ p: b.tp, label: "TP", color: "#26a69a", dash: true, contract: true }] : []),
+      ...(b.entry ? [{ p: b.entry, label: "ENTRY", color: "#e6b93d", contract: true }] : []),
+      ...(b.sl ? [{ p: b.sl, label: "SL", color: "#f0385a", dash: true, contract: true }] : []),
     ],
     fan: (b.fan && b.fan.length > 2 && hist.length)
       ? { originT: tN, originP: lastP,
-          pts: b.fan.map(p2 => ({ t: tN + p2.f * Math.max(1, t1 - tN),
-                                  lo: p2.q05, lo2: p2.q25, mid: p2.q50, hi2: p2.q75, hi: p2.q95 })) }
+          pts: b.fan.filter(p2 => Number(p2.q50) > 0)
+            .map(p2 => ({ t: tN + p2.f * Math.max(1, t1 - tN),
+                          lo: p2.q05, lo2: p2.q25, mid: p2.q50, hi2: p2.q75, hi: p2.q95 })) }
       : null,
     fanLabels: true,
-    nowT: tN, t0, t1, ma: 0, domainFan: "inner",
+    nowT: tN, t0, t1, ma: 0,
+    // FAN toggle owns the scale: off → price candles + Entry/TP/SL only
+    domainFan: S.fanOn ? "inner" : "none",
     ariaLabel: `${S.symbol} ${S.focusTf} probability chart: realised price ` +
       `with measured outcome fan to cycle end`,
     emptyText: "collecting realised path…",
@@ -1160,6 +1164,21 @@ window.toggleWhyExplain = function () {
   pre.style.display = show ? "block" : "none";
   if (show && !pre.textContent) loadExplain("dashboard");
 };
+/* ═══════ AUTO:OFF idle contract (2026-12 upgrade) ═══════
+   With AUTO:OFF NOTHING runs /api/analyse in the background and no
+   call is pre-populated on boot: the panel says so until the user
+   clicks ▶ ANALYSE (or flips AUTO:ON). The line is owned by an active
+   run once one starts. */
+function refreshAnalyseIdle() {
+  const sub = $("#an-sub");
+  if (!sub || S.analyseT0) return;          // a run owns the line
+  if (S.autoPredict === true) {
+    sub.textContent = "AUTO: ON — scheduled ▶ ANALYSE every ~45 s · click ▶ ANALYSE to run now";
+    return;
+  }
+  if (S.analyseIdle === false) return;      // already ran this session
+  sub.textContent = `IDLE — CLICK ▶ ANALYSE ${S.symbol} TO RUN`;
+}
 function syncAnalyseButton() {
   // dashboard-only chrome (user request): the ANALYSE button AND the
   // ASSET / TIMEFRAME pickers — other tabs follow the dashboard's
@@ -2393,6 +2412,7 @@ async function loadAutoPredict() {
     }
     const row = $("#st-auto");
     if (row) row.textContent = on ? "ON — analysis runs itself (click to toggle)" : "OFF — manual ▶ ANALYSE only (default, click to toggle)";
+    refreshAnalyseIdle();                   // IDLE ↔ AUTO line follows the chip
   } catch { /* offline */ }
 }
 function bindAutoChip() {
@@ -2589,6 +2609,7 @@ function bindAnalyse() {
   b.addEventListener("click", async () => {
     if (b.disabled) return;
     b.disabled = true;
+    S.analyseIdle = false;                  // the user asked for a run
     const sym = S.symbol;
     try {
       // §1.1 latest-wins: each click mints a monotonic request_id; the
@@ -3002,6 +3023,7 @@ function onPredictionSettled(msg) {
 }
 
 function onAnalyseStarted(msg) {
+  S.analyseIdle = false;                    // a run exists — no IDLE line
   const panel = $("#analyse-panel");
   if (panel) panel.classList.remove("hidden");
   $("#an-title").textContent = `ANALYSING ${msg.symbol} · ${(msg.tf || "tf1").toUpperCase()}`;
@@ -6867,7 +6889,7 @@ window.addEventListener("unhandledrejection", e => {
     const tf = localStorage.getItem("focusTf");
     if (tf && TF.includes(tf)) S.focusTf = tf;
   } catch (e) { /* private mode */ }
-  buildRail(); buildTabs(); buildToolbar(); buildQuads(); bindGlobal(); bindAnalyse(); bindAutoChip(); bindAbstention(); loadCells(); bindChartSrc(); bindTrading(); bindDemoSync(); bindRiskCalc(); syncAnalyseButton(); bindAllTf(); renderDashboardMode();
+  buildRail(); buildTabs(); buildToolbar(); buildQuads(); bindGlobal(); bindAnalyse(); bindAutoChip(); bindAbstention(); loadCells(); bindChartSrc(); bindTrading(); bindDemoSync(); bindRiskCalc(); syncAnalyseButton(); bindAllTf(); renderDashboardMode(); refreshAnalyseIdle();
   connectWS();
   api("/api/snapshot").then(applySnapshot).catch(() => {});
   // REST safety net lives in the single master setInterval below (H-2)

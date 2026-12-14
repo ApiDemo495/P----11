@@ -193,10 +193,24 @@ class PriceChart {
     const volTop = padT + priceH, volH = plotH - priceH;
 
     /* ── domains ──
-       Y: series + labelled levels only. The fan is NEVER in the domain
-       (research rule 7: fans get clipped, prices set the range). */
+       Y = VISIBLE candles (this model's t0..t1 window) + the active
+       contract levels (locked Entry/TP/SL) — nothing else scales.
+       FAN off (domainFan "none"): the fan contributes ZERO to the
+       range. FAN on ("inner"): the median may enter and the q25/q75
+       band may widen the frame by at most 80% of the data range per
+       side (research rule 7: fans get clipped, prices set the range).
+       Uninitialized (≤0 / non-finite) quantile points never scale. */
     let lo = Infinity, hi = -Infinity;
-    for (const s of series) for (const p of s.pts) { lo = Math.min(lo, p.p); hi = Math.max(hi, p.p); }
+    const winT0 = Number.isFinite(m.t0) ? m.t0
+      : (main.pts.length ? main.pts[0].t : -Infinity);
+    const winT1 = Number.isFinite(m.t1) ? m.t1
+      : (main.pts.length ? main.pts[main.pts.length - 1].t : Infinity);
+    for (const s of series) for (const p of s.pts) {
+      if (p.t < winT0 || p.t > winT1) continue;   // visible window only
+      if (!(p.p > 0)) continue;                   // never an uninit zero
+      lo = Math.min(lo, p.p);
+      hi = Math.max(hi, p.p);
+    }
     const levels = (m.levels || []).filter(L => Number.isFinite(L.p));
     /* The locked ENTRY/TP/SL are first-class scale anchors so none can
        disappear beyond an edge; non-contract rungs and LIQ marks remain
@@ -205,14 +219,14 @@ class PriceChart {
       lo = Math.min(lo, L.p);
       hi = Math.max(hi, L.p);
     }
-    /* Non-contract levels and the fan's outer band stay outside the
+    /* Non-contract levels and a switched-off fan stay outside the
        domain so distant annotations cannot flatten candles. */
-    if (m.fan?.pts?.length) {
-      const mode = m.domainFan || "none";   // default: price data alone scales the chart (Binance-style)
+    const fanMode = m.domainFan || "none";   // default: price alone (Binance-style)
+    if (fanMode !== "none" && m.fan?.pts?.length) {
       const dataLo = lo, dataHi = hi, dRange = Math.max(1e-12, hi - lo);
       for (const f of m.fan.pts) {
-        if (Number.isFinite(f.mid)) { lo = Math.min(lo, f.mid); hi = Math.max(hi, f.mid); }
-        if (mode === "inner") for (const k of ["lo2", "hi2"]) if (Number.isFinite(f[k])) {
+        if (Number.isFinite(f.mid) && f.mid > 0) { lo = Math.min(lo, f.mid); hi = Math.max(hi, f.mid); }
+        if (fanMode === "inner") for (const k of ["lo2", "hi2"]) if (Number.isFinite(f[k]) && f[k] > 0) {
           // capped: the fan may widen the frame by at most 80% of the
           // data range per side — never enough to flatten the price
           lo = Math.min(lo, Math.max(f[k], dataLo - 0.55 * dRange));
@@ -229,7 +243,7 @@ class PriceChart {
 
     const allT = main.pts;
     let t0 = m.t0 ?? allT[0].t, t1 = m.t1 ?? allT[allT.length - 1].t;
-    if (m.fan?.pts?.length) t1 = Math.max(t1, m.fan.pts[m.fan.pts.length - 1].t);
+    if (fanMode !== "none" && m.fan?.pts?.length) t1 = Math.max(t1, m.fan.pts[m.fan.pts.length - 1].t);
     // PA forecast trigger zone lives PAST the last candle — the frame
     // must reach it or the projected box has nowhere to stand.
     if (m.triggerZone && Number.isFinite(Number(m.triggerZone.t1))) {
