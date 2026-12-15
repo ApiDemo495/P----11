@@ -239,7 +239,9 @@ code { font-family: var(--mono); background: var(--panel2); padding: 1px 5px; bo
 .em-tag.EXTREME { color: var(--red); }
 
 /* ── physics ───────────────────────────────────────────────── */
-.bgn-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+/* 6 columns = row header (β) + TF1–TF5 — the 5-column grid wrapped TF5
+   onto row 2 and shifted the whole matrix diagonally (live defect). */
+.bgn-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
 .bgn-grid .cell { background: var(--panel2); border-radius: 6px; padding: 8px 6px; text-align: center; font: 500 11px/1 var(--mono); }
 .bgn-grid .cell.h { color: var(--dim); font-size: 11px; letter-spacing: 1px; }
 

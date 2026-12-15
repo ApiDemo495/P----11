@@ -239,6 +239,67 @@ def _journal_analyse(self, job: dict) -> None:
     except OSError:
         pass
 
+
+def _realign_after_flips(_lv, direction, cyc, minutes, entry_used, sl,
+                         ratio_used, tps, levels_source):
+    """Side invariant: re-align a frozen level contract to the FINAL side.
+
+    The PA-structure and counter-structure guards can flip ``direction``
+    AFTER the first mirror pass, which left the card publishing a SELL
+    headline over a BUY ladder (live defect 2026-12).  Called once, after
+    the last possible direction mutation and before any level is read.
+
+    Returns ``(lv, entry, sl, ratio, tps, levels_source)`` with the pair
+    reflected about the entry at its FROZEN distances (``levels.mirror``)
+    and the per-horizon rungs rebuilt for the new side.  A contract that
+    cannot be mirrored drops to a one-rung preview on the final side —
+    a wrong-side level is not a level at all.
+    """
+    if (not _lv or int(direction or 0) not in (-1, 1)
+            or int(_lv.get("direction") or 0) == int(direction)):
+        return _lv, entry_used, sl, ratio_used, tps, levels_source
+    try:
+        from .levels import mirror as _lv_mirror
+        _m = _lv_mirror(dict(_lv), int(direction))
+    except (ImportError, TypeError, ValueError, AttributeError):
+        _m = None
+    _entry0 = float(entry_used or _lv.get("entry") or 0.0)
+    _sl0 = float(sl or _lv.get("sl") or 0.0)
+    _tp0 = float(_lv.get("tp") or 0.0)
+    _mins = list(minutes or [])
+    if not _m:
+        _tps2 = ([{"k": 1,
+                   "minutes": int(_mins[-1]) if _mins else 0,
+                   "level": round(_entry0 + int(direction)
+                                  * abs(_tp0 - _entry0), 6)}]
+                 if _tp0 > 0 and _entry0 > 0 else [])
+        _sl2 = (_entry0 - int(direction) * abs(_sl0 - _entry0)
+                if _sl0 > 0 and _entry0 > 0 else _sl0)
+        log.info("analyse contract %s could not mirror — dropped to a "
+                 "one-rung preview on side %+d", "levels", int(direction))
+        return (None, _entry0, _sl2, None, _tps2,
+                ("preview only — frozen contract could not mirror onto "
+                 "the final side"))
+    _lv2 = {**_lv, **_m, "mirrored": True,
+            "side": ("LONG" if int(direction) > 0 else "SHORT")}
+    _entry2 = float(_lv2["entry"])
+    _sl2 = float(_lv2["sl"])
+    _tps2 = [{"k": t.k, "minutes": t.minutes,
+              "level": round(float(_entry2 + int(direction)
+                                   * abs(float(t.level) - _entry2)), 6)}
+             for t in ((getattr(cyc, "targets", None) or [])
+                       if cyc is not None else [])
+             if getattr(t, "level", None)]
+    if not _tps2:
+        _tps2 = [{"k": 1, "minutes": int(_mins[-1]) if _mins else 0,
+                  "level": round(float(_lv2["tp"]), 6)}]
+    log.info("analyse levels re-aligned to final side %+d "
+             "(contract was %+d)", int(direction),
+             int(_lv.get("direction") or 0))
+    return (_lv2, _entry2, _sl2, _lv2.get("ratio"), _tps2,
+            str(levels_source or "") + " · mirrored onto the final side")
+
+
 async def _analyse_body(self, job: dict) -> None:
     symbol, tf = job["symbol"], job["tf"]
     t_job0 = time.time()
@@ -860,6 +921,16 @@ async def _analyse_body(self, job: dict) -> None:
         except Exception:
             log.exception("pa structure guard failed for %s|%s",
                           symbol, tf)
+        # ── SIDE INVARIANT (user order 2026-12) ──────────────────────
+        # direction can still flip AFTER the first mirror (the PA
+        # structure guard and the counter-structure guard above run
+        # later). Re-align the frozen contract to the FINAL side before
+        # any level is published — a SELL card may never carry a BUY
+        # ladder (live defect: headline SELL + TP above entry).
+        (_lv, entry_used, sl, ratio_used, tps,
+         levels_source) = _realign_after_flips(
+             _lv, direction, cyc, minutes, entry_used, sl,
+             ratio_used, tps, levels_source)
         _voters = {
             "fused": int(res.get("direction") or 0),
             "price_action": int(_pa.get("direction") or 0),
@@ -893,24 +964,46 @@ async def _analyse_body(self, job: dict) -> None:
                 if getattr(_st, "last_tick", 0) else None)
         _tp_lv = (float(_lv["tp"]) if _lv else
                   (tps[-1]["level"] if tps else None))
-        # Canonical published pair: keep the observed stop and derive
-        # the target at exactly 2:1. This is the same pair rechecked,
+        # Published pair: keep the observed stop and derive the target
+        # from the DYNAMIC ratio (user order 2026-12 — spans 1:1–4:1).
+        # Structure wall → its runway; chop → tight 1.25:1; otherwise
+        # the canonical 2:1 default. This is the same pair rechecked,
         # displayed, and sealed; no side panel gets its own ratio.
         _pub_tp = float(_tp_lv) if _tp_lv else None
         _pub_sl = round(float(sl), 6) if sl else None
         final_floor = {}
+        _rr_dyn, _rr_why = 2.0, "canonical 2:1 default"
         if (_pub_sl and entry_used and int(direction or 0) in (-1, 1)):
             _entry_pair = float(entry_used)
             _stop_dist = abs(_entry_pair - float(_pub_sl))
             if _stop_dist > 0:
                 _old_tp_dist = (abs(float(_pub_tp) - _entry_pair)
                                 if _pub_tp else 0.0)
-                _pub_tp = round(_entry_pair + int(direction) * 2.0
+                try:
+                    from .price_action import get_guard as _gr_dyn
+                    from .rr_geometry import dynamic_rr as _drr
+                    _g_dyn = _gr_dyn(symbol, tf) or {}
+                    _c_dyn = list(getattr(
+                        self.feed.state(symbol), "closes", []) or [])
+                    _rr_dyn, _rr_why = _drr(
+                        _entry_pair, int(direction), _stop_dist,
+                        guard_levels=_g_dyn.get("levels"),
+                        closes=_c_dyn)
+                except Exception:
+                    log.exception("dynamic_rr failed for %s|%s",
+                                  symbol, tf)
+                    _rr_dyn, _rr_why = 2.0, (
+                        "canonical 2:1 default (dynamic_rr error)")
+                _rr_dyn = float(min(4.0, max(1.0, float(_rr_dyn))))
+                _pub_tp = round(_entry_pair + int(direction) * _rr_dyn
                                 * _stop_dist, 6)
                 if _old_tp_dist > 0:
                     final_floor = {"rr_before_floor": round(
-                        _old_tp_dist / _stop_dist, 4)}
-        _ratio_canonical = (2.0 if _pub_tp and _pub_sl else ratio_used)
+                                       _old_tp_dist / _stop_dist, 4),
+                                   "rr_published": round(_rr_dyn, 4),
+                                   "rr_source": _rr_why}
+        _ratio_canonical = (_rr_dyn if _pub_tp and _pub_sl
+                            else ratio_used)
         # ── WR-TIER GATE (abstention ON): pick the widest net-EV
         # geometry that can reach the tier floor and publish THAT
         # pair instead of the fixed 2:1 when it differs.  ON-mode
@@ -1130,7 +1223,11 @@ async def _analyse_body(self, job: dict) -> None:
             "tp": _pub_tp,
             "sl": _pub_sl,
             "rr_floor": final_floor or None,
-            "tp_source": ("canonical 2:1 contract"
+            "tp_source": (("canonical 2:1 contract"
+                           if abs(float(_ratio_canonical or 2.0)
+                                  - 2.0) < 1e-9 else
+                           f"structure-adaptive "
+                           f"{float(_ratio_canonical):g}:1 contract")
                           if _pub_tp and _pub_sl else
                           "unmeasured — no valid stop/target pair"),
             "tier": (res.get("tier")

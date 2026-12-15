@@ -192,10 +192,14 @@ def test_i2_choose_model_filters_and_ranks():
          "supportedGenerationMethods": ["generateContent"]},
     ]
     chosen = AgentManager.choose_model(models)
-    assert chosen == "gemini-2.0-flash"   # newest flash, bare id, no vision
-    # without gemini-2: flash preferred over pro
-    models2 = [m for m in models if "2.0" not in m["name"]]
-    assert AgentManager.choose_model(models2) == "gemini-1.5-flash"
+    # 1.5 AND 2.0 are retired (2.0-flash answered 404 on valid keys):
+    # a key that only lists retired ids honestly gets None, never a
+    # dead model id.
+    assert chosen is None
+    # a CURRENT model wins as soon as the key lists one
+    models3 = models + [{"name": "models/gemini-3.8-flash",
+                         "supportedGenerationMethods": ["generateContent"]}]
+    assert AgentManager.choose_model(models3) == "gemini-3.8-flash"
     # no generateContent at all -> None
     assert AgentManager.choose_model(
         [{"name": "models/x", "supportedGenerationMethods": ["foo"]}]) is None

@@ -61,8 +61,10 @@ def test_choose_model_prefers_a_current_flash_and_returns_a_bare_id():
 
 
 def test_gemini_default_is_a_live_model_not_the_retired_1_5():
-    assert ag.GEMINI_DEFAULT_MODEL.startswith("gemini-2.5")
-    assert "1.5" not in ag.GEMINI_URL
+    # 2026-12: default moved to the current flash line (3.8); retired
+    # 1.5/2.0 ids may never be the default or appear in the URL.
+    assert ag.GEMINI_DEFAULT_MODEL.startswith("gemini-3.")
+    assert "1.5" not in ag.GEMINI_URL and "2.0" not in ag.GEMINI_URL
 
 
 @pytest.fixture()

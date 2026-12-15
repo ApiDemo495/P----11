@@ -269,11 +269,21 @@ def _recheck_prediction(*, direction: int, conf: float, floor: float,
                     max(0.0, min(1.0, 0.5 + 0.25 * (_t or -2.0)))))
     if lock_dir:
         agrees = direction == lock_dir
+        # SUPERSEDES, NOT A VETO (user order 2026-12): a fresh
+        # user-triggered ANALYSE may legitimately flip the side — the
+        # seal supersedes the open lock (predlock.supersede) and the
+        # pair is re-aligned to the new side. Reporting the mismatch
+        # stays (it must be visible), but as INFORMATIONAL evidence:
+        # blocking here was what made RECHECK fail 100 % on a side
+        # change ("AGREES WITH LOCKED CALL" hard rule).
         add("agrees with locked call", agrees,
-            "locked " + ("BUY" if lock_dir > 0 else "SELL")
-            + " vs analysis " + ("BUY" if direction > 0 else
-                                  "SELL" if direction < 0 else "FLAT"),
-            0.0, hard=True)
+            ("locked " + ("BUY" if lock_dir > 0 else "SELL")
+             + " vs analysis " + ("BUY" if direction > 0 else
+                                  "SELL" if direction < 0 else "FLAT")
+             + ("" if agrees else
+                " · supersedes_prior_lock (informational — the fresh "
+                "ANALYSE replaces the open side; ladder re-aligned)")),
+            0.0, hard=False)
 
     graded = [c for c in checks if c["weight"] > 0]
     total_w = sum(c["weight"] for c in graded) or 1.0
@@ -5122,6 +5132,10 @@ class PredictionEngine:
             tp=float(tp or 0.0),
             sl=float(sl or 0.0),
             now_price=(_live_seal or None),
+            # a fresh user ANALYSE may flip the side: the open lock is
+            # superseded (retired ungraded) instead of mixing a SELL
+            # headline with a BUY ladder (user order 2026-12)
+            supersede=True,
             confidence=float(final.get("confidence") or 0.0),
             minutes=int(TIMEFRAMES[tf]["minutes"]),
             gate_ok=bool(final.get("gate_ok") and

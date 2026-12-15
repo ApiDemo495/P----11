@@ -554,9 +554,19 @@ function ownMake(el) {
 function ownSetLines(inst, d) {
   const want = {};
   if (S.showLines !== false && d.levels_ok !== false) {
+    // sign invariant: never draw TP/SL that contradict the stated side
+    let ladOk = true;
+    const sideD = Number(d.direction ?? d.side
+      ?? (d.signal === "BUY" ? 1 : d.signal === "SELL" ? -1 : 0));
+    if (sideD !== 0 && window.assertLadderSide
+        && [d.entry, d.tp, d.sl].every(Number.isFinite)) {
+      const a = window.assertLadderSide(sideD, d.entry, d.tp, d.sl);
+      ladOk = a.ok;
+      if (!a.ok) console.error("[p11] wrong-side ladder dropped:", a.why);
+    }
     if (Number.isFinite(d.entry)) want.entry = { price: d.entry, color: "#c9d1d9", title: "ENTRY", style: 1, contract: true };
-    if (Number.isFinite(d.tp)) want.tp = { price: d.tp, color: "#26a69a", title: "TP", style: 2, contract: true };
-    if (Number.isFinite(d.sl)) want.sl = { price: d.sl, color: "#ef5350", title: "SL", style: 2, contract: true };
+    if (ladOk && Number.isFinite(d.tp)) want.tp = { price: d.tp, color: "#26a69a", title: "TP", style: 2, contract: true };
+    if (ladOk && Number.isFinite(d.sl)) want.sl = { price: d.sl, color: "#ef5350", title: "SL", style: 2, contract: true };
   }
   const key = JSON.stringify(want);
   inst.levelValues.splice(0, inst.levelValues.length,
@@ -3173,9 +3183,27 @@ function onAnalyseDone(msg) {
       <div class="conf">${r.contract_state === "locked" ? `LOCKED CONTRACT ${esc((r.contract_id || "").slice(0, 16))}` : "PREVIEW ONLY — NO LOCKED CONTRACT"} · ${r.execution_eligible ? "EXECUTION ELIGIBLE" : (r.recheck?.passed ? "PAPER ONLY — signal produced, orders not routed (tape: " + esc((r.tape_mode || (S.snap?.feed?.source) || "sim")) + ")" : "NOT EXECUTION-ELIGIBLE")}</div>
     </div>
     <div class="an-grid">
-      <div class="an-cell"><div class="k">ENTRY (LOCKED)</div><div class="v">${px(r.prediction_lock?.entry ?? r.entry ?? r.price)}</div></div>
+      ${(() => {
+        // sign invariant on the LOCKED triplet: a SELL headline may
+        // never show TP > entry. Server re-aligns; this withholds the
+        // numbers instead of publishing a wrong-side ladder.
+        const _sL = Number(r.prediction_lock?.direction ?? r.direction ?? 0);
+        const _eL = Number(r.prediction_lock?.entry ?? r.entry ?? r.price);
+        const _tL = Number(r.contract_tp ?? r.tp);
+        const _lL = Number(r.contract_sl ?? r.sl);
+        const _chk = (_sL === 1 || _sL === -1)
+          && [_eL, _tL, _lL].every(Number.isFinite)
+          && window.assertLadderSide
+          ? window.assertLadderSide(_sL, _eL, _tL, _lL) : { ok: true };
+        if (!_chk.ok) {
+          console.error("[p11] analyse card ladder withheld:", _chk.why);
+          return `<div class="an-cell" style="grid-column:1/-1"><div class="k">LEVELS</div>` +
+            `<div class="v"><span class="acc-warn">geometry mismatch — ladder withheld (${esc(_chk.why)})</span></div></div>`;
+        }
+        return `<div class="an-cell"><div class="k">ENTRY (LOCKED)</div><div class="v">${px(r.prediction_lock?.entry ?? r.entry ?? r.price)}</div></div>
       ${r.contract_tp ? `<div class="an-cell"><div class="k">TP (LOCKED)</div><div class="v" style="color:#26a69a">${px(r.contract_tp)}</div></div>` : ""}
-      <div class="an-cell"><div class="k">SL (LOCKED)</div><div class="v" style="color:#f0385a">${r.contract_sl ? px(r.contract_sl) : r.sl ? px(r.sl) : "—"}</div></div>
+      <div class="an-cell"><div class="k">SL (LOCKED)</div><div class="v" style="color:#f0385a">${r.contract_sl ? px(r.contract_sl) : r.sl ? px(r.sl) : "—"}</div></div>`;
+      })()}
       <div class="an-cell"><div class="k">TP : SL</div><div class="v">${r.ratio ? Number(r.ratio).toFixed(2) + ":1" : (r.prediction_lock && r.prediction_lock.ratio ? Number(r.prediction_lock.ratio).toFixed(2) + ":1" : "—")}</div></div>
       ${r.tape_regime && r.tape_regime.regime ? `<div class="an-cell an-plain"><div class="k">TAPE — what the market is doing</div><div style="margin-top:3px"><b>${esc(r.tape_regime.label || r.tape_regime.regime)}</b><br/><span class="dim">efficiency ${r.tape_regime.er ?? "—"} · trend strength ${r.tape_regime.strength ?? "—"} · bar pressure ${r.tape_regime.pressure ?? "—"} · fluctuation ${r.tape_regime.vol_ratio ?? "—"}× — ${r.tape_regime.side ? "a clear tape: <b>the call follows it</b>, no fade or rule may print the opposite side" : "no clear owner here — the measured fades apply on this kind of tape"}</span></div></div>` : ""}
       ${(r.tps || []).length ? `<div class="an-w" style="margin:2px 0"><b>measured rungs</b> — ${r.tps.map(t => `${t.minutes}m <b>${px(t.level)}</b>`).join(" · ")}</div>` : ""}
@@ -5145,12 +5173,22 @@ async function loadAgents() {
         // what CAN work instead, with the exact setting for each.
         const lep = a.local_endpoint || {};
         const alt = lep.alternatives || {};
+        // An EMBEDDED in-process llama_cpp (Qwen2.5-Coder) answers with
+        // no external port — a red "no local server found" while the
+        // local model is loaded was a false warning (live defect 2026-12).
+        const embeddedOk = !lep.ok && !!lo.available;
         const live = lep.ok
           ? `<div class="kv"><span class="acc-up">ALREADY RUNNING</span>`
             + `<b>${esc(lep.label || "local server")} · ${esc(lep.base || "")}`
             + `${lep.model ? " · " + esc(lep.model) : ""}</b></div>`
             + `<div class="hint">no download needed — the app talks to it `
             + `over the OpenAI-compatible API</div>`
+          : embeddedOk
+          ? `<div class="kv"><span class="acc-up">EMBEDDED LOCAL MODEL ACTIVE (LLAMA_CPP)</span>`
+            + `<b>${esc(lo.label || "local model")} · in-process — no external `
+            + `port to probe</b></div>`
+            + `<div class="hint">the model answers inside this process; the `
+            + `red port probe only applies to EXTERNAL servers</div>`
           : `<div class="kv"><span class="acc-warn">no local server found</span>`
             + `<b class="dim">${esc((lep.tried || []).length)} port(s) probed: `
             + `${esc((lep.known_servers || []).slice(0, 4).join(", "))}…</b></div>`;

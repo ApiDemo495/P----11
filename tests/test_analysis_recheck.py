@@ -20,12 +20,21 @@ def test_subfloor_confidence_issues_side_and_discloses_risk():
     assert "SIGNAL ISSUED" in r["verdict"]
 
 
-def test_contradicting_the_lock_is_blocked():
+def test_contradicting_the_lock_supersedes_informationally():
+    """2026-12: a fresh ANALYSE may flip the side — the seal SUPERSEDES
+    the open lock (predlock.supersede) and the ladder re-aligns to the
+    new side. The mismatch stays visible as INFORMATIONAL evidence, but
+    it is no longer a hard veto (the 100%-RECHECK-fail defect)."""
     r = _recheck_prediction(**{**GOOD, "direction": -1,
                                "voters": {"fused": -1, "emotion": -1,
                                           "physics": -1, "news": -1,
                                           "hedge": -1}})
-    assert not r["passed"] and "agrees with locked call" in r["failed"]
+    assert r["passed"]
+    assert "agrees with locked call" in r["failed"]
+    chk = next(c for c in r["checks"]
+               if c["name"] == "agrees with locked call")
+    assert chk["hard"] is False
+    assert "supersedes_prior_lock" in chk["detail"]
 
 
 def test_split_vote_and_stale_feed_blocked():

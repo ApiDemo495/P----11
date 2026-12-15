@@ -169,7 +169,8 @@ class PredictionJournal:
              source: str = "analyse",
              cycle_id: str | None = None, lock_id: str | None = None,
              max_hold_s: float | None = None,
-             now_price: float | None = None) -> dict:
+             now_price: float | None = None,
+             supersede: bool = False) -> dict:
         """Seal one prediction, or refuse with every failing check named.
 
         ``max_hold_s`` optionally enables an era-side exit, but is capped
@@ -269,6 +270,30 @@ class PredictionJournal:
                                     f"graded {str(row.get('status')).upper()} "
                                     f"— the row below is that record, not a "
                                     f"new prediction"]}
+                # SUPERSEDE (user order 2026-12): a fresh user-triggered
+                # ANALYSE that FLIPS the side replaces the open lock —
+                # the old row is retired UN dynamically ungraded (never
+                # counted as a win/loss) and the fresh side seals below.
+                # Era rides are excluded: they settle at a side-flip by
+                # their own rules already.
+                if (supersede
+                        and row.get("settle_mode") != "era_ride"
+                        and int(row.get("direction") or 0) in (-1, 1)
+                        and int(row.get("direction") or 0)
+                        != int(direction)):
+                    _old_dir = int(row.get("direction") or 0)
+                    row["status"] = "superseded"
+                    row["superseded_at"] = now
+                    row["supersede_reason"] = (
+                        "fresh ANALYSE flipped the side "
+                        + ("BUY" if _old_dir > 0 else "SELL") + " → "
+                        + ("BUY" if int(direction) > 0 else "SELL")
+                        + "; retired ungraded, never counted")
+                    self._save()
+                    self._history({"type": "prediction_lock",
+                                   "event": "superseded",
+                                   **self._compact(row)})
+                    continue
                 return {**self._public(row), "locked": True, "already": True,
                         "why": [f"{symbol} {tf.upper()} is already locked for "
                                 f"this {W}-minute window — the sealed "

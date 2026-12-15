@@ -627,4 +627,24 @@ class PriceChart {
 }
 
 /* global (loaded as a classic script before the app module) */
+/* ── SIGN INVARIANT (user order 2026-12) ──────────────────────────────
+   A published ladder must match its stated side:
+     BUY  (+1): SL < Entry < TP        SELL (−1): TP < Entry < SL
+   Charts are publication surfaces: a wrong-side pair must never be
+   drawn.  Returns {ok, why}; with no signed side there is nothing to
+   judge (ok).  The server re-aligns the contract; this is the client
+   assertion that catches any path that still mixes a SELL headline
+   with a BUY ladder. */
+window.assertLadderSide = function (side, entry, tp, sl) {
+  const s = Number(side);
+  if (s !== 1 && s !== -1) return { ok: true, why: "" };
+  const e = Number(entry), t = Number(tp), l = Number(sl);
+  if (![e, t, l].every(Number.isFinite))
+    return { ok: false, why: "missing entry/TP/SL" };
+  const ok = s === 1 ? (t > e && e > l) : (t < e && e < l);
+  return { ok, why: ok ? "" :
+    (s === 1 ? `BUY ladder inverted (TP ${t} entry ${e} SL ${l})`
+             : `SELL ladder inverted (TP ${t} entry ${e} SL ${l})`) };
+};
+
 window.PriceChart = PriceChart;

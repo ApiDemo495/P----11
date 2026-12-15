@@ -1036,3 +1036,59 @@ def tier_geometry(*, stop_bps: float, round_trip_bps: float,
             "r_base": r_base,
             "p_base": (None if p_base is None else round(p_base, 4)),
             "target": target, "best": best_ev, "reason": reason}
+
+
+# ══════════════════════════════════════════════════════════════════════
+# DYNAMIC R:R (user order 2026-12): the published pair may span 1:1–4:1
+# ══════════════════════════════════════════════════════════════════════
+def dynamic_rr(entry: float, direction: int, stop_dist: float, *,
+               guard_levels: list | None = None,
+               closes: list | None = None) -> tuple[float, str]:
+    """Pick the published TP:SL ratio inside the contract [1.0, 4.0].
+
+    Order of evidence — never invented, default stays canonical 2:1:
+
+    1. a VERIFIED structure wall (price-action guard level) beyond the
+       entry in the trade direction whose distance lands in [1R, 4R] —
+       the runway to structural liquidity sets the target;
+    2. a chop tape (Kaufman ER < 0.10 over the last 30 bars) tightens
+       to 1.25:1 — mean-reversion favours a high-WR tight target;
+    3. otherwise the canonical 2:1 default.
+
+    Returns ``(ratio, reason)`` with ratio clamped to [1, 4].
+    """
+    try:
+        sd = abs(float(stop_dist))
+        ent = float(entry)
+    except (TypeError, ValueError):
+        return 2.0, "canonical 2:1 default (bad inputs)"
+    d = int(direction or 0)
+    if not (sd > 0) or not (ent > 0) or d not in (-1, 1):
+        return 2.0, "canonical 2:1 default (no stop distance)"
+    best_r: float | None = None
+    best_lv: float | None = None
+    for lv in (guard_levels or []):
+        try:
+            p = float(lv.get("level") if isinstance(lv, dict) else lv)
+        except (TypeError, ValueError, AttributeError):
+            continue
+        dist = (p - ent) * d                    # signed, trade direction
+        if not (dist > 0):
+            continue                            # behind entry: not a target
+        r = dist / sd
+        if 1.0 <= r <= 4.0 and (best_r is None or dist < (best_r * sd)):
+            best_r, best_lv = r, p
+    if best_r is not None:
+        r = round(min(4.0, max(1.0, float(best_r))), 2)
+        return r, (f"structure wall {best_lv:g} at {r:g}:1 "
+                   "(runway to verified liquidity)")
+    if closes is not None and len(closes) >= 31:
+        try:
+            from .regime import efficiency_ratio as _er
+            er = float(_er([float(c) for c in closes], 30))
+        except (ImportError, TypeError, ValueError, AttributeError):
+            er = None
+        if er is not None and er < 0.10:
+            return 1.25, (f"chop regime (ER {er:.3f} < 0.10) — "
+                          "tight 1.25:1 target for the fade")
+    return 2.0, "canonical 2:1 default"

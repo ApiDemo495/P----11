@@ -81,10 +81,11 @@ KEY_ALIASES = {"openai_key": "backup2_key", "anthropic_key": "backup3_key",
                "gemini-backup_key": "backup1_key", "groq_api_key": "groq_key"}
 MODELS_DIR = "models"
 #: the model Gemini free keys can actually call today (1.5 was retired and
-#: the hard-coded id made a valid key answer HTTP 404)
-GEMINI_DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
-GEMINI_MODEL_ORDER = ("gemini-2.5-flash", "gemini-2.5-flash-lite",
-                      "gemini-2.0-flash", "gemini-2.0-flash-lite",
+#: the hard-coded id made a valid key answer HTTP 404; 2.0-flash was
+#: retired next — 2026-12 live defect: valid AQ. keys answered 404)
+GEMINI_DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+GEMINI_MODEL_ORDER = ("gemini-3.8-flash", "gemini-3.5-flash-lite",
+                      "gemini-2.5-flash", "gemini-2.5-flash-lite",
                       "gemini-flash-latest")
 
 # ── local runtime endpoints ─────────────────────────────────────────────
@@ -265,6 +266,48 @@ def _ram_gb() -> float:
 def sys_executable() -> str:
     import sys
     return sys.executable
+
+
+#: KEY-PREFIX VALIDATION (user order 2026-12): a Gemini `AQ.`/`AIza`
+#: key pasted into the OpenAI slot used to fire a failing HTTP 401 on
+#: every call.  The owner is derived from the prefix (most-specific
+#: first) and refused BEFORE any network request — the warning is
+#: immediate, never a mystery 401 from the wrong vendor.
+_SLOT_OWNERS = {"gemini": {"gemini"}, "backup1": {"gemini"},
+                "backup2": {"openai"}, "backup3": {"anthropic"},
+                "groq": {"groq"}}
+_OWNER_LABELS = {"gemini": "Gemini", "openai": "OpenAI",
+                 "anthropic": "Anthropic", "groq": "Groq"}
+_SLOT_LABELS = {"gemini": "Gemini primary", "backup1": "Gemini backup",
+                "backup2": "OpenAI (backup2)", "backup3": "Anthropic (backup3)",
+                "groq": "Groq"}
+
+
+def _key_owner(key: str) -> str | None:
+    """Vendor that actually owns this key prefix, or None if unknown."""
+    if not key or len(key) < 12:
+        return None
+    if key.startswith(("AIza", "AQ.")):
+        return "gemini"
+    if key.startswith("sk-ant-"):
+        return "anthropic"
+    if key.startswith("gsk_"):
+        return "groq"
+    if key.startswith("sk-"):
+        return "openai"
+    return None
+
+
+def key_prefix_mismatch(slot: str, key: str) -> str | None:
+    """Non-None when the key provably belongs to a different vendor."""
+    owner = _key_owner(key)
+    want = _SLOT_OWNERS.get(slot)
+    if owner is None or not want or owner in want:
+        return None
+    return (f"this is an {_OWNER_LABELS[owner]} key ({key[:3]}…) placed in "
+            f"the {_SLOT_LABELS.get(slot, slot)} slot — paste it in the "
+            f"{_OWNER_LABELS[owner]} slot instead (refused before any "
+            f"network call, no 401 fired)")
 
 
 def _mask(key: str) -> str:
@@ -1865,13 +1908,13 @@ class AgentInstaller:
 # ══════════════════════════════════════════════════════════════════════
 AGENT_CATALOG = [
     {"id": "gemini", "name": "Google Gemini", "slot": "gemini",
-     "model": "gemini-2.0-flash", "setup": "https://aistudio.google.com/apikey"},
+     "model": "gemini-3.8-flash", "setup": "https://aistudio.google.com/apikey"},
     {"id": "openai", "name": "OpenAI GPT", "slot": "backup2",
      "model": "gpt-4o", "setup": "https://platform.openai.com/api-keys"},
     {"id": "anthropic", "name": "Anthropic Claude", "slot": "backup3",
      "model": "claude-3-5-sonnet", "setup": "https://console.anthropic.com"},
     {"id": "gemini-free", "name": "Gemini backup", "slot": "backup1",
-     "model": "gemini-2.0-flash", "setup": "https://aistudio.google.com/apikey"},
+     "model": "gemini-3.5-flash-lite", "setup": "https://aistudio.google.com/apikey"},
     {"id": "groq-70b", "name": "Groq Llama 3.3 70B", "slot": "groq",
      "model": "llama-3.3-70b-versatile",
      "setup": "https://console.groq.com/keys"},
@@ -2156,6 +2199,12 @@ class AgentManager:
             if slot in self.keyring:
                 self.keyring[slot].update(state="untested", last_error="",
                                           cooldown_until=0.0, model="")
+                # immediate prefix warning (never a mystery 401 later)
+                _mm = key_prefix_mismatch(
+                    slot, str(self.settings.get(k) or ""))
+                if _mm:
+                    self.keyring[slot].update(state="prefix-mismatch",
+                                              last_error=_mm)
         self.save_settings()
 
     # ---------------- rate limiting ----------------
@@ -2180,6 +2229,13 @@ class AgentManager:
     async def _call_provider(self, slot: str, key: str, prompt: str) -> dict:
         if not key:
             return {"ok": False, "reason": "no key"}
+        # PREFIX GUARD: refuse a foreign-vendor key before any request
+        _mm = key_prefix_mismatch(slot, key)
+        if _mm:
+            kr0 = self.keyring.get(slot) or {}
+            kr0.update(state="prefix-mismatch", last_error=_mm)
+            self.keyring[slot] = kr0
+            return {"ok": False, "reason": _mm}
         kr = self.keyring.get(slot) or {}
         if kr.get("cooldown_until", 0.0) > time.time():
             return {"ok": False, "reason": "rate limited"}
@@ -2831,7 +2887,13 @@ class AgentManager:
                 continue
             # ListModels returns "models/gemini-2.5-flash"; the generateContent
             # URL already carries /models/, so keep the bare id.
-            usable.append(mid.split("/")[-1])
+            bare = mid.split("/")[-1]
+            # RETIRED ids are never chosen even when the key still lists
+            # them: 1.5 was retired earlier; 2.0-flash answered HTTP 404
+            # on perfectly valid AQ. keys (live defect 2026-12).
+            if bare.lower().startswith(("gemini-1.5", "gemini-2.0")):
+                continue
+            usable.append(bare)
         if not usable:
             return None
 
