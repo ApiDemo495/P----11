@@ -318,7 +318,8 @@ def test_old_app_inspiration_bundle():
         # parts are4-decimal display values — sum within rounding
         assert bs and abs(bs["p_target"] + bs["p_stop"] +
                           bs["p_between"] - 1.0) < 1e-3
-        assert 0.0 <= bs["p_target"] <= 1.0 and len(bs["bands"]) == 5
+        # p10/p90 added beside the p05/p95 pair (2026-12 quantile order)
+        assert 0.0 <= bs["p_target"] <= 1.0 and len(bs["bands"]) == 7
         d2 = dict(d, targets=[{"level": 101.0}])
         bs2 = e2.branch_stats(d2, 100.0, __import__("time").time(), "tf1")
         assert bs2["p_target"] > bs["p_target"]   # nearer target wins
@@ -347,7 +348,7 @@ def test_visibility_sync_and_flat_fixes():
     assert 'led("#led-brain"' in js and 'brain-chip' in js
     # robust chart range (percentile) + clamped labels
     lc = (ROOT / "static" / "LineChart.js").read_text()
-    assert "q95" in js and "padR = spark ? 2 : 62" in lc  # empirical fan quantiles + right price axis
+    assert "q90" in js and "padR = spark ? 2 : 62" in lc  # empirical fan quantiles (p10–p90) + right price axis
     # emotion cells print small-but-real values (0.004 ≠ 0.00)
     assert "fx(v, 2)" in js
     # physics strip: cause tag + why in title/hint
@@ -359,7 +360,7 @@ def test_visibility_sync_and_flat_fixes():
     assert "#fl-forward, #fl-genesis" in css and "overflow-x: auto" in css
     assert ".card { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 12px 14px; min-width: 0;" in css
     assert "<th>tick</th>" not in js                 # tick merged into the name cell
-    assert "S.fvRings" in js and "q95" in js   # live rings + empirical fan range
+    assert "S.fvRings" in js and "q90" in js   # live rings + empirical fan range (p10–p90)
     assert "devicePixelRatio" in (ROOT / "static" / "LineChart.js").read_text()  # HiDPI in PriceChart
 
 

@@ -61,7 +61,9 @@ def test_candle_fetches_reject_stale_symbol_and_key_history_revision():
 
 def test_probability_chart_uses_shared_engine():
     assert "cvHost._pc.setModel" in JS
-    assert "lo: p2.q05, lo2: p2.q25, mid: p2.q50, hi2: p2.q75, hi: p2.q95" in JS  # nested fan bands
+    # p10/p90 outer band (2026-12 quantile order; q05/q95 still shipped
+    # by the engine as the safety pair)
+    assert "lo: p2.q10, lo2: p2.q25, mid: p2.q50, hi2: p2.q75, hi: p2.q90" in JS  # nested fan bands
     assert "TARGET FIRST" in JS                        # one-glance bar kept
 
 
