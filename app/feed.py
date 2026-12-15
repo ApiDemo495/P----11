@@ -335,6 +335,21 @@ class MarketFeed:
         self._cov_cache = (_ck, now, out)
         return out
 
+    def tick_velocity(self) -> float | None:
+        """Live tick velocity for the Arousal channel (2026-12 order).
+
+        log-ratio of the last-10s tick rate against the retained-tape
+        baseline (last 10 min): 0 = at baseline, >0 = accelerating,
+        <0 = quieting. None when there is no baseline to compare to —
+        the caller then keeps the vol-only arousal (never a fake 0).
+        """
+        now = time.time()
+        recent = sum(1 for t in self._tick_times if now - t <= 10.0) / 10.0
+        base = sum(1 for t in self._tick_times if now - t <= 600.0) / 600.0
+        if base <= 0.0 or recent <= 0.0:
+            return None
+        return math.log(recent / base)
+
     def stats(self) -> dict:
         """Feed state with provenance and measured historical coverage."""
         now = time.time()

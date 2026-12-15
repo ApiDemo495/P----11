@@ -1328,7 +1328,8 @@ class PredictionEngine:
                     brain_res[tf]["instances"][0]["pattern_act"]
             self.brain_weight_adj[(symbol, tf)] = brain_res[tf]["weight_adj"]
             emotion_res[tf] = self.emotions.compute(
-                tf_ctx, market, brain_res[tf], news_agg, None
+                tf_ctx, market, brain_res[tf], news_agg, None,
+                tick_velocity=self.feed.tick_velocity(),
             )
 
         # 6) Bgn synchronization of brain consensus + CERC across timeframes

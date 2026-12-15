@@ -439,7 +439,13 @@ def graded(x: float, gain: float = 1.0, lo: float = 0.02,
     same tape that read 0.9999 now reads 0.978, and two different strengths
     stay distinguishable.
     """
-    t = math.tanh(max(-20.0, min(20.0, float(gain) * float(x))))
+    # Soft end-stops (2026-12): |u| ≳ 19 makes tanh(u) round to
+    # exactly ±1.0 in float64, which pinned the channel AT lo/hi — the
+    # hard-clip defect the soft mapper exists to prevent. At |u| ≤ 17
+    # tanh stays strictly inside (-1, 1) AND keeps ordering (u=16 and
+    # u=8 remain distinguishable), so the extreme is approached but
+    # never reached and strengths never tie at the ceiling.
+    t = math.tanh(max(-17.0, min(17.0, float(gain) * float(x))))
     return lo + (hi - lo) * (0.5 + 0.5 * t)
 
 
@@ -533,7 +539,9 @@ def _ev(z: float, dead: float = 0.35, gain: float = 1.0) -> float:
     smoothly above it, so ordinary tape variation keeps the channel
     alive (sd > 0.08) without ever faking an event."""
     x = max(0.0, float(z) - dead)
-    return _clamp(0.02 + 0.96 * math.tanh(gain * x), 0.02, 0.98)
+    # same soft end-stop as graded(): tanh saturating to exactly 1.0
+    # would pin the event channel at 0.98 (the hard-clip defect)
+    return _clamp(0.02 + 0.96 * math.tanh(min(17.0, gain * x)), 0.02, 0.98)
 
 
 def _inv3(m: list) -> list | None:
@@ -908,6 +916,8 @@ class EmotionSystem:
         brain_res: dict,
         news_agg: dict,
         prev_cerc: float | None,
+        *,
+        tick_velocity: float | None = None,
     ) -> dict:
         cl = list(ctx.P or [])                      # timeframe window closes
         mc = list(market.get("closes") or [])       # long window (>= 60 mins)
@@ -1392,7 +1402,14 @@ class EmotionSystem:
         # derived scalars the panels read (NOT channels): affect
         # proxies for the Ekman/Russell display, FG inputs, PANAS
         v_aff = graded(_compress(z_drift, 1.5), gain=1.0)     # valence 0..1
-        a_aff = graded(math.log(max(vol_ratio, 1e-6)), gain=1.4)
+        # LIVE AROUSAL (2026-12 order): realized-vol ratio blended with
+        # measured tick velocity (log-ratio vs the tape's own 10-min
+        # baseline, centred at 0). tick_velocity None → identical to the
+        # vol-only reading; never a fabricated arousal.
+        _tv = (0.0 if tick_velocity is None
+               else _clamp(float(tick_velocity), -3.0, 3.0))
+        a_aff = graded(math.log(max(vol_ratio, 1e-6)) + 0.5 * _tv,
+                       gain=1.4)
         d_aff = graded(0.5 * (persist - 0.5) + 0.25
                        * _clamp(z_drift / 3.0, -1, 1), gain=1.6)
         up, dn = _semi_deviations(rets[-min(60, len(rets)):])
