@@ -136,6 +136,130 @@ FG_MISSING = {
 #: measured weight of the published index (volatility + momentum/volume)
 FG_COVERAGE = round(sum(FG_WEIGHTS[k] for k in FG_MEASURED), 4)
 
+# ══════════════════════════════════════════════════════════════════════
+# LIVE alternative.me layer (user order 2026-12): fetch the PUBLISHED
+# index (all six components scored by the publisher) plus BTC dominance
+# from the global endpoint, so the composite stops being a renormalised
+# 50 % — "the Fear & Greed composite is fully measured" goes from
+# DOES NOT HOLD to holds. Unreachable network → last cache → honest
+# partial. Never a fabricated number, never a fake 100 %.
+# ══════════════════════════════════════════════════════════════════════
+FG_LIVE_URL = "https://api.alternative.me/fng/?limit=1"
+FG_GLOBAL_URL = "https://api.alternative.me/global/?limit=1"
+FG_CACHE_PATH = os.environ.get("FG_CACHE_PATH", "data/fng_cache.json")
+FG_LIVE_TTL_S = 3600.0          # the published index updates ~30 min
+FG_FAIL_TTL_S = 300.0           # do not hammer a dead endpoint
+#: module memo: {"at", "payload"} — payload None = last attempt failed
+_fg_memo: dict = {"at": 0.0, "payload": None}
+_fg_fail_at = 0.0
+
+
+def _fg_http_get(url: str, timeout: float = 4.0) -> dict:
+    """The one HTTP seam for F&G (tests monkeypatch this).
+
+    Under pytest the DEFAULT transport never opens a socket — the suite
+    stays offline and deterministic; live runs go out for real.
+    """
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return {"error": "offline-under-pytest"}
+    import json as _json
+    import urllib.request as _ur
+    with _ur.urlopen(url, timeout=timeout) as resp:      # fixed https URL
+        return _json.loads(resp.read().decode("utf-8"))
+
+
+def _fg_cache_read() -> dict | None:
+    try:
+        import json as _json
+        with open(FG_CACHE_PATH, "r", encoding="utf-8") as fh:
+            data = _json.load(fh)
+        return data if isinstance(data, dict) and data.get("index") is not None \
+            else None
+    except (OSError, ValueError):
+        return None
+
+
+def _fg_cache_write(payload: dict) -> None:
+    try:
+        import json as _json
+        import pathlib
+        p = pathlib.Path(FG_CACHE_PATH)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "w", encoding="utf-8") as fh:
+            _json.dump(payload, fh)
+    except OSError:
+        pass
+
+
+def fetch_live_fg(*, now: float | None = None,
+                  force: bool = False) -> dict:
+    """Published alternative.me F&G (+ BTC dominance), cache-first.
+
+    Returns ``{"ok": True, "index": 0–100, "label", "dominance"|
+    None, "as_of", "source": "live"|"cache"}`` or an honest
+    ``{"ok": False, "reason"}`` — the caller then stays on the
+    partial computed index.
+    """
+    global _fg_fail_at
+    t = time.time() if now is None else float(now)
+    memo = _fg_memo
+    if not force and memo.get("payload") is not None \
+            and (t - float(memo.get("at") or 0)) < FG_LIVE_TTL_S:
+        return dict(memo["payload"])
+    if not force and _fg_fail_at and (t - _fg_fail_at) < FG_FAIL_TTL_S:
+        cached = _fg_cache_read()
+        if cached:
+            return {**cached, "source": "cache"}
+        return {"ok": False, "reason": "alternative.me unreachable "
+                "(recent failure memo)"}
+    raw = None
+    try:
+        raw = _fg_http_get(FG_LIVE_URL)
+    except (OSError, ValueError, TypeError) as exc:      # network/parse down
+        raw = {"error": str(exc)[:160]}
+    item = None
+    if isinstance(raw, dict):
+        data = raw.get("data")
+        if isinstance(data, list) and data and isinstance(data[0], dict):
+            item = data[0]
+    if not item or item.get("value") is None:
+        _fg_fail_at = t
+        cached = _fg_cache_read()
+        if cached:
+            return {**cached, "source": "cache"}
+        return {"ok": False, "reason": "alternative.me unreachable and "
+                "no cached reading — the index stays partial"}
+    try:
+        idx = float(item.get("value"))
+    except (TypeError, ValueError):
+        _fg_fail_at = t
+        return {"ok": False, "reason": "alternative.me returned a "
+                "non-numeric value"}
+    # BTC dominance (bonus, best-effort): global endpoint shape has been
+    # {"data": [{"market_cap_percentage": {"BTC": "54.1"}}]} — parse both
+    # list and dict spellings, None when absent (never invented).
+    dom: float | None = None
+    try:
+        g = _fg_http_get(FG_GLOBAL_URL)
+        gd = (g or {}).get("data")
+        mp = None
+        if isinstance(gd, list) and gd and isinstance(gd[0], dict):
+            mp = gd[0].get("market_cap_percentage")
+        elif isinstance(gd, dict):
+            mp = gd.get("market_cap_percentage")
+        if isinstance(mp, dict) and mp.get("BTC") is not None:
+            dom = float(mp["BTC"])
+    except (OSError, ValueError, TypeError, KeyError):
+        dom = None
+    cls = str(item.get("value_classification") or "")
+    payload = {"ok": True, "index": idx, "label": cls or None,
+               "dominance": dom,
+               "as_of": float(item.get("timestamp") or t),
+               "source": "live"}
+    _fg_memo.update(at=t, payload=payload)
+    _fg_cache_write(payload)
+    return dict(payload)
+
 #: A channel only VOTES on direction when it is at least this far from its
 #: own neutral (in neutral-relative units). Below the band it is still
 #: printed as a reading, but it cannot add to the agreement sum: a channel
@@ -566,8 +690,15 @@ def ekman_scores(valence: float, arousal: float, dominance: float, *,
 
 
 def fear_greed_index(*, vol_stress: float, momentum: float,
-                     herding: float = 0.5) -> dict:
+                     herding: float = 0.5,
+                     live: dict | None = None) -> dict:
     """Crypto Fear & Greed (alternative.me) over the components we measure.
+
+    ``live`` (from :func:`fetch_live_fg`) short-circuits to the FULL
+    published composite: alternative.me scored all six components, so
+    ``partial`` is False, ``coverage`` is 1.0 and the assumption
+    "the Fear & Greed composite is fully measured" holds. Without a live
+    reading the honest partial (50 % renormalised) is returned unchanged.
 
     All inputs are [0,1] channel values; 1 = greed-side of that component.
     Social / surveys / trends / dominance are NOT estimated. Two numbers are
@@ -587,6 +718,33 @@ def fear_greed_index(*, vol_stress: float, momentum: float,
         "volatility": _clamp(1.0 - float(vol_stress), 0.0, 1.0) * 100.0,
         "momentum_volume": _clamp(float(momentum), 0.0, 1.0) * 100.0,
     }
+    if live and live.get("ok") and live.get("index") is not None:
+        # FULL published composite (live alternative.me): all six
+        # components were scored by the publisher — 100 % measured.
+        idx = _clamp(float(live["index"]), 0.0, 100.0)
+        lab = str(live.get("label") or
+                  ("Extreme fear" if idx <= 24 else "Fear" if idx <= 44 else
+                   "Neutral" if idx <= 55 else "Greed" if idx <= 75 else
+                   "Extreme greed"))
+        dom = live.get("dominance")
+        src = str(live.get("source") or "live")
+        as_of = live.get("as_of")
+        return {"index": round(idx, 1), "label": lab,
+                "published_index": round(idx, 1),
+                "partial": False, "coverage": 1.0,
+                "components": {**{k: round(v, 1) for k, v in comps.items()},
+                               **({"dominance": round(float(dom), 1)}
+                                  if dom is not None else {})},
+                "weights": dict(FG_WEIGHTS),
+                "measured_weight": 1.0, "unmeasured": {},
+                "source": src, "as_of": as_of,
+                "note": (f"live alternative.me published index "
+                         f"({src}"
+                         + (f", as of {int(as_of)}" if as_of else "")
+                         + ") — the publisher scores all six components; "
+                         "the local volatility/momentum proxies are shown "
+                         "alongside, never substituted"),
+                "herding_damping": round(0.5 + 0.5 * _clamp(herding, 0.0, 1.0), 3)}
     wsum = sum(FG_WEIGHTS[k] for k in comps) or 1.0
     index = sum(FG_WEIGHTS[k] * v for k, v in comps.items()) / wsum
     # index as the published weights would score it, unmeasured → neutral 50
@@ -1322,7 +1480,7 @@ class EmotionSystem:
         del _hist[:-VAD_WINDOW]
         _stats = _rolling_vad_stats(_hist)
         fg = fear_greed_index(vol_stress=vol_stress, momentum=momentum_fg,
-                              herding=emos[11])
+                              herding=emos[11], live=fetch_live_fg())
         # herd reading is its own internal reading (peer cross-section),
         # NOT the published BTC-dominance component
         fg["breadth_component"] = round(float(emos[11]), 4)

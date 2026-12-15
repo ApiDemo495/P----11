@@ -262,7 +262,9 @@ def _spawn_history_seed() -> None:
             rows = sum(len(v) for v in engine.ledger.rows.values())
             engine.seed_info = {"state": "seeding"}
             from .warmup import warm_history
-            info = warm_history(engine, hours=168)
+            # 60-day boot replay (2026-12 order): tf1–tf5 each need
+            # n ≥ 30 settled windows — the old 168 h cap tagged them thin.
+            info = warm_history(engine, hours=1440)
             # 2026-12 tape race: the REST backfill lands SECONDS after
             # this first pass (the probe caught it at 0.6 s / 0 rows),
             # and tf3-tf5 windows span 261-721 minutes - with no re-warm
@@ -284,7 +286,7 @@ def _spawn_history_seed() -> None:
                             log.info("warm-history: tape arrived - "
                                      "re-warming the walk-forward "
                                      "buckets")
-                            info = warm_history(engine, hours=168)
+                            info = warm_history(engine, hours=1440)
                             break
                         _th.sleep(5.0)
             except Exception:

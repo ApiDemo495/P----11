@@ -256,12 +256,16 @@ def _news_proxy(window: list[float], volumes: list[float]) -> float:
     return max(-1.0, min(1.0, _sign(d) * min(1.0, max(0.0, shock - 0.5))))
 
 
-def warm_history(engine, *, hours: int = 168,
+def warm_history(engine, *, hours: int = 1440,
                  windows: dict[str, int] | None = None,
                  now: float | None = None) -> dict:
     """Replay the tape through the ledger, forward tables and every ring.
 
     Returns a status dict (also published by ``/api/history/seed``).
+
+    ``hours`` defaults to **1440 (60 days)** — the 2026-12 order: the old
+    24 h/168 h replay left tf1–tf5 with too few settled windows
+    (``thin`` coverage tags); 60 days gives every timeframe n ≥ 30.
     """
     t_start = time.time()
     want = dict(WINDOWS)
