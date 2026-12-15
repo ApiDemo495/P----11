@@ -6242,11 +6242,19 @@ class PredictionEngine:
             # trade teaches the online network and the mutator.
             if _row.get("result") in ("win", "loss"):
                 try:
+                    # p_hat + the sealed 24-dim feature stash: a window
+                    # lock settles with the same evidence a prediction
+                    # lock does, so rolling WR / loss EMA / attributions
+                    # populate here too (they used to stay empty).
+                    _wconf = float(_row.get("conf") or 0.0)
                     self.note_settlement(
                         symbol=symbol, tf=tf,
                         won=(_row.get("result") == "win"),
-                        confidence=float(_row.get("conf") or 0.0),
-                        source="window_lock", record_id=_record_id)
+                        confidence=_wconf,
+                        p_hat=(_wconf or None),
+                        source="window_lock", record_id=_record_id,
+                        features=(getattr(self, "_nn_stash", None)
+                                  or {}).pop((symbol, tf), None))
                 except Exception:
                     log.exception("window-lock settlement fan-out failed")
             # adaptive conformal state: learn this window's realised

@@ -659,6 +659,7 @@ def evaluate_pool_walkforward(self, bars_1m: list[dict], *,
               if isinstance(b, dict)]
     n = len(closes)
     report: dict = {"ok": False, "n_total": n, "scored": 0, "promoted": 0,
+                    "retired": 0,
                     "rule": f"IC>{WALKFORWARD_IC_MIN} and max|rho|<"
                             f"{WALKFORWARD_MAX_RHO}", "per": {}}
     if n < max(60, W + horizon + 10):
@@ -724,9 +725,39 @@ def evaluate_pool_walkforward(self, bars_1m: list[dict], *,
                         "us": m["latency_us"], "n": m["n"],
                         "promoted": bool(promoted)}
                     if promoted and entry.get("state") == "candidate":
-                        entry["state"] = "probation"
+                        # 2026-12 order: a candidate that clears the OOS
+                        # rule on the kline cache is promoted straight to
+                        # ACTIVE — the OOS slice is already >=
+                        # MIN_PROBATION readings, which is exactly what
+                        # probation exists to accumulate. The active
+                        # cap still binds (probation queues behind it).
+                        _n_active = sum(
+                            1 for v in self.formulas.values()
+                            if v.get("state") == "active")
+                        if _n_active < ACTIVE_CAP:
+                            entry["state"] = "active"
+                            entry["admitted"] = time.time()
+                        else:
+                            entry["state"] = "probation"
                         entry["promoted_by"] = "walkforward"
                         report["promoted"] += 1
+                    # retire net-negative actives on THIS OOS slice —
+                    # the live GRC rule (ic<0 / hit<0.45 at n>=20) needs
+                    # settled windows; the tape replay sees the same
+                    # failure immediately, autopsy included.
+                    if (entry.get("state") == "active"
+                            and m.get("ic") is not None
+                            and float(m["ic"]) <= 0.0
+                            and int(m.get("n") or 0) >= 12):
+                        entry["state"] = "retired"
+                        entry["retired"] = time.time()
+                        entry["autopsy"] = (
+                            f"walkforward OOS net-negative: ic={m['ic']:.4f} "
+                            f"hit={m.get('hit_rate')} n={m.get('n')} "
+                            f"on the kline cache ({report['n_oos']} OOS "
+                            "bars, 60/40 split)")
+                        entry.pop("admitted", None)
+                        report["retired"] += 1
             report["scored"] += 1
             report["per"][fid] = {"HIT": m["hit_rate"], "IC": m["ic"],
                                   "STAB": m["stability"],

@@ -297,6 +297,23 @@ def _spawn_history_seed() -> None:
                 info["why"] = ("rings re-seeded on boot; durable tables "
                                "already fresh")
             engine.seed_info = info
+            # GENESIS WALK-FORWARD AT BOOT (2026-12 order): replay the
+            # kline cache through all 10 domain candidates, promote what
+            # clears the OOS rule, retire net-negative actives. Skipped
+            # under pytest — the suite boots the app many times and the
+            # walkforward itself is pinned by unit tests.
+            if not _os.environ.get("PYTEST_CURRENT_TEST"):
+                try:
+                    for _gsym in SYMBOL_ORDER:
+                        try:
+                            engine.genesis.evaluate_pool_walkforward(
+                                engine._bars_1m(_gsym))
+                        except Exception:
+                            log.exception(
+                                "boot genesis walkforward failed %s", _gsym)
+                    engine.genesis.save()
+                except Exception:
+                    log.exception("boot genesis walkforward failed")
             _os.makedirs("data", exist_ok=True)
             open(stamp, "a").close()
         except Exception:

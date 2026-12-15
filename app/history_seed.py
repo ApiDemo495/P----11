@@ -221,6 +221,11 @@ def seed_history(engine, hours: int = 1440, *, now: float | None = None) -> dict
         "skipped_gap_windows": 0, "persistence_failures": 0,
         "learning_persisted": None, "coverage": coverage, "symbols": {},
     }
+    # warm-seeded windows feed the live learners (2026-12 order): every
+    # NEW graded row fans out to the online NN + brain mutator after the
+    # replay, capped at the most recent 200 (bounded boot cost).
+    import collections as _coll
+    learner_fanout = _coll.deque(maxlen=200)
     if not any(tape["times"] for tape in tapes.values()):
         stats.update(state="unavailable",
                      why="no verified Binance-family closed candles")
@@ -332,6 +337,9 @@ def seed_history(engine, hours: int = 1440, *, now: float | None = None) -> dict
                 if result.get("result") in ("win", "loss"):
                     stats["graded"] += 1
                     row["graded"] += 1
+                    learner_fanout.append(
+                        (symbol, tf, result.get("result") == "win",
+                         confidence))
                     _record_learning(engine, symbol, tf, values, pack,
                                      settle_price, entry, touch, record_id)
             per_tf[tf] = row
@@ -377,6 +385,40 @@ def seed_history(engine, hours: int = 1440, *, now: float | None = None) -> dict
     except Exception as exc:
         stats["trace_seed"] = {"error": repr(exc)}
         log.exception("trace ring seeding failed")
+    # ── fan the warm windows into the LIVE learners ──────────────────
+    # (online NN + per-trade mutator; best-effort, capped — a learner
+    # failure never fails the seed). Hermetic under pytest unless the
+    # test opts in with P11_LEARNER_FANOUT=1.
+    _nn_fed = _mut_fed = 0
+    _fanout_live = (not _os.environ.get("PYTEST_CURRENT_TEST")
+                    or bool(_os.environ.get("P11_LEARNER_FANOUT")))
+    if _fanout_live:
+        try:
+            from .brain import mutate_on_settle as _mos
+            from .learning import live_nn as _lnn
+            for _s, _tf, _won, _conf in learner_fanout:
+                try:
+                    _lnn().on_settle(symbol=_s, tf=_tf, won=bool(_won),
+                                     confidence=float(_conf or 0.0),
+                                     p_hat=float(_conf or 0.0))
+                    _nn_fed += 1
+                    _on = True
+                    try:
+                        _on = bool(engine._tier_ctx(_s, _tf)[0])
+                    except Exception:  # noqa: BLE001 - default to ON store
+                        _on = True
+                    _mos(symbol=_s, tf=_tf, won=bool(_won),
+                         p_hat=float(_conf or 0.0),
+                         confidence=float(_conf or 0.0), cont=not _on)
+                    _mut_fed += 1
+                except Exception:
+                    log.exception("seed learner fan-out failed %s/%s",
+                                  _s, _tf)
+        except ImportError:
+            pass
+    stats["learner_fanout"] = {"nn_updates": _nn_fed,
+                               "mutated": _mut_fed, "capped_at": 200,
+                               "live": _fanout_live}
     stats["ts"] = time.time()
     log.info("history seed done: %s", stats)
     return stats

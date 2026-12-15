@@ -302,6 +302,12 @@ def warm_history(engine, *, hours: int = 1440,
     ledger = engine.ledger
     forward = engine.forward
     sub_totals: dict[str, dict[str, int]] = {}
+    # warm-seeded windows feed the live learners (2026-12 order): every
+    # NEW graded row joins this bounded deque and fans out to the online
+    # NN + brain mutator after the replay — GEN/MUT/ONLINE_UPDATES are
+    # real from boot, at a capped cost (most recent 200 rows).
+    import collections as _coll
+    learner_fanout = _coll.deque(maxlen=200)
 
     try:
         from .moves_risk import risk_block
@@ -472,6 +478,9 @@ def warm_history(engine, *, hours: int = 1440,
                     if res.get("result") in ("win", "loss"):
                         row["graded"] += 1
                         status["graded"] += 1
+                        learner_fanout.append(
+                            (symbol, tf, res.get("result") == "win",
+                             confidence))
                     # ── forward P(up) table (batched, new rows only) ──
                     try:
                         forward.record(
@@ -739,6 +748,44 @@ def warm_history(engine, *, hours: int = 1440,
         if family == "sim" else
         "replayed verified exchange tape through the app's own formulas, "
         "brains, emotions, physics, hedge and advanced layers")
+    # ── fan the warm windows into the LIVE learners ──────────────────
+    # (online NN + per-trade brain mutator; the order: warm-seeded
+    # windows count, so GEN/MUT/ONLINE_UPDATES populate from boot).
+    # Best-effort and capped — a learner failure never fails the warm.
+    # Under pytest the REAL learners stay hermetic (the suite boots and
+    # warms many engines; tests opt in with P11_LEARNER_FANOUT=1).
+    import os as _os
+    _nn_fed = _mut_fed = 0
+    _fanout_live = (not _os.environ.get("PYTEST_CURRENT_TEST")
+                    or bool(_os.environ.get("P11_LEARNER_FANOUT")))
+    if _fanout_live:
+        try:
+            from .brain import mutate_on_settle as _mos
+            from .learning import live_nn as _lnn
+            for _s, _tf, _won, _conf in learner_fanout:
+                try:
+                    _lnn().on_settle(symbol=_s, tf=_tf, won=bool(_won),
+                                     confidence=float(_conf or 0.0),
+                                     p_hat=float(_conf or 0.0))
+                    _nn_fed += 1
+                    _on = True
+                    try:
+                        _on = bool(engine._tier_ctx(_s, _tf)[0])
+                    except Exception:  # noqa: BLE001 - default to ON store
+                        _on = True
+                    _mos(symbol=_s, tf=_tf, won=bool(_won),
+                         p_hat=float(_conf or 0.0),
+                         confidence=float(_conf or 0.0), cont=not _on)
+                    _mut_fed += 1
+                except Exception:
+                    log.exception("warm learner fan-out failed %s/%s",
+                                  _s, _tf)
+        except ImportError:
+            pass
+    status["learner_fanout"] = {"nn_updates": _nn_fed,
+                                "mutated": _mut_fed,
+                                "capped_at": 200,
+                                "live": _fanout_live}
     log.info("warm history done: %s", {
         k: status[k] for k in ("state", "windows", "new_settled", "graded",
                                "elapsed_s")})
