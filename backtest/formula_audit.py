@@ -92,6 +92,11 @@ def collect(symbol: str = "ETH", tf: str = "tf1", window_bars: int = 0,
         window_bars = TIMEFRAMES[tf]["minutes"]
     series, vol = load_series_with_volume(symbol, "spot_1m")
     if series is None:
+        # the CCXT 1m cache is the same 6-column kline layout as the
+        # Binance-Vision spot dump — audit on it rather than refusing
+        # (the sandbox mirror has no spot_1m export)
+        series, vol = load_series_with_volume(symbol, "1m")
+    if series is None:
         raise SystemExit("cache missing — run backtest/build_cache.py first")
     out: dict[int, list[float]] = {}
     start = window_bars + 1

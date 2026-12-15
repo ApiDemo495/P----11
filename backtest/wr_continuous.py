@@ -97,8 +97,40 @@ def run_asset(sym: str, data_root: str) -> list[dict]:
     ds = DataSlice(bars)
 
     pred = AppPredictor()
+    # Deterministic boot: the 60s feed wait otherwise lets blocked-
+    # network timing seed engine state (binance partial ticks race
+    # emotions/learning during boot -> walk divergence).  The walk
+    # overwrites feed state with the tape anyway (set_state below).
+    try:
+        pred.feed.ready.set()
+    except Exception:  # noqa: BLE001, S110
+        pass
     pred.boot()
     eng = pred.engine
+    # Part 4 determinism: the connectome normally loads on a
+    # background thread — the first packs then race its readiness and
+    # the walk's n drifts run-to-run (receipt: chain-R1 test n 385 →
+    # 390).  Load it synchronously before any decision.
+    try:
+        eng.brains.fw.ensure()
+    except Exception:  # noqa: BLE001, S110
+        pass
+    # ISOLATION + determinism: the news seed carries wall-clock
+    # timestamps (time.time() at boot) — live news is leakage for a
+    # tape walk and its age features made the walk non-reproducible
+    # (chain-R1 gate drifted 237 -> 233 across identical runs).
+    eng.news.items = []
+    # ...and learning's deep-cycle windows are wall-clock deadlines
+    # (app/learning.py:919 time.time() + PERIOD) — the walk's
+    # decisions then depended on real-time pacing (machine load moved
+    # the gate 233 -> 236 across identical runs).  Freeze the clock
+    # for the walk: every deadline is set and read at the same frozen
+    # instant, so the walk is reproducible.  Boot is done — nothing
+    # after this point needs a moving clock (saves are isolated to
+    # tmp stores anyway).
+    import time as _time_mod
+    _frozen_now = _time_mod.time()
+    _time_mod.time = lambda: _frozen_now
 
     def set_state(sym2: str, bars2) -> None:
         st = pred.feed.state(sym2)
@@ -134,6 +166,13 @@ def run_asset(sym: str, data_root: str) -> list[dict]:
                     "source": str(r.get("direction_source") or "?"),
                     "conf": float(r.get("confidence") or 0.0),
                     "atr": float(r.get("atr") or 0.0),
+                    "meta_flip": bool(r.get("meta_flip")),
+                    # Part 4 capture (additive): the card's own
+                    # calibrated P(win) — the primary signal the
+                    # meta-label stack needs
+                    "p_correct": (float(r.get("p_correct"))
+                                  if r.get("p_correct") is not None
+                                  else None),
                 }
             call_cache[(t, "*")] = {"ok": True}
         return call_cache[key]
@@ -174,6 +213,15 @@ def run_asset(sym: str, data_root: str) -> list[dict]:
             sl_d = FALLBACK_SL_FRAC * entry
         path = [(b.h, b.l, b.c) for b in bars[t + 1:t + W + 1]]
         win, bps, exit_i = settle(entry, side, sl_d, R, path)
+        # Part 4: feed the source-cell router the RAW published-side
+        # outcome (a meta flip inverts it).  TRAIN-ONLY evidence — a
+        # test-fed ring crosses N_MIN mid-test and flips winners
+        # (receipt: tape-coherence n=84 train → crossed at test #16).
+        _train_row = t < t0 + int(EVAL_BARS * TRAIN_FRAC)
+        if _train_row:
+            # observe_source_outcome never raises (meta_label guards)
+            _raw = (not win) if call.get("meta_flip") else bool(win)
+            eng.observe_source_outcome(call.get("source") or "", tf, _raw)
         # FULL round trip (fee + slippage both legs). Until 2026-11-29
         # this charged FRICTION_BPS once — half a round trip per
         # completed trade — flattering every equity number (see
@@ -188,6 +236,10 @@ def run_asset(sym: str, data_root: str) -> list[dict]:
             "entry": entry, "win": win, "bps": bps,
             "dur_bars": exit_bar - t, "fallback_sl": used_fallback,
             "train": t < t0 + int(EVAL_BARS * TRAIN_FRAC),
+            # Part 4 capture (additive — no lever touched)
+            "conf": call["conf"],
+            "p_correct": call.get("p_correct"),
+            "meta_flip": bool(call.get("meta_flip")),
         })
         if model == "chain":
             nxt = exit_bar + 1               # never out of the market

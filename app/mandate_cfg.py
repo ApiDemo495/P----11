@@ -128,6 +128,44 @@ MANDATE: dict[str, dict] = {
 # owned by the shared 2:1 contract; no per-cell target-ratio override lives here.
 
 
+# ── WR TIER PRESETS (feature: abstention toggle, 2026-12-10) ──────────
+# Five selectable win-rate floors for the probability-gated mode. Each
+# button promises a TARGET, never an outcome: the gate compares the
+# CALIBRATED win probability (Wilson-LCB'd isotonic, never raw
+# confidence — see app/calib.TierCalibrator) against ``min_win_prob``
+# and holds the trade back until the measured number clears it.
+# ``min_win_prob`` is the floor the calibrated p must reach; the
+# realized out-of-sample win rate of taken trades is reported by
+# backtest/tier_wf.py per tier (target vs realized, waits, coverage).
+WR_TIERS: dict[str, dict] = {
+    "easy":    {"min_win_prob": 0.50, "label": "Easy",
+                "blurb": "every qualifying setup — the wide gate"},
+    "normal":  {"min_win_prob": 0.60, "label": "Normal",
+                "blurb": "measured edge over a coin flip"},
+    "ok_ok":   {"min_win_prob": 0.70, "label": "OK OK",
+                "blurb": "strong-conviction windows only"},
+    "hard":    {"min_win_prob": 0.80, "label": "Hard",
+                "blurb": "rare — tight geometry + confirmed edge"},
+    "extreme": {"min_win_prob": 0.90, "label": "Extreme",
+                "blurb": "rarest — the tape must prove it first"},
+}
+TIER_ORDER: tuple[str, ...] = ("easy", "normal", "ok_ok", "hard", "extreme")
+DEFAULT_TIER = "easy"
+
+
+def tier_target(tier: str | None) -> float:
+    """Win-probability floor for a tier name (unknown → Easy's floor)."""
+    row = WR_TIERS.get(str(tier or "").lower())
+    return float(row["min_win_prob"]) if row else float(
+        WR_TIERS[DEFAULT_TIER]["min_win_prob"])
+
+
+def tier_label(tier: str | None) -> str:
+    row = WR_TIERS.get(str(tier or "").lower())
+    return str(row["label"]) if row else str(
+        WR_TIERS[DEFAULT_TIER]["label"])
+
+
 def _raw() -> bool:
     return os.environ.get("MANDATE_RAW") == "1"
 

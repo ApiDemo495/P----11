@@ -36,6 +36,21 @@ def _read(rel):
 
 # ── 1. formulas row / sealed-without-formulas ───────────────────────
 
+def _engine_src() -> str:
+    """app/engine.py plus the Part-1 extracted modules.
+
+    Source pins read the WHOLE engine: methods moved into
+    engine_features/tiers/analyse/serialize/continuous still carry
+    the exact code these tests assert on.
+    """
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "app"
+    return "".join((root / p).read_text() for p in (
+        "engine.py", "engine_features.py", "engine_tiers.py",
+        "engine_analyse.py", "engine_serialize.py",
+        "engine_continuous.py"))
+
+
 def test_stage_handler_accepts_all_three_shapes():
     js = _read("static/app.js")
     m = re.search(r"function onAnalyseStage\(msg\) \{.*?\n\}", js, re.S)
@@ -65,7 +80,7 @@ def test_done_heals_still_queued_rows():
 
 
 def test_formulas_stage_hard_guard():
-    src = _read("app/engine.py")
+    src = _engine_src()
     assert "formulas stage produced no readings — refusing to" in src
     # the guard must sit right after the stage result is stored
     i = src.index("store[\"raws\"] = raws")
@@ -73,7 +88,7 @@ def test_formulas_stage_hard_guard():
 
 
 def test_failed_analysis_releases_cell_timer_and_emits_error():
-    src = _read("app/engine.py")
+    src = _engine_src()
     # generic failure handler in _run_analyse (crashes used to vanish)
     i = src.index("async def _run_analyse")
     body = src[i:i + 3500]
@@ -153,7 +168,7 @@ def test_local_review_has_hard_wall():
 
 
 def test_ai_review_stage_budget_is_pinned():
-    src = _read("app/engine.py")
+    src = _engine_src()
     i = src.index("OFFLINE/SLOW-AGENT BUDGET")
     body = src[i:i + 1500]
     assert "timeout=8.0" in body
@@ -164,7 +179,7 @@ def test_ai_review_stage_budget_is_pinned():
 # ── 3. cancel/close alert must name the trade ───────────────────────
 
 def test_sl_events_carry_full_identity():
-    src = _read("app/engine.py")
+    src = _engine_src()
     # both kinds: message starts with symbol+tf and names side + lock
     assert src.count("SL hit vs") >= 2, "safe+close must both name it"
     assert '"side": "BUY" if original_direction > 0 else "SELL"' in src
@@ -187,7 +202,7 @@ def test_regime_conflict_holds_routing_but_never_silences_the_call():
     to windows that already had a measured, sealed, graded side. The gate
     keeps its real job — no ORDER may be routed on a self-contradicting
     tape — while the side, levels, contract and grading stand."""
-    src = _read("app/engine.py")
+    src = _engine_src()
     i = src.index("REGIME CONFLICT (user order)")
     j = src.index('final["verdict"] = ("ISSUE" if (final.get("gate_ok")', i)
     body = src[i:j]
@@ -209,7 +224,7 @@ def test_regime_conflict_holds_routing_but_never_silences_the_call():
 
 
 def test_regime_conflict_no_longer_demotes_the_tier_to_watch_only():
-    src = _read("app/engine.py")
+    src = _engine_src()
     seg = src[src.index("REGIME CONFLICT (user order)"):]
     seg = seg[:seg.index('final["verdict"] = (')]
     assert 'cyc.tier = "watch-only"' not in seg
@@ -231,7 +246,7 @@ def test_no_side_collapses_the_tier_and_never_advertises_size():
 def test_every_window_ships_a_side_never_a_flat_card():
     """The core directive: no abstention. A fused score inside the noise gate
     must still produce a side, labelled with where it came from."""
-    src = _read("app/engine.py")
+    src = _engine_src()
     assert "NO MORE FLAT CARDS" in src
     assert 'fin["direction_fallback"]' in src
     # the fallback prefers the one MEASURED reading left (fade the impulse)…
@@ -251,7 +266,7 @@ def test_conflict_aware_signal_box():
 
 
 def test_conflict_check_uses_the_same_classifier_as_the_chip():
-    src = _read("app/engine.py")
+    src = _engine_src()
     # the gate must classify THIS asset's tape — the exact input the
     # TF-card chip renders — so the user's "impulse bear" reading and
     # the gate can never disagree

@@ -260,12 +260,19 @@ class CCIEngine:
                 return {"direction": -1, "confidence": confidence,
                         "issued": False, "label": "overridden",
                         "agree": agree, "voices": voices}
-            return {"direction": direction, "confidence": 0.0,
+            # a dead-even split is evidence AGAINST, not zero knowledge:
+            # halve the stated confidence in probability space (a large
+            # negative log-odds shift) instead of publishing 0.0, which
+            # read as "no confidence at all" next to a shipped side
+            return {"direction": direction,
+                    "confidence": confidence * 0.5,
                     "issued": False, "label": "no_trade",
                     "agree": agree, "voices": voices}
         if agree >= 2:
+            # ×1.05 must stay a probability: 0.98 × 1.05 used to publish
+            # confidence > 1.0 on the live board (2026-12-09)
             return {"direction": direction,
-                    "confidence": confidence * 1.05,
+                    "confidence": min(1.0, confidence * 1.05),
                     "issued": True, "label": "confirmed",
                     "agree": agree, "voices": voices}
         if agree == 1 and len(others) >= 2:
@@ -278,16 +285,20 @@ class CCIEngine:
                 "agree": agree, "voices": voices}
 
     # -- persistence --------------------------------------------------------
-    def save(self) -> None:
+    def save(self, path: str | None = None) -> None:
+        """Persist weights. Part 3: ``path`` routes OFF-mode writes to
+        data/cci_state_continuous.json — the ON file stays untouched
+        by a pure-Continuous process."""
+        target = path or STATE_FILE
         try:
-            os.makedirs(os.path.dirname(STATE_FILE) or ".", exist_ok=True)
+            os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
             payload = {
                 "weights": {
                     f"{s}|{tf}": {str(k): v for k, v in w.items()}
                     for (s, tf), w in self.weights.items()
                 }
             }
-            with open(STATE_FILE, "w") as fh:
+            with open(target, "w") as fh:
                 json.dump(payload, fh)
         except OSError:
             pass

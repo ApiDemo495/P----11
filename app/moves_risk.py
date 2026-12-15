@@ -202,6 +202,42 @@ def risk_block(entry: float, direction: int, minutes: int, edge: float,
                if provisional else
                f"q80 MAE of {n} windows (q50 {st['q50']:.0f} / "
                f"q95 {st['q95']:.0f} bps, σ {st['sigma_bps']:.0f} bps)"))
+    # ── STAGE-2.4 MICRO-VOLATILITY STOP ROOM (subsystem-4B) ──────────
+    # Noise must not trigger a premature stop. The quantiles above are
+    # measured over the WHOLE tape; when the RECENT stretch is choppier
+    # than that baseline (local micro-σ > tape σ), the stop is widened
+    # by the excess — capped at 1.4×, never BELOW the measured stop —
+    # and the 2:1 target follows so the contract ratio is untouched.
+    # Causal (last-quarter vs full-tape σ of `closes` only) and
+    # self-gating: a calm or flat-vol tape leaves the block bit-identical
+    # to the shipped measurement.
+    _micro_mult = 1.0
+    try:
+        if len(closes) >= 40 and sl_bps > 0:
+            _rr = [(closes[i] - closes[i - 1]) / closes[i - 1]
+                   for i in range(1, len(closes)) if closes[i - 1] > 0]
+            if len(_rr) >= 40:
+                _k = max(10, len(_rr) // 4)
+
+                def _sd(xs: list[float]) -> float:
+                    _m = sum(xs) / len(xs)
+                    return (sum((x - _m) ** 2 for x in xs) / len(xs)) ** 0.5
+
+                _s_loc = _sd(_rr[-_k:])
+                _s_base = _sd(_rr)
+                # 10% deadband: a calm tape (local ≈ baseline) leaves
+                # the block bit-identical to the shipped measurement.
+                if _s_base > 1e-12 and _s_loc > _s_base * 1.10:
+                    _micro_mult = min(1.4, _s_loc / _s_base)
+                    sl_bps = sl_bps * _micro_mult
+                    tp_bps = RR_TARGET * sl_bps
+                    note = note + (
+                        f" · micro-vol stop room ×{_micro_mult:.2f}"
+                        f" (local σ {1e4 * _s_loc:.1f} vs tape "
+                        f"{1e4 * _s_base:.1f} bps/bar — noise room, "
+                        f"never tighter than measured)")
+    except Exception:  # noqa: BLE001 — stop room is a best-effort guard
+        _micro_mult = 1.0
     return {"entry": round(entry, 6), "direction": s, "minutes": int(minutes),
             "tp": round(tp, 6), "sl": round(sl, 6),
             "tp_bps": round(tp_bps, 2), "sl_bps": round(sl_bps, 2),

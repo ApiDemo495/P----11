@@ -937,8 +937,28 @@ class NewsSystem:
                 if age_min > 12.0 * halflife:
                     continue
                 novelty, ntrace = self._novelty(it, now)
-                decay = 0.5 ** (age_min / halflife)
                 mag = float(it.get("magnitude") or 0.3)
+                # STAGE-2.5 TWO-PHASE IMPULSE RESPONSE (subsystem-5):
+                # a real surprise first DRIFTS — post-event drift, the
+                # kernel's half-life stretched ×2.2 while the surprise
+                # is fresh, drift span scaled by surprise magnitude
+                # (novelty × mag) — and only then FADES at the normal
+                # rate (overreaction fade). Small surprises never enter
+                # the drift phase (span ~0 → shipped decay, bit-identical
+                #); the kernel stays continuous at the phase boundary
+                # and monotone in half-life. The phase is recorded on
+                # the driver row so the panel shows which side of the
+                # response the window is on — no abstention either way.
+                _surprise = novelty * max(0.0, mag)
+                _drift_span = min(6.0, 14.0 * _surprise)   # minutes
+                if age_min <= _drift_span:
+                    decay = 0.5 ** (age_min / (halflife * 2.2))
+                    _phase = "drift"
+                else:
+                    _d0 = 0.5 ** (_drift_span / (halflife * 2.2))
+                    decay = _d0 * 0.5 ** ((age_min - _drift_span)
+                                          / halflife)
+                    _phase = "fade"
                 signed = float((it.get("impacts") or {}).get(symbol, 0.0))
                 contrib = (cred * decay * novelty * mag * signed * rel)
                 total += contrib
@@ -948,6 +968,7 @@ class NewsSystem:
                     "novelty": round(novelty, 4), "k": ntrace.get("k"),
                     "habituation": ntrace.get("habituation"),
                     "contribution": round(contrib, 5),
+                    "phase": _phase,
                     "synthetic": bool(it.get("synthetic")),
                 })
                 newest.append(it)

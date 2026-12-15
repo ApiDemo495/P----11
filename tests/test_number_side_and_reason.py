@@ -26,6 +26,21 @@ import pytest
 
 
 # ────────── 1. the confidence chain owns ONE number ──────────────────
+def _engine_src() -> str:
+    """app/engine.py plus the Part-1 extracted modules.
+
+    Source pins read the WHOLE engine: methods moved into
+    engine_features/tiers/analyse/serialize/continuous still carry
+    the exact code these tests assert on.
+    """
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "app"
+    return "".join((root / p).read_text() for p in (
+        "engine.py", "engine_features.py", "engine_tiers.py",
+        "engine_analyse.py", "engine_serialize.py",
+        "engine_continuous.py"))
+
+
 def test_temper_cannot_discard_the_calibrated_confidence():
     """`temper()` returns confidence unchanged for an asset with no rule.
 
@@ -49,7 +64,7 @@ def test_temper_cannot_discard_the_calibrated_confidence():
 
 
 def test_the_engine_only_adopts_a_confidence_temper_actually_changed():
-    src = inspect.getsource(__import__("app.engine", fromlist=["x"]))
+    src = _engine_src()
     i = src.index("_calibrated_conf = float(fin.get(\"confidence\")")
     block = src[i:i + 1400]
     # the calibrated number is captured before temper runs…
@@ -62,7 +77,7 @@ def test_the_engine_only_adopts_a_confidence_temper_actually_changed():
 
 def test_every_stage_that_moves_confidence_is_recorded():
     """The user must be able to see WHERE a number collapsed."""
-    src = inspect.getsource(__import__("app.engine", fromlist=["x"]))
+    src = _engine_src()
     assert "_ctrace" in src and '"conf_trace"' in src
     # the recorder only logs real moves, so a stable chain is still
     # auditable ("0.42 in, 0.42 out")
@@ -147,7 +162,7 @@ def test_resolve_reports_the_flipped_side_and_the_engine_adopts_it():
 
 def test_the_engine_publishes_the_resolved_side_not_the_raw_one():
     """The live defect: `signal` and `direction` kept the pre-flip side."""
-    src = inspect.getsource(__import__("app.engine", fromlist=["x"]))
+    src = _engine_src()
     i_resolve = src.index("_side_resolved = direction")
     # the publish must land before the levels are read off the cycle, so bound
     # the window there rather than at an arbitrary character count
@@ -171,7 +186,7 @@ def test_the_engine_publishes_the_resolved_side_not_the_raw_one():
 
 def test_the_side_is_resolved_before_any_level_is_built():
     """A flipped side with the OLD levels is a BUY target on a SELL trade."""
-    src = inspect.getsource(__import__("app.engine", fromlist=["x"]))
+    src = _engine_src()
     i_resolve = src.index("_side_resolved = direction")
     i_levels = src.index("_lv = _lv_from_cycle(cyc)", i_resolve)
     assert i_resolve < i_levels, (
@@ -213,7 +228,7 @@ def test_a_seal_refuses_a_pair_the_market_has_already_passed():
 
 
 def test_the_seal_overlay_separates_live_rr_from_historical_rows():
-    src = inspect.getsource(__import__("app.engine", fromlist=["x"]))
+    src = _engine_src()
     assert '"live_geometry": "canonical 2:1 measured ladder"' in src
     assert '"reference_row_tp"' in src and '"reference_row_sl"' in src
     assert '"row_rr"' in src and '"row_rr_certified"' in src

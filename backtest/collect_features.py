@@ -17,7 +17,7 @@ import os
 import time
 
 from .data import Bar, FRICTION_BPS
-from .per_tf_real import SYMS, TF_W, load_bars
+from .per_tf_real import SYMS, TF_W, bars_for, load_bars
 from .predictor import AppPredictor
 from .slice import DataSlice
 
@@ -47,7 +47,6 @@ def regime(bars, t, W):
     c = [b.c for b in bars[:t + 1]]
     rets = [(c[i] / c[i - 1] - 1) for i in range(max(1, len(c) - 100), len(c))]
     vol = (sum(r * r for r in rets) / max(1, len(rets))) ** 0.5
-    ema = c[-1]
     k = 2 / 51
     e = c[0]
     for x in c:
@@ -83,7 +82,10 @@ def main():
         for sym, bars in series.items():
             ds = DataSlice(bars)
             t = len(bars) - EVAL
-            while t + max(TF_W.values()) < len(bars):
+            # HORIZON FIX: TF_W is MINUTES; the tape is hourly.  The old
+            # guard/settle used the minute count as a bar count (tf4
+            # graded 247 h = 10.3 days ahead).  bars_for() converts.
+            while t + bars_for(max(TF_W.values())) < len(bars):
                 for s2, b2 in series.items():
                     set_state(s2, b2[:t + 1])
                 pack = pred.pack(ds.at(t), sym)
@@ -96,7 +98,7 @@ def main():
                     f = {}
                     flat("pk", res, f)
                     f.update(regime(bars, t, W))
-                    settle = bars[t + W].c
+                    settle = bars[t + bars_for(W)].c   # minutes -> bars
                     bps = d * (settle / entry - 1) * 1e4
                     fh.write(json.dumps({
                         "asset": sym, "tf": tf, "t": bars[t].t,

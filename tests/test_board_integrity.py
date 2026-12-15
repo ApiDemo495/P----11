@@ -28,6 +28,21 @@ def _j(tmp_path) -> PredictionJournal:
 
 
 # ── 1. the wrong-side target on the hero card ──────────────────────────
+def _engine_src() -> str:
+    """app/engine.py plus the Part-1 extracted modules.
+
+    Source pins read the WHOLE engine: methods moved into
+    engine_features/tiers/analyse/serialize/continuous still carry
+    the exact code these tests assert on.
+    """
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "app"
+    return "".join((root / p).read_text() for p in (
+        "engine.py", "engine_features.py", "engine_tiers.py",
+        "engine_analyse.py", "engine_serialize.py",
+        "engine_continuous.py"))
+
+
 def test_hero_target_is_chosen_from_the_calls_own_side():
     """The hero's candidate targets must all be from the measured system."""
     start = APP_JS.index("const _cands = [")
@@ -214,16 +229,14 @@ def test_the_audit_is_published_on_the_api_and_the_snapshot():
     """The result must reach the page, not just the log."""
     assert '@app.get("/api/predictions/audit")' in MAIN_PY
     assert "engine.predlocks.audit()" in MAIN_PY
-    engine_py = (Path(__file__).resolve().parent.parent
-                 / "app" / "engine.py").read_text()
+    engine_py = _engine_src()
     assert '"prediction_audit": self._prediction_audit_cached()' in engine_py
     assert "def _prediction_audit_cached" in engine_py
 
 
 def test_engine_hands_the_live_price_to_the_seal():
     """The engine must give the journal the market it is sealing against."""
-    engine_py = (Path(__file__).resolve().parent.parent
-                 / "app" / "engine.py").read_text()
+    engine_py = _engine_src()
     assert "now_price=(_live_seal or None)" in engine_py
     # and it re-anchors instead of leaving the window unsealed
     assert "_reanchored" in engine_py and "re-anchored on the live price" in engine_py

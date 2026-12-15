@@ -13,6 +13,21 @@ def _tape(n=400, vol=0.001):
     return c, h, l
 
 
+def _engine_src() -> str:
+    """app/engine.py plus the Part-1 extracted modules.
+
+    Source pins read the WHOLE engine: methods moved into
+    engine_features/tiers/analyse/serialize/continuous still carry
+    the exact code these tests assert on.
+    """
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "app"
+    return "".join((root / p).read_text() for p in (
+        "engine.py", "engine_features.py", "engine_tiers.py",
+        "engine_analyse.py", "engine_serialize.py",
+        "engine_continuous.py"))
+
+
 def test_block_is_exactly_two_to_one():
     c, h, l = _tape()
     for d in (1, -1):
@@ -45,7 +60,7 @@ def test_ui_ratio_is_reported_as_take_profit_to_stop_loss():
 
 
 def test_analysis_uses_locked_levels_not_projection():
-    js = open("app/engine.py").read()
+    js = _engine_src()
     seg = js[js.index("# 7 ── final"):js.index("job[\"result\"] = final")]
     assert "_lv_from_cycle(cyc)" in seg
     assert "_project_level" not in seg          # TP = entry bug factory gone

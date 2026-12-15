@@ -1,0 +1,15 @@
+# Lint configuration — Part-1 engine modularisation (2026-12-13).
+#
+# app/engine_*.py receive their shared module-level helpers (run_pass,
+# calib_should_record, NON_VOTING_IDS, …) by late global injection from
+# app/engine.py in the re-attach block at its bottom — a deliberate
+# cycle-free design verified by the full test suite. Static analysis
+# cannot resolve those names, so F821 is ignored ONLY for those five
+# extracted modules. Every other rule (F401, RUF100, …) stays fully
+# enforced everywhere, including those files.
+[lint.per-file-ignores]
+"app/engine_features.py" = ["F821"]
+"app/engine_tiers.py" = ["F821"]
+"app/engine_analyse.py" = ["F821"]
+"app/engine_serialize.py" = ["F821"]
+"app/engine_continuous.py" = ["F821"]

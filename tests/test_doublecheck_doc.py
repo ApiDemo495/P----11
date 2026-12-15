@@ -3,7 +3,22 @@ import pathlib
 
 ROOT = pathlib.Path(__file__).parent.parent
 JS = (ROOT / "static" / "app.js").read_text()
-ENG = (ROOT / "app" / "engine.py").read_text()
+def _engine_src() -> str:
+    """app/engine.py plus the Part-1 extracted modules.
+
+    Source pins read the WHOLE engine: methods moved into
+    engine_features/tiers/analyse/serialize/continuous still carry
+    the exact code these tests assert on.
+    """
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "app"
+    return "".join((root / p).read_text() for p in (
+        "engine.py", "engine_features.py", "engine_tiers.py",
+        "engine_analyse.py", "engine_serialize.py",
+        "engine_continuous.py"))
+
+
+ENG = _engine_src()
 
 
 def test_no_no_trade_ui():

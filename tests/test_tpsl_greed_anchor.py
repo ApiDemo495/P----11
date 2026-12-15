@@ -79,7 +79,7 @@ def test_branch_fan_anchored_at_now():
     assert "originT: tN" in js                  # fan rooted at now (PriceChart model)
     lc = (ROOT / "static" / "LineChart.js").read_text()
     assert "levels: in-range = line + direct tag; off-scale = edge tag" in lc
-    assert '{ p: b.tp, label: "TP", color: "#26a69a", dash: true }' in js
+    assert '{ p: b.tp, label: "TP", color: "#26a69a", dash: true, contract: true }' in js
 
 
 def test_chart_labels_and_liq_filter():

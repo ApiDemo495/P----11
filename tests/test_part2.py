@@ -359,6 +359,11 @@ def test_all_emotions_bounded_and_cerc_consistent():
         term = w[i] * emos[eid] * dirs[eid]
         if eid == 21:
             term *= (1.0 - 0.5 * emos[21])
+        elif eid in (1, 4):
+            # Stage-2.3 asymmetric exhaustion (mirror of emotion.py)
+            term *= 1.0 - 0.45 * max(0.0, (emos[eid] - 0.70) / 0.30)
+        elif eid == 6:
+            term *= 1.0 - 0.25 * max(0.0, (emos[eid] - 0.75) / 0.25)
         expect += term
     assert out["cerc"] == pytest.approx(expect, abs=1e-4)
     assert -1.0 <= out["cerc"] <= 1.0

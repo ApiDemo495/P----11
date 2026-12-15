@@ -239,12 +239,6 @@ def min_order_usdt(symbol: str = "BTC", price: float | None = None,
     return round(max(float(f.min_notional), need * px), 2)
 
 
-def cheapest_legal_notional(transport=None) -> float:
-    """The dearest of the per-symbol effective floors — a safe default."""
-    table = refresh(transport)
-    return max(min_order_usdt(sym, transport=transport) for sym in table)
-
-
 def legal_order(symbol: str, entry: float, qty: float, side: int,
                 tp: float | None = None, sl: float | None = None,
                 budget_notional: float | None = None,

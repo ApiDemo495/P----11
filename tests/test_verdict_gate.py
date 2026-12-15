@@ -29,6 +29,21 @@ def _clean_gate(monkeypatch):
 
 # ---------------------------------------------------------------- the badge
 
+def _engine_src() -> str:
+    """app/engine.py plus the Part-1 extracted modules.
+
+    Source pins read the WHOLE engine: methods moved into
+    engine_features/tiers/analyse/serialize/continuous still carry
+    the exact code these tests assert on.
+    """
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "app"
+    return "".join((root / p).read_text() for p in (
+        "engine.py", "engine_features.py", "engine_tiers.py",
+        "engine_analyse.py", "engine_serialize.py",
+        "engine_continuous.py"))
+
+
 def test_weak_confidence_is_disclosed_without_withholding_the_side():
     floor = config.asset_issue_floor("BTC")
     ok, verdict, note = eng_mod.public_verdict("BTC", "tf4", 1, 0.009, "full")
@@ -65,7 +80,7 @@ def test_verdict_has_a_single_derivation_site():
     """The rule lives in exactly one place and every path goes through it."""
     rule = inspect.getsource(__import__("app.verdict", fromlist=["x"]))
     assert rule.count('verdict = "ISSUE"') == 1
-    eng = inspect.getsource(eng_mod)
+    eng = _engine_src()
     # the engine must not re-derive the badge itself any more
     assert 'verdict = "ISSUE"' not in eng
     assert eng.count("public_verdict(") >= 3
@@ -428,7 +443,7 @@ def test_calibration_sample_is_booked_once_per_window():
 
 
 def test_both_grading_paths_use_the_dedup_rule():
-    eng = inspect.getsource(eng_mod)
+    eng = _engine_src()
     assert eng.count("calib_should_record(") >= 3   # def + two call sites
     # the paired rings and the lock-learning path must both be guarded
     paired = inspect.getsource(eng_mod.PredictionEngine._grade_settlement) \
@@ -615,3 +630,36 @@ def test_intermediate_rungs_are_priced_on_the_canonical_contract():
     seg = src[src.index("_rungs = _build_ladder("):]
     seg = seg[:seg.index("cyc = TFCycle(")]
     assert '_level, _status = None, "pending"' in seg
+
+
+# ── Part-3: PA structure side rule (flip, never withhold) ──────────────
+def test_pa_structure_side_flips_into_walls_and_never_returns_no_call():
+    from app import price_action as pa
+    from app.verdict import pa_structure_side
+
+    # fail-open with no stashed guard
+    assert pa_structure_side("BTC", "tf1", 1) == (1, "")
+
+    pa.set_guard("BTC", "tf1", {"block_bull": True, "block_bear": False,
+                                "reasons": ["verified supply overhead"],
+                                "levels": []})
+    side, note = pa_structure_side("BTC", "tf1", 1)
+    assert side == -1 and "flipped SHORT" in note
+    # the mirrored call already agrees → unchanged
+    assert pa_structure_side("BTC", "tf1", -1)[0] == -1
+
+    pa.set_guard("BTC", "tf1", {"block_bull": False, "block_bear": True,
+                                "reasons": ["verified demand"],
+                                "levels": []})
+    side, note = pa_structure_side("BTC", "tf1", -1)
+    assert side == 1 and "flipped LONG" in note
+
+    # both walls walled = range: side kept (still a side, never withheld)
+    pa.set_guard("BTC", "tf1", {"block_bull": True, "block_bear": True,
+                                "reasons": ["chop"], "levels": []})
+    side, note = pa_structure_side("BTC", "tf1", 1)
+    assert side == 1 and "range" in note
+    # neutral want stays neutral (the rule never invents a side)
+    assert pa_structure_side("BTC", "tf1", 0)[0] == 0
+    # clean up the module stash
+    pa._GUARDS.pop(("BTC", "tf1"), None)

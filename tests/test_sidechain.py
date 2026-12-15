@@ -17,6 +17,7 @@ from app.sidechain import ORDER, SOURCE, resolve
 @pytest.fixture()
 def plain_engine():
     from test_engine import DummyFeed
+
     from app.engine import PredictionEngine
 
     async def emit(msg):
@@ -175,3 +176,65 @@ def test_mandate_mask_is_named_when_it_moves_the_side(plain_engine):
     finally:
         mcfg.direction_rule = real_rule
         mcfg.apply_direction = real_apply
+
+
+# ── Part 2 (2026-12): the mandated OFF-WR lift ──────────────────────
+
+def test_anti_trap_fades_only_when_the_chain_chased():
+    """`pa_rejection` is the FADE direction; it moves a CHASING chain
+    and leaves an agreeing chain (and a silent chain) untouched."""
+    from app.sidechain import resolve
+    # chain settled DOWN on the coin flip; the sweep fade says LONG
+    e = _ev(score=0.0, last_side=-1, pa_rejection=1)
+    side, src, trace = resolve(e)
+    assert side == 1 and src == "PA rejection (anti-trap fade)"
+    assert trace[-1]["tier"] == "pa_rejection" and trace[-1]["side"] == 1
+    # chain already on the fade — no reflip, source unchanged
+    e = _ev(score=0.0, last_side=1, pa_rejection=1)
+    side, src, trace = resolve(e)
+    assert side == 1 and src == "noise-gate fallback"
+    assert trace[-1]["tier"] == "last"
+    # no input — untouched
+    side, src, _ = resolve(_ev(score=0.0, last_side=-1))
+    assert side == -1 and src == "noise-gate fallback"
+
+
+def test_pa_rejection_sign_is_the_fade_direction():
+    """The sign fix: engine + wr_noflat pass FADE as pa_rejection, so
+    pa_rejection:1 against a deciding SHORT must end LONG (an early
+    -pr return flipped the sides backwards and cost the receipt)."""
+    from app.sidechain import SOURCE, resolve
+    order = ("tape", "meta", "score", "last")
+    # score decides LONG == the fade → keep, no flip
+    e = _ev(score=0.5, conf=0.9, order=order, pa_rejection=1)
+    side, src, _ = resolve(e)
+    assert side == 1 and src == SOURCE["score"]
+    # score decides SHORT == chased the trap → flip to the fade
+    e = _ev(score=-0.5, conf=0.9, order=order, pa_rejection=1)
+    side, src, _trace = resolve(e)
+    assert side == 1 and src == "PA rejection (anti-trap fade)"
+    # and the mirror: pa_rejection:-1 against a deciding LONG
+    e = _ev(score=0.5, conf=0.9, order=order, pa_rejection=-1)
+    side, src, _ = resolve(e)
+    assert side == -1 and src == "PA rejection (anti-trap fade)"
+
+
+def test_sleeve_routing_marks_the_near_flat_model_call():
+    """|p_long − 0.50| < 0.04 → sleeve-routed at floor confidence
+    0.10 — published on the trace, never a forced direction."""
+    from app.sidechain import SLEEVE_FLOOR_CONF, resolve, sleeve_route
+    assert SLEEVE_FLOOR_CONF == 0.10
+    m = sleeve_route(0.501)
+    assert m is not None and m["floor_conf"] == 0.10
+    assert sleeve_route(0.498) is not None
+    assert sleeve_route(0.55) is None
+    assert sleeve_route(None) is None
+    e = _ev(score=0.0, last_side=1, p_long=0.498)
+    side, src, trace = resolve(e)
+    assert side == 1 and src == "noise-gate fallback"
+    sl = [t for t in trace if t["tier"] == "sleeve"]
+    assert sl and sl[0]["conf"] == 0.10 and sl[0]["side"] == 0
+    # outside the band — no sleeve marker
+    e = _ev(score=0.0, last_side=1, p_long=0.70)
+    _, _, trace = resolve(e)
+    assert not [t for t in trace if t["tier"] == "sleeve"]

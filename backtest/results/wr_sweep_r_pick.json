@@ -1,0 +1,14 @@
+{
+ "pick": "mask+greedy+brain:0.07",
+ "mask": [
+  "BNB|tf2",
+  "BNB|tf4",
+  "BNB|tf5",
+  "BTC|tf1",
+  "BTC|tf2",
+  "ETH|tf2",
+  "PAXG|tf4",
+  "SOL|tf1"
+ ],
+ "ebb": false
+}

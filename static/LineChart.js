@@ -193,10 +193,25 @@ class PriceChart {
     const volTop = padT + priceH, volH = plotH - priceH;
 
     /* ── domains ──
-       Y: series + labelled levels only. The fan is NEVER in the domain
-       (research rule 7: fans get clipped, prices set the range). */
+       Y = VISIBLE candles (this model's t0..t1 window) + the active
+       contract levels (locked Entry/TP/SL) — nothing else scales.
+       The fan is NEVER in the domain unclipped: FAN off (domainFan
+       "none") contributes ZERO — the fan is never in the domain at
+       all; FAN on ("inner") lets the median enter and the q25/q75
+       band widen the frame by at most 80% of the data range per
+       side (research rule 7: fans get clipped, prices set the range).
+       Uninitialized (≤0 / non-finite) quantile points never scale. */
     let lo = Infinity, hi = -Infinity;
-    for (const s of series) for (const p of s.pts) { lo = Math.min(lo, p.p); hi = Math.max(hi, p.p); }
+    const winT0 = Number.isFinite(m.t0) ? m.t0
+      : (main.pts.length ? main.pts[0].t : -Infinity);
+    const winT1 = Number.isFinite(m.t1) ? m.t1
+      : (main.pts.length ? main.pts[main.pts.length - 1].t : Infinity);
+    for (const s of series) for (const p of s.pts) {
+      if (p.t < winT0 || p.t > winT1) continue;   // visible window only
+      if (!(p.p > 0)) continue;                   // never an uninit zero
+      lo = Math.min(lo, p.p);
+      hi = Math.max(hi, p.p);
+    }
     const levels = (m.levels || []).filter(L => Number.isFinite(L.p));
     /* The locked ENTRY/TP/SL are first-class scale anchors so none can
        disappear beyond an edge; non-contract rungs and LIQ marks remain
@@ -205,14 +220,14 @@ class PriceChart {
       lo = Math.min(lo, L.p);
       hi = Math.max(hi, L.p);
     }
-    /* Non-contract levels and the fan's outer band stay outside the
+    /* Non-contract levels and a switched-off fan stay outside the
        domain so distant annotations cannot flatten candles. */
-    if (m.fan?.pts?.length) {
-      const mode = m.domainFan || "none";   // default: price data alone scales the chart (Binance-style)
+    const fanMode = m.domainFan || "none";   // default: price alone (Binance-style)
+    if (fanMode !== "none" && m.fan?.pts?.length) {
       const dataLo = lo, dataHi = hi, dRange = Math.max(1e-12, hi - lo);
       for (const f of m.fan.pts) {
-        if (Number.isFinite(f.mid)) { lo = Math.min(lo, f.mid); hi = Math.max(hi, f.mid); }
-        if (mode === "inner") for (const k of ["lo2", "hi2"]) if (Number.isFinite(f[k])) {
+        if (Number.isFinite(f.mid) && f.mid > 0) { lo = Math.min(lo, f.mid); hi = Math.max(hi, f.mid); }
+        if (fanMode === "inner") for (const k of ["lo2", "hi2"]) if (Number.isFinite(f[k]) && f[k] > 0) {
           // capped: the fan may widen the frame by at most 80% of the
           // data range per side — never enough to flatten the price
           lo = Math.min(lo, Math.max(f[k], dataLo - 0.55 * dRange));
@@ -229,7 +244,12 @@ class PriceChart {
 
     const allT = main.pts;
     let t0 = m.t0 ?? allT[0].t, t1 = m.t1 ?? allT[allT.length - 1].t;
-    if (m.fan?.pts?.length) t1 = Math.max(t1, m.fan.pts[m.fan.pts.length - 1].t);
+    if (fanMode !== "none" && m.fan?.pts?.length) t1 = Math.max(t1, m.fan.pts[m.fan.pts.length - 1].t);
+    // PA forecast trigger zone lives PAST the last candle — the frame
+    // must reach it or the projected box has nowhere to stand.
+    if (m.triggerZone && Number.isFinite(Number(m.triggerZone.t1))) {
+      t1 = Math.max(t1, Number(m.triggerZone.t1));
+    }
     if (!(t1 > t0)) t1 = t0 + 1;
 
     const X = t => padL + (t - t0) / (t1 - t0) * plotW;
@@ -251,8 +271,10 @@ class PriceChart {
       return;
     }
 
-    /* ── price zones (target / stop bands): drawn UNDER the grid so they
-       read as background context, never as a data series ── */
+    /* ── price zones: legacy target/stop bands span the plot; PA
+       structure zones (OB/FVG) are time-bounded (z.t0/z.t1) and carry
+       fillPct — the darker cap shows how far price has traded INTO
+       the zone (bull fills down from the top, bear up from the bottom) ── */
     if (!spark && Array.isArray(m.zones) && m.zones.length) {
       for (const z of m.zones) {
         const a = Number(z.from), b2 = Number(z.to);
@@ -260,12 +282,25 @@ class PriceChart {
         const yA = Y(Math.max(a, Math.min(lo, hi))), yB = Y(Math.min(b2, Math.max(lo, hi)));
         if (!Number.isFinite(yA) || !Number.isFinite(yB)) continue;
         const top = Math.min(yA, yB), hgt = Math.max(2, Math.abs(yB - yA));
+        const zx0 = Number.isFinite(Number(z.t0)) ? Math.max(padL, X(Number(z.t0))) : padL;
+        const zx1 = Number.isFinite(Number(z.t1)) ? Math.min(padL + plotW, X(Number(z.t1))) : padL + plotW;
+        if (zx1 <= zx0) continue;
         g.fillStyle = z.color || "rgba(38,166,154,.08)";
-        g.fillRect(padL, top, plotW, hgt);
+        g.fillRect(zx0, top, zx1 - zx0, hgt);
+        const fp = Number(z.fillPct);            // 0..1 (fraction, not %)
+        if (Number.isFinite(fp) && fp > 0.005) {
+          const frac = Math.min(1, Math.max(0, fp));
+          const filled = Math.max(1.5, hgt * frac);
+          const fTop = z.bull === false ? (top + hgt - filled) : top;
+          g.fillStyle = z.fillColor
+            || (z.bull === false ? "rgba(38,166,154,.32)" : "rgba(239,83,80,.32)");
+          g.fillRect(zx0, fTop, zx1 - zx0, filled);
+        }
         if (z.label) {
           g.font = "bold 9px ui-monospace,monospace";
           g.fillStyle = z.text || "rgba(230,230,245,.75)";
-          g.fillText(z.label, padL + 5, top + 11);
+          g.fillText(z.label + (Number.isFinite(fp) ? ` ${Math.round(fp * 100)}%` : ""),
+                     zx0 + 5, top + 11);
           g.font = "11px ui-monospace,monospace";
         }
       }
@@ -300,6 +335,35 @@ class PriceChart {
       g.beginPath(); g.moveTo(x, padT); g.lineTo(x, padT + plotH); g.stroke(); g.setLineDash([]);
       if (!spark) { g.fillStyle = PC_GOLD; g.font = "bold 9px ui-monospace,monospace";
         g.fillText("NOW", Math.min(padL + plotW - 24, x + 5), padT + 9); g.font = "11px ui-monospace,monospace"; }
+    }
+
+    /* ── projected future-candle trigger zone (PA forecast): dashed
+       box in the future region + live countdown to projection time ── */
+    if (m.triggerZone && Number.isFinite(Number(m.triggerZone.t1))
+        && Number.isFinite(Number(m.triggerZone.lo))
+        && Number.isFinite(Number(m.triggerZone.hi))) {
+      const tz = m.triggerZone;
+      const xa = X(Number.isFinite(Number(tz.t0)) ? Number(tz.t0) : (m.nowT ?? t0));
+      const xb = X(Number(tz.t1));
+      const yA = Y(Number(tz.hi)), yB = Y(Number(tz.lo));
+      if (xb > xa && Number.isFinite(yA) && Number.isFinite(yB)) {
+        const zt = Math.min(yA, yB), zh = Math.max(2, Math.abs(yB - yA));
+        g.fillStyle = "rgba(110,126,255,.10)";
+        g.fillRect(xa, zt, xb - xa, zh);
+        g.strokeStyle = "rgba(110,126,255,.7)";
+        g.setLineDash([5, 4]);
+        g.strokeRect(xa, zt, xb - xa, zh);
+        g.setLineDash([]);
+        if (!spark) {
+          const mins = Math.max(
+            0, Math.round((Number(tz.t1) - Date.now()) / 60000));
+          g.fillStyle = "rgba(150,160,255,.95)";
+          g.font = "bold 9px ui-monospace,monospace";
+          g.fillText(`TRIGGER ZONE · ${mins}m`, xa + 4,
+                     zt - 4 >= padT + 8 ? zt - 4 : Math.min(zt + zh + 11, padT + priceH - 4));
+          g.font = "11px ui-monospace,monospace";
+        }
+      }
     }
 
     /* ── fan: nested band clipped to the price-led range; median dashed ── */
@@ -440,9 +504,26 @@ class PriceChart {
       }
     }
 
-    /* ── overlays passed in by the caller (already computed series) ── */
+    /* ── overlays passed in by the caller (already computed series);
+       ov.mark = point markers instead of a line (liquidity sweeps) ── */
     for (const ov of (m.overlays || [])) {
       if (!ov.pts?.length) continue;
+      if (ov.mark) {
+        g.fillStyle = ov.color || "#e8e8f2";
+        for (const p of ov.pts) {
+          g.beginPath(); g.arc(X(p.t), Y(p.p), 3.2, 0, 7); g.fill();
+          g.globalAlpha = .55;
+          g.beginPath(); g.arc(X(p.t), Y(p.p), 6.5, 0, 7); g.stroke();
+          g.globalAlpha = 1;
+        }
+        if (ov.label && !spark) {
+          const e = ov.pts[ov.pts.length - 1];
+          g.font = "bold 8px ui-monospace,monospace";
+          g.fillText(ov.label, Math.min(padL + plotW - 44, X(e.t) + 8), Y(e.p) - 7);
+          g.font = "11px ui-monospace,monospace";
+        }
+        continue;
+      }
       g.beginPath();
       ov.pts.forEach((p, i) => i ? g.lineTo(X(p.t), Y(p.p)) : g.moveTo(X(p.t), Y(p.p)));
       g.strokeStyle = ov.color || "rgba(235,235,250,.55)";

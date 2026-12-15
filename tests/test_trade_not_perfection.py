@@ -23,6 +23,21 @@ GOOD = dict(direction=1, conf=0.42, floor=0.35, feed_age_s=2.0,
             levels_ok=True, ratio=2.0, lock_dir=1, tfs_computed=5)
 
 
+def _engine_src() -> str:
+    """app/engine.py plus the Part-1 extracted modules.
+
+    Source pins read the WHOLE engine: methods moved into
+    engine_features/tiers/analyse/serialize/continuous still carry
+    the exact code these tests assert on.
+    """
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "app"
+    return "".join((root / p).read_text() for p in (
+        "engine.py", "engine_features.py", "engine_tiers.py",
+        "engine_analyse.py", "engine_serialize.py",
+        "engine_continuous.py"))
+
+
 def test_a_split_vote_near_the_floor_still_trades():
     """The market is never unanimous: 2/5 agreeing at 0.30/0.35 must be
     callable (smaller size is the tier's job, not a veto)."""
@@ -96,7 +111,7 @@ def test_simulator_regimes_are_stored_in_minutes():
 
 
 def test_tier_never_silently_defaults_to_a_coin_flip():
-    src = open("app/engine.py").read()
+    src = _engine_src()
     seg = src[src.index("def _tier_for"):src.index("def _direction_ladder")]
     assert "persisted |score| ring" in seg          # survives restarts
     assert '"tier": "watch-only" if no_side else "full"' in seg
@@ -107,7 +122,7 @@ def test_tier_never_silently_defaults_to_a_coin_flip():
 
 
 def test_snapshot_reports_price_provenance():
-    src = open("app/engine.py").read()
+    src = _engine_src()
     assert '"price_asof"' in src and '"delta_bps"' in src
     js = open("static/app.js").read()
     assert "PRICE PROVENANCE" in js
@@ -141,7 +156,7 @@ def test_insignificant_negative_expectancy_does_not_veto():
 
 def test_tier_why_is_never_a_bare_label():
     """A watch-only window must carry the measured reason it was cut."""
-    src = open("app/engine.py").read()
+    src = _engine_src()
     assert '"tier_why"' in src
     assert "noise floor" in src and "tape veto" in src
 
@@ -175,7 +190,7 @@ def test_tier_probability_and_floor_share_one_scale():
 
 def test_restored_tier_cannot_contradict_the_measured_band():
     """Historical tier values are normalized to the full-size contract."""
-    src = open("app/engine.py").read()
+    src = _engine_src()
     seg = src[src.index('if lock_row.get("contract_tier"):'):
               src.index('if lock_row.get("contract_confidence")')]
     assert 'cyc.tier = "full"' in seg

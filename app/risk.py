@@ -154,3 +154,55 @@ def dynamic_level_placement(
             "tighten": tighten, "ratio": ratio,
         })
     return tp, sl, tp_dist, sl_dist
+
+
+# ── Part 6 (2026-12): confidence-scaled sizing ─────────────────────────
+def edge_size_scale(p_long: float | None = None, *, z: float | None = None,
+                    aligned_tfs: int = 1,
+                    sleeve_band: float = 0.04) -> float:
+    """Fractional-Kelly size multiplier from calibrated edge.
+
+    The mandate's shape, measured against the sleeve band the sidechain
+    already routes (|p − 0.50| < 0.04 = split/low-edge bar → **0.5×**):
+
+      * low-edge split bars            → 0.5× (half size, never flat),
+      * single-TF edge                 → smooth 0.5×…1.5×,
+      * multi-TF ALIGNED high edge     → 1.5×…2.0×.
+
+    ``z`` is the impulse z-score the sleeve signals carry; without a
+    p_long it is mapped through p ≈ 0.5 + 0.04·z (z = 2.5 → 0.60).
+    Missing/unmeasurable edge → 1.0 (neutral): a size is never scaled
+    on an invented probability. The portfolio's budget/room caps still
+    bind AFTER this multiplier — this shapes the scale, never the cap.
+    """
+    try:
+        if p_long is None and z is not None:
+            p = 0.5 + 0.04 * float(z)
+            p = min(max(p, 0.01), 0.99)
+        elif p_long is not None:
+            p = float(p_long)
+        else:
+            return 1.0
+    except (TypeError, ValueError):
+        return 1.0
+    if p != p:                       # NaN → neutral
+        return 1.0
+    edge = abs(p - 0.5)
+    if edge < sleeve_band:
+        return 0.5
+    span = max(0.25 - sleeve_band, 1e-6)
+    k = 0.5 + (edge - sleeve_band) / span * 0.5     # band → 0.25 edge
+    k = min(k, 1.5)
+    try:
+        aligned = int(aligned_tfs)
+    except (TypeError, ValueError):
+        aligned = 1
+    if aligned >= 2:
+        # a confirmed multi-TF alignment earns the mandate's up-scale:
+        # ≥1.5× once the edge is real, 2.0× only at deep edge
+        # (1e-9 epsilon: p = 0.5 + 0.04·5 lands a hair under 0.20 in
+        # binary floating point — the deep-edge rule must still fire)
+        k = max(k, 1.5)
+        if edge >= 0.20 - 1e-9:
+            k = 2.0
+    return round(min(max(k, 0.5), 2.0), 3)

@@ -47,15 +47,15 @@ import os
 import time
 
 from .data import FRICTION_BPS, load_cache
+from .per_tf_real import bars_for
 from .predictor import AppPredictor
 from .slice import DataSlice
-# Spacing of the tape this harness walks, in MINUTES. The TP/SL
-# block measures a HOLDING PERIOD; without this it measured a
-# BAR COUNT, so a 1h tape silently produced 22-HOUR stops for a
-# 22-minute horizon (app/moves_risk.moves_stats, 2026-11-26).
-_BAR_MINUTES = {"1m": 1.0, "5m": 5.0, "15m": 15.0, "30m": 30.0,
-                "1h": 60.0, "2h": 120.0, "4h": 240.0}.get(
-                    os.environ.get("BACKTEST_TF", "15m"), 15.0)
+# Spacing of the tape this walk loads, in MINUTES.  walk_asset() hardcodes
+# load_cache(asset, "1h") and gap-checks b.t - a.t == 3600, so the bar
+# minutes are 60 — the TP/SL block (app/moves_risk) measures a HOLDING
+# PERIOD in minutes, and passing a bar count (or a 15-minute default)
+# silently produced wrong-duration stops.  HORIZON FIX 2026-12-07.
+_BAR_MINUTES = 60.0
 
 TF_W = {"tf1": 22, "tf2": 44, "tf3": 130, "tf4": 247}
 STEP = 22
@@ -160,7 +160,10 @@ def settle_r(direction: int, entry: float, sl: float, tp: float,
 
 def walk_asset(asset: str, smoke: bool = False) -> str:
     bars = load_cache(asset, "1h")
-    if len(bars) < WARMUP + TF_W["tf4"] + 10:
+    # HORIZON FIX: TF_W is MINUTES on an hourly tape — convert everywhere
+    # a bar index is derived (the old code used the minute count as bars:
+    # tf1 graded 22 h later, tf4 graded 247 h = 10.3 days later).
+    if len(bars) < WARMUP + bars_for(TF_W["tf4"]) + 10:
         raise SystemExit(f"{asset}: only {len(bars)} bars — run "
                          "scripts/fetch_binance_mirror.py first")
     # gap check (honesty: a gapped tape lies about first-touch)
@@ -177,7 +180,7 @@ def walk_asset(asset: str, smoke: bool = False) -> str:
     friction = FRICTION_BPS.get(asset, 12.0)
     rows: list[dict] = []
     t = WARMUP
-    end = len(bars) - TF_W["tf4"] - 1
+    end = len(bars) - bars_for(TF_W["tf4"]) - 1
     if smoke:
         end = min(end, t + 60)
     t0 = time.time()
@@ -202,8 +205,9 @@ def walk_asset(asset: str, smoke: bool = False) -> str:
             conf = float(res.get("confidence") or 0.0)
             atr = float(res.get("atr") or 0.0)
             cci_adj = float(res.get("cci_adjusted") or res.get("cci") or 0.0)
-            future = bars[t + 1:t + 1 + W]
-            if len(future) < W:
+            _nb = bars_for(W)              # HORIZON FIX: minutes -> bars
+            future = bars[t + 1:t + 1 + _nb]
+            if len(future) < _nb:
                 continue
             for variant in VARIANTS:
                 d = dirs.get(f"{variant}|{tf}", 0)

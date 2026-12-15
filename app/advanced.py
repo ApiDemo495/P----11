@@ -92,8 +92,40 @@ def fracdiff_series(P: list[float], d: float = 0.4) -> list[float]:
     return out
 
 
+#: p11_fast_core (Part 2): compiled frac-diff when a native backend is
+#: loaded; None keeps the original list implementation. Parity <1e-6 is
+#: pinned by tests/test_fast_core_parity.py.
+_FC = None
+
+
+def _fracdiff_series_fast(P: list[float]) -> list[float]:
+    """fracdiff_series via p11_fast_core (ctypes/pyo3), original as
+    fallback — same de Prado weights, threshold and log-price math."""
+    global _FC
+    import os as _os
+    if _os.environ.get("P11_FRACDIFF") == "0":
+        return fracdiff_series(P)   # A/B knob: original python path
+    if _FC is None:
+        try:
+            import p11_fast_core as _fc_mod
+            _FC = _fc_mod if _fc_mod.BACKEND != "numpy" else False
+        except Exception:
+            _FC = False
+    if not _FC:
+        return fracdiff_series(P)
+    try:
+        import numpy as _np
+        arr = _np.asarray(P, dtype=_np.float64)
+        out = _FC.compute_physics_batch(
+            arr[None, :], prices=arr[None, :],
+            tf_minutes=_np.ones(1), sigma=_np.zeros(1))
+        return out["fracdiff"][0].tolist()
+    except Exception:
+        return fracdiff_series(P)
+
+
 def fracdiff_vote(P: list[float], horizon: int = 22) -> dict:
-    fd = fracdiff_series(P)
+    fd = _fracdiff_series_fast(P)
     if len(fd) < 20:
         return {"vote": 0.0, "why": "thin"}
     # slope window matched to the forecast horizon (22 bars is the
@@ -122,6 +154,7 @@ def kalman_vote(P: list[float], horizon: int = 1) -> dict:
     r = max(1e-10, _std([lp[i] - lp[i - 1] for i in range(1, len(lp))]) ** 2)
     q = r * 0.02
     innov_sd = 0.0
+    vels: list[float] = []
     for x in lp[1:]:
         # predict
         lvl_p, vel_p = lvl + vel, vel
@@ -134,9 +167,38 @@ def kalman_vote(P: list[float], horizon: int = 1) -> dict:
         lvl, vel = lvl_p + k1 * innov, vel_p + k2 * innov
         p11, p12, p22 = (1 - k1) * p11p, (1 - k1) * p12p, p22p - k2 * p12p
         innov_sd = 0.95 * innov_sd + 0.05 * abs(innov)
+        vels.append(vel)
     sd = (innov_sd or EPS)
     h = max(1, int(horizon))
-    snr = vel * (h ** 0.5) / (sd + EPS)
+    # STAGE-2.1 ACCELERATION: constant-velocity extrapolation misses a
+    # turning tape. Fit the velocity path's own slope (accel) over its
+    # tail and carry the second-order term through the horizon:
+    #   drift(h) = vel·h + ½·accel·h²
+    # The slope is weighted by its own R² (how much of the velocity
+    # variance is a clean linear trend): on chop the fit is noise and
+    # acc self-mutes to ~0 — the test pins on trend/chop hold — while
+    # a genuine turn (vel swinging steadily) keeps its full term.
+    acc = 0.0
+    if len(vels) >= 10:
+        L = min(len(vels), max(10, len(vels) // 3))
+        seg_v = vels[-L:]
+        t_mean = (L - 1) / 2.0
+        v_mean = sum(seg_v) / L
+        cov_tv = sum((i - t_mean) * (v - v_mean)
+                     for i, v in enumerate(seg_v)) / L
+        var_t = sum((i - t_mean) ** 2 for i in range(L)) / L
+        var_v = sum((v - v_mean) ** 2 for v in seg_v) / L
+        if var_t > 1e-12 and var_v > 1e-18:
+            slope = cov_tv / var_t
+            r_sq = (cov_tv * cov_tv) / (var_t * var_v)   # fit quality
+            acc = slope * min(1.0, r_sq * 2.0)
+    acc_term = 0.5 * acc * h * h
+    # final safety: the second-order term may never exceed the
+    # filter's own innovation noise at this horizon
+    bound = 0.75 * sd * (h ** 0.5)
+    acc_term = max(-bound, min(bound, acc_term))
+    drift = vel * h + acc_term
+    snr = drift / (sd * (h ** 0.5) + EPS)
     return {"vote": round(_tanh(snr * 1.5), 4),
             "vel_bps_bar": round(vel * 1e4, 3), "horizon": h}
 

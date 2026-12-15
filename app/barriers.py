@@ -56,6 +56,51 @@ def friction_floor_bps(friction_bps: float = 12.0) -> float:
     return max(6.0, float(friction_bps) * FRICTION_MULT)
 
 
+#: MINIMUM FEE CLEARANCE for the Hard(80%)/Extreme(90%) tiers
+#: (closed-loop mandate 2026-12-10): TP must exceed 2.2 × the full
+#: round trip, so EVERY winning trade nets positive profit after
+#: fees with margin — the substitute those tiers use instead of the
+#: p > breakeven EV floor (at R ≤ 0.40 the fee-inclusive breakeven
+#: sits above any quotable win probability, so the floor would
+#: refuse every sub-0.25R rung the mandate unlocks).
+FEE_CLEAR_MULT = 2.2
+
+
+def fee_clearance_ok(tp_bps: float, round_trip_bps: float,
+                     mult: float = FEE_CLEAR_MULT) -> dict:
+    """``{ok, tp_bps, required_bps, mult, note}`` for one geometry.
+
+    ``tp_bps`` is the target distance in bps of entry (r × stop);
+    ``round_trip_bps`` the venue round trip (fee + slippage both
+    ways, backtest.data.venue_rt).  Non-finite inputs fail safe.
+    """
+    try:
+        tp = float(tp_bps)
+        rt = float(round_trip_bps)
+        m = float(mult)
+    except (TypeError, ValueError):
+        return {"ok": False, "tp_bps": None, "required_bps": None,
+                "mult": None, "note": "unmeasurable fee clearance"}
+    if (math.isnan(tp) or math.isnan(rt) or math.isnan(m)
+            or not (rt > 0 and m > 0)):
+        return {"ok": False, "tp_bps": None,
+                "required_bps": (round(2.2 * rt, 2)
+                                 if not math.isnan(rt) else None),
+                "mult": None if math.isnan(m) else m,
+                "note": "no measured round trip — fee clearance "
+                        "cannot be certified"}
+    req = m * rt
+    ok = tp > req
+    return {"ok": ok, "tp_bps": round(tp, 2),
+            "required_bps": round(req, 2), "mult": m,
+            "note": (f"TP {tp:.1f}bp > {m:g}× round trip "
+                     f"({req:.1f}bp) — every win clears fees"
+                     if ok else
+                     f"TP {tp:.1f}bp ≤ {m:g}× round trip "
+                     f"({req:.1f}bp) — winning trades would not "
+                     f"clear fees with margin")}
+
+
 def vol_scaled(sigma_bps: float | None, tf: str = "TF1",
                friction_bps: float = 12.0) -> dict:
     """Barrier distances from the lane's realised σ.
@@ -96,6 +141,75 @@ def vol_scaled(sigma_bps: float | None, tf: str = "TF1",
                    f"target {tp:.1f}bp < friction floor {floor:.1f}bp — "
                    f"watch-only, the round trip eats it"),
     }
+
+
+# ── Part 6 (2026-12): dynamic break-even protection ────────────────────
+#: Once a trade covers this fraction of the distance to its target the
+#: stop RATCHETS to entry + the round-trip fee buffer: a winner that
+#: reversed after60% progress must never pay a full stop-out.
+BE_RATCHET_FRAC = 0.60
+
+
+def breakeven_ratchet(entry: float, stop: float, target: float,
+                      price: float, *, direction: int,
+                      round_trip_bps: float = 12.0) -> dict:
+    """Ratchet ``stop`` toward break-even once ``price`` has covered
+    ``BE_RATCHET_FRAC`` of the entry→target distance.
+
+    ``price`` is the FAVOURABLE extreme of the bar being marked (high
+    for a long, low for a short). Returns ``{ratchet, stop, progress,
+    note}``; the stop only ever moves in the trade's favour and never
+    past ``target``. Non-finite inputs fail safe (no ratchet).
+    """
+    try:
+        e, s, t, px = float(entry), float(stop), float(target), float(price)
+        d = 1 if int(direction) > 0 else (-1 if int(direction) < 0 else 0)
+        rt = float(round_trip_bps)
+    except (TypeError, ValueError):
+        return {"ratchet": False, "stop": None, "progress": None,
+                "note": "unmeasurable ratchet inputs"}
+    if d == 0 or not (e > 0 and t > 0) or (t - e) * d <= 0:
+        return {"ratchet": False, "stop": None, "progress": None,
+                "note": "target not on the trade's side of entry"}
+    # (px − e)/(t − e) is direction-signed correctly for BOTH sides:
+    # a short's target sits BELOW entry, so both deltas flip together.
+    progress = (px - e) / (t - e)
+    if (not math.isfinite(progress)
+            or progress + 1e-12 < BE_RATCHET_FRAC):
+        return {"ratchet": False, "stop": round(s, 8),
+                "progress": (round(progress, 4)
+                             if math.isfinite(progress) else None),
+                "note": f"below the {int(BE_RATCHET_FRAC * 100)}% trigger"}
+    # entry + round-trip fee buffer: the winner locks a hair over
+    # break-even, enough that a reversal closes at ≥ -fees, not -R.
+    be_stop = e + d * e * max(rt, 0.0) / 1e4
+    # TRAILING (Part-4 mandate): beyond the 60% trigger the stop keeps
+    # every further favourable tick — excess progress past the trigger
+    # is added to the break-even stop, so at exactly 60% it sits at
+    # entry + fees and on any deeper excursion it rides the extreme.
+    # The tighten-only test below makes it a high-water lock: a
+    # pullback never moves the stop back.
+    # (t−e)·d = |target−entry| (the guard above puts the target on the
+    # trade's side), so the trigger distance is direction-safe.
+    excess = max(0.0, (px - e) * d - BE_RATCHET_FRAC * (t - e) * d)
+    new_stop = be_stop + d * excess
+    # never past the target, never against the trade
+    if d > 0:
+        new_stop = min(new_stop, t)
+        tightened = new_stop > s
+    else:
+        new_stop = max(new_stop, t)
+        tightened = new_stop < s
+    if not tightened:
+        return {"ratchet": False, "stop": round(s, 8),
+                "progress": round(progress, 4),
+                "note": "current stop already at/above break-even"}
+    return {"ratchet": True, "stop": round(new_stop, 8),
+            "progress": round(progress, 4),
+            "note": (f"{progress * 100:.0f}% to target — stop ratcheted "
+                     f"to entry + {rt:g}bp round trip"
+                     + (f" + {excess / max(t - e, 1e-12) * 100:.0f}% "
+                        "trailing progress" if excess > 0 else ""))}
 
 
 def levels(entry: float, direction: int, sigma_bps: float, tf: str = "TF1",

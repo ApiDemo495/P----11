@@ -208,8 +208,8 @@ def test_barrier_needs_finite_sigma():
 
 def test_engine_exposes_the_new_telemetry():
     """The systems payload must carry the upgrade's telemetry keys."""
-    src = open(os.path.join(os.path.dirname(__file__), "..", "app",
-                            "engine.py")).read()
+    from tests.test_doublecheck_doc import _engine_src
+    src = _engine_src()
     for key in ('"p_correct"', '"calib_iso"', '"spillover"',
                 '"vol_barriers"', '"spillover": int('):
         assert key in src, key

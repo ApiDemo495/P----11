@@ -10,6 +10,21 @@ import time
 
 
 # ── A: brain (push-pull, polarity calibration) ─────────────────────────
+def _engine_src() -> str:
+    """app/engine.py plus the Part-1 extracted modules.
+
+    Source pins read the WHOLE engine: methods moved into
+    engine_features/tiers/analyse/serialize/continuous still carry
+    the exact code these tests assert on.
+    """
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "app"
+    return "".join((root / p).read_text() for p in (
+        "engine.py", "engine_features.py", "engine_tiers.py",
+        "engine_analyse.py", "engine_serialize.py",
+        "engine_continuous.py"))
+
+
 def test_a2_a3_push_pull_and_polarity():
     """A-2: score(x)+score(−x)≈0 after DC removal; A-3: every channel
     reads approach on +1 (calibrated at first wiring)."""
@@ -463,8 +478,8 @@ def test_flat_analysis_survives_having_no_levels():
 def test_flat_call_summary_never_indexes_an_empty_ladder():
     """Belt-and-braces on the exact expression that broke."""
     from pathlib import Path
-    src = (Path(__file__).resolve().parent.parent / "app" / "engine.py").read_text()
-    i = src.index('await self._emit_stage(\n                job, "final"')
+    src = _engine_src()
+    i = src.index('await self._emit_stage(\n            job, "final"')
     block = src[i:i + 900]
     assert "tps[0]" not in block or "if tps else" in block, (
         "the final stage summary may not index tps[0] unguarded — a flat "

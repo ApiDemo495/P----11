@@ -324,10 +324,14 @@ def test_engine_start_analyse_refuses_while_cell_locked(tmp_path,
     assert out4["ok"] is True
 
 
-def test_cell_timer_defaults_off_under_pytest(monkeypatch):
-    """Legacy suites keep working: without HOLD_CELL_LOCKS=1 the
-    enforcement is off under pytest (production: always on)."""
+def test_cell_timer_defaults_off_everywhere(monkeypatch):
+    """HOLD_CELL_LOCKS default = 0 (2026-12 live-freeze mandate).
+
+    Enforcement is OFF with no env — under pytest AND in production —
+    so continuous mode can never stall behind a per-cell timer; =1
+    still forces it on for the lock tests above."""
     monkeypatch.delenv("HOLD_CELL_LOCKS", raising=False)
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     from app.hold_policy import CellLockBook
     import tempfile
     with tempfile.TemporaryDirectory() as d:
@@ -335,6 +339,76 @@ def test_cell_timer_defaults_off_under_pytest(monkeypatch):
         book.start("BTC", "tf1")
         assert book.enabled() is False
         assert book.remaining("BTC", "tf1") == 0.0
+    # =1 keeps the explicit opt-in working
+    monkeypatch.setenv("HOLD_CELL_LOCKS", "1")
+    with tempfile.TemporaryDirectory() as d:
+        book = CellLockBook(os.path.join(d, "l.json"))
+        assert book.enabled() is True
+
+
+def test_sweep_expires_uncleared_and_corrupt_locks(tmp_path):
+    """A stale timer can never leave a cell refuse-only: sweep() drops
+    expired (uncleared) entries and future-dated corrupt anchors."""
+    from app.hold_policy import CellLockBook
+    book = CellLockBook(str(tmp_path / "locks.json"))
+    book._locks = {
+        "BTC|tf1": time.time() - 5.0,            # expired, never cleared
+        "ETH|tf1": time.time() + 99999.0,        # corrupt future anchor
+        "BNB|tf2": time.time() + 30 * 60,        # live lock — keep
+    }
+    removed = book.sweep(now=time.time())
+    assert "BTC|tf1" in removed           # expired window, never cleared
+    assert "ETH|tf1" in removed           # corrupt future-dated anchor
+    assert "BNB|tf2" not in removed       # live lock inside its bar
+    assert set(book._locks) == {"BNB|tf2"}
+
+
+def test_start_analyse_never_stalls_behind_expired_lock(tmp_path,
+                                                        monkeypatch):
+    """An uncleared expired lock in the file must not refuse analyse:
+    start_analyse sweeps BEFORE it checks (409 cell_locked freeze fix)."""
+    from tests.test_engine import make_engine
+    from app.hold_policy import CellLockBook
+    monkeypatch.setenv("HOLD_CELL_LOCKS", "1")
+    book = CellLockBook(str(tmp_path / "locks.json"))
+    book._locks["BTC|tf1"] = time.time() - 120.0   # stale, uncleared
+    monkeypatch.setattr(hp, "CELL_LOCKS", book)
+    eng, feed, _ = make_engine()
+
+    async def _click(sym, tf):
+        out = eng.start_analyse(sym, tf)
+        if getattr(eng, "_analyse_task", None):
+            eng._analyse_task.cancel()
+        return out
+
+    out = asyncio.run(_click("BTC", "tf1"))
+    assert out["ok"] is True, out
+    # the stale entry was swept and the RUNNING job re-armed a fresh
+    # window — what must be gone is the expired anchor, not the new lock
+    assert book.until("BTC", "tf1") > time.time()
+
+
+def test_lock_watchdog_expires_and_flags_fresh_cycle():
+    """sync_clock.lock_watchdog sweeps locks, drops stale component
+    anchors older than one bar, and reports fresh_cycle_due."""
+    from app import sync_clock as sc
+    from app import hold_policy as _hp
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        book = _hp.CellLockBook(os.path.join(d, "l.json"))
+        book._locks["SOL|tf1"] = time.time() - 10.0
+        old = _hp.CELL_LOCKS
+        _hp.CELL_LOCKS = book
+        try:
+            sc.CLOCK._last_pass["metacog"] = time.time() - 10 * 24 * 3600
+            rep = sc.lock_watchdog(time.time())
+            assert "SOL|tf1" in rep["expired_locks"]
+            assert "metacog" in rep["stale_anchors"]
+            assert rep["fresh_cycle_due"] is True
+            assert "metacog" not in sc.CLOCK._last_pass
+        finally:
+            _hp.CELL_LOCKS = old
+            sc.CLOCK._last_pass.pop("metacog", None)
 
 
 # ────────────────────── 6) manual-default contract ───────────────────

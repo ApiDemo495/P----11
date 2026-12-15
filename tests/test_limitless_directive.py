@@ -20,6 +20,21 @@ import statistics
 
 
 # ── §2 16-cell isolation ──────────────────────────────────────────────
+def _engine_src() -> str:
+    """app/engine.py plus the Part-1 extracted modules.
+
+    Source pins read the WHOLE engine: methods moved into
+    engine_features/tiers/analyse/serialize/continuous still carry
+    the exact code these tests assert on.
+    """
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "app"
+    return "".join((root / p).read_text() for p in (
+        "engine.py", "engine_features.py", "engine_tiers.py",
+        "engine_analyse.py", "engine_serialize.py",
+        "engine_continuous.py"))
+
+
 def test_sixteen_cells_are_isolated():
     from app.cell_registry import CELLS, cell_params
     assert len(CELLS.snapshot()) >= 16
@@ -304,7 +319,7 @@ def test_snapshot_stamps_and_per_asset_regime():
 
 def test_hindsight_keys_are_composite():
     from pathlib import Path
-    src = Path("app/engine.py").read_text()
+    src = _engine_src()
     assert 'self._hindsight_last: dict[tuple[str, str], float]' in src
     assert "ckey = (symbol, tf)" in src
     # tf-only keying is gone
@@ -319,6 +334,6 @@ def test_master_scheduler_single_interval_and_stamps():
     assert "state_version" in js and "analyseReqIds" in js
     assert "NO TRADE" not in js and '"NO TRADE"' not in js
     # engine stamps every snapshot
-    eng = Path("app/engine.py").read_text()
+    eng = _engine_src()
     assert '"state_version": self._state_version' in eng
     assert '"request_id": job.get("request_id")' in eng

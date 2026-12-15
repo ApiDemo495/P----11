@@ -6,6 +6,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 # ── ledger: strict sign, ties=loss, skips, streaks (G-1/0.4) ──
+def _engine_src() -> str:
+    """app/engine.py plus the Part-1 extracted modules.
+
+    Source pins read the WHOLE engine: methods moved into
+    engine_features/tiers/analyse/serialize/continuous still carry
+    the exact code these tests assert on.
+    """
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "app"
+    return "".join((root / p).read_text() for p in (
+        "engine.py", "engine_features.py", "engine_tiers.py",
+        "engine_analyse.py", "engine_serialize.py",
+        "engine_continuous.py"))
+
+
 def test_ledger_strict_sign_and_streaks():
     import tempfile, os
     from app.ledger import SettlementLedger
@@ -214,7 +229,7 @@ def test_learning_grades_previous_pass_not_current():
     current price, so the graded 'move' was always 0 and every
     formula scored a miss. It must grade the PREVIOUS pass's
     signals against the move since that pass."""
-    src = (ROOT / "app" / "engine.py").read_text()
+    src = _engine_src()
     assert "_grade_prev" in src
     i = src.index("def _record_learning")
     # bound the slice at the NEXT method rather than a byte count: the body

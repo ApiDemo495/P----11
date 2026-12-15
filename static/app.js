@@ -237,6 +237,8 @@ function setSymbol(sym) {
   try { localStorage.setItem("symbol", sym); } catch (e) { /* private */ }
   $$(".asset-btn").forEach(b => b.classList.toggle("active", b.dataset.sym === sym));
   syncToolbar();
+  refreshAnalyseIdle();                     // IDLE names the NEW asset
+  S.paReport = null; S.paReportKey = ""; S.paFetchAt = 0;  // PA is per-asset
   // ATOMIC SWITCH (defect: the hero kept BTC's locked TP/SL, its
   // "ANALYSING …" card and the sub-timeframe strip until the next
   // snapshot landed). Wipe every asset-bound surface NOW, so nothing can
@@ -983,7 +985,7 @@ function renderBranches() {
     <div class="kv"><span>σ (remaining)</span><b>${px(b.sigma)}</b></div>
     <div class="kv"><span>expectancy (barrier pair)</span><b class="${(b.ev_bps ?? 0) >= 0 ? "acc-up" : "acc-dn"}">${b.ev_bps != null ? `${b.ev_bps >= 0 ? "+" : ""}${fmt(b.ev_bps, 1)} bp` : "—"}</b></div>
     <div class="kv"><span>P(target) 95% interval</span><b>${b.ci_target ? `${Math.round(b.ci_target[0] * 100)}–${Math.round(b.ci_target[1] * 100)}%` : "—"}</b></div>
-    <div class="kv"><span>forecast audit (all windows)</span><b>${S.snap?.prob_audit?.n ? `n=${S.snap.prob_audit.n} · pred ${Math.round(S.snap.prob_audit.mean_predicted * 100)}% vs realised ${Math.round(S.snap.prob_audit.realised_tp_first * 100)}% · ${esc(S.snap.prob_audit.verdict || "")}` : "grading after settled windows"}</b></div>
+    <div class="kv"><span>forecast audit (all windows)</span><b>${(() => { const pa = S.snap?.prob_audit; const pf = pa?.post_fix; if (!pa?.n && !pf?.n) return "grading after settled windows"; const s = pf?.n ? pf : pa; const tag = pf?.n ? `post-fix n=${pf.n}` : `n=${pa.n}`; return `${tag} · pred ${Math.round((s.mean_predicted || 0) * 100)}% vs realised ${Math.round((s.realised_tp_first || 0) * 100)}% · ${esc(s.verdict || "")}`; })()}</b></div>
     <div class="kv"><span>basis</span><b>${b.method === "empirical-first-touch" ? `measured · n=${b.n} windows` : "approx · thin tape"}</b></div>
     <div class="kv"><span>time left</span><b>${Math.round(b.rem_s / 60)}m ${Math.round(b.rem_s % 60)}s</b></div>`;
   $("#branch-note").textContent = b.n
@@ -1047,21 +1049,33 @@ function renderBranches() {
       + `<span class="lg"><i style="background:#c9a227"></i>NOW</span>`;
   }
   if (!cvHost._pc) { cvHost.innerHTML = ""; cvHost._pc = new PriceChart(cvHost); }
+  // Part-3: keep the PA report fresh (≤1/min) so the main chart can
+  // draw S/R, FVG/OB zones, trendlines, sweeps and named patterns.
+  if (Date.now() - (S.paFetchAt || 0) > 60000) loadPriceAction();
+  const _paX = (S.paOn === false)
+    ? { zones: [], overlays: [] }
+    : paMainChartExtras(
+        { t: tN, p: lastP },
+        ({ tf1: 40, tf2: 60, tf3: 130, tf4: 247, tf5: 360 }[S.focusTf]) || 40);
   cvHost._pc.setModel({
     series: [{ pts: hist, color: "#f2f2fa" }],
-    zones,
+    zones: zones.concat(_paX.zones),
+    overlays: _paX.overlays,
     levels: [
-      ...(b.tp ? [{ p: b.tp, label: "TP", color: "#26a69a", dash: true }] : []),
-      ...(b.entry ? [{ p: b.entry, label: "ENTRY", color: "#e6b93d" }] : []),
-      ...(b.sl ? [{ p: b.sl, label: "SL", color: "#f0385a", dash: true }] : []),
+      ...(b.tp ? [{ p: b.tp, label: "TP", color: "#26a69a", dash: true, contract: true }] : []),
+      ...(b.entry ? [{ p: b.entry, label: "ENTRY", color: "#e6b93d", contract: true }] : []),
+      ...(b.sl ? [{ p: b.sl, label: "SL", color: "#f0385a", dash: true, contract: true }] : []),
     ],
     fan: (b.fan && b.fan.length > 2 && hist.length)
       ? { originT: tN, originP: lastP,
-          pts: b.fan.map(p2 => ({ t: tN + p2.f * Math.max(1, t1 - tN),
-                                  lo: p2.q05, lo2: p2.q25, mid: p2.q50, hi2: p2.q75, hi: p2.q95 })) }
+          pts: b.fan.filter(p2 => Number(p2.q50) > 0)
+            .map(p2 => ({ t: tN + p2.f * Math.max(1, t1 - tN),
+                          lo: p2.q05, lo2: p2.q25, mid: p2.q50, hi2: p2.q75, hi: p2.q95 })) }
       : null,
     fanLabels: true,
-    nowT: tN, t0, t1, ma: 0, domainFan: "inner",
+    nowT: tN, t0, t1, ma: 0,
+    // FAN toggle owns the scale: off → price candles + Entry/TP/SL only
+    domainFan: S.fanOn ? "inner" : "none",
     ariaLabel: `${S.symbol} ${S.focusTf} probability chart: realised price ` +
       `with measured outcome fan to cycle end`,
     emptyText: "collecting realised path…",
@@ -1160,6 +1174,21 @@ window.toggleWhyExplain = function () {
   pre.style.display = show ? "block" : "none";
   if (show && !pre.textContent) loadExplain("dashboard");
 };
+/* ═══════ AUTO:OFF idle contract (2026-12 upgrade) ═══════
+   With AUTO:OFF NOTHING runs /api/analyse in the background and no
+   call is pre-populated on boot: the panel says so until the user
+   clicks ▶ ANALYSE (or flips AUTO:ON). The line is owned by an active
+   run once one starts. */
+function refreshAnalyseIdle() {
+  const sub = $("#an-sub");
+  if (!sub || S.analyseT0) return;          // a run owns the line
+  if (S.autoPredict === true) {
+    sub.textContent = "AUTO: ON — scheduled ▶ ANALYSE every ~45 s · click ▶ ANALYSE to run now";
+    return;
+  }
+  if (S.analyseIdle === false) return;      // already ran this session
+  sub.textContent = `IDLE — CLICK ▶ ANALYSE ${S.symbol} TO RUN`;
+}
 function syncAnalyseButton() {
   // dashboard-only chrome (user request): the ANALYSE button AND the
   // ASSET / TIMEFRAME pickers — other tabs follow the dashboard's
@@ -1214,6 +1243,7 @@ function syncToolbar() {
 function setFocusTf(tf) {
   if (!TF.includes(tf)) return;
   S.focusTf = tf;
+  S.paReportKey = ""; S.paFetchAt = 0;   // PA report is per-timeframe
   try { localStorage.setItem("focusTf", tf); } catch (e) { /* private */ }
   // choosing a timeframe switches the DASHBOARD to focus mode:
   // that window + its sub-timeframe TPs only (⊞ all timeframes reverts)
@@ -1632,6 +1662,70 @@ function _checkName(n) {
     return "how many subsystems agree with this call";
   return s.replace(/_/g, " ");
 }
+function tierWaitHtml(w) {
+  // THE FUTURE TRADE WINDOW FORECASTER (feature 2026-12-10): a held
+  // card must say when to come back — countdown, timestamp window,
+  // price/regime trigger or next catalyst — not just "no".
+  const a = w.abstention || {};
+  const f = w.forecast || {};
+  if (!f || !f.status) return "";
+  const cur = a.calibrated_win_prob;
+  const tgt = a.target;
+  const curTxt = cur != null ? (cur * 100).toFixed(1) + "%" : "not measured";
+  const waitTxt = (cur != null && tgt != null)
+    ? `Waiting for ${esc(a.tier_label || a.tier || "?")} (${Math.round(tgt * 100)}% WR)`
+    : "calibration pending — raw confidence is never compared to a tier floor";
+  const hiBy = f.high_certainty_by_utc || "";
+  const hiHm = hiBy.length >= 16 ? hiBy.slice(11, 16) + " UTC" : "—";
+  let trig = "";
+  if (f.trigger_price != null) {
+    const side = (w.label || "").includes("WAIT") && f.trigger_long_price != null
+      ? `long ${num(f.trigger_long_price)} / short ${num(f.trigger_short_price)}` : num(f.trigger_price);
+    trig = `price trigger ${side}` + (f.trigger_eta_minutes != null
+      ? ` · ~${Math.round(f.trigger_eta_minutes)}m first-passage`
+        + (f.trigger_eta_ou_minutes != null
+          ? ` (OU τ≈(P*−P0)²/σ² ${Math.round(f.trigger_eta_ou_minutes)}m)` : "")
+      : "");
+  } else if (f.tape_state || f.session_state) {
+    trig = `regime trigger ${esc(String(f.tape_state || f.session_state))}`;
+  }
+  const cat = f.catalyst && f.catalyst.utc
+    ? `next catalyst: ${esc((f.catalyst.kinds || []).join(" + "))} at ${esc(f.catalyst.utc)}${f.catalyst_blended ? " (blended into the window)" : ""}`
+    : "";
+  const haz = f.hazard ? `<span class="tw-dim">hazard p50 ${num(f.hazard.p50_bars)} bars / p90 ${num(f.hazard.p90_bars)} / p95 ${num(f.hazard.p95_bars)} · ${esc(String(f.hazard.source || ""))}${f.hazard.atr_ratio != null && f.hazard.atr_ratio !== 1 ? ` · ATR×${num(f.hazard.atr_ratio)}` : ""}</span>` : "";
+  // CROSS-ASSET RADAR (user order 2026-12-10): which (symbol, tf)
+  // unlocks the selected tier earliest across the whole cell matrix.
+  let radar = "";
+  const rd = f.radar;
+  if (rd && Array.isArray(rd.rows) && rd.rows.length) {
+    const rows = rd.rows.slice(0, 3).map(r => {
+      const nm = `${r.symbol} ${r.tf}`;
+      if (r.ready) return `<b>${esc(nm)}</b> ✓ ${r.p != null ? Math.round(r.p * 100) + "%" : ""}`;
+      return `${esc(nm)} ~${Math.round(r.eta_minutes || 0)}m${r.p != null ? ` (${Math.round(r.p * 100)}%)` : ""}`;
+    }).join(" · ");
+    const early = rd.earliest;
+    const earlyTxt = early
+      ? `<b>${esc(`${early.symbol} ${early.tf}`)}</b>${early.ready ? " — ready now" : ` · ~${Math.round(early.eta_minutes || 0)}m`}`
+      : "—";
+    radar = `<div class="tw-row tw-radar">earliest across all 25 cells: ${earlyTxt}<span class="tw-dim"> — ${rows}</span></div>`;
+  }
+  return `<div class="tier-wait-card" role="status">
+    <div class="tw-head">⏳ ${esc(f.status)}${a.tier_label ? ` — waiting for ${esc(a.tier_label)} (${Math.round((tgt || 0) * 100)}% WR)` : ""}</div>
+    <div class="tw-row">Current WR: <b>${curTxt}</b> — ${waitTxt}</div>
+    <div class="tw-row">Expected Trade Window: <b>${esc(f.countdown || "—")}</b> · 95% high-certainty by <b>${esc(hiHm)}</b></div>
+    <div class="tw-row tw-dim">window ${esc(f.expected_at_utc || "—")} → 95% high-certainty by ${esc(f.high_certainty_by_utc || "—")}${f.expected_minutes_hazard != null ? ` · hazard p50 ${esc(String(f.expected_minutes_hazard))}m` : ""}</div>
+    ${trig ? `<div class="tw-row">${trig}</div>` : ""}
+    ${cat ? `<div class="tw-row">${cat}</div>` : ""}
+    ${radar ? `<div class="tw-row">${radar}</div>` : ""}
+    <div class="tw-row">${haz}</div>
+  </div>`;
+}
+function tierPassBadge(w) {
+  const a = w.abstention || {};
+  if (!a.enabled || !a.passed) return "";
+  const cur = a.calibrated_win_prob;
+  return `<span class="tier-pass-badge" title="${esc(String(a.p_source || "calibrated"))}">tier ${esc(a.tier_label || a.tier || "")} ✓ ${cur != null ? (cur * 100).toFixed(1) + "% ≥ " + Math.round((a.target || 0) * 100) + "%" : ""}</span>`;
+}
 function worthBoxHtml(w) {
   if (!w || !w.label) return "";
   const reasons = (w.reasons || []).map(x =>
@@ -1639,12 +1733,12 @@ function worthBoxHtml(w) {
     `${x.kind === "for" ? "▲" : x.kind === "against" ? "▼" : "·"} ` +
     `${esc(x.text)}</div>`).join("");
   return `<div class="worth-box ${w.worth ? "worth-yes" : "worth-no"}" style="grid-column:1/-1">
-    <div class="worth-head">${w.worth ? "✅" : "⛔"} <b>${esc(w.label)}</b>
+    <div class="worth-head">${w.worth ? "✅" : "⛔"} <b>${esc(w.label)}</b>${tierPassBadge(w)}
       ${w.breakeven != null ? `<span class="worth-be">break-even ${Math.round(w.breakeven * 100)}% wins</span>` : ""}
-      <span class="worth-be">score ${fx(w.score ?? 0, 2)}</span></div>
+      <span class="worth-be">score ${fx(w.score ?? 0, 2)}</span>${(w.route && w.route.kind === "sleeve") ? ` <span class="worth-be" title="${esc(String(w.route.why || ""))}">⚖ routes to ${esc(String(w.route.sleeve || "sleeve"))} sleeve</span>` : ""}</div>
     <div class="worth-why">${esc(w.why || "")}</div>
     ${reasons ? `<div class="worth-reasons">${reasons}</div>` : ""}
-  </div>`;
+  </div>${tierWaitHtml(w)}`;
 }
 function renderHero() {
   const tf = S.focusTf;
@@ -2108,6 +2202,7 @@ function refreshActiveView(force) {
   else if (S.view === "physics") { ensureExplainPanel("physics"); loadPhysics(); loadExplain("physics"); }
   else if (S.view === "news") { ensureExplainPanel("news"); loadNews(); loadExplain("news"); }
   // (news refresh button wired below)
+  else if (S.view === "priceaction") loadPriceAction();
   else if (S.view === "brains") loadBrains();
   else if (S.view === "agents") loadAgents();
   else if (S.view === "mind") loadMind(true);
@@ -2328,6 +2423,7 @@ async function loadAutoPredict() {
     }
     const row = $("#st-auto");
     if (row) row.textContent = on ? "ON — analysis runs itself (click to toggle)" : "OFF — manual ▶ ANALYSE only (default, click to toggle)";
+    refreshAnalyseIdle();                   // IDLE ↔ AUTO line follows the chip
   } catch { /* offline */ }
 }
 function bindAutoChip() {
@@ -2344,6 +2440,66 @@ function bindAutoChip() {
   const row = $("#st-auto");
   if (row) row.addEventListener("click", () => chip && chip.click());
   loadAutoPredict();
+}
+
+/* ═══════ ABSTENTION TOGGLE + 5 WR TIER PILLS (feature 2026-12-10) ═══ */
+const WR_TIERS = [
+  { id: "easy", label: "Easy", wr: 50 },
+  { id: "normal", label: "Normal", wr: 60 },
+  { id: "ok_ok", label: "OK OK", wr: 70 },
+  { id: "hard", label: "Hard", wr: 80 },
+  { id: "extreme", label: "Extreme", wr: 90 },
+];
+function renderTierPills() {
+  const box = $("#tier-pills");
+  if (!box) return;
+  const on = S.abstention === true;
+  box.classList.toggle("hidden", !on);
+  if (!on) { box.innerHTML = '<span class="seg-lbl">WR TIER</span>'; return; }
+  box.innerHTML = '<span class="seg-lbl">WR TIER</span>' + WR_TIERS.map(t =>
+    `<button class="tier-pill ${S.tier === t.id ? "active" : ""}" data-tier="${t.id}"
+       title="${t.label} tier — the CALIBRATED win probability must clear ${t.wr}% before a trade is taken (WAIT otherwise).">${t.label} <span class="tp-wr">· ${t.wr}% WR</span></button>`).join("");
+  box.querySelectorAll(".tier-pill").forEach(b => b.addEventListener("click", async () => {
+    S.tier = b.dataset.tier || "easy";
+    try { localStorage.setItem("abstTier", S.tier); } catch (e) { /* private */ }
+    renderTierPills();
+    const t = WR_TIERS.find(x => x.id === S.tier);
+    toast(`WR tier: ${t ? t.label : S.tier} — calibrated floor ${t ? t.wr : "?"}%`, "ok");
+    try {
+      await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" },
+                                   body: JSON.stringify({ abstention_tier: S.tier }) });
+    } catch (e) { /* settings mirror is best-effort */ }
+  }));
+}
+function bindAbstention() {
+  try { S.abstention = localStorage.getItem("abstention") === "1"; } catch (e) { S.abstention = false; }
+  try { S.tier = localStorage.getItem("abstTier") || "easy"; } catch (e) { S.tier = "easy"; }
+  const paint = () => {
+    const chip = $("#abst-chip");
+    if (chip) {
+      chip.textContent = S.abstention ? "Abstention: ON [WR Gate]" : "Abstention: OFF [Continuous]";
+      chip.className = "btn-analyse btn-abst " + (S.abstention ? "on" : "off");
+      chip.title = S.abstention
+        ? "ON — probability-gated WR tiers on the CALIBRATED win rate. Held cards show the Next-Trade Window forecast. Click for continuous mode."
+        : "OFF (default) — continuous trading: every evaluation cycle takes a trade. Click to arm the WR-tier gate.";
+    }
+    renderTierPills();
+  };
+  const chip = $("#abst-chip");
+  if (chip) chip.addEventListener("click", async () => {
+    S.abstention = !(S.abstention === true);
+    try { localStorage.setItem("abstention", S.abstention ? "1" : "0"); } catch (e) { /* private */ }
+    paint();
+    toast(S.abstention
+      ? "Abstention ON — WR-tier gate active (calibrated probability, never raw confidence)"
+      : "Abstention OFF — continuous mode, every cycle takes a trade", "ok");
+    try {
+      await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" },
+                                   body: JSON.stringify({ abstention_enabled: S.abstention,
+                                                          abstention_tier: S.tier || "easy" }) });
+    } catch (e) { /* settings mirror is best-effort */ }
+  });
+  paint();
 }
 
 /* ═══════ chart source: OWN charts ⇄ TradingView (proper toggle) ═══════ */
@@ -2399,6 +2555,9 @@ function bindChartSrc() {
   if (!["binance", "tv", "own"].includes(S.chartSrc)) S.chartSrc = "binance";
   try { S.fanOn = localStorage.getItem("fanOn") === "1"; } catch { S.fanOn = false; }
   try { S.showLines = localStorage.getItem("showLines") !== "0"; } catch { S.showLines = true; }
+  // Part-4 PA overlay: ON by default (the shipped look), toggle hides the
+  // price-action structure extras (S/R · FVG/OB · sweeps) on the main chart.
+  try { S.paOn = localStorage.getItem("paOn") !== "0"; } catch { S.paOn = true; }
   const lb = $("#btn-lines");
   if (lb) { lb.classList.toggle("active", !!S.showLines);
     lb.addEventListener("click", () => { S.showLines = !S.showLines;
@@ -2410,6 +2569,12 @@ function bindChartSrc() {
     fb.addEventListener("click", () => { S.fanOn = !S.fanOn;
       try { localStorage.setItem("fanOn", S.fanOn ? "1" : "0"); } catch {}
       fb.classList.toggle("active", !!S.fanOn); Own.fanKey = "__toggle";
+      try { drawMainChart(); } catch {} }); }
+  const pb = $("#btn-pa");
+  if (pb) { pb.classList.toggle("active", S.paOn !== false);
+    pb.addEventListener("click", () => { S.paOn = !(S.paOn !== false);
+      try { localStorage.setItem("paOn", S.paOn ? "1" : "0"); } catch {}
+      pb.classList.toggle("active", S.paOn !== false);
       try { drawMainChart(); } catch {} }); }
   $$("#seg-chart .seg-btn[data-chart]").forEach(b => b.addEventListener("click", () => {
     S.chartSrc = b.dataset.chart;
@@ -2464,6 +2629,7 @@ function bindAnalyse() {
   b.addEventListener("click", async () => {
     if (b.disabled) return;
     b.disabled = true;
+    S.analyseIdle = false;                  // the user asked for a run
     const sym = S.symbol;
     try {
       // §1.1 latest-wins: each click mints a monotonic request_id; the
@@ -2474,7 +2640,8 @@ function bindAnalyse() {
       const cellKey = `${sym}|${S.focusTf}`;
       S.analyseReqIds = S.analyseReqIds || {};
       S.analyseReqIds[cellKey] = reqId;
-      const r = await api(`/api/analyse/${sym}?tf=${S.focusTf}&request_id=${encodeURIComponent(reqId)}`, { method: "POST" });
+      const abstQ = `&abstention=${S.abstention ? 1 : 0}&tier=${encodeURIComponent(S.tier || "easy")}`;
+      const r = await api(`/api/analyse/${sym}?tf=${S.focusTf}&request_id=${encodeURIComponent(reqId)}${abstQ}`, { method: "POST" });
       if (!r.ok) { toast(r.error || "analysis unavailable", "err"); b.disabled = false; return; }
       // show the panel on the dashboard immediately — timestamps anchor
       // to the button press (started_at comes from the server)
@@ -2749,6 +2916,37 @@ function renderCells() {
     }
   }
 }
+/* LIVE HEARTBEAT (2026-12 mandate Part 1.3): one visible strip that
+   proves the stream is alive — Last-Updated timestamp, active-trade
+   progress and the settled counter — rebuilt from state we ALREADY
+   hold on every 1 Hz master tick (no second interval, H-2 intact). */
+function renderLiveChip() {
+  const upd = $("#live-updated");
+  if (!upd) return;
+  const t = S._lastTickAt || S.lastHttpAt || 0;
+  if (t > 0) {
+    const d = new Date(t + (S.serverOffset || 0));
+    upd.textContent = `${String(d.getHours()).padStart(2, "0")}:`
+      + `${String(d.getMinutes()).padStart(2, "0")}:`
+      + `${String(d.getSeconds()).padStart(2, "0")}`;
+  } else {
+    upd.textContent = "waiting…";
+  }
+  const st = S.predStats || {};
+  const tr = $("#live-trade");
+  if (tr) {
+    const open = Number(st.open || 0);
+    tr.textContent = open > 0 ? `${open} active` : "idle";
+  }
+  const se = $("#live-settled");
+  if (se) {
+    const graded = Number(st.graded || 0);
+    const hit = st.hit_rate != null && graded > 0
+      ? ` @${Math.round(st.hit_rate * 100)}%` : "";
+    se.textContent = `${graded}${hit}`;
+  }
+}
+
 /* 1 s countdown updater — runs inside THE one master setInterval */
 function updateCellsTick() {
   if (!S.cells) return;
@@ -2845,6 +3043,7 @@ function onPredictionSettled(msg) {
 }
 
 function onAnalyseStarted(msg) {
+  S.analyseIdle = false;                    // a run exists — no IDLE line
   const panel = $("#analyse-panel");
   if (panel) panel.classList.remove("hidden");
   $("#an-title").textContent = `ANALYSING ${msg.symbol} · ${(msg.tf || "tf1").toUpperCase()}`;
@@ -3939,6 +4138,7 @@ function domSideTxt(dom) {
 async function loadEmotion() {
   try {
     const sys = await api(`/api/systems?symbol=${S.symbol}`);
+    if (sys && sys.ok !== false) S.emLoadedAt = Date.now();  // LIVE badge
     const em = sys.systems?.[`${S.symbol}|${S.focusTf}`]?.emotion || {};
     const measuredAt = Number(em.measured_at || 0);
     const ageS = measuredAt > 0
@@ -4029,8 +4229,8 @@ async function loadEmotion() {
         const pad = em.pad || null;
         dom.innerHTML = `
           <div style="display:flex;align-items:baseline;gap:14px;flex-wrap:wrap">
-            <div style="font:700 26px/1 var(--mono);color:var(--gold)">${esc((pe?.name || nm(bi)).replace(/^./, c => c.toUpperCase()))}</div>
-            <div class="dim">${pe ? `${Math.round((pe.intensity || 0) * 100)}% prototype match (Ekman 1992) · runner-up ${esc((pe.runner_up || {}).name || "—")} ${Math.round((pe.runner_up?.intensity || 0) * 100)}%` : `channel ${esc(nm(bi))} · ${pct}% ${domSideTxt(em.dominant)} neutral`} · biggest channel: <b>${esc(nm(bi))}</b> · held ${heldS}s${pe?.basis === "mood-shift" ? ` · <span class="acc-warn">label re-ranked to the mood's MOVEMENT (the level label '${esc(pe.level_name || "—")}' sat still for ${Math.round((pe.sticky_s || 0) / 60)} min while the movement matched '${esc(pe.name)}')</span>` : ""}${pe?.shift && pe.shift.name && pe.shift.name !== pe.name ? ` · mood shift: ${esc(pe.shift.name)} ${Math.round((pe.shift.intensity || 0) * 100)}%` : ""}${em.dominant && em.dominant.directional === false ? ' · <span class="acc-warn">no channel carries a direction this window — this is amplitude, not a state</span>' : ""}${em.dominant?.tied ? ` · <span class="acc-warn">+${em.dominant.tied} channel${em.dominant.tied > 1 ? "s" : ""} tied at this extreme (saturated tape — no single winner)</span>` : ""}</div>
+            <div style="font:700 26px/1 var(--mono);color:var(--gold)">${esc((pe?.display || pe?.name || nm(bi)).replace(/^./, c => c.toUpperCase()))}</div>
+            <div class="dim">${pe ? `${Math.round((pe.intensity || 0) * 100)}% prototype match (Ekman 1992) · runner-up ${esc((pe.runner_up || {}).display || (pe.runner_up || {}).name || "—")} ${Math.round((pe.runner_up?.intensity || 0) * 100)}%` : `channel ${esc(nm(bi))} · ${pct}% ${domSideTxt(em.dominant)} neutral`} · biggest channel: <b>${esc(nm(bi))}</b> · held ${heldS}s${pe?.basis === "mood-shift" ? ` · <span class="acc-warn">label re-ranked to the mood's MOVEMENT (the level label '${esc(pe.level_display || pe.level_name || "—")}' sat still for ${Math.round((pe.sticky_s || 0) / 60)} min while the movement matched '${esc(pe.display || pe.name)}')</span>` : ""}${pe?.shift && pe.shift.name && pe.shift.name !== pe.name ? ` · mood shift: ${esc(pe.shift.display || pe.shift.name)} ${Math.round((pe.shift.intensity || 0) * 100)}%` : ""}${em.dominant && em.dominant.directional === false ? ' · <span class="acc-warn">no channel carries a direction this window — this is amplitude, not a state</span>' : ""}${em.dominant?.tied ? ` · <span class="acc-warn">+${em.dominant.tied} channel${em.dominant.tied > 1 ? "s" : ""} tied at this extreme (saturated tape — no single winner)</span>` : ""}</div>
           </div>
           <div class="bar" style="margin-top:8px;max-width:420px"><i class="pos" style="width:${clamp(pe ? (pe.intensity || 0) * 100 : pct, 2, 100)}%"></i></div>
           <div class="kv-row" style="margin-top:8px">
@@ -4129,6 +4329,7 @@ async function loadEmotion() {
 async function loadPhysics() {
   try {
     const sys = await api(`/api/systems?symbol=${S.symbol}`);
+    if (sys && sys.ok !== false) S.phLoadedAt = Date.now();  // LIVE badge
     const s = sys.systems?.[`${S.symbol}|${S.focusTf}`] || {};
     const ph = s.physics || {};
     $("#ph-scope").textContent = `${S.symbol} · ${S.focusTf.toUpperCase()}`;
@@ -4407,11 +4608,46 @@ async function drillEmergency() {
 /* ═══════════ BRAINS ═══════════ */
 async function loadBrains() {
   try {
-    const [geo, sys, bst] = await Promise.all([
+    const [geo, sys, bst, nn] = await Promise.all([
       api("/api/brain-geometry"),
       api(`/api/systems?symbol=${S.symbol}`),
       api("/api/brain/status").catch(() => null),
+      api("/api/nn/status").catch(() => null),
     ]);
+    // ── Part 3/4 strip: live NN metrics + per-trade mutation ──
+    try {
+      const mut = bst?.mutation || {};
+      const chip = $("#nn-chip");
+      if (chip && nn) {
+        chip.textContent = `gen ${mut.brain_generation ?? 0} · mut ${mut.mutations_applied ?? 0}`;
+        chip.style.color = "var(--green)";
+        chip.style.border = "1px solid var(--green)";
+      }
+      const wrap = $("#nn-mut");
+      if (wrap && nn) {
+        const att = nn.feature_attributions || {};
+        const top = Object.entries(att).slice(0, 6)
+          .map(([k, v]) => `${esc(k)} ${v >= 0 ? "+" : ""}${v}`).join(" · ");
+        wrap.innerHTML = `
+          <div class="kv"><span>nn_version</span><b>${esc(nn.nn_version || "—")}${nn.pretrained === false ? ' <span class="dim">(online-only)</span>' : ""}</b></div>
+          <div class="kv"><span>online_updates</span><b>${nn.online_updates ?? 0}</b></div>
+          <div class="kv"><span>rolling_nn_wr</span><b>${nn.rolling_nn_wr != null ? Math.round(nn.rolling_nn_wr * 100) + "%" : "—"} <span class="dim">n=${nn.rolling_n ?? 0}</span></b></div>
+          <div class="kv"><span>loss_ema</span><b>${nn.loss_ema ?? "—"}</b></div>
+          <div class="kv"><span>brain_generation</span><b>${mut.brain_generation ?? 0}</b></div>
+          <div class="kv"><span>mutations_applied</span><b>${mut.mutations_applied ?? 0}</b></div>
+          <div class="kv"><span>active_dominant_circuit</span><b>${esc(mut.active_dominant_circuit || "—")}</b></div>
+          <div class="kv"><span>brain_wr_delta</span><b>${mut.brain_wr_delta != null ? (mut.brain_wr_delta >= 0 ? "+" : "") + mut.brain_wr_delta : "—"}</b></div>
+          <div class="kv"><span>consolidated_wr</span><b>${mut.consolidated_wr != null ? Math.round(mut.consolidated_wr * 100) + "%" : "—"}</b></div>
+          <div class="kv"><span>mutation_rollback</span><b>${mut.mutation_rollback ?? 0}${(mut.mutation_rollback ?? 0) > 0 ? ' <span class="dim">· plastic reverted to last promoted checkpoint</span>' : ""}</b></div>
+          <div class="kv"><span>mutation mode</span><b>${esc(mut.mode || "parent")}${mut.shadow_active ? " · shadow trial" : ""}</b></div>`;
+        const attrEl = $("#nn-attr");
+        if (attrEl) {
+          attrEl.textContent = top
+            ? `feature attributions (last settle): ${top}`
+            : "feature attributions appear after the first settled trade with features";
+        }
+      }
+    } catch (e2) { /* strip optional */ }
     const s = sys.systems?.[`${S.symbol}|${S.focusTf}`] || {};
     const br = s.brain || {};
     const isReal = String(geo.connectome_source || "").includes("real");
@@ -5715,6 +5951,360 @@ async function loadSettings() {
   } catch { /* optional */ }
 }
 
+/* ═══════════ Price Action tab (2026-12 mandate Part 5) ═══════════ */
+/* Part 6: PA structure chart on PriceChart (LineChart.js) — OB/FVG
+   shaded zones w/ fill% (how far price has traded INTO the zone),
+   multi-day swing levels (1D/3D/7D) + Premium/Equilibrium/Discount,
+   liquidity-sweep markers, and the projected future-candle trigger
+   zone with a live countdown. The fib band canvas above stays. */
+async function drawPaStructChart(rep, sym, tf) {
+  const host = $("#pa-pchart");
+  if (!host) return;
+  try {
+    if (!host._pc) { host.innerHTML = ""; host._pc = new PriceChart(host); }
+    const pc = host._pc;
+    let bars = [];
+    try {
+      const cb = await api(`/api/candles?symbol=${sym}&tf=${tf}&n=240`);
+      bars = (cb && cb.bars) || [];
+    } catch (e) { bars = []; }
+    if (!Array.isArray(bars) || bars.length < 2) {
+      pc.setModel({ series: [], emptyText: "waiting for candles…" });
+      return;
+    }
+    const pts = bars
+      .map(b => ({ t: Number(b.t), p: Number(b.c), v: Number(b.v) || 0 }))
+      .filter(p => Number.isFinite(p.t) && p.p > 0);
+    if (pts.length < 2) {
+      pc.setModel({ series: [], emptyText: "waiting for candles…" });
+      return;
+    }
+    const last = pts[pts.length - 1];
+    // ── OB/FVG zones: time-bounded, fill% vs the last close ──
+    const zones = [];
+    for (const e of (rep.events || [])) {
+      const st = String(e.status || "");
+      if (!st.startsWith("VERIFIED") && !st.startsWith("STEP-1")) continue;
+      if (!Array.isArray(e.zone) || e.zone.length !== 2) continue;
+      const zlo = Number(e.zone[0]), zhi = Number(e.zone[1]);
+      const bt = Number(e.bar_t);
+      if (!(zhi > zlo) || !Number.isFinite(bt)) continue;
+      const bull = Number(e.direction || 0) > 0;
+      const fill = Math.max(0, Math.min(1,
+        bull ? (zhi - last.p) / (zhi - zlo) : (last.p - zlo) / (zhi - zlo)));
+      const ty = String(e.type || "zone");
+      zones.push({
+        from: zlo, to: zhi, t0: bt, t1: last.t, bull,
+        fillPct: fill,
+        color: bull ? "rgba(38,166,154,.13)" : "rgba(239,83,80,.13)",
+        fillColor: bull ? "rgba(38,166,154,.34)" : "rgba(239,83,80,.34)",
+        label: `${ty.toUpperCase()}${e.step2_ok ? "" : " ·pend"}`,
+      });
+    }
+    // ── multi-day swings (1D/3D/7D) + P/E/D lines ──
+    const levels = [];
+    const sw = rep.swings || {};
+    const dayMeta = [["1d", 1, "#667eea"], ["3d", 3, "#e6b93d"], ["7d", 7, "#2eb67d"]];
+    for (const [k, n, color] of dayMeta) {
+      const w = sw[k];
+      if (!w || !w.available) continue;
+      const hiV = Number(w.high), loV = Number(w.low);
+      if (!Number.isFinite(hiV) || !Number.isFinite(loV)) continue;
+      levels.push({ p: hiV, color, label: `${n}D H`, dash: true });
+      levels.push({ p: loV, color, label: `${n}D L`, dash: true });
+      levels.push({ p: (hiV + loV) / 2, color, label: `${n}D EQ`, dash: true });
+    }
+    const f = rep.fib || {};
+    if (f.available) {
+      if (Number.isFinite(Number(f.premium_from)))
+        levels.push({ p: Number(f.premium_from), color: "#f472b6", label: "PREMIUM", dash: true });
+      if (Number.isFinite(Number(f.low)) && Number.isFinite(Number(f.high)))
+        levels.push({ p: (Number(f.low) + Number(f.high)) / 2, color: "#e6b93d", label: "EQUILIBRIUM", dash: true });
+      if (Number.isFinite(Number(f.low)))
+        levels.push({ p: Number(f.low), color: "#60a5fa", label: "DISCOUNT", dash: true });
+    }
+    // ── liquidity-sweep markers ──
+    const sweepPts = [];
+    for (const e of (rep.events || [])) {
+      const hay = `${e.type || ""} ${e.kind || ""} ${e.detail || ""}`.toLowerCase();
+      if (!hay.includes("sweep")) continue;
+      let p = Number(e.level);
+      if (!Number.isFinite(p) && Array.isArray(e.zone) && e.zone.length === 2)
+        p = (Number(e.zone[0]) + Number(e.zone[1])) / 2;
+      const bt = Number(e.bar_t);
+      if (Number.isFinite(p) && Number.isFinite(bt)) sweepPts.push({ t: bt, p });
+    }
+    const overlays = sweepPts.length
+      ? [{ mark: true, pts: sweepPts, color: "#f472b6", label: "SWEEP" }]
+      : [];
+    // ── projected future-candle trigger zone (countdown drawn inside) ──
+    const fc = rep.forecast || {};
+    const tzv = fc.trigger_price_zone || rep.trigger_price_zone;
+    const pT = Number(fc.projected_at_epoch || rep.projected_at_epoch);
+    let triggerZone = null;
+    if (Array.isArray(tzv) && tzv.length === 2
+        && Number.isFinite(Number(tzv[0])) && Number.isFinite(Number(tzv[1]))
+        && Number.isFinite(pT) && pT > 0) {
+      triggerZone = {
+        t0: last.t, t1: pT,
+        lo: Math.min(Number(tzv[0]), Number(tzv[1])),
+        hi: Math.max(Number(tzv[0]), Number(tzv[1])),
+      };
+    }
+    pc.setModel({
+      series: [{ pts, color: "#e8e8f2" }],
+      zones,
+      levels,
+      overlays,
+      triggerZone,
+      nowT: last.t,
+      ma: 20,
+      ariaLabel: "PA structure chart: OB and FVG zones with fill, "
+        + "1D/3D/7D swing levels, premium equilibrium discount, "
+        + "liquidity sweeps, projected trigger zone",
+    });
+  } catch (err) {
+    /* overlays are additive — never break the PA tab for them */
+  }
+}
+
+/* Part-3: PA structure for the MAIN LineChart — S/R levels, FVG/OB
+   zones, trendlines, sweep markers and NAMED pattern markers, built
+   from the cached /api/price-action report (VERIFIED + STEP-1, the
+   same set the PA tab draws). Non-contract levels stay annotations —
+   they never scale the Y domain (see LineChart domain block). */
+function paMainChartExtras(lastT, tfm) {
+  const out = { levels: [], zones: [], overlays: [] };
+  const rep = S.paReport;
+  if (!rep || S.paReportKey !== `${S.symbol}|${S.focusTf}`) return out;
+  const events = rep.events || [];
+  const ok = e => {
+    const st = String(e.status || "");
+    return st.startsWith("VERIFIED") || st.startsWith("STEP-1");
+  };
+  // ── S/R + swing matrix levels ──
+  const sw = rep.swings || {};
+  for (const [k, n, color] of [["1d", 1, "#667eea"], ["3d", 3, "#e6b93d"],
+                               ["7d", 7, "#2eb67d"]]) {
+    const w = sw[k];
+    if (!w || !w.available) continue;
+    if (Number.isFinite(Number(w.high)))
+      out.levels.push({ p: Number(w.high), color, label: `${n}D H`, dash: true });
+    if (Number.isFinite(Number(w.low)))
+      out.levels.push({ p: Number(w.low), color, label: `${n}D L`, dash: true });
+  }
+  for (const e of events) {
+    if (!ok(e)) continue;
+    if (e.type === "ROLE_FLIP" && Number.isFinite(Number(e.level)))
+      out.levels.push({ p: Number(e.level), color: "#f472b6",
+        label: (e.direction > 0 ? "S↑" : "R↓") + " flip", dash: true });
+    if (e.type === "LIQUIDITY" && Number.isFinite(Number(e.level)))
+      out.levels.push({ p: Number(e.level), color: "#94a3b8",
+        label: String(e.kind || "LIQ").slice(0, 14), dash: true });
+    // ── FVG / OB zones (time-bounded, fill % vs last price) ──
+    if (Array.isArray(e.zone) && e.zone.length === 2
+        && Number.isFinite(Number(e.zone[0])) && Number.isFinite(Number(e.zone[1]))
+        && Number.isFinite(Number(e.bar_t))) {
+      const zlo = Number(e.zone[0]), zhi = Number(e.zone[1]);
+      if (zhi > zlo) {
+        const bull = Number(e.direction || 0) > 0;
+        const fill = Math.max(0, Math.min(1,
+          bull ? (zhi - lastT.p) / (zhi - zlo) : (lastT.p - zlo) / (zhi - zlo)));
+        out.zones.push({ from: zlo, to: zhi, t0: Number(e.bar_t), t1: lastT.t,
+          bull, fillPct: fill,
+          color: bull ? "rgba(38,166,154,.10)" : "rgba(239,83,80,.10)",
+          fillColor: bull ? "rgba(38,166,154,.30)" : "rgba(239,83,80,.30)",
+          label: `${String(e.type || "zone").toUpperCase()}${e.step2_ok ? "" : " ·pend"}` });
+      }
+    }
+    // ── sweeps + named patterns as point markers ──
+    if (e.type === "SWEEP" && Number.isFinite(Number(e.level))
+        && Number.isFinite(Number(e.bar_t)))
+      out.overlays.push({ mark: true, color: "#f472b6", label: "SWEEP",
+        pts: [{ t: Number(e.bar_t), p: Number(e.level) }] });
+    if (e.type === "PATTERN" && Number.isFinite(Number(e.price))
+        && Number.isFinite(Number(e.bar_t)))
+      out.overlays.push({ mark: true,
+        color: Number(e.direction || 0) < 0 ? "#ef4444" : "#26a69a",
+        label: String(e.pattern || "PATTERN").slice(0, 16),
+        pts: [{ t: Number(e.bar_t), p: Number(e.price) }] });
+    // ── trendlines: segment + slope extension to now ──
+    if (e.type === "TRENDLINE" && e.line
+        && Number.isFinite(Number(e.line.t0)) && Number.isFinite(Number(e.line.t1))) {
+      const mps = Number(e.line.m || 0) / Math.max(1, tfm * 60); // price/sec
+      const t1 = Number(e.line.t1), p1 = Number(e.line.p1);
+      out.overlays.push({ color: "#60a5fa", dash: true,
+        label: String(e.kind || "trendline").slice(0, 18),
+        pts: [{ t: Number(e.line.t0), p: Number(e.line.p0) },
+              { t: t1, p: p1 },
+              { t: lastT.t, p: p1 + mps * Math.max(0, lastT.t - t1) }] });
+    }
+  }
+  // keep the main chart readable
+  out.overlays = out.overlays.slice(-14);
+  out.levels = out.levels.slice(-10);
+  return out;
+}
+
+/* Part-6: live PA tick — extends the structure chart to the live
+   price without a refetch (the 5 s pa-live poll re-fetches candles,
+   zones and levels).  No-op before the first draw. */
+function paLiveTick() {
+  const host = $("#pa-pchart");
+  const pc = host && host._pc;
+  const lp = S.prices?.[S.symbol];
+  if (pc && lp > 0 && typeof pc.tick === "function") pc.tick(lp);
+}
+
+/* Per-view LIVE badge: age = now − that view's own last successful
+   fetch.  ○ before the first load, gold past 20 s (a stalled view
+   says so instead of pretending). */
+function renderViewLiveDots() {
+  const ages = { "pa-live": S.paFetchAt, "fl-live": S.lastHttpAt,
+                 "em-live": S.emLoadedAt, "ph-live": S.phLoadedAt };
+  for (const [id, at] of Object.entries(ages)) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    const a = at ? Math.round((Date.now() - at) / 1000) : null;
+    el.textContent = a == null ? "○ LIVE"
+      : (a <= 8 ? "● LIVE" : `● LIVE · ${a}s`);
+    el.classList.toggle("stale", a != null && a > 20);
+  }
+}
+
+async function loadPriceAction() {
+  const sym = S.symbol || "ETH";          // was S.sym — never assigned,
+  const tf = S.focusTf || "tf1";          // the tab fetched ETH|tf1 always
+  try {
+    const r = await api(`/api/price-action/${sym}?tf=${tf}`);
+    if (!r || r.ok === false) throw new Error((r && r.error) || "failed");
+    S.paReport = r;                       // fed to the MAIN chart too
+    S.paReportKey = `${sym}|${tf}`;
+    S.paFetchAt = Date.now();
+    const tfm = ({ tf1: 40, tf2: 60, tf3: 130, tf4: 247, tf5: 360 }[tf]) || 40;
+    const scope = $("#pa-scope");
+    if (scope) scope.textContent =
+      `${sym} · ${tfm}min · ${r.bars || 0} bars · ${r.tape && r.tape.simulated ? "SIMULATED" : "REAL"}`;
+    const sw = r.swings || {};
+    const dayRow = (k) => {
+      const w = sw[k];
+      if (!w || !w.available) return `${k} —`;
+      return `${k} ${w.structure} · H ${fmt(w.high)} L ${fmt(w.low)}`;
+    };
+    $("#pa-swings").innerHTML =
+      `<span class="kv">${dayRow("1d")}</span>` +
+      `<span class="kv">${dayRow("3d")}</span>` +
+      `<span class="kv">${dayRow("7d")}</span>`;
+    const intra = r.intraday || {};
+    $("#pa-fib").innerHTML =
+      `<span class="kv">intraday ${intra.available ? `${intra.structure} · pivots H${intra.pivot_highs}/L${intra.pivot_lows}` : "—"}</span>`;
+    const f = r.fib || {};
+    if (f.available) {
+      $("#pa-fib").innerHTML +=
+        `<span class="kv">range ${fmt(f.low)}–${fmt(f.high)}</span>` +
+        `<span class="kv">retracement ${(f.retracement * 100).toFixed(1)}%</span>` +
+        `<span class="kv">zone ${f.zone}</span>` +
+        `<span class="kv">premium from ${fmt(f.premium_from)}</span>`;
+    }
+    const c = r.counts || {};
+    $("#pa-counts").innerHTML =
+      `<span class="kv">✅ VERIFIED (2/2) ${c.verified || 0}</span>` +
+      `<span class="kv">⏳ STEP-1 ONLY ${c.step1_only || 0}</span>` +
+      `<span class="kv">❌ REJECTED ${c.rejected || 0}</span>`;
+    const tbody = $("#pa-table tbody");
+    if (tbody) {
+      const evs = (r.events || []).filter(e =>
+        (e.status || "").startsWith("VERIFIED") ||
+        (e.status || "").startsWith("STEP-1"));
+      tbody.innerHTML = evs.slice(0, 18).map(e => {
+        const dir = e.direction > 0 ? "▲ UP" : e.direction < 0 ? "▼ DOWN" : "—";
+        const lvl = e.zone ? `${fmt(e.zone[0])}–${fmt(e.zone[1])}`
+          : e.level ? fmt(e.level) : "—";
+        const delta = e.source_agreement_bps == null ? "—"
+          : e.source_agreement_bps + " bps";
+        // Part 6: Step-1 (OHLCV variance ≤0.05%) + Step-2 (close hold +
+        // volume/orderflow) pass/fail badges, the exact required trigger
+        // price and the exact UTC+IST stamps per structure.
+        const b1 = e.step1_ok == null ? "—"
+          : `<span class="badge s1 ${e.step1_ok ? "ok" : "bad"}">S1 ${e.step1_ok ? "PASS" : "FAIL"}</span>`;
+        const b2 = e.step2_ok == null ? ""
+          : `<span class="badge s2 ${e.step2_ok ? "ok" : "bad"}">S2 ${e.step2_ok ? "PASS" : "FAIL"}</span>`;
+        const trig = Number.isFinite(Number(e.required_trigger_price))
+          ? fmt(Number(e.required_trigger_price)) : "—";
+        const ts = [e.created_utc, e.confirmed_ist].filter(Boolean)
+          .join(" · ") || e.created_ist || "—";
+        return `<tr><td>${e.type || ""}</td>` +
+          `<td>${e.detail || e.pattern || "—"}</td><td>${lvl}</td><td>${dir}</td>` +
+          `<td>${delta}</td><td>${b1}${b2}</td><td>${trig}</td>` +
+          `<td style="font-size:10px;white-space:nowrap">${ts}</td>` +
+          `<td>${e.status || ""}</td></tr>`;
+      }).join("");
+    }
+    const fc = r.forecast || {};
+    const trig = fc.trigger_price_zone || [];
+    $("#pa-forecast").innerHTML =
+      `<span class="kv">close ${fc.projected_at_ist || ""}</span>` +
+      `<span class="kv">(${fc.projected_at_utc || ""})</span>` +
+      `<span class="kv">formation ${fc.formation_in_minutes != null ? fc.formation_in_minutes + " min" : "—"}</span>` +
+      `<span class="kv">trigger ${trig.length ? fmt(trig[0]) + "–" + fmt(trig[1]) : "—"}</span>` +
+      `<span class="kv">p(complete) ${fc.historical_completion_prob == null ? "—" : fc.historical_completion_prob}</span>` +
+      `<span class="kv">post-WR ${fc.post_formation_win_rate == null ? "—" : fc.post_formation_win_rate}</span>`;
+    $("#pa-score").innerHTML =
+      `<span class="kv">pa_score ${r.pa_score ?? 0}</span>` +
+      `<span class="kv">pa_direction ${(r.pa_direction || 0) > 0 ? "▲ LONG" : (r.pa_direction || 0) < 0 ? "▼ SHORT" : "—"}</span>` +
+      `<span class="kv">total ${c.total || 0}</span>` +
+      `<span class="kv">generated ${r.generated_at ? new Date(r.generated_at * 1000).toLocaleTimeString() : ""}</span>`;
+    const src = r.sources || {};
+    $("#pa-src").textContent =
+      `sources: ${src.a || ""} · ${src.b || ""}` +
+      (src.agreement ? ` · agreement ${JSON.stringify(src.agreement)}` : "");
+    drawPaChart(r);
+    drawPaStructChart(r, sym, tf);   // Part 6: OB/FVG/swings/sweep/trigger overlays
+  } catch (e) {
+    $("#pa-swings").innerHTML = `<span class="kv">⚠ ${e.message || e}</span>`;
+  }
+}
+
+function drawPaChart(rep) {
+  const cv = $("#pa-chart");
+  if (!cv || !cv.getContext) return;
+  const ctx = cv.getContext("2d");
+  const W = cv.width = cv.clientWidth || 640, H = 220;
+  ctx.clearRect(0, 0, W, H);
+  const f = rep.fib || {};
+  ctx.fillStyle = "rgba(139,92,246,.07)";
+  ctx.fillRect(0, 0, W, 30);
+  ctx.strokeStyle = "rgba(139,92,246,.35)";
+  ctx.strokeRect(0, 88, W, 44);
+  ctx.fillStyle = "rgba(34,197,94,.07)";
+  ctx.fillRect(0, 178, W, 42);
+  ctx.strokeStyle = "rgba(139,92,246,.5)";
+  ctx.fillStyle = "rgba(226,232,255,.85)";
+  ctx.font = "11px sans-serif";
+  if (f.available) {
+    ctx.fillText(`premium ≥ ${fmt(f.premium_from)}`, 8, 18);
+    ctx.fillText(`equilibrium @ ${fmt((f.low + f.high) / 2)}`, 8, 112);
+    ctx.fillText(`discount ≤ ${fmt(f.low)}`, 8, 200);
+  } else {
+    ctx.fillText("collecting daily swing — tape resample fills 1D/3D/7D", 8, 18);
+  }
+  const evs = (rep.events || []).filter(e =>
+    (e.status || "").startsWith("VERIFIED"));
+  let x = 120;
+  evs.slice(0, 8).forEach(e => {
+    const up = (e.direction || 0) > 0;
+    ctx.fillStyle = up ? "#22c55e" : "#ef4444";
+    ctx.fillText(`${(e.pattern || e.type || "").slice(0, 12)} ${up ? "▲" : "▼"}`, x, 150);
+    x += 130;
+    if (x > W - 110) x = 120;
+  });
+  const trig = (rep.forecast || {}).trigger_price_zone;
+  if (trig && trig.length === 2) {
+    ctx.fillStyle = "#e6c76e";
+    ctx.fillText(`trigger ${fmt(trig[0])}–${fmt(trig[1])}`, W - 170, 60);
+  }
+}
+
 /* ═══════════ boot overlay + timers ═══════════ */
 let bootDeadline = 0;
 function renderBoot(snap) {
@@ -5799,12 +6389,33 @@ setInterval(() => {
     const bc = $("#boot-clock");
     if (bc) bc.textContent = `${Math.floor(rem / 60)}:${String(Math.floor(rem % 60)).padStart(2, "0")}`;
   }
+  // 1b) LIVE heartbeat strip (Part 1.3) — 1 Hz from state we already
+  //     hold: last tick/REST time, active-trade count, settled counter.
+  try { renderLiveChip(); } catch (e) { /* chip optional */ }
   // 2) REST safety net every other tick (~2s) — keeps header honest.
   //    Coalesced: one snapshot request in flight at a time, latest wins.
   if (_tickN % 2 === 0 && Date.now() - S.lastMsgAt >= 4000) {
     schedRun("snapshot", () => api("/api/snapshot").then(applySnapshot));
   }
-  if (_tickN % 5 === 0) { pollChartLink(); pollBacktest(); }
+  if (_tickN % 5 === 0) { pollChartLink(); pollBacktest(); pollProfitBook(); }
+  // settled-trade counter stays honest even when the WS event is missed
+  if (_tickN % 10 === 0) {
+    schedRun("predstats", () => api("/api/predictions/stats")
+      .then(j => { if (j && j.ok !== false) S.predStats = j; })
+      .catch(() => {}));
+  }
+  // Part-6 LIVE views: while a data tab is open it re-polls itself at
+  // 5 s cadence — PA (swings/fib/table/forecast/charts), emotion and
+  // physics — inside THE one master scheduler (never a 2nd setInterval).
+  // Formula Lab + dashboard ride the snapshot poll already.
+  if (_tickN % 5 === 0) {
+    if (S.view === "priceaction") schedRun("pa-live", loadPriceAction);
+    else if (S.view === "emotion") schedRun("emo-live", loadEmotion);
+    else if (S.view === "physics") schedRun("phx-live", loadPhysics);
+  }
+  // 1 Hz per-view LIVE badge age — measured from each view's own last
+  // successful fetch (S.paFetchAt / S.emLoadedAt / …), never guessed.
+  try { renderViewLiveDots(); } catch (e2) { /* badges optional */ }
   // issue 3: analyse REST reconciliation runs on THIS timer (every ~2 s
   // while a poll budget is open) — never a second setInterval (H-2)
   if (_tickN % 2 === 0 && S._anPollUntil && Date.now() < S._anPollUntil) {
@@ -5817,6 +6428,22 @@ setInterval(() => {
       // server-side watchdog heal it
       if (h.clock) S.clockInfo = h.clock;
       if (h.brain?.state) S.brainLive = h.brain;
+      // Part 6: LIVE MARKET vs SIM TAPE source pill + delivery latency
+      // (feed.stats() in /api/health — which tape is on screen is never
+      // a guess; sim says WHY: real_reason carries the failed attempts)
+      const _fs = h.feed_stats || {};
+      const _sp = $("#src-pill");
+      if (_sp) {
+        const _live = !_fs.simulated && _fs.mode === "binance";
+        const _age = _fs.last_delivery_age_s;
+        _sp.textContent = (_live ? "● LIVE MARKET" : "◐ SIM TAPE")
+          + (_age != null ? ` · ${Math.round(_age)}s latency` : "");
+        _sp.className = "feed-chip" + (_live ? " live" : "");
+        _sp.style.color = _live ? "var(--green)" : "#e6b93d";
+        _sp.title = _live
+          ? `live · ${_fs.source || "binance"} · ${_fs.ticks_per_s ?? "?"} ticks/s · ${_fs.label || ""}`
+          : (_fs.real_reason || "simulated tape — exchange unreachable, retrying every 30 s");
+      }
       if (!h.commit || h.commit === "?") return;
       if (!S._commit) { S._commit = h.commit; return; }
       if (h.commit !== S._commit && !S._reloaded) {
@@ -5983,6 +6610,67 @@ async function pollBacktest() {
 }
 pollBacktest();   // repeats via the tick loop below (one clock, H-2)
 
+/* ═══════════ profit book (net of fees + India VDA tax) ═══════════ */
+async function pollProfitBook() {
+  const now = Date.now();                    // 5-min self-throttle
+  if (S._pbAt && now - S._pbAt < 290000) return;
+  S._pbAt = now;
+  try {
+    const d = await api("/api/profit-book");
+    const box = $("#pb-panel"); if (!box) return;
+    if (!d.ok) { box.innerHTML = `<div class="dim pad">${esc(d.reason || "no profit book yet")}</div>`; return; }
+    const row = (n, r, hl) => r ? `<tr${hl ? ' style="font-weight:600"' : ""}><td>${n}</td>
+      <td class="mono">${esc(r.start)} → ${esc(r.end)}</td>
+      <td class="mono" style="color:${r.net_liquidation_x > 1 ? "var(--green)" : "var(--red)"}">${r.net_liquidation_x.toFixed(3)}×</td>
+      <td class="mono" style="color:${(r.cagr || 0) > 0 ? "var(--green)" : "var(--red)"}">${(100 * (r.cagr || 0)).toFixed(1)}%</td>
+      <td class="mono">${r.sharpe.toFixed(2)}</td>
+      <td class="mono" style="color:var(--red)">${(100 * r.maxdd).toFixed(1)}%</td>
+      <td class="mono">${(100 * r.fees_paid).toFixed(2)}%</td>
+      <td class="mono">${(100 * r.tax_paid_realised).toFixed(1)}%</td></tr>` : "";
+    const v = d.verdict || {};
+    const sel = d.selected || {};
+    const banner = (v.oos_net_positive && v.oos_cagr_positive && v.oos_beats_ew)
+      ? `<div class="hint" style="color:var(--green)">✓ OOS net-positive after ALL costs · beats equal-weight buy&hold</div>`
+      : `<div class="hint" style="color:var(--red)">✗ OOS did not clear every gate — see disclosures</div>`;
+    const p = d.position;
+    let holdLine = "";
+    if (p) {
+      const above = (p.regime || []).filter(r => r.above).map(r => r.sym);
+      const below = (p.regime || []).filter(r => !r.above).map(r => r.sym);
+      const body = p.action === "CASH"
+        ? `<b style="color:var(--green)">HOLD CASH</b> <span class="dim">— nothing is above its ${p.config.sma}-day line, the book is out of the market</span>`
+        : p.holdings.map(h => `<b>${esc(h.sym)}</b> ${(100 * h.weight).toFixed(0)}%`).join(" · ")
+          + ` <span class="dim">· cash ${(100 * p.cash_weight).toFixed(0)}%</span>`;
+      holdLine = `<div class="hint" style="font-size:12px">▶ WHAT TO HOLD NOW — ${body}<br>
+        <span class="dim">decided ${esc(p.decided_at)} · tape ${esc(p.as_of)} · next rebalance ${esc(p.next_month_end)}
+        · above ${p.config.sma}d: ${above.length ? esc(above.join(", ")) : "none"}${below.length ? " · below: " + esc(below.join(", ")) : ""}</span></div>`;
+    } else if (d.position_error) {
+      holdLine = `<div class="hint">position unavailable: ${esc(d.position_error)}</div>`;
+    }
+    const hOos = (d.oos || {}).hits, hEw = (d.oos_ew_benchmark || {}).hits;
+    const hitLine = (hOos && hOos.period_hit_pct != null)
+      ? `<div class="hint dim" style="font-size:11px">hit rate (OOS): <b style="color:var(--ink)">${hOos.period_hit_pct}%</b> of month-periods positive (${hOos.periods_pos}/${hOos.periods}) · days ${hOos.day_hit_pct}% · EW buy&amp;hold ${hEw && hEw.period_hit_pct != null ? hEw.period_hit_pct + "%" : "—"}</div>`
+      : "";
+    const ref = d.reference_v3_oos;
+    const refLine = ref
+      ? `<div class="hint dim" style="font-size:11px">v3-rule reference, same window: ${Number(ref.net_liquidation_x).toFixed(3)}× · hit ${ref.hits && ref.hits.period_hit_pct != null ? ref.hits.period_hit_pct + "%" : "—"} (previous rule's pick — both walks disclosed)</div>`
+      : "";
+    box.innerHTML = `${banner}${holdLine}${hitLine}${refLine}
+      <div class="hint">selected on IS only: <b class="mono">${esc(sel.mode || "?")}${sel.sma_w ? " sma" + sel.sma_w : ""}${sel.vol_target ? " vt" + sel.vol_target : ""}</b>
+      · fee ${d.costs?.fee_rt_bps ?? "—"} bps RT · VDA tax ${d.costs ? (100 * d.costs.vda_tax_rate).toFixed(1) : "—"}%</div>
+      <table class="tbl"><thead><tr><th>BOOK</th><th>WINDOW</th><th>NET (all-in)</th><th>CAGR</th><th>SHARPE</th><th>MAXDD</th><th>FEES</th><th>TAX</th></tr></thead><tbody>
+      ${row("IS selected", d.is)}${row("OOS", d.oos, true)}${row("OOS @ venue fee", d.oos_at_venue_fee)}
+      ${row("OOS EW buy&hold", d.oos_ew_benchmark)}${row("FULL sample", d.full_sample)}
+      </tbody></table>
+      <details style="margin-top:6px"><summary class="dim" style="cursor:pointer">disclosures (${(d.disclosures || []).length})</summary>
+      ${(d.disclosures || []).map(x => `<div class="hint">• ${esc(x)}</div>`).join("")}</details>`;
+    const meta = $("#pb-meta");
+    if (meta) meta.textContent = `artifact ${String(d.artifact || "").split("/").pop()} · generated ${esc(d.generated_at || "")}`;
+  } catch { /* warming up */ }
+}
+pollProfitBook();   // repeats via the tick loop below
+
+
 /* ═══════════ snapshot / tick plumbing ═══════════ */
 // s.serverOffset re-anchors on EVERY message (advice H-2): the countdown
 // never drifts with the client's wall clock.
@@ -6032,6 +6720,13 @@ function applySnapshot(snap) {
   // live formula charts keep redrawing from the ring while the tab is open
   if (S.view === "formulas") {
     try { drawSparks(S.fvBackfill || {}); } catch (e) { /* sparks optional */ }
+  }
+  // Part-6: the PA tab is live — schematic redraw from the cached
+  // report every cycle, plus a live-price tick on the structure chart
+  // (candles/overlays refresh on the 5 s pa-live poll).
+  if (S.view === "priceaction") {
+    try { if (S.paReport) drawPaChart(S.paReport); } catch (e) { /* schematic */ }
+    try { paLiveTick(); } catch (e) { /* tick optional */ }
   }
   // honesty: tape chip AFTER content render (feed stats carry source/label)
   const fchip = $("#feed-chip");
@@ -6180,6 +6875,7 @@ function connectWS() {
 /* ═══════════ events ═══════════ */
 function bindGlobal() {
   $("#nw-refresh")?.addEventListener("click", loadNews);
+  $("#pa-refresh")?.addEventListener("click", loadPriceAction);
   $("#nw-drill")?.addEventListener("click", drillEmergency);
   $("#hs-reload")?.addEventListener("click", loadHistory);
   $("#mind-refresh")?.addEventListener("click", () => loadMind(true));
@@ -6341,7 +7037,7 @@ window.addEventListener("unhandledrejection", e => {
     const tf = localStorage.getItem("focusTf");
     if (tf && TF.includes(tf)) S.focusTf = tf;
   } catch (e) { /* private mode */ }
-  buildRail(); buildTabs(); buildToolbar(); buildQuads(); bindGlobal(); bindAnalyse(); bindAutoChip(); loadCells(); bindChartSrc(); bindTrading(); bindDemoSync(); bindRiskCalc(); syncAnalyseButton(); bindAllTf(); renderDashboardMode();
+  buildRail(); buildTabs(); buildToolbar(); buildQuads(); bindGlobal(); bindAnalyse(); bindAutoChip(); bindAbstention(); loadCells(); bindChartSrc(); bindTrading(); bindDemoSync(); bindRiskCalc(); syncAnalyseButton(); bindAllTf(); renderDashboardMode(); refreshAnalyseIdle();
   connectWS();
   api("/api/snapshot").then(applySnapshot).catch(() => {});
   // REST safety net lives in the single master setInterval below (H-2)

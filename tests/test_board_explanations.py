@@ -20,12 +20,29 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 APP_JS = (ROOT / "static" / "app.js").read_text()
 INDEX_HTML = (ROOT / "static" / "index.html").read_text()
-ENGINE_PY = (ROOT / "app" / "engine.py").read_text()
+def _engine_src() -> str:
+    """app/engine.py plus the Part-1 extracted modules.
+
+    Source pins read the WHOLE engine: methods moved into
+    engine_features/tiers/analyse/serialize/continuous still carry
+    the exact code these tests assert on.
+    """
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "app"
+    return "".join((root / p).read_text() for p in (
+        "engine.py", "engine_features.py", "engine_tiers.py",
+        "engine_analyse.py", "engine_serialize.py",
+        "engine_continuous.py"))
+
+
+ENGINE_PY = _engine_src()
 HOLD_PY = (ROOT / "app" / "hold_policy.py").read_text()
 SLEEVES_PY = (ROOT / "app" / "sleeves.py").read_text()
 
 
 # ── 1. the badge must never contradict its own chip ────────────────────
+
+
 def test_regime_conflict_has_one_definition_used_by_both_write_paths():
     """The conflict was computed ONLY inside analyse.
 

@@ -390,12 +390,15 @@ _SHIP_CACHE: dict[str, Any] | None = None
 def artifact_ship_verdict() -> dict[str, Any]:
     """Did the shipped artifact pass its own pre-registered ship gates?
 
-    ``backtest/gates18.py`` is the acceptance bar these tiers were
-    defined against (gate (i) row+era viability, gate (ii) mean REAL
-    win rate beating the v8 reference, gate (iii) >= 4 holdout-verified
-    cells).  The tiers below used to be granted from the per-cell
-    ``targets`` flags alone, which let a FAILING artifact keep handing
-    out ``HOLD-OUT VERIFIED`` badges.  Cached: the artifact is a file
+    The pre-registered bar was gate (i) row+era viability, gate (ii)
+    mean REAL win rate beating the v8 reference, gate (iii) >= 4
+    holdout-verified cells.  The v8 reference artifact and its runner
+    (``backtest/gates18.py``) were purged in the 2026-12-13 Part-1
+    rebuild as rejected-experiment dumps, so gate (ii) now honestly
+    reports ``v8_reference: None`` and never certifies.  The tiers
+    below used to be granted from the per-cell ``targets`` flags
+    alone, which let a FAILING artifact keep handing out
+    ``HOLD-OUT VERIFIED`` badges.  Cached: the artifact is a file
     on disk, read once per process.
     """
     global _SHIP_CACHE
@@ -412,15 +415,9 @@ def artifact_ship_verdict() -> dict[str, Any]:
                     if isinstance(c, dict)
                     and (c.get("selected") or {}).get("full", {})
                     .get("row_wr_net") is not None]
+            # v8 reference artifact purged (2026-13 Part-1 rebuild: rejected
+            # experiment dump) — gate (ii) can no longer certify, honestly.
             ref = None
-            try:
-                ref_path = os.path.join(
-                    os.path.dirname(os.path.dirname(
-                        os.path.abspath(__file__))),
-                    "backtest", "results", "v8_net_reference.json")
-                ref = float(json.load(open(ref_path))["mean_row_wr_net"])
-            except Exception:
-                ref = None
             mean_net = (sum(nets) / len(nets)) if nets else None
             out = {
                 "checked": True,
@@ -1527,15 +1524,44 @@ class CellLockBook:
 
     def enabled(self) -> bool:
         """HOLD_CELL_LOCKS=1 forces on (tests), =0 forces off.
-        Under pytest the lock is off by default so legacy suites that
-        analyse the same cell repeatedly keep working; the lock tests
-        force it on.  Production (no env): always on."""
+
+        The DEFAULT is config.HOLD_CELL_LOCKS_DEFAULT — hardcoded 0 in
+        version control (Part 6 permanence): continuous mode must never
+        stall behind a per-cell timer — ``/api/analyse`` only ever
+        refuses when the operator explicitly opted in with
+        ``HOLD_CELL_LOCKS=1``.  Legacy suites keep working either way;
+        the lock tests force it on with =1."""
+        from .config import HOLD_CELL_LOCKS_DEFAULT
         v = os.environ.get("HOLD_CELL_LOCKS")
         if v == "1":
             return True
         if v == "0":
             return False
-        return not os.environ.get("PYTEST_CURRENT_TEST")
+        return HOLD_CELL_LOCKS_DEFAULT == 1
+
+    def sweep(self, now: float | None = None) -> list[str]:
+        """Drop expired (uncleared) locks and corrupt future anchors.
+
+        A lock's lifetime is exactly one bar of its timeframe (armed at
+        click, ``until = armed + TF minutes``), so ``until <= now`` IS
+        the one-bar-interval age test — an entry that outlived its
+        window without being cleared can never refuse a fresh cycle.
+        An ``until`` sitting in the future by MORE than one bar is a
+        corrupt anchor from a stale run and is dropped the same way.
+        Returns the keys removed so the watchdog can log the expiry and
+        force a fresh evaluation cycle.
+        """
+        now = float(now if now is not None else time.time())
+        removed: list[str] = []
+        for key, until in list(self._locks.items()):
+            tf = key.split("|", 1)[-1]
+            bar_s = float(TF_MINUTES.get(tf, 22)) * 60.0
+            if until <= now or until - now > bar_s + 1.0:
+                self._locks.pop(key, None)
+                removed.append(key)
+        if removed:
+            self._save()
+        return removed
 
     def remaining(self, symbol: str, tf: str,
                   now: float | None = None) -> float:

@@ -32,9 +32,50 @@ from __future__ import annotations
 import json
 import os
 
-from .data import Bar, FRICTION_BPS
-from .wr_matrix import RATIOS, TRAIN_FRAC, settle
 from app.sidechain import resolve
+
+from .data import Bar
+from .per_tf_real import load_bars as _load_bars
+from .rr_flip import RROuter
+from .wr_matrix import RATIOS, TRAIN_FRAC, settle
+from .wr_matrix import SYMS as _PAIRS
+
+#: the mandate's cheap liquidity-sweep fade (20-bar hh/ll wick +
+#: close-back, fade only when the chain chased) — the offline half of
+#: the Part-2 anti-trap; the same rule runs live in
+#: engine._direction_ladder.  Capture receipt: test 58.2% -> 59.5%.
+_CRYPTO_ROOT = os.environ.get("CRYPTO_DATA") or "/tmp/crypto"
+
+
+def _sweep_flags(rows: list[dict]) -> dict[tuple, int]:
+    """PA-rejection (fade) direction per (sym, tf, t) from the tape."""
+    import bisect
+    flags: dict[tuple, int] = {}
+    by_sym: dict[str, list[dict]] = {}
+    for r in rows:
+        by_sym.setdefault(r["sym"], []).append(r)
+    for sym, srows in by_sym.items():
+        pair = _PAIRS.get(sym)
+        if not pair:
+            continue
+        try:
+            bars = _load_bars(_CRYPTO_ROOT, pair)
+        except Exception:  # noqa: BLE001, S112 — tape absent → no flags
+            continue
+        ts = [b.t for b in bars]
+        for r in srows:
+            i = bisect.bisect_right(ts, int(r["t"])) - 1
+            if i < 21 or i >= len(ts) or ts[i] != int(r["t"]):
+                continue
+            win = bars[i - 20:i]
+            hh = max(b.h for b in win)
+            ll = min(b.l for b in win)
+            cur = bars[i]
+            if cur.l < ll and cur.c > ll:
+                flags[(r["sym"], r["tf"], int(r["t"]))] = 1
+            elif cur.h > hh and cur.c < hh:
+                flags[(r["sym"], r["tf"], int(r["t"]))] = -1
+    return flags
 
 CAPTURE = os.path.join(os.path.dirname(__file__), "results",
                        "wr_matrix_capture.json")
@@ -52,6 +93,7 @@ def replay(rows: list[dict]) -> list[dict]:
     """Settle every decision point through the shipped resolver."""
     trades = []
     skipped_no_stop = 0
+    sweep = _sweep_flags(rows)
     for r in rows:
         e = {
             "cell": (r["sym"], r["tf"]),
@@ -70,6 +112,9 @@ def replay(rows: list[dict]) -> list[dict]:
             "tape_regime": r.get("tape_regime") or {},
             "last_side": int(r["last_side"] or 0),
         }
+        _pr = sweep.get((r["sym"], r["tf"], int(r["t"])))
+        if _pr:
+            e["pa_rejection"] = _pr
         side, source, _trace = resolve(e)
         sl_dist = float((r.get("sl_d") or {}).get(str(side)) or 0.0)
         if sl_dist <= 0:
@@ -105,6 +150,88 @@ def main() -> None:
             if tr["sym"] == sym and tr["tf"] == tf:
                 tr["set"] = "train" if tr["t"] in train_ts else "test"
 
+    # ── Part-3: per-cell chain challenge (train-only, one challenger) ──
+    # The shipped CELL_CHAIN picked each cell's order by TRAIN WR among
+    # six candidates (same capture, same protocol). Re-run that exact
+    # comparison with ONE more candidate — CHAIN_ORDERS["edge_after_brain"]
+    # (edge below brain) — and adopt the challenger only where it wins the
+    # cell's train slice outright. Engine CELL_CHAIN is untouched.
+    def _label(t_rows: list[dict]) -> None:
+        for (sym, tf), cell_rows in by_cell.items():
+            cell_rows.sort(key=lambda r: r["t"])
+            cut = int(len(cell_rows) * TRAIN_FRAC)
+            train_ts = {r["t"] for r in cell_rows[:cut]}
+            for tr in t_rows:
+                if tr["sym"] == sym and tr["tf"] == tf:
+                    tr["set"] = "train" if tr["t"] in train_ts else "test"
+
+    def _cell_train_wr(t_rows: list[dict], cell: tuple) -> float:
+        wrs = []
+        for R in RATIOS:
+            w = n = 0
+            for tr in t_rows:
+                if tr["set"] != "train" or (tr["sym"], tr["tf"]) != cell:
+                    continue
+                win, _ = settle(tr["entry"], tr["side"], tr["sl_dist"],
+                                R, tr["path"])
+                w += win
+                n += 1
+            if n:
+                wrs.append(w / n)
+        return sum(wrs) / len(wrs) if wrs else 0.0
+
+    _label(trades)
+    from app import sidechain as C
+    shipped_wr = {}
+    for tr in trades:
+        cell = (tr["sym"], tr["tf"])
+        if cell not in shipped_wr:
+            shipped_wr[cell] = _cell_train_wr(trades, cell)
+    # challenger pass: every cell forced to edge_after_brain
+    orig_chain = dict(C.CELL_CHAIN)
+    C.CELL_CHAIN.clear()
+    C.CELL_CHAIN.update({k: "edge_after_brain" for k in orig_chain})
+    chal_trades, _ = replay(rows)
+    _label(chal_trades)
+    chal_wr = {}
+    for tr in chal_trades:
+        cell = (tr["sym"], tr["tf"])
+        if cell not in chal_wr:
+            chal_wr[cell] = _cell_train_wr(chal_trades, cell)
+    C.CELL_CHAIN.clear()
+    C.CELL_CHAIN.update(orig_chain)
+    # per-cell adoption: challenger must WIN the cell's train slice
+    adopted = []
+    for cell, ship_w in shipped_wr.items():
+        if chal_wr.get(cell, 0.0) > ship_w + 1e-9:
+            C.CELL_CHAIN[cell] = "edge_after_brain"
+            adopted.append(f"{cell[0]}|{cell[1]}")
+    trades, skipped_no_stop = replay(rows)   # final sides, mixed chains
+    _label(trades)
+
+    # ── Part-3: per-R walk-forward side routing (RROuter) ────────────
+    # One ring set per ratio, fed ONLY by that ratio's train-side raw
+    # outcomes, deciding each ratio's side before it settles — the
+    # shipped meta-flip mechanism made R-aware, zero lookahead.
+    rr = RROuter()
+    for tr in sorted(trades, key=lambda x: x["t"]):
+        key = (tr["source"], tr["tf"])
+        for R in RATIOS:
+            base = int(tr["side"])
+            side = rr.side(R, key, base)
+            tr[f"side_{R}"] = side
+            tr[f"flip_{R}"] = side != base
+            if tr.get("set") == "train":
+                win_r, _ = settle(tr["entry"], side, tr["sl_dist"],
+                                  R, tr["path"])
+                # raw = the BASE side's outcome (mirror of the shipped
+                # observe rule: a flipped trade records 1 - win)
+                raw = (not win_r) if side != base else bool(win_r)
+                rr.observe(R, key, raw)
+
+    def _side(tr: dict, R: float) -> int:
+        return int(tr.get(f"side_{R}", tr["side"]))
+
     out = {
         "meta": {
             "decision_points": len(rows),
@@ -113,7 +240,14 @@ def main() -> None:
             "abstentions": 0,
             "policy": ("app/sidechain.resolve as shipped — per-cell "
                        "chains, conf gate, weak-lock hysteresis, "
-                       "score_weak; every window settles a side"),
+                       "score_weak; every window settles a side; "
+                       "Part-3 per-R walk-forward cell flips "
+                       "(RROuter: train-only, N_MIN=100, WR_MAX=0.46, "
+                       "decay tau=500) applied per ratio"),
+            "rr_flips": int(rr.flips),
+            "chain_challenge": ("edge_after_brain vs shipped per-cell "
+                                "choice, TRAIN WR only"),
+            "chain_challenge_adopted": adopted,
             "settlement": ("first-touch TP/SL at 1:1 / 1.5:1 / 2:1, SL "
                            "wins same-bar ties, unresolved -> sign at "
                            "window close (tie = loss)"),
@@ -129,7 +263,7 @@ def main() -> None:
             for tr in trades:
                 if scope == "test" and tr["set"] != "test":
                     continue
-                win, _ = settle(tr["entry"], tr["side"], tr["sl_dist"],
+                win, _ = settle(tr["entry"], _side(tr, R), tr["sl_dist"],
                                 R, tr["path"])
                 w += win
                 n += 1
@@ -146,7 +280,7 @@ def main() -> None:
             for tr in trades:
                 if tr["set"] != "test" or tr["source"] != tname:
                     continue
-                win, _ = settle(tr["entry"], tr["side"], tr["sl_dist"],
+                win, _ = settle(tr["entry"], _side(tr, R), tr["sl_dist"],
                                 R, tr["path"])
                 w += win
                 n += 1
@@ -161,7 +295,7 @@ def main() -> None:
         for tr in trades:
             if tr["set"] != "test":
                 continue
-            win, _ = settle(tr["entry"], tr["side"], tr["sl_dist"],
+            win, _ = settle(tr["entry"], _side(tr, R), tr["sl_dist"],
                             R, tr["path"])
             if tr["source"] in STRICT_TIERS:
                 sw += win
@@ -219,7 +353,7 @@ def main() -> None:
             for tr in trades:
                 if tr["set"] != "test" or (tr["sym"], tr["tf"]) != (sym, tf):
                     continue
-                win, _ = settle(tr["entry"], tr["side"], tr["sl_dist"],
+                win, _ = settle(tr["entry"], _side(tr, R), tr["sl_dist"],
                                 R, tr["path"])
                 w += win
                 n += 1

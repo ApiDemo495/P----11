@@ -151,8 +151,8 @@ def fetch_vision(symbols: list[str], start: str, end: str,
         got: list[list] = []
 
         pair = f"{sym}USDT"          # the mirror keys files by the PAIR
-        def job(day: str, _p=pair):
-            got.extend(_vision_day(_p, day))
+        def job(day: str, _p=pair, _got=got):   # bind THIS sym's list (B023)
+            _got.extend(_vision_day(_p, day))
 
         with ThreadPoolExecutor(max_workers=workers) as ex:
             list(ex.map(job, days))
@@ -240,9 +240,9 @@ def _deriv_normalize(kind: str, text: str) -> list[list]:
     rd = csv.DictReader(io.StringIO(text))
     rows: list[list] = []
     for r in rd:
-        def num(key, default=0.0):
+        def num(key, default=0.0, _r=r):        # bind THIS row (B023)
             try:
-                return float(r.get(key) or default)
+                return float(_r.get(key) or default)
             except (TypeError, ValueError):
                 return default
         if kind in ("perp_1h", "basis_1h"):
