@@ -532,6 +532,24 @@ def think(*, symbol: str, tf: str, res: dict, store: dict,
     signal = "BUY" if direction > 0 else "SELL" if direction < 0 else "FLAT"
     note = ((res.get("emotion") or {}).get("narrative") or "").strip()
     failing = sum(1 for a in assum if a["holds"] is False)
+    # LIVE fly-connectome readiness (2026-12 order): Step 4 CHECK reads
+    # the current FlyWire state from this window's payload instead of
+    # staying silent about it — ready = green, present-but-not-ready =
+    # an honest partial, absent = no claim either way.
+    _brain = res.get("brain")
+    _fly = (_brain.get("flywire") if isinstance(_brain, dict) else None)
+    if isinstance(_fly, dict) and _fly:
+        _fly_ready = bool(_fly.get("ready"))
+        fly_txt = (" · FlyWire connectome ready (live)"
+                   if _fly_ready else
+                   " · FlyWire connectome not ready (vote withheld)")
+        fly_data = {"ready": _fly_ready,
+                    **({"vote": _fly.get("vote"),
+                        "conf": _fly.get("conf")}
+                       if _fly.get("vote") is not None else {})}
+    else:
+        _fly_ready = None
+        fly_txt, fly_data = "", None
     conf_txt = f"{conf:.3f}" if conf is not None else "\u2014"
 
     steps = [
@@ -551,10 +569,15 @@ def think(*, symbol: str, tf: str, res: dict, store: dict,
         _step("check", "What I assume, and what I set aside",
               (f"{failing} assumption(s) do not hold; "
                f"{len(wm['withheld'])} input(s) withheld"
+               + fly_txt
                + (f"; ABSTAINING - {abst['reason']}" if abst["abstain"] else "")),
-              status="warn" if (abst["abstain"] or failing) else "done",
-              cites=["emotion.compute", "feed.stats"],
-              data={"assumptions": assum}),
+              status=("warn" if (abst["abstain"] or failing) else
+                      "done" if (_fly_ready is not False) else "partial"),
+              cites=(["emotion.compute", "feed.stats"]
+                     + (["brain.flywire"] if fly_data is not None else [])),
+              data=({"assumptions": assum,
+                     **({"flywire": fly_data} if fly_data is not None
+                        else {})})),
         _step("decide", "What I concluded, and why that ceiling",
               f"{signal} at confidence {conf_txt} \u00b7 {clogic['detail']}",
               cites=["engine._analyse_body"],

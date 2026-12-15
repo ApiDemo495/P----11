@@ -361,3 +361,34 @@ def test_thought_stats_measures_reasoning_not_bookkeeping():
     # a stated 0.80 against a 35 % record is a dangling certainty
     assert st["dangling"] > 0.05
     assert st["trust"] == "overconfident"
+
+
+# ── Step 4 CHECK reads the LIVE fly-connectome (2026-12 order) ─────────
+def _check_step(res):
+    from app.cognition import think
+    p = think(symbol="BTC", tf="tf1", res=res, store={}, graded=[])
+    return next(s for s in p["steps"] if s["step"] == "check")
+
+
+def test_check_step_green_on_a_ready_live_connectome():
+    ck = _check_step({"direction": 1, "confidence": 0.5,
+                      "brain": {"flywire": {"ready": True,
+                                            "vote": 0.4, "conf": 0.8}}})
+    assert ck["status"] == "done"
+    assert "FlyWire connectome ready (live)" in ck["detail"]
+    assert ck["data"]["flywire"]["ready"] is True
+    assert "brain.flywire" in ck["cites"]
+
+
+def test_check_step_partial_when_the_connectome_is_not_ready():
+    ck = _check_step({"direction": 1, "confidence": 0.5,
+                      "brain": {"flywire": {"ready": False}}})
+    assert ck["status"] == "partial"
+    assert "not ready (vote withheld)" in ck["detail"]
+
+
+def test_check_step_makes_no_claim_when_brain_payload_is_absent():
+    ck = _check_step({"direction": 1, "confidence": 0.5})
+    assert "FlyWire" not in ck["detail"]
+    assert "flywire" not in ck["data"]
+    assert ck["status"] == "done"
