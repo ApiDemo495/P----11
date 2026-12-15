@@ -371,7 +371,7 @@ async function loadSystemPanel() {
 /* ═══════ PROBABILITY BRANCHES chart (own canvas — no chart lib) ═══════ */
 /* ═══ HERO: proper LINE CHART FROM NOW ═══
    Left: the realised price line up to a gold NOW divider. Right: the
-   forward fan for the rest of the window (shaded q05–q95 / q25–q75
+   forward fan for the rest of the window (shaded q10–q90 / q25–q75
    cone + median), with TP/SL as future barriers and the locked entry
    across the whole chart. The last point of the line IS the live
    price — the chart can never lag the tape the way the 260-candle
@@ -1080,7 +1080,7 @@ function renderBranches() {
       ? { originT: tN, originP: lastP,
           pts: b.fan.filter(p2 => Number(p2.q50) > 0)
             .map(p2 => ({ t: tN + p2.f * Math.max(1, t1 - tN),
-                          lo: p2.q05, lo2: p2.q25, mid: p2.q50, hi2: p2.q75, hi: p2.q95 })) }
+                          lo: p2.q10, lo2: p2.q25, mid: p2.q50, hi2: p2.q75, hi: p2.q90 })) }
       : null,
     fanLabels: true,
     nowT: tN, t0, t1, ma: 0,

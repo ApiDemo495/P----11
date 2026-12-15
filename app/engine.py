@@ -5729,7 +5729,10 @@ class PredictionEngine:
                         s = sorted(vals)
                         return s[min(len(s) - 1, max(0, int(qv * len(s))))]
                     _bands = []
-                    for _qv in (0.05, 0.25, 0.5, 0.75, 0.95):
+                    # p10/p90 alongside the p05/p95 outer pair (2026-12
+                    # order: the chart's 10th–90th spread must be fed by
+                    # real p10/p90 keys, not relabelled p05/p95)
+                    for _qv in (0.05, 0.10, 0.25, 0.5, 0.75, 0.90, 0.95):
                         _bands.append({
                             "f": _qv,
                             "level": round(price * (1 + _q(_rets[1.0], _qv)), 6)})
@@ -5757,16 +5760,21 @@ class PredictionEngine:
                         _fan_src = _rets
                         _fan_basis = f"all windows n={_n}"
                     _fan = [{"f": 0.0, "q05": round(price, 6),
+                             "q10": round(price, 6),
                              "q25": round(price, 6), "q50": round(price, 6),
-                             "q75": round(price, 6), "q95": round(price, 6)}]
+                             "q75": round(price, 6),
+                             "q90": round(price, 6),
+                             "q95": round(price, 6)}]
                     for _f in (0.25, 0.5, 0.75, 1.0):
                         _vals = _fan_src.get(_f) or _rets[_f]
                         _fan.append({
                             "f": _f,
                             "q05": round(price * (1 + _q(_vals, 0.05)), 6),
+                            "q10": round(price * (1 + _q(_vals, 0.10)), 6),
                             "q25": round(price * (1 + _q(_vals, 0.25)), 6),
                             "q50": round(price * (1 + _q(_vals, 0.50)), 6),
                             "q75": round(price * (1 + _q(_vals, 0.75)), 6),
+                            "q90": round(price * (1 + _q(_vals, 0.90)), 6),
                             "q95": round(price * (1 + _q(_vals, 0.95)), 6)})
                     _drift_bps = (round((_fan[-1]["q50"] / price - 1.0) * 1e4, 1)
                                   if price else 0.0)
@@ -5924,9 +5932,12 @@ class PredictionEngine:
             p_target = p_first * hit_mass
             p_stop = (1.0 - p_first) * hit_mass
             p_between = 1.0 - hit_mass
-            # quantile bands over the remaining window (approx)
-            z = {0.05: -1.6449, 0.25: -0.6745, 0.5: 0.0,
-                 0.75: 0.6745, 0.95: 1.6449}
+            # quantile bands over the remaining window (approx) — the
+            # √t-scaled sigma is the current ATR regime, so a stressed
+            # tape widens every band by its own volatility, not a
+            # full-window average
+            z = {0.05: -1.6449, 0.10: -1.2816, 0.25: -0.6745, 0.5: 0.0,
+                 0.75: 0.6745, 0.90: 1.2816, 0.95: 1.6449}
             bands = []
             for f, qv in z.items():
                 sig_f = atr * math.sqrt(max(t_min * f, 1e-4)
@@ -5958,9 +5969,11 @@ class PredictionEngine:
                 "bands": bands,
                 "fan": [{"f": f,
                          "q05": round(price - 1.6449 * sigma * (f ** 0.5), 6),
+                         "q10": round(price - 1.2816 * sigma * (f ** 0.5), 6),
                          "q25": round(price - 0.6745 * sigma * (f ** 0.5), 6),
                          "q50": round(price, 6),
                          "q75": round(price + 0.6745 * sigma * (f ** 0.5), 6),
+                         "q90": round(price + 1.2816 * sigma * (f ** 0.5), 6),
                          "q95": round(price + 1.6449 * sigma * (f ** 0.5), 6)}
                         for f in (0.0, 0.25, 0.5, 0.75, 1.0)],
             }

@@ -24,7 +24,13 @@ def test_branch_payload_carries_empirical_fan():
 
 def test_charts_use_fan_crosshair_riskcalc_alerts():
     js = (ROOT / "static" / "app.js").read_text()
-    assert "p2.q95" in js and "p2.q05" in js  # engine fan keys are q05/q95 (q90/q10 was the blank-chart bug)
+    # 2026-12: the fan ships p10/p90 (chart legend always promised the
+    # 10th–90th spread) — keys must exist in BOTH engine payload and JS
+    # (the blank-chart bug was JS reading keys the payload lacked).
+    assert "p2.q90" in js and "p2.q10" in js
+    from pathlib import Path as _P
+    eng = (_P(__file__).parent.parent / "app" / "engine.py").read_text()
+    assert '"q10"' in eng and '"q90"' in eng
     lc = (ROOT / "static" / "LineChart.js").read_text()
     assert "this.cross" in lc  # PriceChart magnet crosshair lives in LineChart.js
     assert "function renderRiskCalc()" in js
