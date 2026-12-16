@@ -521,7 +521,7 @@ class EdgeNet:
         return path
 
     @classmethod
-    def load(cls, path: str | None = None) -> "EdgeNet | None":
+    def load(cls, path: str | None = None) -> EdgeNet | None:
         path = path or NET_FILE
         if not os.path.exists(path):
             return None
@@ -757,6 +757,22 @@ def make_reading(price16: np.ndarray | None,
             len(e), len(ENGINE_SLOTS))] = e[:len(ENGINE_SLOTS)]
     return out
 
+
+
+
+def boot_reading(closes, volumes, times, highs=None,
+                 lows=None) -> list:
+    """The Part-2 boot fan-out reading: feed price16 + engine8 honest
+    zeros (no analyse pass has run yet — 0.0 is the truth, never an
+    invented value).  Returned as a one-element list so
+    ``build_seq`` left-pads it to SEQ_LEN for on_settle(features=…).
+    """
+    p16 = price_reading(list(closes or []),
+                        list(volumes or []) or None,
+                        list(times or []) or None,
+                        highs=list(highs or []) or None,
+                        lows=list(lows or []) or None)
+    return [make_reading(p16, [0.0] * 8)]
 
 def build_seq(readings: Any) -> np.ndarray:
     """Deque/list of 24-dim readings → (T≤SEQ_LEN, 24) array, oldest

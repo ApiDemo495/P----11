@@ -7,6 +7,7 @@ import cycle).
 """
 from __future__ import annotations
 
+
 def start_analyse(self, symbol: str, tf: str = "tf1",
                   source: str = "manual",
                   request_id: str | None = None,
@@ -350,7 +351,76 @@ async def _analyse_body(self, job: dict) -> None:
             f"{nz}/{total} readings non-zero · top: " + ", ".join(
                 f"F{fid}@{t.upper()}={v:+.3f}" for v, t, fid in top),
             {"nonzero": nz, "total": total, "per_tf_ms": per_tf_ms})
-        # 2 ── emotions (brain consensus feeds them) -------------------
+        # 2 ── PRICE ACTION (Part-2 mandate: Stage 2 of 10) -----------
+        # Six-pillar detector registry (≥150 named detectors) with
+        # 2-step verification. This report is the ONE source the
+        # sidechain fold, the structure guard and the RECHECK stage
+        # consult (each stashes/reads it per (symbol, tf)).
+        t0 = time.time()
+
+        def _stage_price_action():
+            from .config import TIMEFRAMES as _TF_pa
+            from .price_action import analyze as _pa_an2
+            from .price_action import read as _pa_rd2
+            from .price_action import set_guard as _set_guard2
+            from .price_action import stash_pa as _stash_pa2
+            from .price_action import structure_guard as _struct_guard2
+            _st = self.feed.state(symbol)
+            _times = list(getattr(_st, "times", []) or [])
+            _bars = [{"t": int(_times[i]), "o": float(_st.opens[i]),
+                      "h": float(_st.highs[i]), "l": float(_st.lows[i]),
+                      "c": float(_st.closes[i]), "v": float(_st.volumes[i])}
+                     for i in range(len(_times)) if _times[i] > 0]
+            _price = float(self.feed.prices().get(symbol, 0.0) or 0.0)
+            _pa2: dict = {"direction": 0, "score": 0.0, "strong": False,
+                          "reason": "price action unavailable", "atr": 0.0}
+            _rep2 = None
+            if _bars and _price > 0:
+                _pa2 = _pa_rd2(
+                    _times, list(_st.opens), list(_st.closes),
+                    list(_st.highs), list(_st.lows), list(_st.volumes),
+                    price=_price, now=time.time())
+                _rep2 = _pa_an2(
+                    symbol, tf, bars_1m=_bars, price=_price,
+                    tf_minutes=int((_TF_pa.get(tf) or {}).get("minutes")
+                                   or 40))
+            if _rep2 is not None:
+                _set_guard2(symbol, tf, _struct_guard2(
+                    _rep2, _price, float(_pa2.get("atr") or 0.0)))
+                _stash_pa2(symbol, tf, _rep2)
+            else:
+                _set_guard2(symbol, tf, {"block_bull": False,
+                                         "block_bear": False,
+                                         "reasons": [], "levels": []})
+                _stash_pa2(symbol, tf, None)
+            return {"pa": _pa2, "rep": _rep2}
+
+        pa_pack = await run_pass(_stage_price_action)
+        store["price_action_read"] = (pa_pack or {}).get("pa")
+        store["price_action"] = (pa_pack or {}).get("rep")
+        _pa_s2 = store["price_action"]
+        if _pa_s2:
+            _cnt_s2 = _pa_s2.get("counts") or {}
+            _zone_s2 = _pa_s2.get("trigger_price_zone") or [0.0, 0.0]
+            await self._emit_stage(
+                job, "price_action", "done", t0, time.time(),
+                f"pa_score {float(_pa_s2.get('pa_score') or 0):+.2f}"
+                f" · confluence {_pa_s2.get('pa_confluence_count', 0)}"
+                f" verified · {_pa_s2.get('detector_registry_size', 0)}"
+                f" detectors · {_cnt_s2.get('total', 0)} events"
+                f" · trigger {_zone_s2[0]:.6g}–{_zone_s2[1]:.6g}",
+                {"pa_score": _pa_s2.get("pa_score"),
+                 "pa_direction": _pa_s2.get("pa_direction"),
+                 "confluence": _pa_s2.get("pa_confluence_count"),
+                 "events": _cnt_s2.get("total"),
+                 "registry": _pa_s2.get("detector_registry_size"),
+                 "source_delta_bps": _pa_s2.get("source_delta_bps")})
+        else:
+            await self._emit_stage(
+                job, "price_action", "skipped", t0, time.time(),
+                "no closed tape yet — price-action stage had nothing "
+                "to read", {"events": 0})
+        # 3 ── emotions (brain consensus feeds them) -------------------
         t0 = time.time()
         market = self._build_market(symbol)
         news_agg = self.news.aggregate(symbol)
@@ -659,6 +729,11 @@ async def _analyse_body(self, job: dict) -> None:
             _fwf = _forward_pick(self, symbol, tf,
                                  (store.get("raws") or {}).get(tf) or {})
             _bd2 = store.get("brain_recheck") or {}
+            try:
+                from .price_action import pa_sidechain_evidence as _pa_ev2
+                _pa_fold2 = _pa_ev2(symbol, tf)
+            except Exception:  # noqa: BLE001 — PA fold optional
+                _pa_fold2 = {}
             _side2, _src2, _tr2x = _chain_r2({
                 "score": float(res.get("cci_adjusted") or 0.0),
                 "gate": float((res.get("ladder") or {}).get("noise_floor")
@@ -669,6 +744,7 @@ async def _analyse_body(self, job: dict) -> None:
                 "fwd_edge": float(_fwf.get("edge") or 0.0),
                 "brain_side": int(_bd2.get("consensus_direction") or 0),
                 "brain_str": float(_bd2.get("consensus_strength") or 0.0),
+                **_pa_fold2,
             })
             direction = int(_side2)
             res["direction"] = direction

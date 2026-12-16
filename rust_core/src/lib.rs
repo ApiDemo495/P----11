@@ -781,6 +781,8 @@ pub mod emotion;
 pub mod formulas;
 pub mod physics;
 pub mod consensus;
+// ════════════════════ price-action kernels (Part 2) ════════════════════
+pub mod price_action;
 
 // ═══════════════ feature-gated ABI layers ═══════════════
 

@@ -29,8 +29,8 @@ from .config import (
     BINANCE_REST,
     BINANCE_WS,
     FEED_MODE,
-    SYMBOLS,
     SYMBOL_ORDER,
+    SYMBOLS,
 )
 
 log = logging.getLogger("feed")
@@ -101,10 +101,21 @@ def _valid_ohlcv(ts, open_, high, low, close, volume, *,
 
 class SymbolState:
     __slots__ = (
-        "symbol", "times", "closes", "volumes",
-        "opens", "highs", "lows", "sources",
-        "live_price", "live_volume", "live_open", "live_high", "live_low",
-        "day_open", "last_tick",
+        "closes",
+        "day_open",
+        "highs",
+        "last_tick",
+        "live_high",
+        "live_low",
+        "live_open",
+        "live_price",
+        "live_volume",
+        "lows",
+        "opens",
+        "sources",
+        "symbol",
+        "times",
+        "volumes",
     )
 
     def __init__(self, symbol: str):
@@ -257,8 +268,8 @@ class MarketFeed:
         self._sim_price = dict(SIM_BASE_PRICES)
         self._sim_regime: dict[str, dict] = {}   # live drift regimes (sim)
         # exchange-server physics telemetry (Chrono-Sieve-inspired gauges)
-        from .micro import MicroPhysics
         from .book import DepthBook
+        from .micro import MicroPhysics
         self.micro = MicroPhysics()
         self.book = DepthBook()                    # live top-20 L2 book
         self._fo_task: asyncio.Task | None = None   # forceOrder listener
@@ -1265,3 +1276,85 @@ class MarketFeed:
                     await result
             except Exception:
                 log.exception("feed: tick callback failed")
+
+
+# ═══════════════════ Part 2: independent second-exchange basis ═══════
+# The Price Action panel's SOURCE Δ must be a REAL cross-exchange
+# delta (primary Binance OHLCV vs an independent venue's public
+# klines) — never a same-origin self-compare that always prints 0.
+# Every path FAILS OPEN: an unreachable venue returns None and the
+# caller reports "SINGLE-SOURCE (OFFLINE)".
+
+SECONDARY_TIMEOUT_S = 1.5     # fail-open fast; the panel never waits
+SECONDARY_TTL_S = 90.0        # per-symbol cross-quote cache
+_SECONDARY_CACHE: dict[str, dict] = {}
+
+# venue label -> (template URL, row parser). Parsers take the decoded
+# JSON payload and return the newest close (float) or None.
+_SECONDARY_VENUES: tuple[tuple[str, str, object], ...] = (
+    ("bybit",
+     "https://api.bybit.com/v5/market/kline?category=linear"
+     "&symbol={sym}USDT&interval=1&limit=60",
+     lambda d: float(d["result"]["list"][0][4])
+     if d.get("result", {}).get("list") else None),
+    ("okx",
+     "https://www.okx.com/api/v5/market/candles?instId={sym}-USDT"
+     "&bar=1m&limit=60",
+     lambda d: float(d["data"][0][4]) if d.get("data") else None),
+    ("coinbase",
+     "https://api.exchange.coinbase.com/products/{sym}-USD"
+     "/candles?granularity=60",
+     lambda d: max((float(r[4]) for r in d if isinstance(r, list)
+                    and len(r) >= 5 and float(r[4]) > 0),
+                   default=None) if isinstance(d, list) else None),
+)
+
+
+def _default_opener(url: str, timeout: float):
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "p11/1.0"})
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def secondary_klines(symbol: str, *, opener=None, ttl: float = SECONDARY_TTL_S,
+                     venues=None) -> dict | None:
+    """Newest klines from an INDEPENDENT venue (Bybit → OKX → Coinbase).
+
+    Returns ``{"venue", "close", "rows", "fetched_at"}`` or None when
+    every venue is unreachable (sandbox allowlist / offline replay).
+    ``opener(url, timeout) -> response-with-.read()`` is injectable so
+    tests never touch the network.
+    """
+    sym = str(symbol or "").upper()
+    if not sym:
+        return None
+    now = time.time()
+    hit = _SECONDARY_CACHE.get(sym)
+    if hit and now - float(hit.get("fetched_at") or 0) < ttl:
+        return hit
+    opener = opener or _default_opener
+    for venue, tmpl, parse in (venues or _SECONDARY_VENUES):
+        try:
+            url = tmpl.format(sym=sym)
+            resp = opener(url, SECONDARY_TIMEOUT_S)
+            raw = resp.read() if hasattr(resp, "read") else resp
+            if isinstance(raw, (bytes, bytearray)):
+                raw = raw.decode("utf-8", "replace")
+            data = json.loads(raw)
+            close = float(parse(data) or 0.0)
+            if close <= 0:
+                continue
+            out = {"venue": venue, "close": close, "ok": True,
+                   "fetched_at": now}
+            _SECONDARY_CACHE[sym] = out
+            return out
+        except Exception:  # noqa: BLE001 — every venue fails open
+            continue
+    _SECONDARY_CACHE.pop(sym, None)
+    return None
+
+
+def secondary_basis(symbol: str, *, opener=None,
+                    ttl: float = SECONDARY_TTL_S) -> dict | None:
+    """Cross-exchange price basis for SOURCE Δ (Part 2 mandate)."""
+    return secondary_klines(symbol, opener=opener, ttl=ttl)

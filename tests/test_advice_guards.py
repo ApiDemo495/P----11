@@ -28,7 +28,7 @@ def _engine_src() -> str:
 def test_a2_a3_push_pull_and_polarity():
     """A-2: score(x)+score(−x)≈0 after DC removal; A-3: every channel
     reads approach on +1 (calibrated at first wiring)."""
-    from tests.test_engine import make_engine, _boot, run
+    from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine()
     run(_boot(eng))
     w = eng.brain_wiring("BTC", "tf1")
@@ -124,8 +124,9 @@ def test_d_feed_diagnose_endpoint():
 
 # ── E: locks (mid-window refash never relocks) ─────────────────────────
 def test_e12_midwindow_refash_never_relocks():
-    from tests.test_engine import make_engine, _boot, run
     import time as _t
+
+    from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine()
     run(_boot(eng))
     res = eng._event_result("BTC", "tf1")
@@ -145,7 +146,7 @@ def test_e12_midwindow_refash_never_relocks():
 
 # ── F: physics never-silent-zero ───────────────────────────────────────
 def test_f7_every_mechanism_has_a_why():
-    from tests.test_engine import make_engine, _boot, run
+    from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine()
     run(_boot(eng))
     eng.compute_asset("BTC", record=False)
@@ -236,7 +237,7 @@ def test_k1_timeframe_keys_exact():
 
 # ── L: snapshot stays bounded (L-5: 16MB regression) ───────────────────
 def test_l5_snapshot_size_bounded():
-    from tests.test_engine import make_engine, _boot, run
+    from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine()
     run(_boot(eng))
     snap = eng.build_snapshot()
@@ -248,8 +249,9 @@ def test_l5_snapshot_size_bounded():
 
 # ── §8.2 ladder prints its source; §8.3 MIN_DECIDED wording ────────────
 def test_ladder_prints_which_rung_decided():
-    from tests.test_engine import make_engine, _boot, run
     import time as _t
+
+    from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine()
     run(_boot(eng))
     for i in range(12):
@@ -265,7 +267,7 @@ def test_ladder_prints_which_rung_decided():
 
 
 def test_hindsight_min_decided_wording():
-    from tests.test_engine import make_engine, _boot, run
+    from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine()
     run(_boot(eng))
     h = eng.hindsight()
@@ -279,8 +281,13 @@ def test_hindsight_min_decided_wording():
 
 # ── §7 genesis: lifecycle, OOS rules, endpoints ────────────────────────
 def test_genesis_lifecycle_and_endpoints():
-    from app.genesis import (ACTIVE_CAP, DOMAINS, GenesisLayer,
-                             build_features, evaluate_active, fitness)
+    from app.genesis import (
+        ACTIVE_CAP,
+        DOMAINS,
+        GenesisLayer,
+        build_features,
+        fitness,
+    )
     assert len(DOMAINS) == 10, "ten mathematical domains required"
     # seven metrics present
     m = fitness([0.2, -0.1, 0.3, -0.2, 0.1, -0.4, 0.2, -0.1],
@@ -289,7 +296,7 @@ def test_genesis_lifecycle_and_endpoints():
               "latency_us", "n"):
         assert k in m, k
     # pool -> probation -> active with admission rules, cap enforced
-    import tempfile, os
+    import tempfile
     with tempfile.TemporaryDirectory() as td:
         g = GenesisLayer(path=os.path.join(td, "g.json"))
         feats = build_features([100 + i * 0.5 for i in range(40)],
@@ -314,7 +321,7 @@ def test_genesis_lifecycle_and_endpoints():
 
 
 def test_8_6_learners_present():
-    from tests.test_engine import make_engine, _boot, run
+    from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine()
     run(_boot(eng))
     snap = eng.build_snapshot()
@@ -330,8 +337,8 @@ def test_analyse_pipeline_stages_and_readonly():
     """Button → formulas → emotions → physics → news → hedge → AI review →
     final box with signal + four TPs + SL; every stage timestamped; locks
     never mutated by an analysis."""
-    from tests.test_engine import make_engine, _boot, run
-    import asyncio as _a
+
+    from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine()
     run(_boot(eng))
     msgs = []
@@ -348,8 +355,9 @@ def test_analyse_pipeline_stages_and_readonly():
     job = eng.analyse_job
     assert job["status"] == "done", job.get("error")
     order = [s["stage"] for s in job["stages"]]
-    assert order == ["formulas", "emotions", "physics", "news", "hedge",
-                     "brain_recheck", "ai_review", "recheck", "final"], order
+    assert order == ["formulas", "price_action", "emotions", "physics",
+                     "news", "hedge", "brain_recheck", "ai_review",
+                     "recheck", "final"], order
     # every stage carries the calculation period (start/end/duration)
     for st in job["stages"]:
         assert st["t_start_ms"] <= st["t_end_ms"]
@@ -372,7 +380,7 @@ def test_analyse_pipeline_stages_and_readonly():
     types = [m["type"] for m in msgs]
     assert types[0] == "analyse_started"
     assert "analyse_done" in types   # live SL/target events may follow now
-    assert types.count("analyse_stage") == 9  # + brain_recheck + recheck stages (user: recheck everything before producing)
+    assert types.count("analyse_stage") == 10  # 10 stages incl. Part-2 PRICE ACTION (user: recheck everything before producing)
     # keyless AI stage is honest about skipping
     ai_stage = next(s for s in job["stages"] if s["stage"] == "ai_review")
     if not eng.agents.settings.get("gemini_key"):
@@ -395,7 +403,7 @@ def test_analyse_pipeline_stages_and_readonly():
 def test_vault_saves_real_state():
     """§9/E-7: the 30s vault must call methods that actually exist —
     a wrong name silently disabled every save (caught in a server log)."""
-    from tests.test_engine import make_engine, _boot, run
+    from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine()
     run(_boot(eng))
     assert callable(getattr(eng.learning, "save", None))
@@ -421,8 +429,9 @@ def test_flat_analysis_survives_having_no_levels():
     The preview block only builds levels for a signed direction, so `tps == []`
     is a legitimate outcome, not an error.
     """
-    from tests.test_engine import make_engine, _boot, run
     from conftest import run_sync
+
+    from tests.test_engine import _boot, make_engine, run
 
     eng, _f, _e = make_engine()
     run(_boot(eng))
@@ -481,7 +490,6 @@ def test_flat_analysis_survives_having_no_levels():
 
 def test_flat_call_summary_never_indexes_an_empty_ladder():
     """Belt-and-braces on the exact expression that broke."""
-    from pathlib import Path
     src = _engine_src()
     i = src.index('await self._emit_stage(\n            job, "final"')
     block = src[i:i + 900]

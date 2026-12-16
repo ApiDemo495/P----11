@@ -7,6 +7,7 @@ import cycle).
 """
 from __future__ import annotations
 
+
 def _tier_for(self, symbol: str, tf: str, score: float,
               strength: float | None = None, *,
               direction: int | None = None,
@@ -294,8 +295,9 @@ def _direction_ladder(self, symbol: str, tf: str, score: float,
     # with the tape regime already read above.
     _hurst2 = None
     try:
-        from . import edge_model as _em_h
         import numpy as _np_h
+
+        from . import edge_model as _em_h
         _hm = getattr(self, "_hurst_memo", None)
         if not isinstance(_hm, dict):
             _hm = self._hurst_memo = {}
@@ -385,6 +387,13 @@ def _direction_ladder(self, symbol: str, tf: str, score: float,
                 _vpin2 = None
         except Exception:  # noqa: BLE001 — VPIN optional
             _vpin2 = None
+    # Part 2: verified PA signals (pa_score / confluence / walls) —
+    # {} until an analyse cycle stashes them; backtests stay no-fold.
+    try:
+        from .price_action import pa_sidechain_evidence as _pa_ev_fn
+        _pa_fold_ev = _pa_ev_fn(symbol, tf)
+    except Exception:  # noqa: BLE001 — PA fold optional
+        _pa_fold_ev = {}
     _side, _src, _trace = _chain_resolve({
         "cell": (symbol, tf),
         "tape_regime": _tape,
@@ -395,6 +404,7 @@ def _direction_ladder(self, symbol: str, tf: str, score: float,
         "lock": int(prev_side or 0),
         # ── Part 2: the mandated fold inputs ──
         "pa_rejection": _pa_rejection,
+        **_pa_fold_ev,
         "p_long": _p_long2,
         "emotion_display": _emo_agg2,
         "vpin": _vpin2,
@@ -468,8 +478,9 @@ def _mass_for_against(comps: list, side: int) -> dict:
 # (never served from a prepared cache); window locks remain read-only
 # (they change only at the window boundary).
 # ==================================================================
-ANALYSE_STAGES = ("formulas", "emotions", "physics", "news", "hedge",
-                  "brain_recheck", "ai_review", "recheck", "final")
+ANALYSE_STAGES = ("formulas", "price_action", "emotions", "physics",
+                  "news", "hedge", "brain_recheck", "ai_review",
+                  "recheck", "final")
 
 # ── WR-TIER GATE + FORECASTER (abstention feature, 2026-12-10) ──
 def _tier_ctx(self, symbol: str, tf: str, pop: bool = False) -> tuple:

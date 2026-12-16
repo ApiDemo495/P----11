@@ -32,10 +32,9 @@ from __future__ import annotations
 import logging
 import math
 import time
-
-from . import loadgov
 from typing import Any
 
+from . import loadgov
 from .cci import uniform_prior
 from .config import SYMBOL_ORDER, TF_ORDER, TIMEFRAMES
 from .formulas import FORMULA_FUNCTIONS, compute_all
@@ -764,9 +763,22 @@ def warm_history(engine, *, hours: int = 1440,
             from .learning import live_nn as _lnn
             for _s, _tf, _won, _conf in learner_fanout:
                 try:
+                    # Part 2: the fan-out carries a real24-dim boot
+                    # reading (feed price16 + engine8 honest zeros) so
+                    # the model loss — not the raw confidence — trains
+                    # the EMA from boot (rolling WR + attributions too)
+                    from .edge_model import boot_reading as _boot_rd
+                    _st_b = engine.feed.state(_s)
+                    _rd_b = _boot_rd(
+                        list(getattr(_st_b, "closes", []) or []),
+                        list(getattr(_st_b, "volumes", []) or []),
+                        list(getattr(_st_b, "times", []) or []),
+                        highs=list(getattr(_st_b, "highs", []) or []),
+                        lows=list(getattr(_st_b, "lows", []) or []))
                     _lnn().on_settle(symbol=_s, tf=_tf, won=bool(_won),
                                      confidence=float(_conf or 0.0),
-                                     p_hat=float(_conf or 0.0))
+                                     p_hat=float(_conf or 0.0),
+                                     features=_rd_b)
                     _nn_fed += 1
                     _on = True
                     try:

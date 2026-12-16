@@ -6156,15 +6156,23 @@ function paMainChartExtras(lastT, tfm) {
       }
     }
     // ── sweeps + named patterns as point markers ──
+    // Part-2: every badge carries its confluence score + full detail
+    // (the hover/tap tooltip reads them; the top-6 rule ranks on them)
+    const paConf = (String(e.status || "").startsWith("VERIFIED") ? 3 : 1)
+      + (e.step2_ok ? 1 : 0) + (Array.isArray(e.zone) ? 1 : 0);
     if (e.type === "SWEEP" && Number.isFinite(Number(e.level))
         && Number.isFinite(Number(e.bar_t)))
       out.overlays.push({ mark: true, color: "#f472b6", label: "SWEEP",
+        confluence: paConf,
+        detail: `${e.detail || e.kind || "sweep"} · ${e.status || ""}`.trim(),
         pts: [{ t: Number(e.bar_t), p: Number(e.level) }] });
     if (e.type === "PATTERN" && Number.isFinite(Number(e.price))
         && Number.isFinite(Number(e.bar_t)))
       out.overlays.push({ mark: true,
         color: Number(e.direction || 0) < 0 ? "#ef4444" : "#26a69a",
         label: String(e.pattern || "PATTERN").slice(0, 16),
+        confluence: paConf,
+        detail: `${e.detail || e.pattern || ""} · ${e.status || ""}`.trim(),
         pts: [{ t: Number(e.bar_t), p: Number(e.price) }] });
     // ── trendlines: segment + slope extension to now ──
     if (e.type === "TRENDLINE" && e.line
@@ -6178,8 +6186,13 @@ function paMainChartExtras(lastT, tfm) {
               { t: lastT.t, p: p1 + mps * Math.max(0, lastT.t - t1) }] });
     }
   }
-  // keep the main chart readable
-  out.overlays = out.overlays.slice(-14);
+  // Part-2 mandate: TOP-6 highest-confluence verified overlays become
+  // badges (ranked, not last-N) — every other marker keeps its dot but
+  // drops the label, so the chart never buries the tape in text.
+  const marks = out.overlays.filter(o => o.mark);
+  marks.sort((a, b) => (b.confluence || 0) - (a.confluence || 0));
+  marks.forEach((o, i) => { if (i >= 6) o.label = ""; });
+  // keep the main chart readable (levels stay capped as before)
   out.levels = out.levels.slice(-10);
   return out;
 }
@@ -6258,8 +6271,12 @@ async function loadPriceAction() {
         const dir = e.direction > 0 ? "▲ UP" : e.direction < 0 ? "▼ DOWN" : "—";
         const lvl = e.zone ? `${fmt(e.zone[0])}–${fmt(e.zone[1])}`
           : e.level ? fmt(e.level) : "—";
-        const delta = e.source_agreement_bps == null ? "—"
-          : e.source_agreement_bps + " bps";
+        // Part-2: SOURCE Δ is the CROSS-EXCHANGE delta (Binance vs
+        // Bybit/OKX/Coinbase) — null → honest SINGLE-SOURCE (OFFLINE),
+        // never a same-origin self-compare that always prints 0 bps.
+        const sdBps = r.source_delta_bps;
+        const delta = sdBps == null ? "SINGLE-SOURCE (OFFLINE)"
+          : `${Number(sdBps).toFixed(2)} bps`;
         // Part 6: Step-1 (OHLCV variance ≤0.05%) + Step-2 (close hold +
         // volume/orderflow) pass/fail badges, the exact required trigger
         // price and the exact UTC+IST stamps per structure.
@@ -6280,13 +6297,20 @@ async function loadPriceAction() {
     }
     const fc = r.forecast || {};
     const trig = fc.trigger_price_zone || [];
+    // Part-2: exact named pattern + both clocks + countdown + the
+    // always-populated calibrated probabilities (never "—")
+    const pC = fc.p_complete ?? fc.historical_completion_prob;
+    const pW = fc.post_wr ?? fc.post_formation_win_rate;
+    const form = fc.projected_formation || fc.projected_event || "";
     $("#pa-forecast").innerHTML =
-      `<span class="kv">close ${fc.projected_at_ist || ""}</span>` +
-      `<span class="kv">(${fc.projected_at_utc || ""})</span>` +
-      `<span class="kv">formation ${fc.formation_in_minutes != null ? fc.formation_in_minutes + " min" : "—"}</span>` +
+      `<span class="kv">${form || "formation"}</span>` +
+      `<span class="kv">close ${fc.formation_at_ist || fc.projected_at_ist || ""}</span>` +
+      `<span class="kv">(${fc.formation_at_utc || fc.projected_at_utc || ""})</span>` +
+      `<span class="kv">in ${fc.formation_in_minutes ?? fc.formation_countdown_minutes ?? "—"} min</span>` +
       `<span class="kv">trigger ${trig.length ? fmt(trig[0]) + "–" + fmt(trig[1]) : "—"}</span>` +
-      `<span class="kv">p(complete) ${fc.historical_completion_prob == null ? "—" : fc.historical_completion_prob}</span>` +
-      `<span class="kv">post-WR ${fc.post_formation_win_rate == null ? "—" : fc.post_formation_win_rate}</span>`;
+      `<span class="kv">p(complete) ${pC ?? "—"}</span>` +
+      `<span class="kv">post-WR ${pW ?? "—"}</span>` +
+      `<span class="kv">confluence ${r.pa_confluence_count ?? "—"}</span>`;
     $("#pa-score").innerHTML =
       `<span class="kv">pa_score ${r.pa_score ?? 0}</span>` +
       `<span class="kv">pa_direction ${(r.pa_direction || 0) > 0 ? "▲ LONG" : (r.pa_direction || 0) < 0 ? "▼ SHORT" : "—"}</span>` +

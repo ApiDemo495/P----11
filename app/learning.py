@@ -23,6 +23,7 @@ from collections import deque
 
 from .config import (
     ACCURACY_ROLLING,
+    CORE_SIGNAL_IDS,
     DEEP_DIAGNOSTIC_HR,
     DEEP_PERIOD_MINUTES,
     DEEP_RIGHT_BOOST,
@@ -45,10 +46,9 @@ from .config import (
     SUBSYSTEM_SHARES_INIT,
     SYMBOL_ORDER,
     TF_ORDER,
+    WEIGHT_IDS,
     WEIGHT_MAX,
     WEIGHT_MIN,
-    WEIGHT_IDS,
-    CORE_SIGNAL_IDS,
 )
 
 _EPOCH = deque
@@ -949,6 +949,11 @@ LIVE_NN_STATE = os.path.join(os.path.dirname(os.path.dirname(
 _EWC_LAMBDA = 1.0
 _ONLINE_LR = 1e-3
 _ONLINE_LR_MIN = 1e-4
+# Part-2 mandate: the AdamW cosine schedule is CLAMPED at 5e-4 (the
+# 2.90 loss spike came from a hot 1e-3 head step) and the global
+# gradient clip is a named constant (max_norm = 1.0).
+_ONLINE_LR_MAX = 5e-4
+_ONLINE_MAX_NORM = 1.0
 _ONLINE_PERIOD = 2000
 _TRAINABLE = ("W3", "Wg3", "W4", "ln3_g", "ln3_b", "W_dir", "b_dir")
 
@@ -982,6 +987,7 @@ class LiveOnlineNet:
 
     def __init__(self) -> None:
         import numpy as np
+
         from . import edge_model as em
         self._np = np
         self.net = None
@@ -1043,7 +1049,11 @@ class LiveOnlineNet:
                 self.rolling.append(bool((nn_p > 0.5) == y))
         except Exception:
             seq, nn_p = None, None
-        p = p_hat if p_hat is not None else nn_p
+        # Part-2 mandate: the loss EMA tracks the MODEL's own loss
+        # (nn_p) — the raw engine confidence (p_hat) spiked the EMA to
+        # 2.90 when it disagreed with the settle; p_hat still feeds the
+        # buffer priority below, it just no longer defines the shown loss.
+        p = nn_p if nn_p is not None else p_hat
         if p is not None:
             loss = _bce(p, y)
             self.loss_ema = (loss if self.loss_ema is None
@@ -1085,15 +1095,18 @@ class LiveOnlineNet:
         lr = _ONLINE_LR_MIN + 0.5 * (_ONLINE_LR - _ONLINE_LR_MIN) * (
             1.0 + math.cos(math.pi * min(step, _ONLINE_PERIOD)
                            / _ONLINE_PERIOD))
+        # Part-2 mandate: AdamW lr <= 5e-4, always
+        lr = min(lr, _ONLINE_LR_MAX)
         # EWC anchor penalty (unit Fisher on the trained readout)
         for key in _TRAINABLE:
             g = grads[key] / n
             theta = self.net.p[key]
             g = g + _EWC_LAMBDA * self.fisher[key] * (theta - self.anchor[key])
             grads[key] = g
-        # global grad clip @ 1.0
+        # global grad clip — Part-2: named max_norm = 1.0
         total = math.sqrt(sum(float((g ** 2).sum()) for g in grads.values()))
-        scale = (1.0 / total) if total > 1.0 else 1.0
+        scale = ((_ONLINE_MAX_NORM / total)
+                 if total > _ONLINE_MAX_NORM else 1.0)
         for key in _TRAINABLE:
             g = grads[key] * scale
             m = self._m.setdefault(key, np.zeros_like(g))

@@ -416,3 +416,128 @@ def emotion_scores(valence, arousal, dominance, *, fg=None, stats=None):
                 math.exp(-d2 / (2.0 * _EKMAN_SIGMA ** 2)))), 4))
         dist.append(round(max(d2, 0.0) ** 0.5, 4))
     return inten, dist
+
+
+# ══════════════ price-action kernels (Part 2 mandate) ══════════════
+# Reference mirrors of rust_core/src/price_action.rs — the detector
+# registry in app/price_action.py calls p11_fast_core.pa_* which lands
+# here whenever the native library predates these symbols.
+
+def pa_pivots(highs, lows, left: int = 5, right: int = 5):
+    """Fractal swing indices — strict vs every other window bar."""
+    h = [float(x) for x in highs]
+    lo = [float(x) for x in lows]
+    n = len(h)
+    hi_idx, lo_idx = [], []
+    for i in range(max(0, left), max(0, n - right)):
+        is_hi = True
+        is_lo = True
+        for k in range(i - left, i + right + 1):
+            if k == i or k < 0 or k >= n:
+                continue
+            if h[k] >= h[i]:
+                is_hi = False
+            if lo[k] <= lo[i]:
+                is_lo = False
+            if not is_hi and not is_lo:
+                break
+        if is_hi:
+            hi_idx.append(i)
+        if is_lo:
+            lo_idx.append(i)
+    return (np.asarray(hi_idx, dtype=np.int64),
+            np.asarray(lo_idx, dtype=np.int64))
+
+
+def pa_atr(highs, lows, closes, period: int = 14) -> np.ndarray:
+    """Trailing mean true range series (per-index window = min(period, i))."""
+    h = [float(x) for x in highs]
+    lo = [float(x) for x in lows]
+    c = [float(x) for x in closes]
+    n = len(h)
+    out = np.zeros(n, dtype=np.float64)
+    want = max(1, int(period))
+    for i in range(n):
+        if i == 0:
+            out[i] = 0.0
+            continue
+        p = min(want, i)
+        p = max(1, p)
+        start = i + 1 - p
+        total = 0.0
+        for k in range(start, i + 1):
+            tr = h[k] - lo[k]
+            a, b = abs(h[k] - c[k - 1]), abs(lo[k] - c[k - 1])
+            tr = max(tr, a)
+            tr = max(tr, b)
+            total += tr
+        out[i] = total / p
+    return out
+
+
+def pa_candle_stats(opens, highs, lows, closes) -> dict:
+    """Per-bar body/range/lower/upper wick magnitudes."""
+    n = len(opens)
+    body = np.zeros(n, dtype=np.float64)
+    rng = np.zeros(n, dtype=np.float64)
+    lw = np.zeros(n, dtype=np.float64)
+    uw = np.zeros(n, dtype=np.float64)
+    for i in range(n):
+        o, h = float(opens[i]), float(highs[i])
+        l, c = float(lows[i]), float(closes[i])
+        body[i] = abs(c - o)
+        rng[i] = h - l
+        lw[i] = (min(c, o)) - l
+        uw[i] = h - (max(c, o))
+    return {"body": body, "rng": rng, "lw": lw, "uw": uw}
+
+
+def pa_nr_flags(highs, lows, window: int = 4) -> np.ndarray:
+    """1 where the bar's range is the smallest of the trailing window."""
+    h = [float(x) for x in highs]
+    lo = [float(x) for x in lows]
+    n = len(h)
+    w = max(2, int(window))
+    out = np.zeros(n, dtype=np.int8)
+    for i in range(n):
+        if i + 1 < w:
+            continue
+        r_i = h[i] - lo[i]
+        if all((h[k] - lo[k]) >= r_i for k in range(i + 1 - w, i)):
+            out[i] = 1
+    return out
+
+
+def pa_fvg_scan(highs, lows):
+    """3-candle FVG zones: (zone_lo, zone_hi, flag) with flag ±1/0."""
+    h = [float(x) for x in highs]
+    lo = [float(x) for x in lows]
+    n = len(h)
+    zone_lo = np.zeros(n, dtype=np.float64)
+    zone_hi = np.zeros(n, dtype=np.float64)
+    flag = np.zeros(n, dtype=np.int8)
+    for i in range(2, n):
+        if h[i - 2] < lo[i]:
+            zone_lo[i], zone_hi[i], flag[i] = h[i - 2], lo[i], 1
+        elif lo[i - 2] > h[i]:
+            zone_lo[i], zone_hi[i], flag[i] = h[i], lo[i - 2], -1
+    return zone_lo, zone_hi, flag
+
+
+def pa_engulfing(opens, closes) -> np.ndarray:
+    """Strict 2-bar engulfing: +1 bull, -1 bear, 0 none."""
+    o = [float(x) for x in opens]
+    c = [float(x) for x in closes]
+    n = len(o)
+    out = np.zeros(n, dtype=np.int8)
+    for i in range(1, n):
+        o1, c1 = o[i - 1], c[i - 1]
+        o2, c2 = o[i], c[i]
+        b1, b2 = abs(c1 - o1), abs(c2 - o2)
+        if b1 <= 0 or b2 < b1:
+            continue
+        if c2 > o2 and c1 < o1 and c2 >= o1 and o2 <= c1:
+            out[i] = 1
+        elif c2 < o2 and c1 > o1 and c2 <= o1 and o2 >= c1:
+            out[i] = -1
+    return out

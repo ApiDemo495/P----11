@@ -1554,10 +1554,19 @@ async def price_action_report(symbol: str, request: Request) -> JSONResponse:
         price = float(st.closes[indices[-1]]) if indices else \
             float(getattr(st, "live_price", 0.0) or 0.0)
         tf_minutes = int((TIMEFRAMES.get(tf) or {}).get("minutes") or 40)
+        # Part 2: independent second-exchange basis (Bybit/OKX public
+        # klines) — fail-open to None → honest SINGLE-SOURCE (OFFLINE)
+        import asyncio as _aio
+        try:
+            from . import feed as _feed_mod
+            basis = await _aio.to_thread(_feed_mod.secondary_basis, symbol)
+        except Exception:  # noqa: BLE001 — offline box stays honest
+            basis = None
         rep = pa_mod.analyze(
             symbol, tf, bars_1m=bars_1m, price=price,
             tf_minutes=tf_minutes,
             daily=pa_mod._cache_csv(symbol, "1d"),
+            second_basis=basis,
             now=time.time())
         rep["tape"] = {"simulated": bool(family == "sim"),
                        "family": family,

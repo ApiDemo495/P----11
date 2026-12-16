@@ -1,39 +1,38 @@
 # WR-tier walk-forward verification (abstention feature)
 
-Wall 532s · 2600 eval bars/asset · train/test 60/40 · tape 1h (1h stand-in for 1m unless WR_INTERVAL=1m)
+Wall 530s · 2600 eval bars/asset · train/test 60/40 · tape 1h (1h stand-in for 1m unless WR_INTERVAL=1m)
 
 Gate = CLOSED-LOOP empirical cutoff (solve_empirical_cutoff: OOS folds, WR ≥ target + 2.5pp, Wilson z=2.05) → `tier_geometry` (own rungs ≤ R_T, fee clearance) — the same functions the live engine calls. OFF = continuous 2:1 at every slot (never flat).
 
 | mode | target | taken (test) | realized WR (test) | WR gated | % slots traded | wait p50 | wait p90 |
 |---|---|---|---|---|---|---|---|
-| off | — | 270 | 58.1% | — | 100.0% | 60.0 bars | 247.0 bars |
-| easy | 50% | 186 | 52.7% | 59.2% | 81.8% | 60.0 bars | 247.0 bars |
-| normal | 60% | 210 | 59.0% | 62.2% | 80.4% | 60.0 bars | 247.0 bars |
-| ok_ok | 70% | 156 | 62.2% | 72.0% | 60.4% | 40.0 bars | 150.99999999999966 bars |
-| hard | 80% | 221 | 77.4% | 88.0% | 82.1% | 40.0 bars | 247.0 bars |
-| extreme | 90% | 256 | 84.4% | 100.0% | 97.5% | 60.0 bars | 247.0 bars |
+| off | — | 270 | 56.7% | — | 100.0% | 60.0 bars | 247.0 bars |
+| easy | 50% | 193 | 51.8% | 64.3% | 79.7% | 60.0 bars | 247.0 bars |
+| normal | 60% | 215 | 57.2% | 68.3% | 82.8% | 60.0 bars | 247.0 bars |
+| ok_ok | 70% | 138 | 65.2% | 82.5% | 58.6% | 40.0 bars | 130.0 bars |
+| hard | 80% | 189 | 74.1% | 84.6% | 71.3% | 40.0 bars | 180.0 bars |
+| extreme | 90% | 248 | 87.1% | 100.0% | 96.1% | 60.0 bars | 247.0 bars |
 
 ## Forecaster accuracy (pooled, per asset)
 
 | asset | mode | fc n | p50 MAE (bars) | p90 cov | p95 cov | p95 cov n≥15 |
 |---|---|---|---|---|---|---|
-| BTC | easy | 13 | 29.4 | 100.0% | 100.0% | 100.0% |
-| BTC | normal | 11 | 144.9 | 54.5% | 63.6% | 80.0% |
-| BTC | ok_ok | 32 | 272.9 | 56.2% | 65.6% | 95.5% |
-| BTC | hard | 62 | 373.5 | 46.8% | 50.0% | 93.8% |
-| ETH | easy | 27 | 88.2 | 77.8% | 85.2% | 85.2% |
-| ETH | normal | 45 | 206.0 | 75.6% | 75.6% | 100.0% |
-| ETH | ok_ok | 50 | 276.1 | 52.0% | 54.0% | 86.2% |
-| ETH | hard | 7 | 38.6 | 100.0% | 100.0% | 100.0% |
-| SOL | easy | 9 | 37.4 | 77.8% | 100.0% | 100.0% |
-| SOL | normal | 41 | 542.5 | 41.5% | 53.7% | 100.0% |
-| SOL | ok_ok | 38 | 626.5 | 15.8% | 18.4% | 100.0% |
-| SOL | hard | 24 | 179.1 | 75.0% | 83.3% | 100.0% |
-| SOL | extreme | 9 | 46.7 | 100.0% | 100.0% | 100.0% |
-| PAXG | easy | 8 | 88.9 | 87.5% | 100.0% | 100.0% |
-| PAXG | hard | 1 | 18.6 | 100.0% | 100.0% | 100.0% |
+| BTC | ok_ok | 15 | 97.1 | 73.3% | 93.3% | 93.3% |
+| ETH | easy | 23 | 67.3 | 87.0% | 100.0% | 100.0% |
+| ETH | normal | 32 | 129.1 | 78.1% | 84.4% | 100.0% |
+| ETH | ok_ok | 34 | 162.5 | 64.7% | 73.5% | 100.0% |
+| ETH | hard | 58 | 379.4 | 31.0% | 31.0% | 100.0% |
+| BNB | easy | 22 | 79.2 | 81.8% | 95.5% | 87.5% |
+| BNB | normal | 1 | 40.0 | 100.0% | 100.0% | 100.0% |
+| BNB | ok_ok | 19 | 46.9 | 84.2% | 100.0% | 100.0% |
+| BNB | hard | 64 | 201.3 | 51.6% | 57.8% | 100.0% |
+| SOL | easy | 42 | 225.3 | 59.5% | 66.7% | 60.0% |
+| SOL | normal | 57 | 257.3 | 42.1% | 49.1% | 55.6% |
+| SOL | ok_ok | 2 | 73.0 | 100.0% | 100.0% | — |
+| SOL | hard | 37 | 600.7 | 32.4% | 32.4% | 100.0% |
+| SOL | extreme | 14 | 68.1 | 100.0% | 100.0% | 100.0% |
 
-**Pooled p95 coverage on the n≥15 acceptance band 95.0%** — mandate: future-window empirical coverage ≥ 90% on the p95 window (rows with ≥15 gap samples; early-history rows are reported unfiltered alongside).
+**Pooled p95 coverage on the n≥15 acceptance band 90.6%** — mandate: future-window empirical coverage ≥ 90% on the p95 window (rows with ≥15 gap samples; early-history rows are reported unfiltered alongside).
 
 ## Honest notes
 

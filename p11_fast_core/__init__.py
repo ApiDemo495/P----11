@@ -41,6 +41,12 @@ __all__ = [
     "nn_online_step",
     "numpy_backend",
     "ou_fpt_probs",
+    "pa_atr",
+    "pa_candle_stats",
+    "pa_engulfing",
+    "pa_fvg_scan",
+    "pa_nr_flags",
+    "pa_pivots",
     "physics_votes",
     "propagate_connectome",
     "simulate_barriers_batch",
@@ -836,3 +842,134 @@ def consensus_kde_mode(vals) -> tuple[float, float]:
     if rc != 0:
         return 0.0, 0.0
     return float(out[0]), float(out[1])
+
+
+# ══════════════ price-action kernels (Part 2 mandate) ══════════════
+# Native when the loaded library exports the p11_pa_* symbols (rebuilt
+# via scripts/build_rust_core.sh / maturin), else the NumPy-backend
+# reference — never a hard failure on a pre-Part-2 _native.so.
+
+
+_PA_BIND_DONE = set()
+
+
+def _pa_bind(fn, argtypes) -> None:
+    """Register the C-ABI signature once per symbol (ctypes defaults
+    would pass usize/i64 arguments as 32-bit c_int)."""
+    key = getattr(fn, "__name__", str(id(fn)))
+    if key in _PA_BIND_DONE:
+        return
+    try:
+        fn.argtypes = argtypes
+        fn.restype = None
+    except (AttributeError, TypeError):
+        return
+    _PA_BIND_DONE.add(key)
+
+def _pa_native(name: str):
+    if BACKEND == "ctypes" and _LIB is not None and hasattr(_LIB, name):
+        return getattr(_LIB, name)
+    if BACKEND == "pyo3" and _PYO3 is not None and hasattr(_PYO3, name):
+        return getattr(_PYO3, name)
+    return None
+
+
+def pa_pivots(highs, lows, left: int = 5, right: int = 5):
+    """Fractal swing (high, low) index arrays — native or reference."""
+    h = np.ascontiguousarray(highs, dtype=np.float64).reshape(-1)
+    lo = np.ascontiguousarray(lows, dtype=np.float64).reshape(-1)
+    fn = _pa_native("p11_pa_pivots")
+    if fn is None or h.size != lo.size:
+        return _numpy_backend.pa_pivots(h, lo, left, right)
+    n = h.size
+    hi_out = np.zeros(n, dtype=np.int64)
+    lo_out = np.zeros(n, dtype=np.int64)
+    hi_cnt = ctypes.c_int64(0)
+    lo_cnt = ctypes.c_int64(0)
+    _pa_bind(fn, [ctypes.c_size_t, ctypes.c_int64, ctypes.c_int64,
+                  ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                  ctypes.POINTER(ctypes.c_int64), ctypes.c_void_p,
+                  ctypes.POINTER(ctypes.c_int64)])
+    fn(n, int(left), int(right), _ptr(h), _ptr(lo),
+       _ptr(hi_out), ctypes.byref(hi_cnt), _ptr(lo_out), ctypes.byref(lo_cnt))
+    return (hi_out[:int(hi_cnt.value)], lo_out[:int(lo_cnt.value)])
+
+
+def pa_atr(highs, lows, closes, period: int = 14) -> np.ndarray:
+    """Trailing ATR series — native or reference."""
+    h = np.ascontiguousarray(highs, dtype=np.float64).reshape(-1)
+    lo = np.ascontiguousarray(lows, dtype=np.float64).reshape(-1)
+    c = np.ascontiguousarray(closes, dtype=np.float64).reshape(-1)
+    fn = _pa_native("p11_pa_atr")
+    if fn is None or not (h.size == lo.size == c.size):
+        return _numpy_backend.pa_atr(h, lo, c, period)
+    out = np.zeros(h.size, dtype=np.float64)
+    _pa_bind(fn, [ctypes.c_size_t, ctypes.c_int64, ctypes.c_void_p,
+                  ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p])
+    fn(h.size, int(period), _ptr(h), _ptr(lo), _ptr(c), _ptr(out))
+    return out
+
+
+def pa_candle_stats(opens, highs, lows, closes) -> dict:
+    """Per-bar body/range/wick magnitudes — native or reference."""
+    o = np.ascontiguousarray(opens, dtype=np.float64).reshape(-1)
+    h = np.ascontiguousarray(highs, dtype=np.float64).reshape(-1)
+    lo = np.ascontiguousarray(lows, dtype=np.float64).reshape(-1)
+    c = np.ascontiguousarray(closes, dtype=np.float64).reshape(-1)
+    fn = _pa_native("p11_pa_candle_stats")
+    if fn is None or not (o.size == h.size == lo.size == c.size):
+        return _numpy_backend.pa_candle_stats(o, h, lo, c)
+    n = o.size
+    body = np.zeros(n, dtype=np.float64)
+    rng = np.zeros(n, dtype=np.float64)
+    lw = np.zeros(n, dtype=np.float64)
+    uw = np.zeros(n, dtype=np.float64)
+    _pa_bind(fn, [ctypes.c_size_t] + [ctypes.c_void_p] * 8)
+    fn(n, _ptr(o), _ptr(h), _ptr(lo), _ptr(c),
+       _ptr(body), _ptr(rng), _ptr(lw), _ptr(uw))
+    return {"body": body, "rng": rng, "lw": lw, "uw": uw}
+
+
+def pa_nr_flags(highs, lows, window: int = 4) -> np.ndarray:
+    """NR4/NR7 range-compression flags — native or reference."""
+    h = np.ascontiguousarray(highs, dtype=np.float64).reshape(-1)
+    lo = np.ascontiguousarray(lows, dtype=np.float64).reshape(-1)
+    fn = _pa_native("p11_pa_nr_flags")
+    if fn is None or h.size != lo.size:
+        return _numpy_backend.pa_nr_flags(h, lo, window)
+    out = np.zeros(h.size, dtype=np.int8)
+    _pa_bind(fn, [ctypes.c_size_t, ctypes.c_int64,
+                  ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p])
+    fn(h.size, int(window), _ptr(h), _ptr(lo), _ptr(out))
+    return out
+
+
+def pa_fvg_scan(highs, lows):
+    """3-candle FVG (zone_lo, zone_hi, flag) — native or reference."""
+    h = np.ascontiguousarray(highs, dtype=np.float64).reshape(-1)
+    lo = np.ascontiguousarray(lows, dtype=np.float64).reshape(-1)
+    fn = _pa_native("p11_pa_fvg_scan")
+    if fn is None or h.size != lo.size:
+        return _numpy_backend.pa_fvg_scan(h, lo)
+    n = h.size
+    zone_lo = np.zeros(n, dtype=np.float64)
+    zone_hi = np.zeros(n, dtype=np.float64)
+    flag = np.zeros(n, dtype=np.int8)
+    _pa_bind(fn, [ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p,
+                  ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p])
+    fn(n, _ptr(h), _ptr(lo), _ptr(zone_lo), _ptr(zone_hi), _ptr(flag))
+    return zone_lo, zone_hi, flag
+
+
+def pa_engulfing(opens, closes) -> np.ndarray:
+    """Strict 2-bar engulfing (+1/-1/0) — native or reference."""
+    o = np.ascontiguousarray(opens, dtype=np.float64).reshape(-1)
+    c = np.ascontiguousarray(closes, dtype=np.float64).reshape(-1)
+    fn = _pa_native("p11_pa_engulfing")
+    if fn is None or o.size != c.size:
+        return _numpy_backend.pa_engulfing(o, c)
+    out = np.zeros(o.size, dtype=np.int8)
+    _pa_bind(fn, [ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p,
+                  ctypes.c_void_p])
+    fn(o.size, _ptr(o), _ptr(c), _ptr(out))
+    return out

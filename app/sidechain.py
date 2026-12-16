@@ -279,6 +279,11 @@ SOURCE: dict[str, str] = {
 #: the fused score only decides when its confidence clears this floor
 #: (the old IMPULSE_RESCUE_CONF semantics — a whispered score is not a
 #: decision, it is an input to the measured tiers below it)
+# Part 2: verified-PA fold weights (bounded so a single
+# verified reading can bias but never own the side)
+PA_FOLD_GAIN = 0.25
+PA_WALL_GAIN = 0.15
+
 CONF_THR = 0.15
 
 #: ASYMMETRIC EVIDENCE BAR for the score sign (user 2026-11-29: "i am
@@ -486,6 +491,31 @@ def _resolve_core(e: dict) -> tuple[int, str, list]:
     gate = float(e.get("gate") or 0.02)
     conf = float(e.get("conf") or 0.0)
     lock = int(e.get("lock") or 0)
+    # ── Part 2 mandate: verified PA fold (WEIGHTING, not a decider) ──
+    # pa_score × confluence scales the fold; a verified wall on one
+    # side biases against it. Absent keys (offline replay / backtest
+    # with no stashed verified signals) leave `sc` untouched.
+    _pa_s = e.get("pa_score")
+    if _pa_s is not None:
+        try:
+            _pa_sf = max(-1.0, min(1.0, float(_pa_s)))
+            _pa_c = max(1, min(5, int(e.get("pa_confluence") or 1)))
+            _pa_w = int(e.get("pa_wall_side") or 0)
+            _fold = PA_FOLD_GAIN * gate * _pa_sf * (_pa_c / 5.0)
+            if _pa_w < 0:
+                _fold -= PA_WALL_GAIN * gate
+            elif _pa_w > 0:
+                _fold += PA_WALL_GAIN * gate
+            if _fold:
+                sc += _fold
+                trace_fold = {"tier": "pa_fold", "side": 0,
+                              "delta": round(_fold, 6)}
+            else:
+                trace_fold = None
+        except (TypeError, ValueError):
+            trace_fold = None
+    else:
+        trace_fold = None
     conf_thr = float(e.get("conf_thr", CONF_THR))
     fwd_thr = float(e.get("fwd_thr", FWD_THR))
     imp_thr = float(e.get("imp_thr", IMP_THR))
@@ -503,6 +533,8 @@ def _resolve_core(e: dict) -> tuple[int, str, list]:
     if isinstance(cell, tuple) and cell in CELL_NO_EDGE and "edge" in order:
         order = tuple(t for t in order if t != "edge")
 
+    if trace_fold is not None:
+        trace.append(trace_fold)
     for name in order:
         side = 0
         if name == "tape":

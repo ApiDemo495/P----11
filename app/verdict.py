@@ -170,8 +170,33 @@ def resolve(symbol: str, tf: str, direction: int, confidence: float,
     # Part-3 PA structure guard: the SAME flip contract as the trend
     # rule — verified supply/CHoCH overhead may never print BULLISH.
     _pa_side, _pa_note = pa_structure_side(symbol, tf, side_out)
+    _pa_guard_acted = False
     if _pa_side in (-1, 1) and _pa_side != side_out:
         side_out = _pa_side
+        _pa_guard_acted = True
+
+    # Part 2 mandate: verified pa_score + confluence weight the side —
+    # a strongly-walled, strongly-scored structure may flip a CHASING
+    # call (same contract: the side flips, it is never withheld).
+    # No stashed PA (offline replay / first boot) = fail-open.
+    _pa_fold_note = ""
+    try:
+        from .price_action import pa_sidechain_evidence as _pa_ev_v
+        _fold_v = _pa_ev_v(symbol, tf)
+        _ps_v = float(_fold_v.get("pa_score") or 0.0)
+        _pc_v = int(_fold_v.get("pa_confluence") or 0)
+        if (not _pa_guard_acted and side_out in (-1, 1)
+                and _pc_v >= 4 and abs(_ps_v) >= 0.45):
+            if _ps_v > 0 and side_out < 0:
+                side_out = 1
+                _pa_fold_note = (f"PA score fold {(_ps_v):+.3f} "
+                                 f"(confluence {_pc_v}) flipped this side")
+            elif _ps_v < 0 and side_out > 0:
+                side_out = -1
+                _pa_fold_note = (f"PA score fold {(_ps_v):+.3f} "
+                                 f"(confluence {_pc_v}) flipped this side")
+    except Exception:  # noqa: BLE001, S110 — never break a card on PA
+        pass
 
     verdict = "ISSUE" if gate_ok else "NO CALL"
 
@@ -180,7 +205,9 @@ def resolve(symbol: str, tf: str, direction: int, confidence: float,
                   if conf > floor else
                   f"weak confidence {conf:.3f} below reference floor "
                   f"{floor:.3f}; side issued at full size, risk accepted")
-    if _pa_note and side_out != want:
+    if _pa_fold_note and side_out != want:
+        note = _pa_fold_note + f"; {floor_note}"
+    elif _pa_note and side_out != want:
         # the PA flip is the headline when it changed the call
         note = _pa_note + f"; {floor_note}"
     elif trend.get("blocked"):
@@ -601,7 +628,7 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
         _add("against",
              f"the AI review corrects this call to "
              f"{'BUY' if int(_corr['direction']) > 0 else 'SELL'} "
-             f"({str(_corr.get('by') or 'agent')}: "
+             f"({_corr.get('by') or 'agent'!s}: "
              f"{str(_corr.get('reason') or '')[:90]})", -0.20)
     elif _corr:
         _add("for", "the AI review concurs with this call", 0.05)

@@ -54,6 +54,65 @@ function pcFmtVol(v) {
   return String(Math.round(v));
 }
 
+/* ── Part-2 mandate: badge collision avoidance ──────────────────────
+   pcStaggerBadges(items, box) is PURE (node-testable): given the
+   preferred top-left of each label pill, it returns a position per
+   item such that (a) every placed rect sits fully inside `box` and
+   (b) no two placed rects intersect — a 2D Y/X lattice search
+   (vertical stagger first, then left-flip). Items that cannot be
+   placed without overlap report `placed:false` and are not drawn —
+   a dropped label is honest; two overlapping labels are not. */
+function pcStaggerBadges(items, box) {
+  const out = [];
+  const placed = [];
+  const eps = 0.5;
+  const inside = r => r.x >= box.x0 && r.y >= box.y0
+    && r.x + r.w <= box.x1 && r.y + r.h <= box.y1;
+  const collide = r => placed.some(q =>
+    !(r.x + r.w <= q.x + eps || q.x + q.w <= r.x + eps
+      || r.y + r.h <= q.y + eps || q.y + q.h <= r.y + eps));
+  for (const it of (items || [])) {
+    const w = Math.max(4, Math.round(it.w) || 4);
+    const h = Math.max(8, Math.round(it.h) || 8);
+    const px = Math.min(Math.max(Math.round(it.x), box.x0), box.x1 - w);
+    const py = Math.min(Math.max(Math.round(it.y), box.y0), box.y1 - h);
+    let found = null;
+    const pitch = h + 3;                       // badge height + gap
+    const dxs = [0, -(w + 6), -(w + 14), -(w + 26)];  // stay / shift left
+    for (let ring = 0; ring <= 14 && !found; ring++) {
+      const dys = ring === 0 ? [0] : [-ring * pitch, ring * pitch];
+      for (const dy of dys) {
+        for (const dx of dxs) {
+          const r = { x: px + dx, y: py + dy, w, h };
+          if (inside(r) && !collide(r)) { found = r; break; }
+        }
+        if (found) break;
+      }
+    }
+    if (found) {
+      placed.push(found);
+      out.push({ x: found.x, y: found.y, w, h, placed: true });
+    } else {
+      out.push({ x: px, y: py, w, h, placed: false });
+    }
+  }
+  return out;
+}
+
+/* rounded-rect path (roundRect where available — older canvases get
+   the arcTo fallback so the pill never throws a draw) */
+function pcRoundRect(g, x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  g.beginPath();
+  if (typeof g.roundRect === "function") { g.roundRect(x, y, w, h, rr); return; }
+  g.moveTo(x + rr, y);
+  g.arcTo(x + w, y, x + w, y + h, rr);
+  g.arcTo(x + w, y + h, x, y + h, rr);
+  g.arcTo(x, y + h, x, y, rr);
+  g.arcTo(x, y, x + w, y, rr);
+  g.closePath();
+}
+
 /* ── LTTB downsampling (Steinarsson): preserve shape at pixel budget ── */
 function pcLTTB(pts, threshold) {
   const n = pts.length;
@@ -111,14 +170,34 @@ class PriceChart {
     this.model = null;
     this._lines = [];
     this.cross = null;
+    this.badges = [];          // last-drawn badge hitboxes (Part 2)
+    this.hoverBadge = null;    // badge under the pointer / last tap
     const upd = e => {
       const r = this.cv.getBoundingClientRect();
       this.cross = { x: e.clientX - r.left, y: e.clientY - r.top };
+      this._badgeHover(e);
       this.draw();
     };
     this.cv.addEventListener("pointermove", upd);
     this.cv.addEventListener("pointerdown", upd);
-    this.cv.addEventListener("pointerleave", () => { this.cross = null; this.draw(); });
+    this.cv.addEventListener("pointerleave", () => {
+      this.cross = null; this.hoverBadge = null; this.draw();
+    });
+  }
+
+  /* hover/tap hit-test over the placed badge pills: the FIRST badge
+     whose rect contains the point becomes the tooltip (full detail) */
+  _badgeHover(e) {
+    if (!this.badges || !this.badges.length) { this.hoverBadge = null; return; }
+    const r = this.cv.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    let hit = null;
+    for (const b of this.badges) {
+      if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
+        hit = b; break;
+      }
+    }
+    this.hoverBadge = hit;
   }
 
   /* ── data entry points (kept compatible with the app's call sites) ── */
@@ -505,7 +584,10 @@ class PriceChart {
     }
 
     /* ── overlays passed in by the caller (already computed series);
-       ov.mark = point markers instead of a line (liquidity sweeps) ── */
+       ov.mark = point markers instead of a line (liquidity sweeps) ──
+       Part 2: badges are collected first, then placed by
+       pcStaggerBadges (2D Y/X) so no two label pills overlap. */
+    const badgeCand = [];
     for (const ov of (m.overlays || [])) {
       if (!ov.pts?.length) continue;
       if (ov.mark) {
@@ -519,7 +601,12 @@ class PriceChart {
         if (ov.label && !spark) {
           const e = ov.pts[ov.pts.length - 1];
           g.font = "bold 8px ui-monospace,monospace";
-          g.fillText(ov.label, Math.min(padL + plotW - 44, X(e.t) + 8), Y(e.p) - 7);
+          const tw = Math.min(150, Math.max(30,
+            g.measureText(ov.label).width + 12));
+          badgeCand.push({
+            x: Math.min(padL + plotW - tw - 2, X(e.t) + 8),
+            y: Y(e.p) - 18, w: tw, h: 14, ov,
+          });
           g.font = "11px ui-monospace,monospace";
         }
         continue;
@@ -532,6 +619,68 @@ class PriceChart {
         const e = ov.pts[ov.pts.length - 1];
         g.fillStyle = ov.color || "#e8e8f2"; g.font = "8px ui-monospace,monospace";
         g.fillText(ov.label, Math.min(padL + plotW - 24, X(e.t) + 3), Y(e.p) - 3);
+        g.font = "11px ui-monospace,monospace";
+      }
+    }
+
+    /* ── Part 2: place the badges (no two label pills may overlap),
+       draw pill backgrounds + labels, keep hitboxes for hover/tap
+       detail. Dropped placements (placed:false) are simply not
+       drawn — the dots below them still mark the event. ── */
+    this.badges = [];
+    if (!spark && badgeCand.length) {
+      const box = { x0: padL + 2, y0: padT + 2,
+                    x1: padL + plotW - 2, y1: padT + priceH - 2 };
+      const spots = pcStaggerBadges(badgeCand, box);
+      g.font = "bold 8px ui-monospace,monospace";
+      for (let i = 0; i < badgeCand.length; i++) {
+        const it = badgeCand[i], sp = spots[i];
+        if (!sp || !sp.placed) continue;
+        const ov = it.ov;
+        pcRoundRect(g, sp.x, sp.y, sp.w, sp.h, 6);
+        g.fillStyle = "rgba(12,15,28,.86)";
+        g.fill();
+        g.strokeStyle = ov.color || "rgba(232,232,242,.4)";
+        g.lineWidth = 1; g.stroke(); g.lineWidth = 1;
+        g.fillStyle = ov.color || "#e8e8f2";
+        g.fillText(ov.label, sp.x + 6, sp.y + 10);
+        this.badges.push({ x: sp.x, y: sp.y, w: sp.w, h: sp.h,
+                           label: ov.label,
+                           detail: ov.detail || ov.label,
+                           color: ov.color || "#e8e8f2" });
+      }
+      /* full detail on hover/tap — the badge under the pointer opens
+         a wrapped tooltip with the event's verbatim detail line */
+      const hb = this.hoverBadge && this.badges.find(
+        b => b.label === this.hoverBadge.label
+             && b.x === this.hoverBadge.x && b.y === this.hoverBadge.y);
+      if (hb) {
+        const text = String(hb.detail || hb.label);
+        g.font = "9px ui-monospace,monospace";
+        const maxW = Math.min(230, box.x1 - box.x0 - 8);
+        const words = text.split(/\s+/);
+        const lines = []; let cur = "";
+        for (const w of words) {
+          const t = cur ? cur + " " + w : w;
+          if (g.measureText(t).width > maxW - 12 && cur) {
+            lines.push(cur); cur = w;
+          } else cur = t;
+        }
+        if (cur) lines.push(cur);
+        const use = lines.slice(0, 4);
+        const tw = Math.min(maxW, Math.max(
+          ...use.map(l => g.measureText(l).width)) + 12);
+        const th = use.length * 11 + 8;
+        let tx = Math.min(Math.max(hb.x, box.x0), box.x1 - tw);
+        let ty = hb.y + hb.h + 4;
+        if (ty + th > box.y1) ty = hb.y - th - 4;
+        pcRoundRect(g, tx, ty, tw, th, 5);
+        g.fillStyle = "rgba(8,10,20,.96)"; g.fill();
+        g.strokeStyle = hb.color; g.lineWidth = 1; g.stroke();
+        g.fillStyle = "#e8e8f2";
+        use.forEach((ln, i) => g.fillText(ln, tx + 6, ty + 13 + i * 11));
+        g.font = "11px ui-monospace,monospace";
+      } else {
         g.font = "11px ui-monospace,monospace";
       }
     }
@@ -648,3 +797,8 @@ window.assertLadderSide = function (side, entry, tp, sl) {
 };
 
 window.PriceChart = PriceChart;
+/* pure helper exported for the node collision tests (and debugging) */
+window.pcStaggerBadges = pcStaggerBadges;
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { pcStaggerBadges, pcRoundRect, PriceChart };
+}
