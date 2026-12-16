@@ -1329,7 +1329,14 @@ class PredictionEngine:
             self.brain_weight_adj[(symbol, tf)] = brain_res[tf]["weight_adj"]
             emotion_res[tf] = self.emotions.compute(
                 tf_ctx, market, brain_res[tf], news_agg, None,
-                tick_velocity=self.feed.tick_velocity(),
+                # Arousal velocity is a REAL-feed signal only: under a
+                # simulated tape (or a failed-over feed) the "tick rate"
+                # is the harness's replay pace, not market activity —
+                # pass None so the channel stays vol-only (never a fake
+                # 0, never fabricated arousal from backtest speed).
+                tick_velocity=(self.feed.tick_velocity()
+                               if getattr(self.feed, "mode", None)
+                               == "binance" else None),
             )
 
         # 6) Bgn synchronization of brain consensus + CERC across timeframes

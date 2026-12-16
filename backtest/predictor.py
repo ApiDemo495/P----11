@@ -59,6 +59,15 @@ class AppPredictor:
                     break
                 await asyncio.sleep(0.05)
         asyncio.run(_b())
+        # RECEIPT DETERMINISM: engine.start() launches the genesis
+        # worker, whose first generation_pass races the walk (and every
+        # 600 s of wall-clock afterwards rewrites the pool mid-run) —
+        # two identical-code runs otherwise diverge. The harness owns
+        # the environment: freeze the pool here; live keeps its worker.
+        try:
+            self.engine.genesis.stop()
+        except Exception:  # noqa: BLE001, S110
+            pass
         self._booted = True
 
     def pack(self, view: SliceView, symbol: str) -> dict:
