@@ -375,10 +375,15 @@ def settle_prediction_locks(self, now: float | None = None) -> list[dict]:
         series_by_sym = {}
         for symbol in SYMBOL_ORDER:
             st = self.feed.state(symbol)
-            times = list(getattr(st, "times", []) or [])
-            closes = list(getattr(st, "closes", []) or [])
-            highs = list(getattr(st, "highs", []) or [])
-            lows = list(getattr(st, "lows", []) or [])
+            # NO defensive copies: this runs on EVERY tick and list() of
+            # the 130 k-bar tape ×4 ×5 symbols was ~70 % of process CPU
+            # (py-spy), starving warm-history and pushing every GRC past
+            # the 240 s handler deadline. The body below only reads —
+            # bisect/index/slice on the live list is append-safe.
+            times = getattr(st, "times", None) or []
+            closes = getattr(st, "closes", None) or []
+            highs = getattr(st, "highs", None) or []
+            lows = getattr(st, "lows", None) or []
             minute_now = (int(now if now is not None else time.time()) // 60) * 60
             # A bar with timestamp == current minute is still forming;
             # never let its partial high/low decide a sealed outcome.
@@ -514,10 +519,12 @@ def _hold_tick(self, now: float) -> None:
     for symbol in SYMBOL_ORDER:
         try:
             st = self.feed.state(symbol)
-            times = list(st.times)
-            closes = list(st.closes)
-            highs = list(getattr(st, "highs", []) or [])
-            lows = list(getattr(st, "lows", []) or [])
+            # same per-tick copy ban as settle_prediction_locks — reads
+            # only below (bisect/index), so the live lists are safe.
+            times = st.times
+            closes = st.closes
+            highs = getattr(st, "highs", None) or []
+            lows = getattr(st, "lows", None) or []
         except Exception:
             continue
         if not times or len(closes) != len(times):

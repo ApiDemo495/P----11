@@ -805,7 +805,7 @@ def p09_tme(sc: Scene) -> tuple[float, dict]:
 # ===========================================================================
 # P10 — Path Integral Price Probability (PIPP)
 # ===========================================================================
-def p10_pipp(sc: Scene, atr: float) -> float:
+def p10_pipp(sc: Scene, atr: float, detail: dict | None = None) -> float:
     tau = int(sc.tau)
     M = max(2, min(PIPP_MAX_STEPS, tau))
     dt = tau / M
@@ -815,36 +815,67 @@ def p10_pipp(sc: Scene, atr: float) -> float:
     mu, sig = sc.mu_r, max(sc.sigma_r, EPS)
     m = max(sc.m_eff, EPS)
     h = sc.h_eff
-    dP = max(atr / QUANTUM_LEVELS, EPS)
     two_pi = 2.0 * math.pi
+    p0 = float(sc.price) or 1.0
 
-    up_target = sc.price + atr
-    down_target = sc.price - atr
+    up_target = p0 + atr
+    down_target = p0 - atr
     num_up = 0j
     num_down = 0j
     den = 0j
+    n_up = 0
+    n_dn = 0
     for _ in range(PIPP_PATHS):
-        p = sc.price
+        p = p0
         action = 0.0
+        touched = 0                      # +1 up barrier, -1 down, 0 none
         for _ in range(M):
-            p_next = p + mu * dt + sig * math.sqrt(dt) * rng.gauss(0.0, 1.0)
+            # PART-5 UNITS FIX: mu/sig are per-bar RETURNS (relative) but
+            # p and the ±atr barriers are absolute prices — an additive
+            # step of ~0.0005 could never move a $279 000 print toward a
+            # $279 barrier, so no path ever touched and P10 stayed flat
+            # 0.000. The walk is geometric (relative step × p), which
+            # puts the wander scale (σ·√τ ≈ 3–80 bp) squarely around a
+            # normal ATR (10–150 bp).
+            step = mu * dt + sig * math.sqrt(dt) * rng.gauss(0.0, 1.0)
+            p_next = p * (1.0 + step)
+            if p_next <= 0.0:
+                p_next = p * 0.5
             v = (p_next - p) / dt
             action += (0.5 * m * v * v - sc.v_eff(p)) * dt
+            # FIRST-TOUCH: a step that STRADDLES the barrier touched it
+            # (first touch wins; the action keeps accumulating for the
+            # phase). The old final-position ±atr/21 band almost never
+            # landed either.
+            if touched == 0:
+                if (p - up_target) * (p_next - up_target) <= 0.0 \
+                        and p_next > p:
+                    touched = 1
+                elif (p - down_target) * (p_next - down_target) <= 0.0 \
+                        and p_next < p:
+                    touched = -1
             p = p_next
         phase = (action / h) % two_pi
         amp = complex(math.cos(phase), math.sin(phase))
         den += amp
-        if abs(p - up_target) < dP:
+        if touched > 0:
             num_up += amp
-        if abs(p - down_target) < dP:
+            n_up += 1
+        elif touched < 0:
             num_down += amp
+            n_dn += 1
+    if detail is not None:
+        detail.update({"paths": PIPP_PATHS, "steps": M,
+                       "touch_up": n_up, "touch_down": n_dn,
+                       "barrier_atr": round(float(atr), 6)})
     den_val = abs(den) ** 2
-    if den_val <= EPS:
-        # WARM CONTINUATION (guide §4.1): the path-integral sum can cancel
-        # to exactly 0.0 on a coherent tape ("baseline rings cold, first
-        # windows abstain"). The classical drift-implied probability of
-        # finishing above the current price is a legitimate continuous
-        # stand-in — same units, same sign convention, never a dead zero.
+    if den_val <= EPS or (n_up == 0 and n_dn == 0):
+        # WARM CONTINUATION (guide §4.1): either the path-integral sum
+        # cancels on a coherent tape, or the ±atr barriers sit beyond
+        # the σ·√τ reach of this window (no touch at all). The classical
+        # drift-implied probability of finishing above the current price
+        # is a legitimate continuous stand-in — same units, same sign
+        # convention, never a dead zero.
         sigma_t = sig * math.sqrt(max(tau, EPS))
         z = (mu * tau) / sigma_t if sigma_t > EPS else 0.0
         p_up_cl = 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
@@ -1155,7 +1186,17 @@ def p18_tpti(sc: Scene, beta1_ring: list[float],
     # sessions. When the topological change is flat, the z-score of β1
     # against its own baseline ring still carries the signal.
     direction = 1 if delta_b0 > 0 else (-1 if delta_b0 < 0 else (1 if z > 0 else (-1 if z < 0 else 0)))
-    value = _tanh(z * direction) if direction else _tanh(z * 0.5)
+    # PART-5: BOTH channels carry. The old product z*direction dropped
+    # delta_beta0 whenever the β1 ring was flat — the typical case,
+    # since price point clouds are contractible and β1 ≡ 0 — so P18
+    # printed 0.000 for whole sessions even while a component was
+    # splitting or merging (Δβ0 ≠ 0). The bounded Δβ0 term now rides
+    # alongside the z-score; both flat still answers exactly 0.
+    delta_term = math.tanh(delta_b0)
+    if direction:
+        value = _tanh(z * direction + 0.35 * delta_term)
+    else:
+        value = _tanh(z * 0.5 + 0.35 * delta_term)
     return value, {"beta0": beta0, "beta1": beta1,
                    "delta_beta0": delta_b0, "z": round(z, 4)}, (beta0, beta1)
 
@@ -1481,7 +1522,9 @@ class PhysicsSystem:
         values[8] = p08_fdpd(sc)
         v, d = p09_tme(sc); tme = v; details["p9"] = d
         values[9] = tme
-        values[10] = p10_pipp(sc, atr)
+        d10: dict[str, Any] = {}
+        values[10] = p10_pipp(sc, atr, detail=d10)
+        details["p10"] = d10
         v, d = p11_rgvf(sc); values[11] = v; details["p11"] = d
         values[12] = p12_ssbd(sc)
         v, d = p13_glplo(sc); values[13] = v; details["p13"] = d

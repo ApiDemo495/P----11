@@ -2394,9 +2394,11 @@ class AgentManager:
         # wall moved 5 s → 20 s so the Qwen Stage-8 verdict can actually
         # land (the gate is a REAL local answer, not an honest skip).
         try:
+            # positional: this module's _to_thread(fn, *a) has no kwargs
+            # slot — temperature=... raised TypeError on EVERY local call
+            # and silently killed the Stage-8 responder.
             res = await asyncio.wait_for(
-                _to_thread(self.local.ask, prompt, max_tokens,
-                           temperature=temperature),
+                _to_thread(self.local.ask, prompt, max_tokens, temperature),
                 timeout=20.0)
         except (asyncio.TimeoutError, TimeoutError):
             res = {"ok": False, "backend": self.local.backend or "local",

@@ -881,8 +881,21 @@ def brain_status() -> JSONResponse:
     # per-trade mutation & neuro-evolution (2026-12 Part 4): live
     # generation / mutations / dominant circuit / WR delta for the UI
     try:
+        from .brain import continuous_brain
         from .brain import mutator as _brain_mutator
-        out["mutation"] = _brain_mutator().status()
+        # PART-5: report the store this engine ACTUALLY mutates. With
+        # abstention=false (the default continuous path) every settle —
+        # warm fan-out included — routes to the OFF checkpoint, so the
+        # (idle) ON store kept printing GEN0 · MUT0 while the live
+        # brain had already evolved; this field is the GEN/MUT gate.
+        try:
+            _on_tier = bool(
+                engine._tier_ctx(SYMBOL_ORDER[0], TF_ORDER[0])[0])
+        except Exception:  # noqa: BLE001 — default = ON store
+            _on_tier = True
+        _mut_store = _brain_mutator() if _on_tier else continuous_brain()
+        out["mutation"] = _mut_store.status()
+        out["mutation"]["store"] = "on" if _on_tier else "continuous"
     except Exception:  # noqa: BLE001
         pass
     return JSONResponse({"ok": True, **out})

@@ -6373,6 +6373,144 @@ function renderViewLiveDots() {
   }
 }
 
+// ── Part-2: TOP-7 DOMINANT FORMATIONS DECK ─────────────────────────
+// Inline SVG anatomy + BULL/BEAR + Binance·TradingView badge +
+// VERIFIED (2/2) | FORMING (1/2) pill + trigger price/zone + distance.
+const PA7_TF = {
+  tf1: { binance: "40m", tv: "40m" },
+  tf2: { binance: "1H", tv: "1h" },
+  tf3: { binance: "130m", tv: "130m" },
+  tf4: { binance: "247m", tv: "247m" },
+  tf5: { binance: "6H", tv: "6h" },
+};
+
+function paAnatomySvg(ev) {
+  // One schematic per formation family — never a stock icon: the card
+  // must show WHAT the pattern is (gap, break, wedge, sweep…).
+  const bull = (ev.direction || 0) >= 0;
+  const up = bull ? "#22c55e" : "#ef4444";
+  const dim = bull ? "#14532d" : "#7f1d1d";
+  const t = String(ev.type || "").toUpperCase();
+  const pat = String(ev.pattern || ev.detail || "").toLowerCase();
+  const g = (children) =>
+    `<svg class="pa7-svg" viewBox="0 0 132 64" width="132" height="64" ` +
+    `xmlns="http://www.w3.org/2000/svg" aria-hidden="true">` +
+    `<rect x="0" y="0" width="132" height="64" rx="6" fill="#0b1220" ` +
+    `stroke="#1e293b"/>${children}</svg>`;
+  if (t === "FVG" || t === "IFVG" || t === "PD_ARRAY" ||
+      /order\s?block|breaker|imbalance|gap/.test(pat)) {
+    // two candles with the fair-value gap shaded between them
+    return g(`
+      <rect x="18" y="26" width="96" height="14" fill="${up}22" stroke="${up}" stroke-dasharray="3 2"/>
+      <rect x="30" y="8" width="14" height="34" fill="${dim}" stroke="${up}"/>
+      <rect x="35" y="14" width="4" height="22" fill="${up}"/>
+      <rect x="76" y="24" width="14" height="34" fill="${dim}" stroke="${up}"/>
+      <rect x="81" y="30" width="4" height="22" fill="${up}"/>
+      <text x="66" y="36" fill="${up}" font-size="9" text-anchor="middle">FVG</text>`);
+  }
+  if (t === "BOS" || t === "STRUCTURE" || t === "PROTECTED" ||
+      t === "ROLE_FLIP" || t === "SR_LEVEL" || t === "OPEN_FLIP" ||
+      /break of structure|breakout|flip|higher high|lower low/.test(pat)) {
+    // swing path breaking a level
+    return g(`
+      <line x1="10" y1="34" x2="122" y2="34" stroke="#64748b" stroke-dasharray="4 3"/>
+      <polyline points="10,52 34,44 52,50 74,36 92,${bull ? 18 : 46} 122,${bull ? 12 : 52}"
+        fill="none" stroke="${up}" stroke-width="2"/>
+      <circle cx="92" cy="${bull ? 18 : 46}" r="3.5" fill="${up}"/>
+      <text x="66" y="14" fill="${up}" font-size="9" text-anchor="middle">BOS</text>`);
+  }
+  if (t === "TRENDLINE" || /wedge|triangle|channel|pennant|flag/.test(pat)) {
+    // converging flag/wedge lines with the pole
+    return g(`
+      <line x1="14" y1="12" x2="70" y2="30" stroke="#64748b"/>
+      <line x1="14" y1="54" x2="70" y2="36" stroke="#64748b"/>
+      <polyline points="14,50 30,40 44,46 58,32 72,34 96,${bull ? 16 : 50} 120,${bull ? 10 : 56}"
+        fill="none" stroke="${up}" stroke-width="2"/>
+      <line x1="72" y1="34" x2="96" y2="${bull ? 16 : 50}" stroke="${up}" stroke-dasharray="3 2"/>
+      <text x="98" y="34" fill="${up}" font-size="9">pole</text>`);
+  }
+  if (t === "LIQUIDITY" || t === "VWAP" || t === "ROUND" ||
+      /liquidit|sweep|wick grab|stop hunt|mean revert/.test(pat)) {
+    // pool dots + a wick sweeping them
+    return g(`
+      <line x1="10" y1="${bull ? 22 : 44}" x2="122" y2="${bull ? 22 : 44}"
+        stroke="#64748b" stroke-dasharray="4 3"/>
+      <circle cx="34" cy="${bull ? 22 : 44}" r="3" fill="#eab308"/>
+      <circle cx="66" cy="${bull ? 22 : 44}" r="3" fill="#eab308"/>
+      <circle cx="98" cy="${bull ? 22 : 44}" r="3" fill="#eab308"/>
+      <polyline points="10,${bull ? 50 : 16} 40,${bull ? 44 : 22} 66,${bull ? 8 : 56} 96,${bull ? 40 : 26} 122,${bull ? 34 : 32}"
+        fill="none" stroke="${up}" stroke-width="2"/>
+      <text x="66" y="${bull ? 60 : 12}" fill="${up}" font-size="9" text-anchor="middle">sweep</text>`);
+  }
+  // default: candle pair (engulfing / pin / plain PATTERN)
+  return g(`
+    <rect x="28" y="18" width="16" height="34" fill="${dim}" stroke="${up}"/>
+    <rect x="33" y="12" width="6" height="46" fill="${up}"/>
+    <rect x="72" y="26" width="16" height="30" fill="${up}"/>
+    <rect x="77" y="18" width="6" height="46" fill="${up}"/>
+    <line x1="10" y1="58" x2="122" y2="58" stroke="#334155"/>
+    <text x="66" y="12" fill="${up}" font-size="9" text-anchor="middle">${
+      bull ? "BULL" : "BEAR"}</text>`);
+}
+
+function renderPaTop7(r) {
+  const box = document.getElementById("pa-top7");
+  if (!box) return;
+  const cur = (S.prices?.[r.symbol] > 0) ? S.prices[r.symbol] : null;
+  const evs = (r.events || []).filter(e =>
+    (e.status || "").startsWith("VERIFIED") ||
+    (e.status || "").startsWith("STEP-1"));
+  const near = (e) => {
+    const trig = Number(e.required_trigger_price);
+    const ref = cur != null ? cur : Number(e.price);
+    if (!Number.isFinite(trig) || !Number.isFinite(ref) || ref <= 0) return 1e18;
+    return Math.abs(trig - ref);
+  };
+  const verified = evs.filter(e => e.step2_ok ||
+    (e.status || "").startsWith("VERIFIED"));
+  const forming = evs.filter(e => !verified.includes(e));
+  const byProx = (a, b) => near(a) - near(b) ||
+    (Number(b.bar_t || 0) - Number(a.bar_t || 0));
+  const top = [...verified.sort(byProx), ...forming.sort(byProx)].slice(0, 7);
+  if (!top.length) {
+    box.innerHTML = `<span class="dim">no live formations — refresh the tape</span>`;
+    return;
+  }
+  const tfm = PA7_TF[r.tf] || { binance: r.tf, tv: r.tf };
+  box.innerHTML = top.map((e, i) => {
+    const bull = (e.direction || 0) >= 0;
+    const pill = (e.step2_ok || (e.status || "").startsWith("VERIFIED"))
+      ? `<span class="pa7-pill ok">VERIFIED (2/2)</span>`
+      : `<span class="pa7-pill forming">FORMING (1/2)</span>`;
+    const trig = Number(e.required_trigger_price);
+    const zone = Array.isArray(e.zone) ? e.zone : null;
+    const trigTxt = Number.isFinite(trig) ? fmt(trig)
+      : zone ? `${fmt(zone[0])}–${fmt(zone[1])}` : "—";
+    let dist = "—";
+    if (Number.isFinite(trig) && cur != null && cur > 0) {
+      dist = `${((trig - cur) / cur * 10000).toFixed(1)} bps`;
+    }
+    const stamp = e.confirmed_utc || e.created_utc || "—";
+    return `<div class="pa7-card ${bull ? "bull" : "bear"}" ` +
+      `data-sym="${r.symbol}" data-tf="${r.tf}">` +
+      `<div class="pa7-top">` +
+      `<span class="pa7-idx">#${i + 1}</span>` +
+      `<span class="pa7-dir">${bull ? "▲ BULL" : "▼ BEAR"}</span>` +
+      `<span class="pa7-badge">Binance ${tfm.binance} · TradingView ${tfm.tv}</span>` +
+      `</div>` +
+      `<div class="pa7-body">${paAnatomySvg(e)}` +
+      `<div class="pa7-meta">` +
+      `<div class="pa7-name">${esc(e.pattern || e.detail || e.type || "formation")}</div>` +
+      `<div class="pa7-sub">${esc(e.type || "")} · trigger <b>${trigTxt}</b>` +
+      ` · dist <b>${dist}</b></div>` +
+      `<div class="pa7-sub dim">${esc(stamp)}</div>` +
+      `</div></div>` +
+      `<div class="pa7-foot">${pill}` +
+      `<span class="pa7-src">${esc(e.source_a || "feed tape")}</span></div>` +
+      `</div>`;
+  }).join("");
+}
+
 async function loadPriceAction() {
   const sym = S.symbol || "ETH";          // was S.sym — never assigned,
   const tf = S.focusTf || "tf1";          // the tab fetched ETH|tf1 always
@@ -6412,6 +6550,7 @@ async function loadPriceAction() {
       `<span class="kv">✅ VERIFIED (2/2) ${c.verified || 0}</span>` +
       `<span class="kv">⏳ STEP-1 ONLY ${c.step1_only || 0}</span>` +
       `<span class="kv">❌ REJECTED ${c.rejected || 0}</span>`;
+    renderPaTop7(r);
     const tbody = $("#pa-table tbody");
     if (tbody) {
       const evs = (r.events || []).filter(e =>

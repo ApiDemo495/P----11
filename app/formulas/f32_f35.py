@@ -47,10 +47,35 @@ def f34_cwa(ctx) -> float:
     normalised by ±3 → [-1, +1]. >0 = makers yanking Asks faster
     (overhead supply pulled = bullish vacuum), <0 = Bids yanked."""
     ring = _book(ctx).get("lambda_ring") or []
-    if len(ring) < _BK_MIN:
+    if len(ring) >= _BK_MIN:
+        lam = ring[-1]
+        return max(-1.0, min(1.0, lam / 3.0))
+    # PART-5 PROXY (guide §3.2, the same rule F35 ships): with no live
+    # book on a spot feed F34 was a structural 0.00 on every window.
+    # The measurable shadow of a cancellation wavefront is the tape's
+    # own signed volume flow — bars closing up lift the asks (bullish
+    # vacuum), bars closing down hit the bids. Tick-rule share over the
+    # trailing 20 bars, already in [-1, +1] (the Λ/3 units collapse to
+    # the share by construction). Nothing else fires.
+    P = list(getattr(ctx, "P", []) or [])
+    V = list(getattr(ctx, "V", []) or [])
+    if len(P) < 6 or len(V) < 6:
         return 0.0
-    lam = ring[-1]
-    return max(-1.0, min(1.0, lam / 3.0))
+    n = min(21, len(P), len(V))
+    ups = 0.0
+    dns = 0.0
+    for i in range(len(P) - n + 1, len(P)):
+        if i <= 0:
+            continue
+        vol = float(V[i] or 0.0)
+        if float(P[i]) >= float(P[i - 1]):
+            ups += vol
+        else:
+            dns += vol
+    tot = ups + dns
+    if tot <= 1e-12:
+        return 0.0                        # event gate: no flow, no reading
+    return max(-1.0, min(1.0, (ups - dns) / tot))
 
 
 def f35_lnp(ctx) -> float:
