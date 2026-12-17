@@ -1287,18 +1287,38 @@ def verify_events(events: list[dict], bars_a: list[dict],
                 if mean20 and volumes is not None and j < len(volumes):
                     vol_confirm = bool(volumes[j] >= _VOL_MULT * mean20)
                 break
+        # HOW FAR THE AFTERMATH COULD EVEN BE GRADED.  An event whose
+        # next three closed bars exist has had its chance; one that sits
+        # at the live edge of the tape has not.  These are different
+        # facts and the badge must not blur them (B023-safe: bound here).
+        after = max(0, min(3, len(bars_a) - 1 - start))
+        ev["bars_after"] = after
         if confirms is None:
             # nothing followed within the window — pending, not fake
             ev["step2_ok"] = False
             ev["status"] = "STEP-1 ONLY (PENDING CLOSE/FLOW)"
+            ev["step2_reason"] = (
+                "no forward bar yet (event sits on the live edge)"
+                if after == 0 else
+                f"no close beyond the trigger in {after} bar(s)")
+            ev["step2_decided"] = False
             continue
         ev["step2_ok"] = bool(confirms and (vol_confirm in (True, None)))
         if not confirms or vol_confirm is False:
             ev["status"] = "REJECTED (FAKEOUT)"
+            ev["step2_reason"] = ("close confirmed but volume under "
+                                  f"{_VOL_MULT:g}x its 20-bar mean")
+            ev["step2_decided"] = True
         elif vol_confirm is None:
             ev["status"] = "STEP-1 ONLY (PENDING CLOSE/FLOW)"
+            ev["step2_reason"] = ("close confirmed; volume evidence "
+                                  "unavailable for this bar")
+            ev["step2_decided"] = False
         else:
             ev["status"] = "VERIFIED (2/2)"
+            ev["step2_reason"] = ("close beyond trigger + volume >= "
+                                  f"{_VOL_MULT:g}x its 20-bar mean")
+            ev["step2_decided"] = True
         _ct = int(ev.pop("_confirm_t", 0) or 0)
         if ev.get("step2_ok") and _ct:
             ev["confirmed_utc"] = _epoch_utc(_ct)
@@ -1365,8 +1385,19 @@ def forecast(bars: list[dict], tf_minutes: int, price: float,
         direction = int((nearest["event"] or {}).get("direction") or 1)
         for i in range(max(0, len(bars) - 400), len(bars) - 2):
             b = bars[i]
-            near = (min(abs(float(b["h"]) - lv), abs(float(b["l"]) - lv))
-                    / max(lv, 1e-12) < 0.001)
+            # AN APPROACH IS A TOUCH, NOT A COINCIDENCE OF EXTREMES.
+            # The original test only counted a bar whose HIGH or LOW landed
+            # within 10 bps of the level. A 130-minute bar routinely spans
+            # that level without either extreme landing near it — the level
+            # traded, the sampler never recorded a print there — so honest
+            # approaches were invisible and p(complete) fell back to the
+            # 0.5 prior on a tape that had plenty of them. Touch semantics
+            # (`low <= level <= high`) is what "price approached the level"
+            # means; the 10 bps proximity test is kept as well so a level
+            # just outside a bar's range still counts.
+            near = (float(b["l"]) <= lv <= float(b["h"])) or (
+                min(abs(float(b["h"]) - lv), abs(float(b["l"]) - lv))
+                / max(lv, 1e-12) < 0.001)
             if not near:
                 continue
             approached += 1
@@ -1838,8 +1869,20 @@ def analyze(symbol: str, tf: str, *, bars_1m: list[dict],
         "intraday": swings.get("intraday") or {"available": False},
         "fib": fib,
         "events": events,
+        # VERIFIED RATE ON A DECIDED BASE.  An event whose three-bar
+        # aftermath has not printed yet is PENDING, not a failure — and an
+        # event the aftermath rejected outright (fakeout) is a measured
+        # miss.  `verified_rate` divides by every event (pending rows
+        # included, so it under-reads on a live edge); `decided_rate`
+        # divides by verified + fakeout only.  Both are published with
+        # their own denominators so neither can be quoted out of context.
         "counts": {"verified": verified, "step1_only": step1,
-                   "rejected": rejected, "total": len(events)},
+                   "rejected": rejected, "total": len(events),
+                   "decided": verified + rejected,
+                   "verified_rate": (round(verified / len(events), 4)
+                                     if events else None),
+                   "decided_rate": (round(verified / (verified + rejected), 4)
+                                    if (verified + rejected) else None)},
         "forecast": fc,
         # Part 6: forecast trigger zone at the top level too (the UI's
         # projected-future-candle box + countdown reads these directly)

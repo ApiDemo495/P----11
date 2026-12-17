@@ -445,3 +445,37 @@ def test_linechart_badge_wiring_and_top6_selection():
     # forecast render reads the new always-populated keys
     assert "projected_formation" in js
     assert "p_complete" in js and "post_wr" in js
+
+
+# ── Part-3: the projection's p(complete) is MEASURED, not a 0.5 prior ──
+def test_approach_is_a_touch_not_a_coincidence_of_extremes():
+    """A level a bar traded THROUGH is an approach.
+
+    `forecast` used to count an approach only when a bar's high or low
+    landed within 10 bps of the level. A 130-minute bar spans that level
+    routinely without either extreme landing near it, so real approaches
+    were invisible and p(complete) fell back to 0.5 on a tape that had
+    dozens of them. Touch semantics (`low <= level <= high`) restore the
+    measurement — and the source string has to say so.
+    """
+    from app.price_action import forecast
+
+    bars = []
+    lv = 100.0
+    for i in range(200):
+        # every bar straddles 100 with a 2% range: no extreme is within
+        # 10 bps of the level, yet the level trades on every single bar
+        o = 100.0 + (0.6 if i % 2 else -0.6)
+        c = 100.0 + (-0.5 if i % 2 else 0.5)
+        bars.append({"t": 1_700_000_000_000 + i * 130 * 60_000,
+                     "o": o, "h": 102.0, "l": 98.0, "c": c, "v": 10.0})
+    events = [{"type": "FVG", "direction": 1, "zone": [lv - 0.05, lv + 0.05],
+               "bar_t": bars[-3]["t"], "mitigated": False}]
+    fc = forecast(bars, 130, bars[-1]["c"], now=1_700_000_000 + 199 * 130 * 60,
+                  events=events)
+    assert fc["available"] is True
+    assert fc["history_n"] >= 100
+    assert "measured on tape" in fc["p_complete_source"], fc["p_complete_source"]
+    assert fc["p_complete"] != 0.5 or "n=0" in fc["p_complete_source"]
+    # the honest-denominator counts ride along in the same payload
+    assert fc["p_complete"] is not None and 0.0 <= fc["p_complete"] <= 1.0
