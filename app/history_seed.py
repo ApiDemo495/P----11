@@ -183,7 +183,7 @@ def _record_learning(engine, symbol: str, tf: str, values: dict,
         return False
 
 
-def seed_history(engine, hours: int = 1440, *, now: float | None = None) -> dict:
+def seed_history(engine, hours: int = 2160, *, now: float | None = None) -> dict:
     """Replay complete, contiguous forecast windows from verified Binance bars.
 
     Rows are settled only after their entire future horizon is present. Stable
@@ -196,11 +196,11 @@ def seed_history(engine, hours: int = 1440, *, now: float | None = None) -> dict
                 "settled": 0, "new_settled": 0, "graded": 0,
                 "symbols": {}, "coverage": {}}
     try:
-        # 60-day ceiling (2026-12 order): the old 168 h cap is what
+        # 180-day ceiling (Part-5 mandate): the old 168 h/60 d caps
         # starved tf3–tf5 of settled windows (thin coverage).
-        hours = max(0, min(1440, int(hours)))
+        hours = max(0, min(4320, int(hours)))
     except (TypeError, ValueError, OverflowError):
-        hours = 1440
+        hours = 2160
     now = time.time() if now is None else float(now)
     if not math.isfinite(now) or now <= 0:
         return {"state": "unavailable", "why": "invalid replay timestamp",

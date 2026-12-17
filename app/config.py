@@ -239,7 +239,9 @@ BINANCE_WS = "wss://stream.binance.com:9443/stream"
 # 1m klines at startup = 7 days of tape. This covers the active 360-minute
 # maximum window plus warmup context, and the longer research scorecards.
 # 10_080 bars = 7 days is fetched in 11 paginated REST calls per symbol.
-BACKFILL_BARS = 10_080            # 1m klines at startup = 7 days of tape
+BACKFILL_BARS = 129_600           # 1m klines at startup = 90 days of tape
+# (Part-5 backfill mandate: 90–180 d × 5 assets so tf1–tf5 each reach
+#  n ≥ 40 graded warm windows — 7 days capped every cell at n≈14.)
 # The warmup gate clears the longest configured lane, whichever key that is.
 MIN_BARS_FULL_WINDOW = max(m["minutes"] for m in TIMEFRAMES.values()) + 1
 MIN_BARS_COMPUTE = 30             # below this a formula pass returns zeros

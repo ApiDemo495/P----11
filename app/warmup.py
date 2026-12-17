@@ -65,7 +65,11 @@ def watchdog(now: float | None = None) -> dict[str, Any]:
 # every forward bucket) but roughly half the previous count: the replay is
 # pure-Python CPU and every extra window steals the GIL from the live event
 # loop for the first minutes after a restart ("engine offline" bursts).
-WINDOWS: dict[str, int] = {"tf1": 40, "tf2": 36, "tf3": 28, "tf4": 22, "tf5": 18}
+# Part-5 backfill: 44 windows per cell (was 40/36/28/22/18) — with the
+# 90-day tape every tf1–tf5 cell can afford the same depth, which is
+# what lifts pooled warm n above the MIN_N=40 gate on all five TFs.
+WINDOWS: dict[str, int] = {"tf1": 44, "tf2": 44, "tf3": 44,
+                           "tf4": 44, "tf5": 44}
 # cooperative yield between windows: sleeping releases the GIL so /api/health
 # and the websocket keep answering during the replay
 YIELD_S = 0.012
@@ -255,16 +259,17 @@ def _news_proxy(window: list[float], volumes: list[float]) -> float:
     return max(-1.0, min(1.0, _sign(d) * min(1.0, max(0.0, shock - 0.5))))
 
 
-def warm_history(engine, *, hours: int = 1440,
+def warm_history(engine, *, hours: int = 2160,
                  windows: dict[str, int] | None = None,
                  now: float | None = None) -> dict:
     """Replay the tape through the ledger, forward tables and every ring.
 
     Returns a status dict (also published by ``/api/history/seed``).
 
-    ``hours`` defaults to **1440 (60 days)** — the 2026-12 order: the old
-    24 h/168 h replay left tf1–tf5 with too few settled windows
-    (``thin`` coverage tags); 60 days gives every timeframe n ≥ 30.
+    ``hours`` defaults to **2160 (90 days)** — the Part-5 backfill
+    mandate: 60 days still left pooled tf4/tf5 n ≈ 25–30 (thin at the
+    forward n≥30 bar); 90 days × 44 windows/cell lifts every TF's
+    pooled warm n above MIN_N=40.
     """
     t_start = time.time()
     want = dict(WINDOWS)

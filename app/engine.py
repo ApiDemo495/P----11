@@ -5627,6 +5627,19 @@ class PredictionEngine:
             _lo = list(_st.lows or _cl) if _st is not None else []
             _rem_min = max(1, int(round(rem_s / 60.0)))
             _nb = min(len(_cl), len(_hi), len(_lo))
+            # Part-5 perf: the empirical replay is O(tape × rem_min) per
+            # call — every snapshot walked all 129 600 bars × up to 240
+            # steps on the event loop. Cap the sample at the most recent
+            # 12 000 bars (≥3× the longest 4 h window, thousands of
+            # starts) and keep `tape_off` so a consumer can map slice
+            # indices back to absolute tape positions.
+            _off = 0
+            if _nb > 12_000:
+                _off = _nb - 12_000
+                _cl = _cl[_off:]
+                _hi = _hi[_off:]
+                _lo = _lo[_off:]
+                _nb = len(_cl)
             if _nb >= _rem_min + 20 and price > 0:
                 _tpb = abs(tp1 - price) / price
                 _slb = abs(price - sl) / price
@@ -5828,6 +5841,9 @@ class PredictionEngine:
                         "fan_drift": _fan_drift,
                         "drift_bps": _drift_bps,
                         "n": _n, "ambig": _amb,
+                        # part-5: absolute tape offset of the replay
+                        # sample (0 = the full tape was used)
+                        "tape_off": _off,
                         # Wilson 95% intervals: a probability without
                         # its uncertainty is a claim; with n it is a
                         # measurement. EV = counted expectancy of the

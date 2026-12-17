@@ -21,6 +21,9 @@ import math
 import random
 import time
 from collections import deque
+from functools import lru_cache
+
+import itertools
 
 import httpx
 
@@ -71,8 +74,14 @@ SIM_DRIFT_CHOICES = (-0.00045, -0.0002, 0.0, 0.0002, 0.00045)   # per MINUTE
 SIM_REGIME_MIN = (30, 240)          # regime length range, minutes
 
 
+@lru_cache(maxsize=2048)
 def _family(source: str) -> str:
-    """Return a verified writer family; unknown lookalikes fail closed."""
+    """Return a verified writer family; unknown lookalikes fail closed.
+
+    Part-5 perf: called once per bar in coverage/index walks (129 600
+    bars × 5 assets on a 90-day tape) — memoised, the mapping is
+    pure so the cache can never go stale.
+    """
     name = str(source or "").lower()
     if name in {"binance", "binance-rest", "binance-ws"}:
         return "binance"
@@ -100,7 +109,11 @@ def _valid_ohlcv(ts, open_, high, low, close, volume, *,
 
 
 class SymbolState:
+    # Part-5 perf slots (RUF023 sorted, `_` first): `pure_family` is
+    # the O(1) answer to "is every stored bar in ONE family", `tape_gen`
+    # bumps on structural changes, `_cov_full` caches the coverage dict.
     __slots__ = (
+        "_cov_full",
         "closes",
         "day_open",
         "highs",
@@ -112,8 +125,10 @@ class SymbolState:
         "live_volume",
         "lows",
         "opens",
+        "pure_family",
         "sources",
         "symbol",
+        "tape_gen",
         "times",
         "volumes",
     )
@@ -127,6 +142,10 @@ class SymbolState:
         self.highs: list[float] = []
         self.lows: list[float] = []
         self.sources: list[str] = []   # which source wrote each bar (D-1)
+        # Part-5: incremental purity + generation for O(1) fast paths.
+        self.pure_family: str | None = None   # None = mixed/unknown
+        self.tape_gen: int = 0
+        self._cov_full: tuple | None = None
         self.live_price: float = 0.0
         self.live_volume: float = 0.0     # current partial minute volume
         self.live_open: float = 0.0       # current partial minute OHLC
@@ -182,6 +201,16 @@ class SymbolState:
             self.highs.append(high)
             self.lows.append(low)
             self.sources.append(source)
+        # Part-5: maintain the O(1) fast paths — purity only ever
+        # DROPS (mixed never re-purifies by appending), every change
+        # bumps the generation and invalidates the coverage cache.
+        _nf = _family(source)
+        if len(self.sources) == 1:
+            self.pure_family = _nf
+        elif self.pure_family is not None and self.pure_family != _nf:
+            self.pure_family = None
+        self.tape_gen += 1
+        self._cov_full = None
 
     def flush_foreign(self, family: str) -> int:
         """Drop every bar whose writer is not in `family` (D-1: any source
@@ -196,12 +225,21 @@ class SymbolState:
         self.highs = [self.highs[i] for i in keep]
         self.lows = [self.lows[i] for i in keep]
         self.sources = [self.sources[i] for i in keep]
+        # Part-5: everything kept is in `family` by construction.
+        self.pure_family = family if self.times else None
+        self.tape_gen += 1
+        self._cov_full = None
         return dropped
 
     def indices_for_family(self, family: str) -> list[int]:
         """Indices with explicit provenance; missing/unknown tags fail closed."""
         if family not in ("binance", "sim"):
             return []
+        # Part-5 O(1) pure fast path: a tape whose every bar is in one
+        # family answers without walking 129 600 sources (the LinkWatch
+        # watchdog polls this every 5 s).
+        if self.pure_family == family:
+            return list(range(len(self.times)))
         return [i for i, source in enumerate(self.sources[:len(self.times)])
                 if _family(source) == family]
 
@@ -234,6 +272,14 @@ class SymbolState:
         self.closes = [bar[3] for _, bar in ordered]
         self.volumes = [bar[4] for _, bar in ordered]
         self.sources = [bar[5] for _, bar in ordered]
+        # Part-5: recompute purity once (this path is the rare backfill,
+        # an O(n) pass here is fine) and invalidate the caches.
+        _f0 = _family(self.sources[0]) if self.sources else None
+        self.pure_family = (_f0 if _f0 is not None
+                            and all(_family(s) == _f0
+                                    for s in self.sources) else None)
+        self.tape_gen += 1
+        self._cov_full = None
 
     def aligned(self) -> dict[int, tuple[float, float]]:
         return dict(zip(self.times, zip(self.closes, self.volumes)))
@@ -301,10 +347,11 @@ class MarketFeed:
     def history_coverage(self, now: float | None = None) -> dict[str, dict]:
         """Measure active-family closed 1m candles; never infer missing bars.
 
-        Memoised for 2 s: the scan walks every stored timestamp of every
-        asset, and the snapshot asks for it twice (feed block + chips) on
-        top of /api/health. The cache is invalidated by a new bar, so the
-        coverage numbers are never staler than the tape.
+        Part-5 perf (90-day tape): outer 2 s memo kept; per symbol a
+        `(current, n, times[-1], sources[-1], tape_gen)` memo of the
+        FULL dict; the 24h window is a BACKWARD tail scan (O(1440), not
+        O(129 600)); a `pure_family` tape answers bars/from/to in O(1).
+        Mixed tapes (feed transitions only) keep the full honest scan.
         """
         now = time.time() if now is None else float(now)
         _ck = (int(now // 60), len(self.states[SYMBOL_ORDER[0]].times)
@@ -317,32 +364,83 @@ class MarketFeed:
         family = _family(self.mode)
         out = {}
         for symbol, state in self.states.items():
-            stamps = set()
-            for ts, source in zip(state.times, state.sources):
-                try:
-                    raw = float(ts)
-                    stamp = int(raw)
-                except (TypeError, ValueError, OverflowError):
-                    continue
-                if (_family(source) == family and math.isfinite(raw)
-                        and raw == stamp and stamp > 0 and stamp % 60 == 0
-                        and stamp < current):
-                    stamps.add(stamp)
-            ordered = sorted(stamps)
-            recent = [ts for ts in ordered if cutoff <= ts < current]
-            gaps = [b - a for a, b in zip(recent, recent[1:]) if b - a != 60]
-            complete = (len(recent) == 1440 and recent[0] == cutoff
-                        and recent[-1] == current - 60 and not gaps)
-            out[symbol] = {
-                "family": family, "bars": len(ordered),
-                "last_24h_bars": len(recent), "expected_24h_bars": 1440,
-                "continuous_24h": complete,
-                "from": ordered[0] if ordered else None,
-                "to": ordered[-1] if ordered else None,
-                "gaps_24h": len(gaps),
-                "largest_gap_minutes": max(gaps, default=0) // 60,
-                **({} if ordered else {"why": "no active-family source candles"}),
-            }
+            times = state.times
+            sources = state.sources
+            _n = len(times)
+            _key = (current, _n,
+                    times[-1] if times else 0,
+                    sources[-1] if sources else "",
+                    state.tape_gen)
+            _fh = state._cov_full
+            if _fh is not None and _fh[0] == _key:
+                out[symbol] = dict(_fh[1])
+                continue
+            if state.pure_family == family and times:
+                # O(1) bars/from/to: every stored bar passed
+                # _valid_ohlcv at write time and is in this family.
+                _closed_n = _n
+                if times[-1] >= current:
+                    _closed_n -= 1
+                ordered0 = times[:_closed_n]
+                # backward tail scan for the 24h stats
+                recent = []
+                for i in range(len(times) - 1, -1, -1):
+                    ts = times[i]
+                    if ts < cutoff:
+                        break
+                    if ts < current:
+                        recent.append(ts)
+                recent.reverse()
+                gaps = [b - a for a, b in itertools.pairwise(recent)
+                        if b - a != 60]
+                complete = (len(recent) == 1440 and recent[0] == cutoff
+                            and recent[-1] == current - 60 and not gaps)
+                row = {
+                    "family": family, "bars": len(ordered0),
+                    "last_24h_bars": len(recent),
+                    "expected_24h_bars": 1440,
+                    "continuous_24h": complete,
+                    "from": ordered0[0] if ordered0 else None,
+                    "to": ordered0[-1] if ordered0 else None,
+                    "gaps_24h": len(gaps),
+                    "largest_gap_minutes": max(gaps, default=0) // 60,
+                    **({} if ordered0 else
+                       {"why": "no active-family source candles"}),
+                }
+            else:
+                # mixed/empty tape — the full honest scan (transition
+                # periods only; never the steady state).
+                stamps = set()
+                for ts, source in zip(times, sources):
+                    try:
+                        raw = float(ts)
+                        stamp = int(raw)
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if (_family(source) == family and math.isfinite(raw)
+                            and raw == stamp and stamp > 0 and stamp % 60 == 0
+                            and stamp < current):
+                        stamps.add(stamp)
+                ordered = sorted(stamps)
+                recent = [ts for ts in ordered if cutoff <= ts < current]
+                gaps = [b - a for a, b in itertools.pairwise(recent)
+                        if b - a != 60]
+                complete = (len(recent) == 1440 and recent[0] == cutoff
+                            and recent[-1] == current - 60 and not gaps)
+                row = {
+                    "family": family, "bars": len(ordered),
+                    "last_24h_bars": len(recent),
+                    "expected_24h_bars": 1440,
+                    "continuous_24h": complete,
+                    "from": ordered[0] if ordered else None,
+                    "to": ordered[-1] if ordered else None,
+                    "gaps_24h": len(gaps),
+                    "largest_gap_minutes": max(gaps, default=0) // 60,
+                    **({} if ordered else
+                       {"why": "no active-family source candles"}),
+                }
+            state._cov_full = (_key, row)
+            out[symbol] = row
         self._cov_cache = (_ck, now, out)
         return out
 

@@ -382,7 +382,12 @@ def settle_prediction_locks(self, now: float | None = None) -> list[dict]:
             minute_now = (int(now if now is not None else time.time()) // 60) * 60
             # A bar with timestamp == current minute is still forming;
             # never let its partial high/low decide a sealed outcome.
-            closed_n = sum(1 for ts in times if float(ts) < minute_now)
+            # bisect on the append-sorted tape: the old O(tape) sum ran
+            # ~130 k × 5 float comparisons EVERY tick on the event loop
+            # (0.2 s/s sustained lag after the 90-day backfill, which
+            # loadgov then used to throttle every compute pass).
+            from bisect import bisect_left as _bisect_left
+            closed_n = _bisect_left(times, minute_now)
             # only the bars printed since the newest open lock matter;
             # passing the session extreme would settle a lock on a touch
             # that happened before it existed.
@@ -557,8 +562,11 @@ def _hold_tick(self, now: float) -> None:
             # closed-bar first-touch scan while inside the position
             acct = _he.accountant(symbol, tf)
             i0 = int(cur.get("bar_i", -1))
-            closed_i = max((j for j, ts in enumerate(times)
-                            if float(ts) < minute_now), default=-1)
+            # bisect, not an O(tape) enumerate — this ran ×16 cells per
+            # tick on the event loop (the 0.2 s/s lag's second source).
+            # times are append-sorted: first index >= minute_now is the
+            # count of closed bars, so the last closed index is −1.
+            closed_i = bisect_left(times, minute_now) - 1
             new_bars = [(float(times[j]), float(highs[j] or closes[j]),
                          float(lows[j] or closes[j]))
                         for j in range(i0 + 1, closed_i + 1)]
