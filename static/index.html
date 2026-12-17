@@ -124,6 +124,14 @@
         <div id="rr21" class="rr21"><span class="dim">loading 2:1 geometry…</span></div>
       </div>
     </details>
+    <!-- PART-1: 25-cell continuous non-abstaining WR matrix heatmap —
+         walk-forward OOS from /api/continuous-matrix; every cell is a
+         button that switches the dashboard to that asset + TF. -->
+    <div class="panel-h" style="margin:10px 2px 6px">CONTINUOUS WR MATRIX — 25 cells · walk-forward OOS · abstention OFF
+      <span class="dim" id="cm-dash-meta">loading matrix…</span></div>
+    <div class="panel" style="padding:8px 10px">
+      <div id="cm-dash" class="cm-wrap"><span class="dim">loading continuous matrix…</span></div>
+    </div>
     <div id="tf-hero">
       <div class="panel dash-hero">
         <div class="dash-hero-top">
@@ -503,6 +511,13 @@
     <div class="tab-head"><div class="tab-title">HISTORY — local DB</div>
       <button class="btn" id="hs-reload">⟳</button></div>
     <div class="panel" id="seed-banner"><div class="dim pad">24h warm-history seed: checking…</div></div>
+    <!-- PART-1: the same 25-cell matrix in History — W/L, net bp and
+         max-losing-streak heatmaps beside the Dashboard's WR% grid. -->
+    <div class="panel-h" style="margin:10px 2px 6px">CONTINUOUS MATRIX — W/L · net bp · streak
+      <span class="dim" id="cm-hist-meta">walk-forward OOS · abstention OFF</span></div>
+    <div class="panel" style="padding:8px 10px">
+      <div id="cm-hist" class="cm-wrap"><span class="dim">loading continuous matrix…</span></div>
+    </div>
     <div class="panel">
       <div class="panel-h">🔒 SEALED PREDICTIONS — written by ▶ ANALYSE · immutable per window
         <span class="dim" id="pred-meta"></span></div>

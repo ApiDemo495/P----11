@@ -952,3 +952,25 @@ canvas { max-width: 100%; }
   color: #f87171;
   border: 1px solid rgba(239, 83, 80, .45);
 }
+
+/* ═══════ PART-1: continuous WR matrix heatmaps (#cm-dash / #cm-hist) ═══════ */
+.cm-wrap { overflow-x: auto; }
+.cm-head { margin-bottom: 6px; font-size: 12px; }
+.cm-grid { border-collapse: collapse; width: 100%; font-size: 12px; }
+.cm-grid th, .cm-grid td { padding: 3px 4px; text-align: center; }
+.cm-grid .cm-lbl { text-align: left; font-weight: 600; color: #cbd5e1; }
+.cm-grid .cm-avg { color: #94a3b8; font-size: 11px; }
+.cm-grid .cm-all { color: var(--cyan, #00d4f0); font-weight: 600; }
+.cm-cell {
+  display: inline-block; min-width: 58px; padding: 5px 6px;
+  border: 1px solid #1e293b; border-radius: 6px; cursor: pointer;
+  font: inherit; font-variant-numeric: tabular-nums;
+  background: #0f172a; color: #e2e8f0; transition: transform .08s ease;
+}
+.cm-cell:hover { transform: translateY(-1px); border-color: var(--cyan, #00d4f0); }
+.cm-cell.cm-hot { background: rgba(16, 185, 129, .28); color: #d1fae5; }
+.cm-cell.cm-warm { background: rgba(245, 158, 11, .22); color: #fef3c7; }
+.cm-cell.cm-cold { background: rgba(239, 68, 68, .22); color: #fee2e2; }
+.cm-cell.cm-na { background: #1e293b; color: #64748b; cursor: default; }
+.cm-block { margin-bottom: 14px; }
+.cm-block .panel-h { margin-bottom: 6px; }

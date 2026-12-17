@@ -334,7 +334,10 @@ def _spawn_history_seed() -> None:
                 log.info("pa vision cache: %s", info)
             except Exception:
                 log.exception("pa vision cache refresh failed")
-            _th.sleep(6 * 3600)
+            # threading has no .sleep — the old _th.sleep raised
+            # AttributeError and killed this worker after its FIRST
+            # refresh (the vision cache never rotated again).
+            time.sleep(6 * 3600)
 
     _th.Thread(target=_vision_worker, daemon=True,
                name="pa-vision-cache").start()
@@ -1370,6 +1373,43 @@ async def backtest_report() -> dict:
     return {"ok": True, "source": "Binance 15m via CCXT",
             "artifact": path, "trades": len(raw),
             "per_asset": by_asset(raw), "combined": metrics(raw)}
+
+
+@app.get("/api/continuous-matrix")
+async def continuous_matrix() -> dict:
+    """25-cell continuous non-abstaining WR matrix (Part-1).
+
+    Serves the walk-forward OOS artifact written by
+    `python -m backtest.wr_matrix --reuse-capture` — the SAME numbers
+    the 25-row table in backtest/results/wr_matrix.md and the README
+    carry (asset × TF slots, abstentions, WR @1:1/1.5:1/2:1, net EV bp
+    after fees, tuned R*, R/trade, PF, max losing streak, row/col
+    averages). Honest empty state when the artifact is absent — never
+    synthesised at request time.
+    """
+    import json as _json
+    import os as _os
+    path = _os.path.join("backtest", "results", "wr_matrix.json")
+    if not _os.path.exists(path):
+        return {"ok": False, "reason": "no wr_matrix artifact yet — run "
+                "`python -m backtest.wr_matrix --reuse-capture`",
+                "looked_for": [path]}
+    try:
+        def _read() -> dict:
+            with open(path, encoding="utf-8") as f:
+                return _json.load(f)
+        data = await asyncio.to_thread(_read)
+    except (OSError, _json.JSONDecodeError) as e:
+        return {"ok": False, "reason": f"wr_matrix.json unreadable: {e}",
+                "looked_for": [path]}
+    m = data.get("matrix") or {}
+    if not m.get("rows"):
+        return {"ok": False,
+                "reason": "wr_matrix.json has no matrix summary — "
+                          "re-run backtest.wr_matrix with the current code",
+                "looked_for": [path]}
+    return {"ok": True, "artifact": path, **m,
+            "meta": data.get("meta") or {}}
 
 
 @app.get("/api/profit-book")

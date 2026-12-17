@@ -2207,6 +2207,10 @@ function bindAllTf() {
 function refreshActiveView(force) {
   if (S.view === "dashboard") {
     renderWhy(); renderQuads();
+    if (!S._cmLoaded || Date.now() - S._cmLoaded > 60000) {
+      S._cmLoaded = Date.now();
+      loadContinuousMatrix().catch(() => {});
+    }
     try { renderDashboardMode(); } catch (e) { console.error("mode", e); }
     try { renderBranches(); } catch (e) { console.error("branches", e); }
     try { renderMicro(); } catch (e) { console.error("micro", e); }
@@ -5609,8 +5613,130 @@ async function loadAnalyses() {
   }
 }
 
+/* ═══════ PART-1: 25-cell continuous WR matrix (Dashboard + History) ═══════
+   Walk-forward OOS, abstention OFF, from GET /api/continuous-matrix —
+   the same artifact the 25-row table in backtest/results/wr_matrix.md
+   and the README carry. Every cell is one click: it switches the app to
+   that asset + timeframe. */
+function _cmFmtPct(v) { return v == null ? "—" : (v * 100).toFixed(1) + "%"; }
+function _cmFmtBp(v) { return v == null ? "—" : (v > 0 ? "+" : "") + Number(v).toFixed(1); }
+function _cmFmtStreak(v) { return v == null ? "—" : String(Math.round(v)); }
+function _cmWrClass(v) {
+  if (v == null) return "cm-na";
+  return v >= 0.60 ? "cm-hot" : v >= 0.50 ? "cm-warm" : "cm-cold";
+}
+function _cmNetClass(v) {
+  if (v == null) return "cm-na";
+  return v > 20 ? "cm-hot" : v >= 0 ? "cm-warm" : "cm-cold";
+}
+function _cmStreakClass(v) {
+  if (v == null) return "cm-na";
+  return v <= 4 ? "cm-hot" : v <= 7 ? "cm-warm" : "cm-cold";
+}
+function _cmGridHtml(m, metric, fmt, clsFn, opts) {
+  opts = opts || {};
+  const assets = m.assets || [];
+  const tfs = m.tfs || [];
+  const byKey = {};
+  (m.rows || []).forEach(r => { byKey[r.asset + "|" + r.tf] = r; });
+  const avgs = opts.avgMetric ? (m.row_avgs || {}) : null;
+  let h = `<table class="cm-grid"><thead><tr><th class="cm-lbl"></th>`;
+  tfs.forEach(t => { h += `<th>${t.toUpperCase()}</th>`; });
+  h += `<th class="cm-avg">avg</th></tr></thead><tbody>`;
+  assets.forEach(a => {
+    h += `<tr><th class="cm-lbl">${a}</th>`;
+    tfs.forEach(t => {
+      const r = byKey[a + "|" + t] || {};
+      const v = r[metric];
+      h += `<td><button class="cm-cell ${clsFn(v, r)}" data-cm-sym="${a}" data-cm-tf="${t}" ` +
+        `title="${a} ${t.toUpperCase()} — slots ${r.slots ?? "?"} · abst ${r.abst ?? 0} · click to open this cell">${fmt(v)}</button></td>`;
+    });
+    const av = avgs ? avgs[a] : null;
+    const avgV = av ? av[opts.avgMetric || metric] : null;
+    h += `<td class="cm-avg">${fmt(avgV)}</td></tr>`;
+  });
+  h += `</tbody><tfoot><tr><th class="cm-lbl">avg</th>`;
+  const cavg = m.col_avgs || {};
+  tfs.forEach(t => {
+    const cv = cavg[t] ? cavg[t][opts.avgMetric || metric] : null;
+    h += `<td class="cm-avg">${fmt(cv)}</td>`;
+  });
+  const all = (m.all25 || {})[opts.avgMetric || metric];
+  h += `<td class="cm-avg cm-all">${fmt(all)}</td></tr></tfoot></table>`;
+  return h;
+}
+function renderContinuousMatrix() {
+  const m = S.cm;
+  if (!m || !m.ok) return;
+  const dash = $("#cm-dash");
+  if (dash) {
+    const all = m.all25 || {};
+    dash.innerHTML =
+      `<div class="cm-head"><span class="dim">WR% @1:1 after fees · ` +
+      `generated ${esc(m.generated_at || "")} · ALL25 <b>${_cmFmtPct(all.wr1)}</b> ` +
+      `n=${all.slots ?? "?"} · abst ${all.abst ?? 0}</span></div>` +
+      _cmGridHtml(m, "wr1", _cmFmtPct, _cmWrClass, { avgMetric: "wr1" });
+  }
+  const hist = $("#cm-hist");
+  if (hist) {
+    const all = m.all25 || {};
+    // W/L is derived honestly from the WR and the slot count
+    const wlRows = (m.rows || []).map(r => Object.assign({}, r, {
+      wl: r.wr1 == null || !r.slots ? null
+        : Math.round(r.wr1 * r.slots) + "/" + Math.round((1 - r.wr1) * r.slots)
+    }));
+    const mWl = Object.assign({}, m, { rows: wlRows });
+    hist.innerHTML =
+      `<div class="cm-block"><div class="panel-h">W/L @1:1 (wins/losses)</div>` +
+      _cmGridHtml(mWl, "wl", v => v == null ? "—" : v,
+        (v, r) => _cmWrClass(r && r.wr1)) + `</div>` +
+      `<div class="cm-block"><div class="panel-h">Net bp @1:1 after fees</div>` +
+      _cmGridHtml(m, "net1", _cmFmtBp, _cmNetClass, { avgMetric: "net1" }) + `</div>` +
+      `<div class="cm-block"><div class="panel-h">Max losing streak @tuned R*</div>` +
+      _cmGridHtml(m, "streak", _cmFmtStreak, _cmStreakClass, { avgMetric: "streak" }) + `</div>`;
+  }
+  // one delegated handler serves both grids: 1-click cell switch
+  $$(".cm-wrap").forEach(w => {
+    if (w.dataset.cmWired) return;
+    w.dataset.cmWired = "1";
+    w.addEventListener("click", ev => {
+      const b = ev.target.closest("[data-cm-sym]");
+      if (!b) return;
+      const sym = b.dataset.cmSym, tf = b.dataset.cmTf;
+      if (sym && tf) {
+        setSymbol(sym);
+        setFocusTf(tf);
+        toast(`continuous-matrix cell → ${sym} ${tf.toUpperCase()}`, "ok");
+      }
+    });
+  });
+}
+async function loadContinuousMatrix() {
+  try {
+    const m = await api("/api/continuous-matrix");
+    S.cm = m;
+    if (!m.ok) {
+      const why = esc(m.reason || "matrix artifact unavailable");
+      ["#cm-dash", "#cm-hist"].forEach(sel => {
+        const el = $(sel);
+        if (el) el.innerHTML = `<span class="dim">${why}</span>`;
+      });
+      return;
+    }
+    renderContinuousMatrix();
+    const meta = $("#cm-dash-meta");
+    if (meta) meta.textContent =
+      `walk-forward OOS · abstention OFF · ALL25 WR ${_cmFmtPct((m.all25 || {}).wr1)}`;
+  } catch (e) {
+    ["#cm-dash", "#cm-hist"].forEach(sel => {
+      const el = $(sel);
+      if (el) el.innerHTML = `<span class="dim">continuous matrix unavailable (${esc(String(e))})</span>`;
+    });
+  }
+}
 async function loadHistory() {
   try {
+    loadContinuousMatrix().catch(() => {});
     loadSealedPredictions().catch(() => {});
     loadAnalyses().catch(() => {});
     // 24h warm-history seed status — the banner explains WHERE the
