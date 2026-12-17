@@ -9123,7 +9123,7 @@ _ES_METHODS = ("ops_status", "degrade_status", "formula_traces_payload",
 _EC_METHODS = ("_record_learning", "learn_from_prediction_lock",
                "note_settlement", "_reentry_after_settle",
                "settle_prediction_locks", "_committee_contribution",
-               "_hold_tick", "hold_cells_block")
+               "_hold_tick", "hold_cells_block", "live_matrix_block")
 for _mod in (_ef, _et, _ea, _es, _ec):
     _mod.__dict__.update(_ENGINE_MIRROR)
 for _mod, _names in ((_ef, _EF_METHODS), (_et, _ET_METHODS),

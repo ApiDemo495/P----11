@@ -1421,7 +1421,13 @@ async def continuous_matrix() -> dict:
                 "reason": "wr_matrix.json has no matrix summary — "
                           "re-run backtest.wr_matrix with the current code",
                 "looked_for": [path]}
+    live: dict = {}
+    try:
+        live = await asyncio.to_thread(engine.live_matrix_block)
+    except Exception as e:                              # pragma: no cover
+        live = {"ok": False, "reason": f"live matrix unavailable: {e}"}
     return {"ok": True, "artifact": path, **m,
+            "live": live,
             "meta": data.get("meta") or {}}
 
 

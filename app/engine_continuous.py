@@ -7,6 +7,7 @@ import cycle).
 """
 from __future__ import annotations
 
+
 def _record_learning(self, symbol: str, res_pack: dict[str, dict],
                      now: float, *, record_id: str | None = None) -> None:
     """Section 10/13 bookkeeping after the lock rules ran."""
@@ -637,3 +638,132 @@ def hold_cells_block(self, now: float | None = None) -> dict:
         out[f"{symbol}|{tf}"] = row
     return out
 
+
+
+def live_matrix_block(self, now: float | None = None) -> dict:
+    """Live settled stats for the 25 (asset, tf) continuous cells.
+
+    The walk-forward artifact behind ``GET /api/continuous-matrix`` is a
+    research receipt: it is frozen at the moment the replay ran. The
+    question the board actually asks is "how are the cells doing NOW",
+    which only the prediction ledger can answer. This block reads the
+    sealed locks (``PredictionJournal``) and reports, per cell:
+
+      * ``settled`` / ``wins`` / ``losses`` — graded rows only (``won`` /
+        ``lost``); ``ambiguous`` and ``push`` are counted separately and
+        never folded into the win rate,
+      * ``wr`` — wins / graded, ``None`` when nothing has settled yet,
+      * ``net_bp`` — mean realized bps per graded row (fees are already
+        inside the sealed ladder's bps),
+      * ``streak`` — the longest run of consecutive losses in settlement
+        order,
+      * ``open`` — locks still riding, so the cell can say "1 open, 0
+        settled" instead of pretending a fill,
+
+    plus an ``all25`` aggregate and per-asset / per-tf averages that only
+    average cells which have a measurement. No cell invents a number: an
+    empty cell carries ``wr = None`` and the UI says so.
+    """
+    import time as _time
+
+    from .config import SYMBOL_ORDER as _SYMS
+    from .config import TF_ORDER as _TFS
+    now = float(now if now is not None else _time.time())
+    try:
+        rows = list(getattr(self.predlocks, "rows", []) or [])
+    except Exception:                    # noqa: BLE001 — a broken journal
+        rows = []                        # must not take the endpoint down
+    by_cell: dict[tuple[str, str], list[dict]] = {}
+    for r in rows:
+        sym, tf = r.get("symbol"), r.get("tf")
+        if sym in _SYMS and tf in _TFS:
+            by_cell.setdefault((sym, tf), []).append(r)
+
+    cells: dict[str, dict] = {}
+    for symbol in _SYMS:
+        for tf in _TFS:
+            cell_rows = by_cell.get((symbol, tf), [])
+            graded = [r for r in cell_rows if r.get("outcome") in ("won",
+                                                                   "lost")]
+            graded.sort(key=lambda r: (float(r.get("settled_at")
+                                             or r.get("created_at") or 0.0),
+                                       str(r.get("id") or "")))
+            wins = sum(1 for r in graded if r.get("outcome") == "won")
+            losses = len(graded) - wins
+            bps = [float(r.get("bps") or 0.0) for r in graded]
+            streak = run = 0
+            for r in graded:
+                if r.get("outcome") == "lost":
+                    run += 1
+                    streak = max(streak, run)
+                else:
+                    run = 0
+            cells[f"{symbol}|{tf}"] = {
+                "asset": symbol, "tf": tf,
+                "slots": len(cell_rows),
+                "settled": len(graded),
+                "wins": wins, "losses": losses,
+                "wr": round(wins / len(graded), 4) if graded else None,
+                "net_bp": (round(sum(bps) / len(bps), 2) if bps else None),
+                "total_bp": round(sum(bps), 2) if bps else None,
+                "streak": streak if graded else None,
+                "open": sum(1 for r in cell_rows
+                            if r.get("status") == "open"),
+                "ambiguous": sum(1 for r in cell_rows
+                                 if r.get("outcome") == "ambiguous"),
+                "abst": 0,
+                "latest_settled_at": (max((float(r.get("settled_at") or 0.0)
+                                           for r in graded), default=0.0)
+                                      or None),
+            }
+
+    def _avg(cell_list: list[dict], key: str) -> float | None:
+        vals = [c[key] for c in cell_list if c.get(key) is not None]
+        return round(sum(vals) / len(vals), 4) if vals else None
+
+    all_cells = list(cells.values())
+    settled_cells = [c for c in all_cells if c["settled"]]
+    total_settled = sum(c["settled"] for c in all_cells)
+    total_wins = sum(c["wins"] for c in all_cells)
+    total_bp = [c["total_bp"] for c in all_cells if c["total_bp"] is not None]
+    row_avgs = {a: {"wr": _avg([c for c in settled_cells
+                                if c["asset"] == a], "wr"),
+                    "net_bp": _avg([c for c in settled_cells
+                                    if c["asset"] == a], "net_bp"),
+                    "settled": sum(c["settled"] for c in all_cells
+                                   if c["asset"] == a)}
+                for a in _SYMS}
+    col_avgs = {t: {"wr": _avg([c for c in settled_cells if c["tf"] == t],
+                               "wr"),
+                    "net_bp": _avg([c for c in settled_cells
+                                    if c["tf"] == t], "net_bp"),
+                    "settled": sum(c["settled"] for c in all_cells
+                                   if c["tf"] == t)}
+                for t in _TFS}
+    return {
+        "ok": True,
+        "source": "live prediction ledger (PredictionJournal, settled only)",
+        "abstention": False,
+        "generated_at": now,
+        "assets": list(_SYMS),
+        "tfs": list(_TFS),
+        "cells": cells,
+        "measured_cells": len(settled_cells),
+        "open_locks": sum(c["open"] for c in all_cells),
+        "all25": {
+            "slots": sum(c["slots"] for c in all_cells),
+            "settled": total_settled,
+            "wins": total_wins,
+            "losses": total_settled - total_wins,
+            "wr": (round(total_wins / total_settled, 4)
+                   if total_settled else None),
+            "net_bp": (round(sum(total_bp) / total_settled, 2)
+                       if total_settled and total_bp else None),
+            "abst": 0,
+        },
+        "row_avgs": row_avgs,
+        "col_avgs": col_avgs,
+        "note": ("live settlement, not the research replay: a cell with "
+                 "settled=0 shows — rather than borrowing its walk-forward "
+                 "number"),
+    }

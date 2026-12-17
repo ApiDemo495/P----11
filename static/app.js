@@ -5676,9 +5676,87 @@ function _cmGridHtml(m, metric, fmt, clsFn, opts) {
   h += `<td class="cm-avg cm-all">${fmt(all)}</td></tr></tfoot></table>`;
   return h;
 }
+/* ── LIVE half of the matrix: sealed-lock settlements, not the replay.
+   `/api/continuous-matrix` carries `live` (PredictionJournal per cell):
+   a cell with settled=0 renders `—`, never a borrowed walk-forward
+   number. Same 1-click cell switch as the OOS grid. */
+function _cmLiveGrid(live, cols, opts) {
+  opts = opts || {};
+  const assets = live.assets || [];
+  const tfs = live.tfs || [];
+  const cells = live.cells || {};
+  const avgs = opts.avgKey ? (live.row_avgs || {}) : null;
+  let h = `<table class="cm-grid"><thead><tr><th class="cm-lbl"></th>`;
+  tfs.forEach(t => { h += `<th>${t.toUpperCase()}</th>`; });
+  h += `<th class="cm-avg">avg</th></tr></thead><tbody>`;
+  assets.forEach(a => {
+    h += `<tr><th class="cm-lbl">${a}</th>`;
+    tfs.forEach(t => {
+      const r = cells[a + "|" + t] || {};
+      const parts = cols.map(c => {
+        const v = c.get(r);
+        return `<span class="cm-live-v ${c.cls ? c.cls(v, r) : ""}">${c.fmt(v, r)}</span>`;
+      });
+      const tip = `${a} ${t.toUpperCase()} — settled ${r.settled ?? 0} · ` +
+        `open ${r.open ?? 0} · W/L ${r.wins ?? 0}/${r.losses ?? 0}` +
+        (r.ambiguous ? ` · ${r.ambiguous} ambiguous` : "") +
+        " · click to open this cell";
+      h += `<td><button class="cm-cell cm-live ${r.settled ? "" : "cm-empty"}" ` +
+        `data-cm-sym="${a}" data-cm-tf="${t}" title="${esc(tip)}">` +
+        parts.join(`<span class="cm-live-sep">·</span>`) + `</button></td>`;
+    });
+    const av = avgs ? avgs[a] : null;
+    h += `<td class="cm-avg">${av && av[opts.avgKey] != null
+      ? _cmFmtPct(av[opts.avgKey]) : "—"}</td></tr>`;
+  });
+  h += `</tbody><tfoot><tr><th class="cm-lbl">avg</th>`;
+  const cavg = live.col_avgs || {};
+  tfs.forEach(t => {
+    const cv = cavg[t] ? cavg[t][opts.avgKey] : null;
+    h += `<td class="cm-avg">${cv != null ? _cmFmtPct(cv) : "—"}</td>`;
+  });
+  const all = (live.all25 || {})[opts.avgKey];
+  h += `<td class="cm-avg cm-all">${all != null ? _cmFmtPct(all) : "—"}</td></tr></tfoot></table>`;
+  return h;
+}
+function renderContinuousLive(live) {
+  const dash = $("#cm-live");
+  const hist = $("#cm-live-hist");
+  if (!live || live.ok === false) {
+    const why = esc((live && live.reason) || "live settlements unavailable");
+    [dash, hist].forEach(el => { if (el) el.innerHTML = `<span class="dim">${why}</span>`; });
+    return;
+  }
+  const all = live.all25 || {};
+  const settled = all.settled || 0;
+  if (dash) {
+    dash.innerHTML =
+      `<div class="cm-head"><span class="dim">WR% live · ` +
+      `${settled} settled of ${all.slots ?? 0} sealed · ${live.open_locks ?? 0} open · ` +
+      `ALL25 <b>${_cmFmtPct(all.wr)}</b> · abst 0</span></div>` +
+      _cmLiveGrid(live, [
+        { get: r => r.wr, fmt: v => _cmFmtPct(v), cls: v => _cmWrClass(v) }
+      ], { avgKey: "wr" });
+  }
+  if (hist) {
+    hist.innerHTML =
+      _cmLiveGrid(live, [
+        { get: r => r.settled, fmt: (v, r) => v ? `${r.wins}/${r.losses} (${v})` : "—", cls: (v, r) => _cmWrClass(r && r.wr) },
+        { get: r => r.net_bp, fmt: v => v == null ? "—" : `${_cmFmtBp(v)}bp`, cls: v => _cmNetClass(v) },
+        { get: r => r.streak, fmt: v => v == null ? "—" : `L${_cmFmtStreak(v)}`, cls: v => _cmStreakClass(v) }
+      ], { avgKey: "wr" });
+  }
+  const meta = $("#cm-live-meta");
+  if (meta) meta.textContent = settled
+    ? `${settled} settled · ${live.measured_cells}/${(live.assets || []).length * (live.tfs || []).length} cells measured`
+    : "no live settlements yet — cells stay — until a lock settles";
+  const hmeta = $("#cm-live-hist-meta");
+  if (hmeta) hmeta.textContent = meta ? meta.textContent : "";
+}
 function renderContinuousMatrix() {
   const m = S.cm;
   if (!m || !m.ok) return;
+  renderContinuousLive(m.live);
   const dash = $("#cm-dash");
   if (dash) {
     const all = m.all25 || {};
@@ -6546,10 +6624,16 @@ async function loadPriceAction() {
         `<span class="kv">premium from ${fmt(f.premium_from)}</span>`;
     }
     const c = r.counts || {};
+    // Part-3 honesty: quote the rate on BOTH bases. An event whose 3-bar
+    // aftermath has not printed is pending, not a miss; the decided base
+    // (verified + fakeout) is the one the ≥35 % confirmation target reads.
+    const _pctR = v => v == null ? "—" : (v * 100).toFixed(1) + "%";
     $("#pa-counts").innerHTML =
       `<span class="kv">✅ VERIFIED (2/2) ${c.verified || 0}</span>` +
       `<span class="kv">⏳ STEP-1 ONLY ${c.step1_only || 0}</span>` +
-      `<span class="kv">❌ REJECTED ${c.rejected || 0}</span>`;
+      `<span class="kv">❌ REJECTED ${c.rejected || 0}</span>` +
+      `<span class="kv" title="verified ÷ every event (pending aftermath included — under-reads at the live edge)">verified ${_pctR(c.verified_rate)} of all ${c.total || 0}</span>` +
+      `<span class="kv" title="verified ÷ (verified + fakeout) — only events whose 3-bar aftermath actually printed">decided ${_pctR(c.decided_rate)} of ${c.decided || 0}</span>`;
     renderPaTop7(r);
     const tbody = $("#pa-table tbody");
     if (tbody) {

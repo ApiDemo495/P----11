@@ -1018,5 +1018,9 @@ canvas { max-width: 100%; }
 .cm-cell.cm-warm { background: rgba(245, 158, 11, .22); color: #fef3c7; }
 .cm-cell.cm-cold { background: rgba(239, 68, 68, .22); color: #fee2e2; }
 .cm-cell.cm-na { background: #1e293b; color: #64748b; cursor: default; }
+.cm-cell.cm-live { min-width: 104px; font-size: 10.5px; line-height: 1.35; }
+.cm-cell.cm-live .cm-live-v { display: inline-block; }
+.cm-cell.cm-live .cm-live-sep { color: #475569; margin: 0 3px; }
+.cm-cell.cm-empty { color: #475569; }
 .cm-block { margin-bottom: 14px; }
 .cm-block .panel-h { margin-bottom: 6px; }
