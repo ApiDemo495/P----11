@@ -68,24 +68,10 @@ MODES: tuple[str, ...] = ("off",) + tuple(TIERS)
 
 
 # ─────────────────────────── settlement ──────────────────────────────
-def settle(entry: float, side: int, sl_dist: float, R: float,
-           path: list) -> tuple[int, float, int]:
-    """First-touch TP/SL (same rule as wr_continuous): SL wins ties."""
-    tp_dist = R * sl_dist
-    for i, fb in enumerate(path):
-        if side > 0:
-            hit_sl = fb[1] <= entry - sl_dist
-            hit_tp = fb[0] >= entry + tp_dist
-        else:
-            hit_sl = fb[0] >= entry + sl_dist
-            hit_tp = fb[1] <= entry - tp_dist
-        if hit_sl:
-            return 0, -1e4 * sl_dist / entry, i
-        if hit_tp:
-            return 1, 1e4 * tp_dist / entry, i
-    close = path[-1][2] if path else entry
-    move = side * (close / entry - 1.0) if entry else 0.0
-    return (1 if move > 0 else 0), move * 1e4, len(path) - 1
+# Part-6 dedup: this first-touch loop was a byte-for-byte copy of
+# wr_continuous.settle — one canonical implementation (SL wins ties,
+# strict sign at close) now serves both receipt runners.
+from .wr_continuous import settle  # after config constants
 
 
 def _pct(x: float | None) -> str:

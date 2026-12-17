@@ -2073,13 +2073,24 @@ async def feeds_diagnose() -> JSONResponse:
 async def analyse_start(symbol: str, tf: str = "tf1",
                         request_id: str | None = None,
                         abstention: bool | None = None,
-                        tier: str | None = None) -> JSONResponse:
+                        tier: str | None = None,
+                        request: Request | None = None) -> JSONResponse:
     """Staged ANALYSE: formulas → emotions → physics → news → hedge →
     AI review (Gemini + local qwen2.5-coder) → final box (signal, four
     TPs, SL). Read-only — locks never change here.
 
     ``request_id`` (optional) is stamped onto every analyse_* event so
-    the UI can discard superseded work atomically (latest-wins)."""
+    the UI can discard superseded work atomically (latest-wins).
+
+    Bare timeframe keys are accepted (``POST /api/analyse/BNB?tf3`` —
+    the mandate form), same as the price-action endpoint: without this
+    the bare ``?tf3`` fell through to the ``tf1`` default and silently
+    analysed the wrong lane."""
+    if request is not None and "tf" not in request.query_params:
+        bare = next((k for k in TF_ORDER if k in request.query_params),
+                    None)
+        if bare:
+            tf = bare
     out = engine.start_analyse(symbol, tf, request_id=request_id,
                                abstention=abstention, tier=tier)
     status = 200 if out.get("ok") else 409
@@ -2562,11 +2573,16 @@ async def agents_local_retry() -> JSONResponse:
     # the full 0.4 s timeout ×2 sweeps (~800 ms per click). In an
     # executor the self-probe is served normally: measured 17–21 ms.
     def _probe() -> dict:
-        local.reset()
-        local.try_load(True)
+        # PART-3 CACHED-STATE PATH (<300 ms): reset() drops an already
+        # loaded GGUF and try_load(force) then re-reads ~400 MB — over
+        # 2 s per click. Only a NOT-loaded runtime needs re-detection;
+        # an available runtime answers from its loaded state.
+        if not local.available:
+            local.reset()
+            local.try_load(True)
         try:
             return {"install": inst.status()}
-        except Exception:      # noqa: BLE001 — status is advisory here
+        except Exception:  # noqa: BLE001 — status is advisory here
             return {"install": {}}
 
     try:
