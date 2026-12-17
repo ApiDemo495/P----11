@@ -179,6 +179,28 @@ was **not** finished with the reason stated.
    The stale Step-2 docstring (it claimed "1.2× its 20-bar mean";
    `_VOL_MULT` is `1.00`) was corrected.
 
+4. **A published BUY stop sat ABOVE its entry** (the side-invariance
+   defect, caught live in this session). `POST /api/analyse/BTC?tf=tf1`
+   returned `entry 279,206.69 · tp 281,061.18 · sl 280,133.94` — a stop on
+   the trade's own side, so the "risk" was a second target. Two causes,
+   both fixed: `_realign_after_flips` returned early when the frozen
+   contract's `direction` **label** matched the final side (a
+   self-contradictory pair was published verbatim), and nothing validated
+   the *published* pair at all when the levels came from a pre-flip risk
+   block. The realign now decides by geometry, and a **published-side
+   invariant** runs before the dynamic R:R, the recheck and the seal:
+   `SL < entry < TP` for a BUY, `TP < entry < SL` for a SELL, with the
+   stop keeping its own measured distance and a WARNING naming the
+   original price. Live after the fix (same `data/`, fresh boot):
+   `PASS BUY ladder sl<entry<tp — tp=281033.311745 entry=279216.172892
+   sl=278307.603465`, `recheck passed=True` (it was `False` with
+   "preview levels valid"), the guard logged `published stop for BTC|tf1
+   sat on the trade's own side (280124.74 with entry 279216.17, side +1)
+   — rebuilt behind the entry at its own distance (278307.6)`, and repeat
+   analyses of BTC tf1 (BUY **and** SELL), ETH tf2 (BUY) and SOL tf4
+   (SELL) all obey the invariant. `tests/test_side_invariant.py`
+   = **13 passed** (2 new).
+
 ### Gates re-run in this session (exact values)
 
 | gate | result |
@@ -188,11 +210,13 @@ was **not** finished with the reason stated.
 | `ruff check .` | **1658** findings (budget ≤1720, target ≤1660) — unchanged from baseline |
 | `node --check static/app.js` / `LineChart.js` | both clean |
 | Rust core parity | **34 passed** (`test_fast_core_parity` + `_batch` + `test_honesty_core`), `BACKEND == "ctypes"` |
-| `scripts/p5_live_verify.py` | **10/14** — the 4 failures are the warm-seed trio (`seed done + backfill`, `learner fan-out`, `MUT>0`, `nn online_updates`) because the 90-day replay had only reached `state=pending` 42 s into boot; see "Not finished" |
-| live `POST /api/analyse` (BTC tf1) | BUY **conf 0.6465**, entry 279217.24 / TP 281020.43 / SL 278315.65 → `SL < entry < TP` ✓, R:R floor `2.0003 → 2.0` canonical 2:1, recheck 7 checks |
+| `scripts/p5_live_verify.py` | **10/14** — the 4 failures are the warm-seed trio (`seed done + backfill`, `learner fan-out`, `MUT>0`, `nn online_updates`) because the 90-day replay had only reached `state=pending` 26 s into boot; the ladder, recheck, R:R, PA, genesis and GEN>0 checks all pass (see "Not finished") |
+| live `POST /api/analyse` (BTC tf1) | BUY **conf 0.6961**, entry 279216.172892 / TP 281033.311745 / SL 278307.603465 → `SL < entry < TP` ✓ (before the fix this published SL 280133.94, above the entry), R:R floor `1.9997 → 2.0` canonical 2:1, recheck **7 checks passed** |
 | live `GET /api/price-action/BNB?tf3` | **152** registered detectors, 120 events, `counts` above, forecast measured (see gap 2) |
 | live `GET /api/continuous-matrix` | OOS rows + `live` block: 25 cells, **1 open / 0 settled** → `wr = None` on every unmeasured cell |
-| live genesis walk-forward | n_total 1200, IS 720, OOS 458, scored 6, **promoted 0, retired 2**, pool `retired 6 / candidate 4`, `generation_count 9` — abstains rather than force-promoting |
+| `pytest` batches (targeted) | **180 passed** (`test_part2_price_action`, `test_price_action`, `test_price_action_oos`, `test_continuous_matrix_live`, `test_ui_contract`, `test_dashboard_contracts`, `test_ux_sync`, `test_chart_toggle_all_tf`, `test_dashboard_analyse_idle`, `test_predlock`, `test_side_invariant`, `test_learner_fanout_genesis`, `test_hold_live`, `test_honesty_core`, `test_sidechain` — 365 s) and **206 passed / 1 skipped** (`test_engine`, `test_formulas`, `test_formula_selftest`, `test_physics`, `test_bgn`, `test_brain_liveness`, `test_tier_abstention`, `test_winrate_math`, `test_grading_honesty`, `test_honest_states`, `test_clock_watchdog`, `test_calibration`, `test_barrier_scoring`, `test_risk_moves`, `test_rr_never_below_one`, `test_tape_regime`, `test_portfolio_live`, `test_part6_additions` — 290 s): **0 failed** |
+| live `POST /api/agents/local/retry` | **0.076 s / 0.344 s / 0.392 s** over three probes (budget < 1 s), answering honestly `llama-cpp-python not installed · Ollama not reachable on 127.0.0.1:11434` |
+| live genesis walk-forward | n_total 1200, IS 720, OOS 458, scored 6, **promoted 0, retired 2**, pool `retired 6 / candidate 4`, `generation_count 12` (this boot) — abstains rather than force-promoting |
 
 ### Not finished in this session (with the reason)
 
