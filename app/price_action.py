@@ -1415,27 +1415,39 @@ def forecast(bars: list[dict], tf_minutes: int, price: float,
                     if float(fut["c"]) < float(bars[j]["c"]):
                         post_wins += 1
                     break
-    if nearest is None:
-        # no level in reach: the tape's own 5-bar continuation rate is
-        # the honest prior for an open-air formation projection
+    def _continuation_prior() -> tuple[float, str]:
+        """The tape's own 5-bar continuation rate, measured on this tape.
+
+        Used whenever no formation-specific transition can be measured —
+        no level in reach, or a level this tape never approached inside
+        the scan window. It is a MEASURED number with its own sample
+        count, which is strictly better evidence than a hardcoded 0.5
+        (the mandate's "never a hardcoded 0.5"), and it degrades to the
+        prior only when the tape has fewer than 5 continuation samples.
+        """
         cont_up = 0
         cont_n = 0
         look = min(400, len(bars) - 7)
         if look > 20:
-            span = max(1e-12, abs(float(bars[-1]["c"]) - float(bars[-1 - look]["c"])))
+            span = max(1e-12, abs(float(bars[-1]["c"])
+                                 - float(bars[-1 - look]["c"])))
             step_ref = span / look
             for i in range(len(bars) - look, len(bars) - 6):
                 d5 = float(bars[i + 5]["c"]) - float(bars[i]["c"])
                 if abs(d5) >= 0.15 * max(step_ref, 1e-12):
                     cont_n += 1
-                    if (d5 > 0) == (float(bars[-1]["c"]) >= float(bars[0]["c"])):
+                    if (d5 > 0) == (float(bars[-1]["c"])
+                                    >= float(bars[0]["c"])):
                         cont_up += 1
         if cont_n >= 5:
-            comp_p = round(cont_up / cont_n, 4)
-            comp_src = "tape continuation prior (n=%d)" % cont_n
-        else:
-            comp_p = 0.5
-            comp_src = "uninformative prior (no level in reach)"
+            return (round(cont_up / cont_n, 4),
+                    "tape continuation prior (n=%d)" % cont_n)
+        return 0.5, "uninformative prior (no level in reach)"
+
+    if nearest is None:
+        # no level in reach: the tape's own continuation rate is the
+        # honest prior for an open-air formation projection
+        comp_p, comp_src = _continuation_prior()
         post_wr = comp_p if comp_p is not None else 0.5
         post_src = comp_src
     else:
@@ -1446,14 +1458,16 @@ def forecast(bars: list[dict], tf_minutes: int, price: float,
             comp_p = round(completed / approached, 4)
             comp_src = "pooled weak (n=%d < 5 approaches)" % approached
         else:
-            comp_p = 0.5
-            comp_src = "uninformative prior (no approaches on tape)"
+            # the level exists but this tape never approached it inside
+            # the scan window: fall back to the tape's own continuation
+            # rate (measured, labelled with n) instead of a flat 0.5
+            comp_p, comp_src = _continuation_prior()
         if completed:
             post_wr = round(post_wins / completed, 4)
             post_src = "measured post-transition (n=%d)" % completed
         else:
-            post_wr = 0.5
-            post_src = "uninformative prior (no completions on tape)"
+            post_wr = comp_p
+            post_src = comp_src
     # the projected event name
     if nearest is not None:
         e0 = nearest["event"] or {}
