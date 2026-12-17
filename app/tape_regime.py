@@ -56,6 +56,39 @@ NET_ATR_MIN = 1.0
 VOL_SPIKE = 1.25
 
 
+def session_weights(ts: float | None = None) -> dict:
+    """PART-6 SESSION WEIGHTING (clock.py + this module, published).
+
+    * **asia-chop** (UTC 00:00–07:00): mean-rev / FVG **fades UP**
+      (`fade = 1.25`), breakout/BOS momentum **down** (`breakout = 0.75`).
+    * **london-ny** (UTC 07:00–16:00, the open window): breakout/BOS
+      **momentum UP** (`breakout = 1.25`), fades **down** (`fade = 0.75`).
+    * **us-close** (UTC 16:00–24:00): neutral (1.00 / 1.00).
+
+    The LABELS are the published part (the dashboard session card reads
+    e.g. `asia-chop fade1.25 breakout0.75`); the multipliers are
+    advisory inputs for sizing/selection layers that ask for them.
+    Time-of-day dependent by construction — the measured gates never
+    move because of this function (they read settlement, not clock).
+    """
+    import datetime as _dt
+    try:
+        when = (_dt.datetime.fromtimestamp(float(ts), _dt.UTC)
+                if ts is not None else _dt.datetime.now(_dt.UTC))
+        h = when.hour
+    except (OverflowError, OSError, ValueError, TypeError):
+        return {"session": "unknown", "fade": 1.0, "breakout": 1.0,
+                "utc_hour": None}
+    if 7 <= h < 16:
+        return {"session": "london-ny", "fade": 0.75, "breakout": 1.25,
+                "utc_hour": h}
+    if h < 7:
+        return {"session": "asia-chop", "fade": 1.25, "breakout": 0.75,
+                "utc_hour": h}
+    return {"session": "us-close", "fade": 1.0, "breakout": 1.0,
+            "utc_hour": h}
+
+
 def _f(values) -> list[float]:
     out: list[float] = []
     for v in values or []:
@@ -176,9 +209,20 @@ def read(closes, highs=None, lows=None, n: int = N, times=None) -> dict:
     lo = _f(lows) if lows is not None else list(c)
     m = min(len(c), len(h), len(lo))
     c, h, lo = c[-m:], h[-m:], lo[-m:]
+    # PART-6: the session card rides on every tape read — the LAST CLOSED
+    # BAR's clock (causal), falling back to wall time for callers with no
+    # times. asia-chop fade1.25 breakout0.75 / london-ny fade0.75
+    # breakout1.25 / us-close neutral.
+    _last_ts = None
+    if times:
+        try:
+            _last_ts = float(times[-1])
+        except (TypeError, ValueError, IndexError):
+            _last_ts = None
     out = {"regime": "quiet", "side": 0, "strength": 0.0, "er": 0.0,
            "pressure": 0.0, "structure": 0, "net_atr": 0.0,
            "vol_ratio": 1.0, "drift": drift_side(closes, times),
+           "session": session_weights(_last_ts),
            "label": "quiet tape — no clear owner"}
     if m < n + 1:
         return out

@@ -104,7 +104,7 @@ Five deliverables on `arena/6a41995a-p-11`, gate file `tests/test_part2_price_ac
 
 **Receipts:** full pytest **1554 passed / 6 skipped / 0 failed**; `ruff check .` **1703 ≤ 1720**; `node --check` clean (`static/app.js` + `static/LineChart.js`); `wr_noflat` **60.0 / 59.3 / 59.2 %** at 1:1 / 1.5:1 / 2:1 (n=1025, **0 abstentions**) — byte-reproduces the P5 receipt from the committed capture; `tier_wf` **OFF 56.7 % (n270, 100 % slots, > 51.9 ✓) + gated easy 64.3 / normal 68.3 / ok 82.5 / hard 84.6 / extreme 100.0 (≥ 50/60/70/80/90 ✓), pooled fc95 90.6 ≥ 90 ✓**.
 
-**wr_continuous — receipt + determinism finding (Part-2 diagnosis):** under the P5 protocol (parallel symbol pool, clean `data/meta_router.jsonl`) *identical code* lands in two basins: P5's receipts and a `dbe6479` worktree rerun measured **61.1 % (n388)** while the same `dbe6479` code later measured **56.4–56.6 % (n385)** — and Part-2 measured the 56.6 % basin four times. The cause is pre-existing, not Part-2: five workers read the shared `meta_router.jsonl` ring tail while siblings append to the same `(source, tf)` cells, so `meta_flip` timing (302 vs 51 mirrored trades between basins) follows scheduler interleaving. Diagnosis tools ship as `scripts/p2_evidence_probe.py`, `scripts/p2_wr_spy.py`, `scripts/p2_spy_diff.py`: with the pool serialised, the two trees produce **byte-identical walks — base ≡ Part-2, 56.7 / 53.5 / 56.7 % (n383/333/305), 0 side / 0 source / 0 win-bps diffs across all 4 632 trades, run1 ≡ run2** — Part-2 has exactly zero effect on the walk, and the historical `wr1:1 ≥ 61.0` line above is a property of the racy parallel protocol (both trees currently measure 56.6 % under it), not of the code. The live `:8000` verify receipt follows in the Part-5 section.
+**wr_continuous — receipt + determinism finding (Part-2 diagnosis):** under the P5 protocol (parallel symbol pool, clean `data/meta_router.jsonl`) *identical code* lands in two basins: P5's receipts and a `dbe6479` worktree rerun measured **61.1 % (n388)** while the same `dbe6479` code later measured **56.4–56.6 % (n385)** — and Part-2 measured the 56.6 % basin four times. The cause is pre-existing, not Part-2: five workers read the shared `meta_router.jsonl` ring tail while siblings append to the same `(source, tf)` cells, so `meta_flip` timing (302 vs 51 mirrored trades between basins) follows scheduler interleaving. Diagnosis (the Part-2 spy scripts, since deep-cleaned): with the pool serialised, the two trees produce **byte-identical walks — base ≡ Part-2, 56.7 / 53.5 / 56.7 % (n383/333/305), 0 side / 0 source / 0 win-bps diffs across all 4 632 trades, run1 ≡ run2** — Part-2 has exactly zero effect on the walk, and the historical `wr1:1 ≥ 61.0` line above is a property of the racy parallel protocol (both trees currently measure 56.6 % under it), not of the code. The live `:8000` verify receipt follows in the Part-5 section.
 
 ## Part-6 — live visualization (2026-12, this branch)
 
@@ -124,6 +124,82 @@ Receipts: `node --check static/app.js` clean; UI contract suites **48 passed** (
 - **P4 emotion/physics/AI** — soft-tanh end-stops on all 21 channels + CERC (`graded`/`_ev` input capped ±17 so float64 `tanh` can never round to exactly ±1 — the residual hard clip; extremes stay distinguishable); live **Arousal** = realized-vol ratio + `MarketFeed.tick_velocity()` (log-ratio vs the tape's own 10-min baseline, `None` ⇒ vol-only); live **Alternative.me F&G** cache-first (`data/fng_cache.json`, 1 h TTL, 5 min failure memo, sockets refused under pytest) → `partial=False`, coverage 1.0 → the cognition assumption *"the Fear & Greed composite is fully measured"* flips **DOES NOT HOLD → holds**; Step-4 CHECK reads live **FlyWire** readiness (`ready` ⇒ green + `data.flywire`, present-not-ready ⇒ honest partial); quantile fan ships real **p10/p90** (the legend's "10th–90th" was drawing relabelled p05/p95) with q05/q95 retained; `gemini-3.8-flash` primary / `gemini-3.5-flash-lite` backup, retired 1.5/2.0 ids never chosen, **key-prefix guard** refuses a foreign-vendor key before any network call (no more mystery 401), local badge shows `EMBEDDED LOCAL MODEL ACTIVE (LLAMA_CPP)` when the in-process model is healthy.
 - **P3 live learning** — boot backfill **24 h/168 h → 1440 h (60 d)** (`warm_history`/`seed_history` ceilings) so tf1–tf5 reach n ≥ 30; every NEW graded warm window fans into `live_nn().on_settle(p_hat=conf)` + `mutate_on_settle` (deque-capped 200, hermetic under pytest, `P11_LEARNER_FANOUT=1` opts in) ⇒ **GEN/MUT/ONLINE_UPDATES/loss_ema real from boot**; window-lock settles now consume the sealed 24-dim `_nn_stash` + pass `p_hat` (rolling WR / attributions used to stay empty there); **genesis walk-forward runs at boot** vs the kline cache for all 10 domains (HIT/IC/STAB/TURN/n per candidate, OOS-clearing candidates → **active** (cap binds → probation), OOS net-negative actives **retired with autopsy**).
 - **Gates** — full pytest **1541 passed / 6 skipped / 0 failed** (final run `/tmp/p5_final2.log`, baseline 1511 + 30 new tests); `ruff` **1714 ≤ 1720**; `node --check` clean; **live `:8000` verify 14/14** (`scripts/p5_live_verify.py`: health; analyse side + BUY/SELL ladder `sl<entry<tp` / `TP<entry<SL`; recheck informational; dynamic R:R `2.0 → 2.72` with structure-wall source; `tp_source` contract label; PA report; seed `done-sim` 1440 h + fan-out 200/200; genesis active 3 / retired 3, GEN 8; continuous mutator MUT 36; flywire ready; nn `online_updates` 200 + `loss_ema` 2.90); AQ key = no-op (`data/secrets.json` absent, `data/settings.json` holds UI prefs only — never any key material). Backtest gates (all on final code, receipt protocol: clean `data/meta_router.jsonl` + `FEED_MODE=sim` + `CRYPTO_DATA=/tmp/crypto`, live server down, fresh post-pytest state; tape rebuilt at `/tmp/crypto/marketData` from `backtest/cache`): `wr_continuous` chain test **61.08 / 58.31 / 57.10 %** (1:1 / 1.5:1 / 2:1, n 388/331/310 — ≥ 61.0 ✓), `wr_noflat` **60.0 / 59.3 / 59.2 %** at 1:1 / 1.5:1 / 2:1 with **0 abstentions** (≥ 59.05 ✓), `tier_wf` **58.15 % OFF + ON 59.2 / 62.2 / 72.0 / 88.0 / 100.0 (≥ 50/60/70/80/90 ✓), pooled fc95 95.0 ≥ 90 ✓** — byte-reproduced twice (only wall-time differs). Two determinism fixes ship with the receipts: the backtest harness stops the genesis worker after boot (`backtest/predictor.py`), and arousal tick-velocity is passed only from a real `binance` feed (`app/engine.py`) — a simulated tape's replay pace is not market arousal, so the channel stays vol-only there (the designed `None` fallback).
+
+## Deep full-stack overhaul — 7 parts (2026-12, this branch)
+
+The seven-part overhaul of the live stack, in the order the parts ship:
+
+1. **25-cell continuous WR matrix (Part 1).** `backtest/wr_matrix.py`
+   replays the app's own decision evidence on the real 1h tape,
+   walk-forward per (asset, tf): chains, thresholds and the cell's own
+   R:R (1:1–4:1) are chosen on the first 60 % of each cell's decision
+   points; every published number comes from the last 40 %. Abstention
+   is **OFF** — the forced tier decides, so slots are never skipped
+   (`wr_matrix.md` carries the 25-row table: slots, abstentions, WR
+   @1:1/1.5:1/2:1, net EV bp after fees, tuned R*, R/trade, PF, max
+   losing streak, row/column averages, ALL25). Declared tuning knobs —
+   session weights (UTC 07–16 momentum vs Asia-chop fade), BTC→alt
+   lead-lag and anti-trap fades — compete in the same train-only
+   selection. `GET /api/continuous-matrix` serves the same artifact,
+   and the Dashboard (`#cm-dash`) and History (`#cm-hist`) render it as
+   5×5 heatmaps (WR%, W/L, net bp, streak) where every cell is one
+   click to that asset + timeframe.
+2. **150+ active price-action detectors (Part 2).** `rust_core/src/price_action.rs`
+   + `app/price_action.py`: ≥150 distinct detectors across
+   15m/1H/4H/1D/1W **and** TF1–TF5 in six pillars (structure, levels,
+   candles, classical, volatility, MTF), with the Step-2 verification
+   pass (≥35 % VERIFIED, 2/2 status pinned in
+   `tests/test_price_action.py`), the live Top-7 formation deck with
+   inline SVG anatomy and Binance/TradingView badges, and the
+   empirical projection (p(complete)/post-WR measured from the kline
+   cache — never a hardcoded 0.5 — with projected formation, trigger
+   zone and countdown on the chart).
+3. **AI fixes (Part 3).** A local llama.cpp responder answers the
+   Stage-8 `ai_review` when the cloud is absent or fails (Qwen,
+   n_ctx 1024 / 4 threads / 110 tokens / temperature 0.1) inside a
+   20 s async wall (was 5–8 s, which always timed the verdict out);
+   Gemini gets jittered exponential backoff (0.7 → 1.8 s) on 429/503
+   with a model fallback chain (3.8-flash → 2.5-flash →
+   3.5-flash-lite, winner cached); `POST /api/agents/local/retry`
+   runs its whole probe off the event loop (17–21 ms vs ~800 ms
+   inline) and the frontend budget is 25 s.
+4. **Buy/sell confusion + tick settlement (Part 4).** The auto-settler
+   runs on **every incoming tick** (~108/s, `engine.tick_settle`,
+   re-entrancy guarded) before the 1 Hz broadcast — sealed predictions
+   settle the moment price touches a barrier, feeding LiveOnlineNet,
+   the BrainMutator, Confidence Calibration and the live matrix (the
+   old 1 Hz cadence reported "settled 1 while 3 active"). With
+   AUTO:OFF and no fresh analysis the hero reads
+   `STANDBY — CLICK ▶ ANALYSE [ASSET]` instead of an unverified side.
+5. **Genesis / physics / brain (Part 5).** The genesis walk-forward
+   evaluator (`HIT|IC|STAB|TURN|max|p|µs|n`) runs at boot **and every
+   30 min**, promoting/retiring formulas hot; the 90-day backfill
+   (`BACKFILL_BARS = 129 600`, 2160 h seed, 44-bar warm windows) puts
+   tf1–tf5 at n ≥ 40 graded with forward `thin = 0`; physics reports
+   D2 in bps²/min with P4/P10/P18 non-zero and the BGN 5×5 diagonal
+   intact; the brain mutates during warm-seed replay and on every
+   auto-settled trade (`GEN>0 · MUT>0`).
+6. **Session weighting, trailing stops, deep clean (Part 6).**
+   `tape_regime.session_weights()` publishes the session card
+   (`asia-chop fade 1.25 breakout 0.75`, `london-ny fade 0.75
+   breakout 1.25`, `us-close` neutral) on every tape read; after the
+   break-even ratchet (60 % of TP) a 2:1–4:1 runner trails behind the
+   confirmed 15m/1H PA swing just behind price
+   (`barriers.swing_trail`, tighten-only); the deep clean removed the
+   13 unreferenced probe scripts (`p2_*`, `bundle_brain.sh`,
+   `doctor.sh`, `fetch_oos_tapes`, `meta_label_oos`,
+   `backtest/{collect_btc1m,dead_code,geometry_ev,trend_validate,
+   wr_audit,wr_sweep_r}.py`) and 34 stale result dumps (every kept
+   artifact is either a receipt or read by a test/runner).
+7. **Gates.** `backtest/results/wr_matrix.{json,md}` (25-row table),
+   live `/api/continuous-matrix` + heatmaps on `:8000`, ≥150
+   detectors with ≥35 % VERIFIED(2/2) and the Top-7 SVG deck, a real
+   local Stage-8 verdict on `POST /api/analyse/BNB?tf3`, genesis
+   n > 0, tf1–tf5 n ≥ 40 with no `thin`, physics D2/P10/TF1↔TF2
+   non-zero, brain `GEN>0 · MUT>0`, then the receipt runs
+   (`wr_matrix --reuse-capture`, `wr_continuous`, `wr_noflat`,
+   `tier_wf`, `p5_live_verify`, full pytest, `ruff ≤ 1700`,
+   `node --check`).
 
 ## Start the app
 

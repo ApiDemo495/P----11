@@ -7659,6 +7659,52 @@ class PredictionEngine:
     # ==================================================================
     # 1 Hz tick loop: hit detection, countdown rollovers, phase beat
     # ==================================================================
+    def _pa_swings(self, symbol: str) -> list[float]:
+        """Confirmed 15m/1H fractal swing prices for the trailing stop.
+
+        Part-6: the 1m feed tape is bucket-resampled to 15m and 60m
+        bars, fractal pivots are taken on CLOSED bars only (a pivot at
+        index i needs `right` bars after it — already printed), and the
+        last 40 levels are cached for 60 s per symbol so the per-tick
+        trail never rebuilds them.
+        """
+        now = time.time()
+        cache = getattr(self, "_swing_cache", None)
+        if cache is None:
+            cache = self._swing_cache = {}
+        hit = cache.get(symbol)
+        if hit is not None and now - hit[0] < 60.0:
+            return hit[1]
+        out: list[float] = []
+        try:
+            from .price_action import _pivots
+            st = self.feed.state(symbol)
+            times = list(getattr(st, "times", []) or [])
+            highs = list(getattr(st, "highs", []) or [])
+            lows = list(getattr(st, "lows", []) or [])
+            if len(times) >= 40:
+                for mins in (15, 60):
+                    bucket: dict[int, list[float]] = {}
+                    for t, h, l in zip(times, highs, lows):
+                        k = int(t) // (mins * 60)
+                        b = bucket.get(k)
+                        if b is None:
+                            bucket[k] = [float(h), float(l)]
+                        else:
+                            b[0] = max(b[0], float(h))
+                            b[1] = min(b[1], float(l))
+                    ks = sorted(bucket)
+                    bh = [bucket[k][0] for k in ks]
+                    bl = [bucket[k][1] for k in ks]
+                    hi_p, lo_p = _pivots(bh, bl, left=2, right=2)
+                    out.extend(bl[i] for i in lo_p)
+                    out.extend(bh[i] for i in hi_p)
+                out = out[-40:]
+        except Exception:  # noqa: BLE001 — swings are advisory
+            out = []
+        cache[symbol] = (now, out)
+        return out
+
     async def tick_settle(self, now: float) -> None:
         """Settle sealed predictions + advance hold/cycle state on THIS tick.
 
@@ -7762,6 +7808,41 @@ class PredictionEngine:
                                          "note": _rat.get("note")})
                                     self._save_cycle_lock_state(cyc)
                             except Exception:  # noqa: BLE001 — ratchet opt.
+                                pass
+                        # PART-6 TRAILING STOPS — after the break-even
+                        # ratchet, a 2:1–4:1 runner trails behind the
+                        # confirmed 15m/1H PA swing just behind price
+                        # (app.barriers.swing_trail; tighten-only, runs
+                        # every tick so the trail keeps following).
+                        if (cyc.sl is not None and cyc.tp is not None
+                                and cyc.issued and cyc.active_k is not None):
+                            try:
+                                from .barriers import swing_trail
+                                _sw = self._pa_swings(symbol)
+                                _ent_tr = float(
+                                    (cyc.canonical or {}).get("entry")
+                                    or (cyc.risk or {}).get("entry")
+                                    or (cyc.prediction_lock or {})
+                                    .get("entry")
+                                    or (cyc.prediction_lock or {})
+                                    .get("price") or 0.0)
+                                _trl = swing_trail(
+                                    _ent_tr, float(cyc.sl), float(cyc.tp),
+                                    price, direction=int(cyc.direction or 0),
+                                    swings=_sw)
+                                if (_trl.get("trail")
+                                        and _trl.get("stop") is not None
+                                        and float(_trl["stop"]) != cyc.sl):
+                                    _prev_sl = cyc.sl
+                                    cyc.sl = float(_trl["stop"])
+                                    cyc.events.append(
+                                        {"ts": now, "type": "swing_trail",
+                                         "sl": cyc.sl, "prev": _prev_sl,
+                                         "swing": _trl.get("swing"),
+                                         "progress": _trl.get("progress"),
+                                         "note": _trl.get("note")})
+                                    self._save_cycle_lock_state(cyc)
+                            except Exception:  # noqa: BLE001, S110 — trail opt.
                                 pass
                         t = cyc.target(cyc.active_k)
                         if t.status == "locked" and t.level is not None:
@@ -7895,6 +7976,21 @@ class PredictionEngine:
                     self.heal()
             except Exception:
                 pass
+            # GENESIS PERIODIC WALK-FORWARD (Part-5): re-score the pool on
+            # the kline cache every 30 min — promote/retire hot-swap into
+            # the live formula set (the boot pass covers the first run;
+            # pytest skips it like the boot pass does).
+            if (not os.environ.get("PYTEST_CURRENT_TEST")
+                    and now - float(getattr(self, "_last_genesis_wf", 0.0))
+                    >= 1800.0):
+                self._last_genesis_wf = now
+                try:
+                    for _gs in SYMBOL_ORDER:
+                        self.genesis.evaluate_pool_walkforward(
+                            self._bars_1m(_gs))
+                    self.genesis.save()
+                except Exception:
+                    log.exception("periodic genesis walkforward failed")
             await self.tick_settle(now)
     # ==================================================================
     # manual override (per timeframe)

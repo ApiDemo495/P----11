@@ -1855,6 +1855,17 @@ function renderHero() {
     stats.innerHTML = `
       ${S.heroReconciled ? `<div class="kv"><span>fresh analysis</span><b class="acc-warn">the just-finished ▶ ANALYSIS moved this call from ${S.heroReconciled.from > 0 ? "▲ BULL" : S.heroReconciled.from < 0 ? "▼ BEAR" : "—"} to ${dir > 0 ? "▲ BULL" : "▼ BEAR"} (${esc(S.heroReconciled.why)}) — the card follows the fresh side; the old call is superseded, not hidden</b></div>` : ""}
       ${(S.lastAnalyse && S.lastAnalyse.tape && S.lastAnalyse.tape.label && (Date.now() - S.lastAnalyse.at < 30 * 60 * 1000)) ? `<div class="kv"><span>tape</span><b>${esc(S.lastAnalyse.tape.label)}</b></div>` : ""}
+      ${(() => {
+        // PART-6 SESSION CARD — published labels from
+        // tape_regime.session_weights(): asia-chop fade1.25 breakout0.75,
+        // london-ny fade0.75 breakout1.25, us-close neutral. Sits beside
+        // the tape row so the reader sees WHICH playbook the hour backs.
+        const sess = (res.tape_regime && res.tape_regime.session)
+          || (S.lastAnalyse && S.lastAnalyse.tape && S.lastAnalyse.tape.session)
+          || null;
+        if (!sess || !sess.session) return "";
+        return `<div class="kv"><span>session</span><b>${esc(sess.session)} · fade ${Number(sess.fade).toFixed(2)} · breakout ${Number(sess.breakout).toFixed(2)}<span class="dim" style="font-size:11px"> · UTC ${sess.utc_hour ?? "?"}:00 window — published label; measured gates read settlement, not clock</span></b></div>`;
+      })()}
       ${worthBoxHtml(res.worth)}
       <div class="kv"><span>call</span><b class="${_standby ? "dim" : dir > 0 ? (weak ? "flat" : "up") : dir < 0 ? (weak ? "flat" : "down") : "flat"}">${_standby ? `standby — no verified call yet · click ▶ ANALYSE ${S.symbol}` : dir > 0 ? "▲ BULL" : dir < 0 ? "▼ BEAR" : "● FLAT"}${(!_standby && weak && dir) ? "*" : ""}${conflict ? ' <span class="acc-warn" style="font-size:11px">· ungraded-free: no order routed</span>' : ""}</b></div>
       ${flatMarket ? `<div class="flat-market-notice" role="status"><b>FLAT / RANGE MARKET</b><span>Market may keep ranging. Avoid trading this ${dir > 0 ? "BUY" : dir < 0 ? "SELL" : "signal"}; direction is shown for tracking only.</span></div>` : ""}

@@ -212,6 +212,80 @@ def breakeven_ratchet(entry: float, stop: float, target: float,
                         "trailing progress" if excess > 0 else ""))}
 
 
+def swing_trail(entry: float, stop: float, target: float, price: float,
+                *, direction: int, swings: list[float],
+                min_progress: float = BE_RATCHET_FRAC,
+                min_r: float = 2.0, max_r: float = 4.0) -> dict:
+    """PART-6 TRAILING STOPS — trail behind confirmed 15m/1H PA swings.
+
+    Once the runner has covered ``min_progress`` of entry→target AND its
+    target ratio sits in the 2:1–4:1 band, the stop ratchets to the
+    swing level just behind price: for a long the highest CONFIRMED
+    swing LOW below the current price, for a short the lowest confirmed
+    swing HIGH above it. Tighten-only (never moves against the trade),
+    never past the target, never above/below price itself. ``swings``
+    are fractal pivot prices computed on CLOSED bars only, so a level
+    is always already confirmed when it trails.
+
+    Returns ``{trail, stop, swing, progress, note}``.
+    """
+    try:
+        e, s, t, px = float(entry), float(stop), float(target), float(price)
+        d = 1 if int(direction) > 0 else (-1 if int(direction) < 0 else 0)
+    except (TypeError, ValueError):
+        return {"trail": False, "stop": None, "swing": None,
+                "progress": None, "note": "unmeasurable trail inputs"}
+    if d == 0 or not (e > 0 and t > 0) or (t - e) * d <= 0 or not swings:
+        return {"trail": False, "stop": round(s, 8) if s else None,
+                "swing": None, "progress": None,
+                "note": "no confirmed swing levels"}
+    progress = (px - e) / (t - e)
+    risk = abs(e - s)
+    reward = abs(t - e)
+    r_mult = (reward / risk) if risk > 0 else 0.0
+    if not math.isfinite(progress) or progress + 1e-12 < min_progress:
+        return {"trail": False, "stop": round(s, 8), "swing": None,
+                "progress": (round(progress, 4)
+                             if math.isfinite(progress) else None),
+                "note": f"below the {int(min_progress * 100)}% trigger"}
+    if not (min_r - 1e-9 <= r_mult <= max_r + 1e-9):
+        return {"trail": False, "stop": round(s, 8), "swing": None,
+                "progress": round(progress, 4),
+                "note": f"R={r_mult:.2f} outside the {min_r:g}-{max_r:g}:1 "
+                        "runner band"}
+    cands = []
+    for sv in swings:
+        try:
+            v = float(sv)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(v) or v <= 0:
+            continue
+        if d > 0:
+            # swing low strictly behind price, able to tighten
+            if v < px and v > s:
+                cands.append(v)
+        else:
+            if v > px and v < s:
+                cands.append(v)
+    if not cands:
+        return {"trail": False, "stop": round(s, 8), "swing": None,
+                "progress": round(progress, 4),
+                "note": "no swing level between the stop and price"}
+    # the LEVEL NEAREST price (just behind it) — the strongest trail
+    lvl = max(cands) if d > 0 else min(cands)
+    # never past the target
+    if d > 0:
+        lvl = min(lvl, t)
+    else:
+        lvl = max(lvl, t)
+    return {"trail": True, "stop": round(lvl, 8), "swing": round(lvl, 8),
+            "progress": round(progress, 4),
+            "note": (f"trailing behind the confirmed {'low' if d > 0 else 'high'} "
+                     f"at {lvl:g} (R={r_mult:.2f}, {int(progress * 100)}% "
+                     "of target)")}
+
+
 def levels(entry: float, direction: int, sigma_bps: float, tf: str = "TF1",
            friction_bps: float = 12.0) -> dict:
     """Concrete TP/SL prices around `entry` for `direction`."""
