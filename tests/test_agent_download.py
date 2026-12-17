@@ -7,9 +7,12 @@ Both report a phase for every step and neither can block the app.
 The runtime ladder itself is pinned in tests/test_runtime_selfheal.py and
 tests/test_agent_runtime.py; this file pins the installer's own contract.
 """
+import json
 import os
 import threading
 import time
+
+import pytest
 
 from app import agents as ag
 
@@ -163,7 +166,35 @@ def test_routes_exist():
     assert "/api/agents/local/retry" in paths      # re-probe without re-fetch
 
 
+@pytest.mark.asyncio
+async def test_warm_retry_ack_skips_full_installer_status(monkeypatch):
+    """A loaded local model should get the sub-300 ms acknowledgement path."""
+    from app import main
+
+    manager = main.engine.agents
+    calls = []
+
+    class ReadyLocal:
+        available = True
+        backend = "llama_cpp"
+        label = "test model"
+        error = ""
+
+    monkeypatch.setattr(manager, "local", ReadyLocal())
+    monkeypatch.setattr(manager.installer, "status",
+                        lambda: calls.append("status") or {})
+    response = await main.agents_local_retry()
+    body = json.loads(response.body)
+
+    assert body["ok"] is True
+    assert body["backend"] == "llama_cpp"
+    assert body["install"] == {
+        "state": "done", "installed": True, "backend": "llama_cpp"}
+    assert calls == []
+
+
 def test_preferred_model_is_qwen25_coder_3b():
+
     repo, fname, label = ag.pick_local_model(8.0)      # Codespace tier
     assert "Qwen2.5-Coder-3B" in label
     assert fname == "qwen2.5-coder-3b-instruct-q4_k_m.gguf"

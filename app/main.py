@@ -2070,11 +2070,11 @@ async def feeds_diagnose() -> JSONResponse:
 
 
 @app.post("/api/analyse/{symbol}")
-async def analyse_start(symbol: str, tf: str = "tf1",
+async def analyse_start(symbol: str, request: Request,
+                        tf: str = "tf1",
                         request_id: str | None = None,
                         abstention: bool | None = None,
-                        tier: str | None = None,
-                        request: Request | None = None) -> JSONResponse:
+                        tier: str | None = None) -> JSONResponse:
     """Staged ANALYSE: formulas → emotions → physics → news → hedge →
     AI review (Gemini + local qwen2.5-coder) → final box (signal, four
     TPs, SL). Read-only — locks never change here.
@@ -2580,6 +2580,13 @@ async def agents_local_retry() -> JSONResponse:
         if not local.available:
             local.reset()
             local.try_load(True)
+        if local.available:
+            # The Agents panel immediately fetches its full status again
+            # after this acknowledgement. Calling inst.status() here would
+            # synchronously force-probe every optional endpoint twice and
+            # pushed an otherwise warm retry above the 300 ms UI budget.
+            return {"install": {"state": "done", "installed": True,
+                                "backend": local.backend}}
         try:
             return {"install": inst.status()}
         except Exception:  # noqa: BLE001 — status is advisory here
