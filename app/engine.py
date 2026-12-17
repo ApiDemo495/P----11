@@ -7659,57 +7659,24 @@ class PredictionEngine:
     # ==================================================================
     # 1 Hz tick loop: hit detection, countdown rollovers, phase beat
     # ==================================================================
-    async def _tick_loop(self) -> None:
-        while not self._stop.is_set():
-            await asyncio.sleep(1.0)
-            if self.phase != "live" or not self.locked:
-                continue
-            now = time.time()
-            # LOCK/ANCHOR WATCHDOG (2026-12 live-freeze fix): every 5 s
-            # expire per-cell ANALYSE locks and SyncClock anchors older
-            # than one bar so a stale timer can never leave a cell
-            # refuse-only; a freshly expired lock also re-arms the
-            # auto-eval throttle so the next cycle runs immediately.
-            if now - float(getattr(self, "_last_lock_wd", 0.0)) >= 5.0:
-                self._last_lock_wd = now
-                try:
-                    from .sync_clock import lock_watchdog as _lwd
-                    if _lwd(now).get("fresh_cycle_due"):
-                        self._last_auto_analyse = 0.0
-                except Exception:
-                    log.exception("lock watchdog failed")
-            # AUTO-PREDICT (user toggle): keep the full staged analysis
-            # fresh without a click — one run at most every 45 s, never
-            # stacked on a running job (manual ▶ ANALYSE behaves as before)
-            # DEFAULT = MANUAL (user directive): the loop only runs when
-            # the user explicitly turned auto-predict ON; only the user
-            # can change it.  The auto scope also honours the per-cell
-            # ANALYSE timers (a locked cell is never auto-run).
-            if (self.agents.settings.get("auto_predict", False)
-                    and not os.environ.get("PYTEST_CURRENT_TEST")
-                    and (self.analyse_job is None
-                         or self.analyse_job.get("status") != "running")
-                    and now - self._last_auto_analyse >= 45.0):
-                self._last_auto_analyse = now
-                try:
-                    from . import hold_policy as _hp_auto
-                    _sym_a = SYMBOL_ORDER[0]
-                    if not _hp_auto.cell_locks().locked(_sym_a, "tf1"):
-                        self.start_analyse(_sym_a, "tf1")
-                except Exception:
-                    log.exception("auto-predict analyse failed")
-            # BRAIN SELF-HEAL: whatever flipped the connectome to
-            # absent (failed build, dead worker, restart), retry the
-            # load every 60 s without the user hunting for RECONNECT.
-            try:
-                if now - getattr(self, "_last_brain_watch", 0) > 60:
-                    self._last_brain_watch = now
-                    # heal() starts ensure() on a WORKER thread: the load is
-                    # 8.5 s of CPU and running it here froze the event loop
-                    # (health/WS dead -> the UI banner said "engine offline")
-                    self.heal()
-            except Exception:
-                pass
+    async def tick_settle(self, now: float) -> None:
+        """Settle sealed predictions + advance hold/cycle state on THIS tick.
+
+        Part-4 (2026-12): called from the feed's per-tick callback
+        (~108/s) as well as the 1 Hz watchdog loop — the old 1 Hz-only
+        cadence settled "1 while 3 active" and starved LiveOnlineNet,
+        BrainMutator, Confidence Calibration and the live 25-cell
+        matrix of their auto-settled trades. Overlapping calls skip
+        (the next tick retries); non-live phases never settle here.
+        """
+        if self.phase != "live" or not self.locked:
+            return
+        lock = getattr(self, "_tick_settle_lock", None)
+        if lock is None:
+            lock = self._tick_settle_lock = asyncio.Lock()
+        if lock.locked():
+            return
+        async with lock:
             prices = self.feed.prices()
             # SEALED PREDICTIONS settle on the live tape (TP touch, SL touch,
             # or strict sign at their own horizon), then teach the learners.
@@ -7877,6 +7844,58 @@ class PredictionEngine:
                             "ts": now,
                         })
 
+    async def _tick_loop(self) -> None:
+        while not self._stop.is_set():
+            await asyncio.sleep(1.0)
+            if self.phase != "live" or not self.locked:
+                continue
+            now = time.time()
+            # LOCK/ANCHOR WATCHDOG (2026-12 live-freeze fix): every 5 s
+            # expire per-cell ANALYSE locks and SyncClock anchors older
+            # than one bar so a stale timer can never leave a cell
+            # refuse-only; a freshly expired lock also re-arms the
+            # auto-eval throttle so the next cycle runs immediately.
+            if now - float(getattr(self, "_last_lock_wd", 0.0)) >= 5.0:
+                self._last_lock_wd = now
+                try:
+                    from .sync_clock import lock_watchdog as _lwd
+                    if _lwd(now).get("fresh_cycle_due"):
+                        self._last_auto_analyse = 0.0
+                except Exception:
+                    log.exception("lock watchdog failed")
+            # AUTO-PREDICT (user toggle): keep the full staged analysis
+            # fresh without a click — one run at most every 45 s, never
+            # stacked on a running job (manual ▶ ANALYSE behaves as before)
+            # DEFAULT = MANUAL (user directive): the loop only runs when
+            # the user explicitly turned auto-predict ON; only the user
+            # can change it.  The auto scope also honours the per-cell
+            # ANALYSE timers (a locked cell is never auto-run).
+            if (self.agents.settings.get("auto_predict", False)
+                    and not os.environ.get("PYTEST_CURRENT_TEST")
+                    and (self.analyse_job is None
+                         or self.analyse_job.get("status") != "running")
+                    and now - self._last_auto_analyse >= 45.0):
+                self._last_auto_analyse = now
+                try:
+                    from . import hold_policy as _hp_auto
+                    _sym_a = SYMBOL_ORDER[0]
+                    if not _hp_auto.cell_locks().locked(_sym_a, "tf1"):
+                        self.start_analyse(_sym_a, "tf1")
+                except Exception:
+                    log.exception("auto-predict analyse failed")
+            # BRAIN SELF-HEAL: whatever flipped the connectome to
+            # absent (failed build, dead worker, restart), retry the
+            # load every 60 s without the user hunting for RECONNECT.
+            try:
+                if now - getattr(self, "_last_brain_watch", 0) > 60:
+                    self._last_brain_watch = now
+                    # heal() starts ensure() on a WORKER thread: the load is
+                    # 8.5 s of CPU and running it here froze the event loop
+                    # (health/WS dead -> the UI banner said "engine offline")
+                    self.heal()
+            except Exception:
+                pass
+            await self.tick_settle(now)
     # ==================================================================
     # manual override (per timeframe)
     # ==================================================================

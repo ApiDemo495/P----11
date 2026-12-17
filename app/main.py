@@ -465,9 +465,21 @@ async def _hourly_learning_loop() -> None:
 
 
 async def _on_feed_tick(symbol: str, price: float, volume: float) -> None:
-    """1 Hz-ish tick streaming for the UI between GRCs (no prediction changes)."""
+    """Per-tick settlement + 1 Hz-ish tick streaming for the UI.
+
+    PART-4 (2026-12): the auto-settler runs on EVERY incoming tick
+    (~108/s) BEFORE the 1 Hz broadcast gate — sealed predictions settle
+    the moment price touches a barrier, feeding LiveOnlineNet, the
+    BrainMutator, Confidence Calibration and the live 25-cell matrix
+    (the old 1 Hz-only cadence reported "settled 1 while 3 active").
+    The broadcast itself stays throttled to 1 Hz.
+    """
     global _last_tick_broadcast
     now = time.time()
+    try:
+        await engine.tick_settle(now)
+    except Exception:
+        log.exception("tick settle failed")
     if now - _last_tick_broadcast < 1.0:
         return
     _last_tick_broadcast = now

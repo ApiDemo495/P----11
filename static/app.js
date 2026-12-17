@@ -1819,16 +1819,25 @@ function renderHero() {
     ttl.innerHTML = `${tf.toUpperCase()} · <b style="color:var(--cyan)">${m.mins}m</b> window
       <span class="dim">${S.symbol} · sub-timeframes ${m.tps.join(" / ")}m</span>`;
   }
+  // PART-4 STANDBY (2026-12): with AUTO:OFF and no fresh ▶ ANALYSE on
+  // THIS cell, the hero never advertises an unverified side — the
+  // provisional card's direction is a preview, not a call. It says
+  // exactly what to do instead. A real analysed side (30 min window)
+  // or AUTO:ON keeps the normal badge.
+  const _standby = !S.autoPredict && !_la;
   const badge = $("#hero-badge");
   if (badge) {
-    badge.className = "hero-badge " + (dir > 0 ? (weak ? "flat" : "up") : dir < 0 ? (weak ? "flat" : "down") : "flat");
+    badge.className = "hero-badge " + (_standby ? "flat"
+      : dir > 0 ? (weak ? "flat" : "up") : dir < 0 ? (weak ? "flat" : "down") : "flat");
     // A BADGE MAY NOT CONTRADICT ITS OWN CHIP (live defect 2026-11-27).
     // The headline read "▲ BULLISH*" while the chip beside it read
     // "📉 impulse bear · conf 0.20", and nothing on the card explained it.
     // When they disagree the badge now prints BOTH facts in one sentence —
     // the certified side first (it is the call, and it is graded) and the
     // regime read second — instead of two numbers that fight.
-    const _sideTxt = dir > 0 ? "▲ BULLISH" : dir < 0 ? "▼ BEARISH" : "● NO CALL";
+    const _sideTxt = _standby
+      ? `STANDBY — CLICK ▶ ANALYSE ${S.symbol}`
+      : dir > 0 ? "▲ BULLISH" : dir < 0 ? "▼ BEARISH" : "● NO CALL";
     // A CONTRADICTION AND A DELIBERATE FADE ARE NOT THE SAME THING
     // (2026-11-29). A trend flip makes the impulse chip the chase the call
     // fades on purpose (measured: fade wins 56.2% vs 46.0%); a real
@@ -1847,7 +1856,7 @@ function renderHero() {
       ${S.heroReconciled ? `<div class="kv"><span>fresh analysis</span><b class="acc-warn">the just-finished ▶ ANALYSIS moved this call from ${S.heroReconciled.from > 0 ? "▲ BULL" : S.heroReconciled.from < 0 ? "▼ BEAR" : "—"} to ${dir > 0 ? "▲ BULL" : "▼ BEAR"} (${esc(S.heroReconciled.why)}) — the card follows the fresh side; the old call is superseded, not hidden</b></div>` : ""}
       ${(S.lastAnalyse && S.lastAnalyse.tape && S.lastAnalyse.tape.label && (Date.now() - S.lastAnalyse.at < 30 * 60 * 1000)) ? `<div class="kv"><span>tape</span><b>${esc(S.lastAnalyse.tape.label)}</b></div>` : ""}
       ${worthBoxHtml(res.worth)}
-      <div class="kv"><span>call</span><b class="${dir > 0 ? (weak ? "flat" : "up") : dir < 0 ? (weak ? "flat" : "down") : "flat"}">${dir > 0 ? "▲ BULL" : dir < 0 ? "▼ BEAR" : "● FLAT"}${weak && dir ? "*" : ""}${conflict ? ' <span class="acc-warn" style="font-size:11px">· ungraded-free: no order routed</span>' : ""}</b></div>
+      <div class="kv"><span>call</span><b class="${_standby ? "dim" : dir > 0 ? (weak ? "flat" : "up") : dir < 0 ? (weak ? "flat" : "down") : "flat"}">${_standby ? `standby — no verified call yet · click ▶ ANALYSE ${S.symbol}` : dir > 0 ? "▲ BULL" : dir < 0 ? "▼ BEAR" : "● FLAT"}${(!_standby && weak && dir) ? "*" : ""}${conflict ? ' <span class="acc-warn" style="font-size:11px">· ungraded-free: no order routed</span>' : ""}</b></div>
       ${flatMarket ? `<div class="flat-market-notice" role="status"><b>FLAT / RANGE MARKET</b><span>Market may keep ranging. Avoid trading this ${dir > 0 ? "BUY" : dir < 0 ? "SELL" : "signal"}; direction is shown for tracking only.</span></div>` : ""}
       ${conflict ? `<div class="kv"><span>regime disagreement</span><b class="acc-warn">the 5-state chip reads ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) against this ${dir > 0 ? "BUY" : "SELL"} — the side stands and is graded, only routing is held</b></div>` : ""}
       <div class="kv"><span>confidence</span><b>${fx(res.confidence ?? 0, 3)} · ${verdict}${res.issue_note ? ` <span class="dim" style="font-size:11px">${esc(res.issue_note)}</span>` : ""}${res.cell_certainty != null ? ` <span class="dim" style="font-size:11px">· certainty ${fx(res.cell_certainty, 3)} (n=${res.cell_certainty_n ?? "?"})</span>` : ""}</b></div>
