@@ -104,6 +104,6 @@ asset's measured round-trip cost, charged on every bps column.
 | PAXG | 3 | 4 | 3 | 4 | 8 |
 | SOL | 7 | 5 | 6 | 4 | 4 |
 
-Generated 2026-12-17 05:37:36 UTC · settlement: first-touch TP/SL, SL wins same-bar ties, unresolved settles on strict sign at window close (tie = loss) · units: 1h klines standing in for the app's 1m tape (window = TF bar count).
+Generated 2026-12-17 13:59:01 UTC · settlement: first-touch TP/SL, SL wins same-bar ties, unresolved settles on strict sign at window close (tie = loss) · units: 1h klines standing in for the app's 1m tape (window = TF bar count).
 
 Per-variant train/test detail: `wr_matrix.json` (`cells[key].variants`, `chosen`, `rstar`).
