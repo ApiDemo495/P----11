@@ -46,7 +46,7 @@ def test_wr_matrix_md_has_25_zero_abstention_rows() -> None:
         assert col in text, f"missing column {col!r} in wr_matrix.md"
     rows = re.findall(
         r"^\|\s*(BTC|PAXG|ETH|BNB|SOL)\s*\|\s*(tf[1-5])\s*\|(.+)\|\s*$",
-        text, re.M)
+        text, re.MULTILINE)
     assert len(rows) == 25, f"expected 25 data rows, got {len(rows)}"
     cells = {(a, tf) for a, tf, _ in rows}
     assert cells == {(a, tf) for a in ASSETS for tf in TFS}
@@ -98,6 +98,36 @@ def test_continuous_matrix_endpoint_serves_the_artifact() -> None:
     on_disk = _json()["matrix"]
     assert payload["rows"] == on_disk["rows"]
     assert payload["all25"] == on_disk["all25"]
+
+
+def test_live_settled_stats_block_is_honest_and_complete() -> None:
+    """Part-1.4: the endpoint carries BOTH walk-forward OOS and this
+    process's live settled stats for all 25 cells (abstention=false)."""
+    from app.main import continuous_matrix
+
+    payload = asyncio.run(continuous_matrix())
+    live = payload.get("live")
+    assert isinstance(live, dict), "live settled stats block missing"
+    assert live.get("ok") is True, live.get("reason")
+    assert live.get("abstention") is False
+    cells = live.get("cells") or []
+    assert len(cells) == 25
+    assert {(c["asset"], c["tf"]) for c in cells} == {
+        (a, tf) for a in ASSETS for tf in TFS}
+    total = 0
+    for c in cells:
+        assert c["settled"] >= 0 and c["wins"] >= 0 and c["losses"] >= 0
+        assert c["wins"] + c["losses"] == c["settled"]
+        total += c["settled"]
+        if c["settled"] == 0:
+            assert c["wr"] is None, "an empty cell must not invent a rate"
+        else:
+            assert 0.0 <= c["wr"] <= 1.0
+    assert live["settled_total"] == total
+    # the History grid renders the block with 1-click cells
+    js = (ROOT / "static" / "app.js").read_text()
+    assert "_cmLiveHtml" in js and "LIVE settled" in js
+    assert js.count("data-cm-sym") >= 2
 
 
 def test_dashboard_and_history_render_the_grid_with_one_click_cells() -> None:

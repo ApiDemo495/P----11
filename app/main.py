@@ -1421,8 +1421,33 @@ async def continuous_matrix() -> dict:
                 "reason": "wr_matrix.json has no matrix summary — "
                           "re-run backtest.wr_matrix with the current code",
                 "looked_for": [path]}
+    # LIVE settled stats (Part-1.4): the SAME 25 cells as this process's
+    # ledger has actually settled (tick auto-settler + warm-seed replay,
+    # abstention=false — skipped/ungraded rows never count as wins).
+    # A cell with no graded rows reports n=0 / wr=null: honest empty,
+    # never a fabricated rate.
+    live_cells = []
+    try:
+        for sym in SYMBOL_ORDER:
+            for tf in TF_ORDER:
+                st = engine.ledger.stats(sym, tf)
+                live_cells.append({
+                    "asset": sym, "tf": tf,
+                    "settled": int(st.get("n") or 0),
+                    "wins": int(st.get("wins") or 0),
+                    "losses": int(st.get("losses") or 0),
+                    "wr": st.get("rate"),
+                    "net_bp": st.get("exp_bps"),
+                    "streak": int(st.get("streak") or 0),
+                    "skipped": int(st.get("skipped") or 0),
+                })
+        live = {"ok": True, "abstention": False,
+                "settled_total": sum(c["settled"] for c in live_cells),
+                "cells": live_cells}
+    except Exception as exc:                     # noqa: BLE001 — never fail
+        live = {"ok": False, "reason": str(exc)[:160], "cells": []}
     return {"ok": True, "artifact": path, **m,
-            "meta": data.get("meta") or {}}
+            "meta": data.get("meta") or {}, "live": live}
 
 
 @app.get("/api/profit-book")

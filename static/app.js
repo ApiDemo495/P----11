@@ -4662,6 +4662,23 @@ async function drillEmergency() {
 }
 
 /* ═══════════ BRAINS ═══════════ */
+/* ── DB BRAIN heatmap: hide all-zero neuropil columns ──────────────────
+   A neuropil class whose summed |W| over the matrix is 0 (CX / AN in a
+   sparse or partial bundle) must never render as an empty 0.00 column
+   in the DB-brain heatmap — its column is hidden. `candidates` arrives
+   in display priority (census count for the block matrix, total |drive|
+   for the channel matrix); `totals` maps class name → summed |W|.
+   If EVERY candidate is zero the grid keeps the first `maxKeep` anyway,
+   so an all-zero heatmap still shows its honest shape. Returns class
+   NAMES in display order (pure — node-testable). */
+function dbMatrixKeep(candidates, totals, maxKeep) {
+  const keep = (candidates || []).filter(
+    n => Number(totals ? totals[n] : 0) > 0).slice(0, maxKeep);
+  if (keep.length) return keep;
+  return (candidates || []).slice(0, maxKeep);
+}
+/* dbMatrixKeep:END */
+
 async function loadBrains() {
   try {
     const [geo, sys, bst, nn] = await Promise.all([
@@ -4813,9 +4830,25 @@ async function loadBrains() {
           const mx = (an.block?.matrix || []).flat();
           const mmax = Math.max(1e-9, ...mx);
           const bclasses = (an.block?.classes || []);
-          const keep = cls.slice(0, 10).map(c => c[0]);
+          const bmatrix = (an.block?.matrix || []);
+          // all-zero neuropil columns (sum(|W|) == 0, e.g. CX/AN in a
+          // sparse bundle) are HIDDEN — dbMatrixKeep, display priority
+          // = census count, capped at 10, backfilled from the next
+          // non-zero class so the grid stays 10 wide when it can.
+          const bTotals = {};
+          bclasses.forEach((cName, ci) => {
+            let s2 = 0;
+            bmatrix.forEach(r => { s2 += Math.abs(Number(r?.[ci]) || 0); });
+            const rDiag = bmatrix[ci];
+            if (rDiag) {
+              rDiag.forEach(v => { s2 += Math.abs(Number(v) || 0); });
+            }
+            bTotals[cName] = s2;
+          });
+          const keep = dbMatrixKeep(cls.slice(0, 24).map(c => c[0]),
+                                    bTotals, 10);
           const ki = keep.map(c => bclasses.indexOf(c)).filter(x => x >= 0);
-          const matrix = (an.block?.matrix || []).filter((_, r) => ki.includes(r))
+          const matrix = bmatrix.filter((_, r) => ki.includes(r))
             .map(row => ki.map(ci => row[ci]));
           // NUMERIC, NEVER A PLACEHOLDER (report: "cell class still ---"):
           // a real measured 0 prints 0.00, a missing cell says n/a — the
@@ -4911,12 +4944,19 @@ async function loadBrains() {
         const cmEl = $("#br-chan-matrix");
         if (cm && cmEl) {
           const cmap = bst.channel_map || [];
-          // columns: top classes by total |drive|
-          const kx = cm.classes.map((c2, ci) => ci)
-            .sort((a2, b2) =>
-              Math.abs(cm.matrix.reduce((s2, r) => s2 + Math.abs(r[b2] || 0), 0)) -
-              Math.abs(cm.matrix.reduce((s2, r) => s2 + Math.abs(r[a2] || 0), 0)))
-            .slice(0, 9);
+          // columns: top classes by total |drive|, but a class whose
+          // summed drive is 0 is an all-zero neuropil column (CX/AN)
+          // and is hidden — dbMatrixKeep, capped at 9.
+          const driveTot = {};
+          cm.classes.forEach((cName, ci) => {
+            let s2 = 0;
+            cm.matrix.forEach(r => { s2 += Math.abs(Number(r?.[ci]) || 0); });
+            driveTot[cName] = s2;
+          });
+          const keepN = dbMatrixKeep(
+            cm.classes.slice().sort((a2, b2) =>
+              (driveTot[b2] || 0) - (driveTot[a2] || 0)), driveTot, 9);
+          const kx = keepN.map(c => cm.classes.indexOf(c)).filter(x => x >= 0);
           const mmax = Math.max(1e-9, ...cm.matrix.flat().map(Math.abs));
           const cellv = v2 => {
             const al2 = v2 !== 0 ? Math.min(0.85, (Math.log1p(Math.abs(v2)) / Math.log1p(mmax)) * 0.85) : 0;
@@ -5676,6 +5716,64 @@ function _cmGridHtml(m, metric, fmt, clsFn, opts) {
   h += `<td class="cm-avg cm-all">${fmt(all)}</td></tr></tfoot></table>`;
   return h;
 }
+/* LIVE settled stats block (Part-1.4): the same 25 cells as THIS
+   process's ledger has actually settled — real graded rows only (the
+   tick auto-settler + warm-seed replay feed it). A cell with no graded
+   rows says n/a; the footer is the pooled live WR over every settled
+   cell, with its n — never a fabricated rate. */
+function _cmLiveHtml(m) {
+  const live = m.live || {};
+  const cells = live.cells || [];
+  if (!live.ok && !cells.length) {
+    return `<div class="cm-block"><div class="panel-h">LIVE settled (this process)</div>` +
+      `<span class="dim">${esc(live.reason || "live stats unavailable")}</span></div>`;
+  }
+  const byKey = {};
+  cells.forEach(c => { byKey[c.asset + "|" + c.tf] = c; });
+  const colN = {}, colW = {};
+  cells.forEach(c => {
+    colN[c.tf] = (colN[c.tf] || 0) + (c.settled || 0);
+    colW[c.tf] = (colW[c.tf] || 0) + (c.wins || 0);
+  });
+  const tn = cells.reduce((s, c) => s + (c.settled || 0), 0);
+  const tw = cells.reduce((s, c) => s + (c.wins || 0), 0);
+  const pct = (w, n) => n ? (w / n * 100).toFixed(1) + "%" : "n/a";
+  let h = `<div class="cm-block"><div class="panel-h">LIVE settled ` +
+    `(this process · abstention OFF · n = graded settles)</div>` +
+    `<table class="cm-grid"><thead><tr><th class="cm-lbl"></th>` +
+    (m.tfs || []).map(t => `<th>${t.toUpperCase()}</th>`).join("") +
+    `<th class="cm-avg">all</th></tr></thead><tbody>`;
+  (m.assets || []).forEach(a => {
+    h += `<tr><th class="cm-lbl">${a}</th>`;
+    (m.tfs || []).forEach(t => {
+      const c = byKey[a + "|" + t] || {};
+      const cls = c.settled
+        ? (c.wr >= 0.60 ? "cm-hot" : c.wr >= 0.50 ? "cm-warm" : "cm-cold")
+        : "cm-na";
+      const txt = c.settled
+        ? `${(c.wr * 100).toFixed(1)}%<br><span style="font-size:10px">n=${c.settled}` +
+          ` · ${c.net_bp == null ? "—" : (c.net_bp > 0 ? "+" : "") + Number(c.net_bp).toFixed(1)}bp` +
+          ` · str ${c.streak ?? 0}</span>`
+        : "n/a";
+      const title = `${a} ${t.toUpperCase()} — live settled ${c.settled ?? 0}` +
+        ` · W/L ${c.wins ?? 0}/${c.losses ?? 0} · skipped ${c.skipped ?? 0}` +
+        ` · click to open this cell`;
+      h += `<td><button class="cm-cell ${cls}" data-cm-sym="${a}" data-cm-tf="${t}" ` +
+        `title="${title}">${txt}</button></td>`;
+    });
+    const rn = cells.filter(c => c.asset === a)
+      .reduce((s, c) => s + (c.settled || 0), 0);
+    const rw = cells.filter(c => c.asset === a)
+      .reduce((s, c) => s + (c.wins || 0), 0);
+    h += `<td class="cm-avg">${pct(rw, rn)}</td></tr>`;
+  });
+  h += `</tbody><tfoot><tr><th class="cm-lbl">all</th>` +
+    (m.tfs || []).map(t => `<td class="cm-avg">${pct(colW[t] || 0, colN[t] || 0)}</td>`).join("") +
+    `<td class="cm-avg cm-all">${pct(tw, tn)}</td></tr></tfoot></table>` +
+    `<div class="hint">pooled live WR ${pct(tw, tn)} over n=${tn} graded settles` +
+    ` · skipped rows never count as wins</div></div>`;
+  return h;
+}
 function renderContinuousMatrix() {
   const m = S.cm;
   if (!m || !m.ok) return;
@@ -5704,7 +5802,8 @@ function renderContinuousMatrix() {
       `<div class="cm-block"><div class="panel-h">Net bp @1:1 after fees</div>` +
       _cmGridHtml(m, "net1", _cmFmtBp, _cmNetClass, { avgMetric: "net1" }) + `</div>` +
       `<div class="cm-block"><div class="panel-h">Max losing streak @tuned R*</div>` +
-      _cmGridHtml(m, "streak", _cmFmtStreak, _cmStreakClass, { avgMetric: "streak" }) + `</div>`;
+      _cmGridHtml(m, "streak", _cmFmtStreak, _cmStreakClass, { avgMetric: "streak" }) + `</div>` +
+      _cmLiveHtml(m);
   }
   // one delegated handler serves both grids: 1-click cell switch
   $$(".cm-wrap").forEach(w => {
