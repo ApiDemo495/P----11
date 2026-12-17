@@ -565,14 +565,46 @@ class GenesisLayer:
                       "cap 12; worker thread only, NumPy only"),
         }
 
+    @staticmethod
+    def _row_metrics(e: dict) -> dict:
+        """The metrics the genesis table prints for one pool entry.
+
+        Live fitness numbers win once the lifecycle has computed them;
+        until then the boot walk-forward's OOS numbers fill the columns
+        (Part-4: the payload used to expose live fitness only, so every
+        row read "—" for days while the OOS walk already held real
+        HIT/IC/STAB/TURN/max|rho|/us/n). A walk-forward that could not
+        score the candidate records ``skipped`` with n=0 — an explained
+        empty row, never a silent dash."""
+        m = dict(e.get("metrics") or {})
+        wf = e.get("walkforward") or {}
+        if m.get("ic") is None and wf:
+            if wf.get("n") is not None:
+                m.update({"hit_rate": wf.get("HIT"), "ic": wf.get("IC"),
+                          "stability": wf.get("STAB"),
+                          "turnover": wf.get("TURN"),
+                          "max_corr": wf.get("max_rho"),
+                          "latency_us": wf.get("us"), "n": wf.get("n"),
+                          "source": "walkforward-oos"})
+            elif wf.get("skipped"):
+                m.update({"n": 0, "source": "walkforward-oos",
+                          "skipped": wf["skipped"]})
+        return m
+
+    @classmethod
+    def _row_ic(cls, e: dict) -> float:
+        ic = cls._row_metrics(e).get("ic")
+        return float(ic) if isinstance(ic, (int, float)) else -9.0
+
     def formulas_payload(self) -> list[dict]:
         rows = []
         for e in sorted(self.formulas.values(),
-                        key=lambda x: -x["metrics"].get("ic", -9)):
+                        key=lambda x: -self._row_ic(x)):
             rows.append({
                 "id": e["id"], "domain": e["domain"],
                 "domain_name": e["domain_name"], "state": e["state"],
-                "definition": e["definition"], "metrics": e["metrics"],
+                "definition": e["definition"],
+                "metrics": self._row_metrics(e),
                 "n_history": len(e.get("history", [])),
                 "autopsy": e.get("autopsy"),
                 "numpy_only": True,
@@ -638,13 +670,29 @@ WALKFORWARD_MAX_RHO = 0.75
 WALKFORWARD_W = 40
 
 
-def _wf_features(closes: list[float], i: int, W: int = WALKFORWARD_W) -> dict:
+def _wf_features(closes: list[float], i: int, W: int = WALKFORWARD_W,
+                 volumes: list[float] | None = None) -> dict:
     lo = max(0, i - W + 1)
     p = np.asarray(closes[lo:i + 1], dtype=float)
     r = (np.diff(p) / np.maximum(p[:-1], 1e-12)) if len(p) > 1 else np.zeros(1)
     half = max(1, len(p) // 2)
+    mid = max(1, len(r) // 2)
+    # Same key set as build_features (typed feature set above): d05/d06
+    # read rets_first/rets_second, d09 reads signs, d10 reads volumes.
+    # Before Part-4 these four domains raised KeyError on EVERY OOS bar
+    # and were skipped as "only 0 readings" — four of ten pool members
+    # could never score out-of-sample, and their table rows stayed "—"
+    # forever. The 1-minute tape carries real volumes; a caller without
+    # them gets a zero cross term instead of a crash (never a fake one).
+    if volumes is not None and len(volumes) >= i + 1:
+        v = np.asarray(volumes[lo:i + 1], dtype=float)
+    else:
+        v = np.zeros(len(p))
     return {"prices": p, "returns": r, "closes": p,
-            "first_half": p[:half], "second_half": p[half:], "W": len(p)}
+            "first_half": p[:half], "second_half": p[half:], "W": len(p),
+            "signs": np.sign(np.diff(p)),
+            "rets_first": r[:mid], "rets_second": r[mid:],
+            "volumes": v}
 
 
 def evaluate_pool_walkforward(self, bars_1m: list[dict], *,
@@ -655,8 +703,12 @@ def evaluate_pool_walkforward(self, bars_1m: list[dict], *,
     Returns {ok, n_total, n_is, n_oos, scored, promoted, retired, per:{},
              rule}. Never raises: a bad bar is skipped, never a crash."""
     t_start = time.perf_counter()
-    closes = [float(b.get("c") or 0.0) for b in (bars_1m or [])
-              if isinstance(b, dict)]
+    closes: list[float] = []
+    vols: list[float] = []
+    for b in (bars_1m or []):
+        if isinstance(b, dict):
+            closes.append(float(b.get("c") or 0.0))
+            vols.append(float(b.get("v") or 0.0))
     n = len(closes)
     report: dict = {"ok": False, "n_total": n, "scored": 0, "promoted": 0,
                     "retired": 0,
@@ -681,7 +733,7 @@ def evaluate_pool_walkforward(self, bars_1m: list[dict], *,
                if closes[i] else 0.0)
         outcomes.append(1 if fwd > 0 else (-1 if fwd < 0 else 0))
 
-    feats0 = _wf_features(closes, oos_lo, W)
+    feats0 = _wf_features(closes, oos_lo, W, volumes=vols)
     actives_vals = {fid: [s[0] for s in (e.get("scored") or [])]
                     for fid, e in self.formulas.items()
                     if e.get("state") == "active"}
@@ -698,7 +750,7 @@ def evaluate_pool_walkforward(self, bars_1m: list[dict], *,
             t0 = time.perf_counter()
             for i in range(oos_lo, oos_hi):
                 try:
-                    v = float(fn(_wf_features(closes, i, W)))
+                    v = float(fn(_wf_features(closes, i, W, volumes=vols)))
                 except Exception:
                     n_bad += 1
                     continue
@@ -710,6 +762,15 @@ def evaluate_pool_walkforward(self, bars_1m: list[dict], *,
             latency_us = ((time.perf_counter() - t0) * 1e6
                           / max(1, len(vals) + n_bad))
             if len(vals) < 12:
+                with self._lock:
+                    entry = self.formulas.get(fid)
+                    if entry is not None:
+                        # keep the skip on the entry too: the table must
+                        # say WHY the row has no numbers instead of
+                        # printing a bare dash (Part-4 honesty).
+                        entry["walkforward"] = {
+                            "ts": time.time(),
+                            "skipped": f"only {len(vals)} readings"}
                 report["per"][fid] = {"skipped": f"only {len(vals)} readings"}
                 continue
             m = fitness(vals, outs, actives_vals, latency_us)

@@ -4091,14 +4091,18 @@ async function loadFormulas() {
         </div>
         <table class="tbl" style="margin-top:6px">
           <thead><tr><th>ID</th><th>DOMAIN</th><th>STATE</th><th>HIT</th><th>IC</th><th>STAB</th><th>TURN</th><th>max|ρ|</th><th>µs</th><th>n</th></tr></thead>
-          <tbody>${rows.map(f => `<tr class="${f.state === "retired" ? "acc-dn" : ""}">
+          <tbody>${rows.map(f => (f.metrics.skipped
+            ? `<tr><td>${esc(f.id.split(":")[1] || f.id)}</td>
+                <td>${esc(f.domain_name)}</td><td>${f.state}</td>
+                <td colspan="7" class="dim">OOS walk skipped — ${esc(f.metrics.skipped)} (n=0)</td></tr>`
+            : `<tr class="${f.state === "retired" ? "acc-dn" : ""}">
             <td title="${esc(f.definition)}">${esc(f.id.split(":")[1] || f.id)}</td>
             <td>${esc(f.domain_name)}</td><td>${f.state}</td>
             <td>${f.metrics.hit_rate ?? "—"}</td><td>${f.metrics.ic ?? "—"}</td>
             <td>${f.metrics.stability ?? "—"}</td><td>${f.metrics.turnover ?? "—"}</td>
             <td>${f.metrics.max_corr ?? "—"}</td><td>${f.metrics.latency_us ?? "—"}</td>
-            <td>${f.metrics.n ?? 0}</td></tr>
-            ${f.autopsy ? `<tr><td colspan="10" class="dim">🩺 ${esc(f.autopsy)}</td></tr>` : ""}`).join("")}</tbody>
+            <td>${f.metrics.n ?? 0}</td></tr>`)
+            + (f.autopsy ? `<tr><td colspan="10" class="dim">🩺 ${esc(f.autopsy)}</td></tr>` : "")).join("")}</tbody>
         </table>
         <div class="hint">${esc(gs.rules || "")}</div>`;
       }
