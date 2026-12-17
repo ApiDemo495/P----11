@@ -123,6 +123,15 @@ def run_asset(sym: str, data_root: str) -> dict:
     t0 = len(bars) - EVAL_BARS
     ds = DataSlice(bars)
 
+    # ISOLATION: the shared source-router singleton is constructed at
+    # engine init and tails data/meta_router.jsonl — the documented
+    # receipt knob points it at a per-process file so the walk both
+    # starts clean (no ingested session rings) and never appends its
+    # own outcomes to the live tail.
+    os.environ.setdefault(
+        "P11_META_ROUTER_PATH",
+        os.path.join(tempfile.gettempdir(),
+                     f"tierwf_router_{os.getpid()}.jsonl"))
     pred = AppPredictor()
     pred.boot()
     eng = pred.engine
@@ -139,6 +148,61 @@ def run_asset(sym: str, data_root: str) -> dict:
     mem_t = TierCalibrator(path=os.path.join(tmp, f"tierwf_{sym}_tier.json"))
     eng.calib = mem_c
     eng.tier_calib = mem_t
+    # ISOLATION, resumed stores: engine.start() also reloads the live
+    # data/*.json state (CCI weights, learning rates/brain_w/HMM and
+    # the restored adv/calib rings, physics alphas, emotion weights,
+    # forward tables, live-NN counters) — the contract above says the
+    # walk reads NONE of it. Reset each IN MEMORY to the spec priors a
+    # stateless process gets; nothing here writes back to data/.
+    import app.learning as _learn_mod
+    from app.brain import BrainSystem
+    from app.calib import ContinuousCalibrator
+    from app.forward import ForwardTables
+    from app.history import HistoryStore
+    from app.learning import LearningSystem
+    from app.ledger import SettlementLedger
+    from app.rlsys import RLSystem
+    eng.cci.weights.clear()
+    eng.cci._loaded = True              # get_weights() → uniform prior
+    eng.physics.reset_weights()         # UFP alpha → uniform prior
+    try:
+        eng.emotions.reset_weights()
+    except Exception:  # noqa: BLE001 — emotion prior is optional
+        pass
+    eng.learning = LearningSystem()     # rates/shares/HMM/tier_win
+    eng.hist = HistoryStore()           # drop restored scoring rings
+    eng.forward = ForwardTables(path=os.path.join(
+        tmp, "tierwf_forward_empty.json"))
+    _learn_mod._LIVE_NN = None          # fresh counters on next call
+    # ...and the three OFF-path stores compute_asset reads directly:
+    # the OFF calibrator lanes, the settlement-expectancy ledger and
+    # the RL damp/threshold controllers (all loaded from data/*.json
+    # at engine init; clean receipts saw empty files).
+    eng.continuous_calib = ContinuousCalibrator(
+        path=os.path.join(tmp, "tierwf_cont_calib.json"))
+    eng.ledger = SettlementLedger(path=os.path.join(tmp, "tierwf_ledger.json"))
+    eng.rl = RLSystem(path=os.path.join(tmp, "tierwf_rl.json"))
+    # damp_shares/damp_all go through the rlsys MODULE singleton
+    # (get_rl()), not engine.rl — replace that too or data/rl.json's
+    # damp/boost silently re-scaled every subsystem share in the pack.
+    import app.rlsys as _rl_mod
+    _rl_mod._RL = RLSystem(path=os.path.join(tmp, "tierwf_rl.json"))
+    # load_state also installed the deep-cycle BGN anchor and the
+    # persisted connectome — undo both (stateless = no anchor, seed
+    # default brains), then re-sync the connectome like boot does.
+    # The flywire singleton is process-shared: boot's
+    # brains.load_state → fw.load_state poisoned it with the persisted
+    # RPE learner (E/drg/flips/delta/balance), and BrainSystem()
+    # re-acquires the SAME object — so drop it FIRST and let the fresh
+    # BrainSystem build a clean one from the npz.
+    import app.flywire as _fw_mod
+    eng.bgn._deep_anchor = {}
+    _fw_mod._GLOBAL = None
+    eng.brains = BrainSystem()
+    try:
+        eng.brains.fw.ensure()
+    except Exception:  # noqa: BLE001, S110
+        pass
     # Part 4 isolation: the engine flip hook mutates packs the ON
     # modes share with OFF (receipt: ON floors 72->64 when the engine
     # flipped tf2).  The tier walk owns its flips — harness-side, at

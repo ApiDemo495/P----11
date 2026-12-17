@@ -880,8 +880,15 @@ def p10_pipp(sc: Scene, atr: float, detail: dict | None = None) -> float:
         z = (mu * tau) / sigma_t if sigma_t > EPS else 0.0
         p_up_cl = 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
         return _tanh((2.0 * p_up_cl - 1.0) * 10.0)
-    p_up = abs(num_up) ** 2 / den_val
-    p_down = abs(num_down) ** 2 / den_val
+    # PART-5 scale fix: the complex-amplitude ratio saturated to ±1.0
+    # whenever the drift pointed at one barrier (every path touched it)
+    # — a full-strength new signal that flipped the tier walk's near-
+    # cutoff takes. The empirical first-touch SHARE (n_up/paths) keeps
+    # the mechanism's scale honest: a 3 % net touch imbalance reads
+    # tanh(0.3) ≈ 0.29, the magnitude the physics probe recorded, and
+    # it stays non-zero whenever touches are lopsided.
+    p_up = n_up / float(PIPP_PATHS)
+    p_down = n_dn / float(PIPP_PATHS)
     return _tanh((p_up - p_down) * 10.0)
 
 
