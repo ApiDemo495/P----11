@@ -13,10 +13,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_wilson_and_ev_in_branch_payload():
     src = (ROOT / "app" / "engine.py").read_text()
-    i = src.index("def branch_stats")
-    # window widened 16000 → 19000 for the Stage-1 graded-forecast
-    # block (2026-12-09); the Wilson/EV payload still must be inside
-    # branch_stats itself
+    i = src.index("def branch_stats(self")
+    # Skip branch_stats_cached: the Wilson/EV payload belongs to the actual
+    # branch_stats method, which is longer than the memoized wrapper.
     seg = src[i:i + 19000]
     assert "_wilson(_tpn, _n)" in seg and '"ev_bps"' in seg
     assert "prob_audit_summary" in src

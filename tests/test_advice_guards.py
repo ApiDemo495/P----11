@@ -341,6 +341,11 @@ def test_analyse_pipeline_stages_and_readonly():
     from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine()
     run(_boot(eng))
+    # This case pins the honest no-agent branch even on a machine that has
+    # a locally downloaded model. Other tests cover successful local review.
+    eng.agents.settings["local_enabled"] = False
+    for key in ("gemini_key", "backup1_key", "backup2_key", "backup3_key"):
+        eng.agents.settings[key] = ""
     msgs = []
     async def _emit(m): msgs.append(m)
     eng.emit = _emit
@@ -381,7 +386,7 @@ def test_analyse_pipeline_stages_and_readonly():
     assert types[0] == "analyse_started"
     assert "analyse_done" in types   # live SL/target events may follow now
     assert types.count("analyse_stage") == 10  # 10 stages incl. Part-2 PRICE ACTION (user: recheck everything before producing)
-    # keyless AI stage is honest about skipping
+    # with local and cloud agents explicitly disabled, skipping is honest
     ai_stage = next(s for s in job["stages"] if s["stage"] == "ai_review")
     if not eng.agents.settings.get("gemini_key"):
         assert ai_stage["status"] == "skipped"

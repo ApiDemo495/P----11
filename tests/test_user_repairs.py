@@ -10,9 +10,9 @@ Complaints pinned here, each with the exact mechanism that fixes it:
    done, a hard "no readings ⇒ fail the job" guard in the formulas
    stage, and cell-timer release when the job ends in error.
 2. **"agents mostly, always or partially offline"** — cloud transport
-   failures now cool the slot down, the local model has a 5 s wall,
-   and the `ai_review` stage gets a hard 8 s budget with an honest
-   skip note.
+   failures now cool the slot down, the local model has a 20 s wall,
+   and the `ai_review` stage gets a hard 20 s budget with an honest
+   skip note when every configured backend is unavailable.
 3. **"cancel trade but didn't tell which one"** — every `sl_event`
    message names symbol, tf, side and lock id (server side), with a
    JS fallback that composes the identity.
@@ -146,22 +146,32 @@ def test_provider_transport_failure_sets_cooldown():
     assert calls["n"] == 1, "cooled slot must not hit the wire again"
 
 
-def test_local_review_has_hard_wall():
+def test_local_review_has_hard_wall(monkeypatch):
     from app import agents as ag
 
     am = ag.AgentManager()
+    called = {}
 
-    def slow(prompt, max_tokens=200):
-        time.sleep(8)                       # a wedged llama (> 5 s wall)
+    def slow(prompt, max_tokens=200, temperature=0.2):
+        called.update(prompt=prompt, max_tokens=max_tokens,
+                      temperature=temperature)
+        time.sleep(0.1)
         return {"ok": True, "text": "late", "backend": "llama_cpp"}
 
     am.local.ask = slow
     am.local.available = True               # skip the try_load probe
-    # the wall fires at 5 s: the coroutine returns the timeout reason
-    # long before the wedged thread finishes (asyncio.run then joins
-    # the thread at shutdown — that is executor hygiene, not a leak
-    # in the long-running server)
+    # Keep this contract test fast while preserving the production wall:
+    # assert _call_local supplies 20 s, then use a 10 ms wall for the stub.
+    real_wait_for = asyncio.wait_for
+
+    async def fast_wall(awaitable, timeout=None):
+        assert timeout == 20.0
+        return await real_wait_for(awaitable, timeout=0.01)
+
+    monkeypatch.setattr(ag.asyncio, "wait_for", fast_wall)
     res = asyncio.run(am._call_local("prompt"))
+    assert called == {"prompt": "prompt", "max_tokens": 200,
+                      "temperature": 0.2}
     assert res["ok"] is False
     assert "timed out" in res.get("reason", "")
     assert "slow or offline" in res.get("reason", "")
@@ -171,8 +181,8 @@ def test_ai_review_stage_budget_is_pinned():
     src = _engine_src()
     i = src.index("OFFLINE/SLOW-AGENT BUDGET")
     body = src[i:i + 1500]
-    assert "timeout=8.0" in body
-    assert "exceeded the 8 s budget" in body
+    assert "timeout=20.0" in body
+    assert "exceeded the 20 s budget" in body
     assert "slow/offline backend skipped" in body
 
 

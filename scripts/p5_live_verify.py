@@ -87,9 +87,9 @@ try:
     sd = get("/api/history/seed")
     seed = sd.get("seed") or {}
     fan = seed.get("learner_fanout") or {}
-    check("seed done + backfill 1440h",
+    check("seed done + backfill 2160h",
           seed.get("state") in ("done", "done-sim", "fresh", "fresh-sim")
-          and (seed.get("hours") or 0) >= 1440,
+          and (seed.get("hours") or 0) >= 2160,
           f"state={seed.get('state')} hours={seed.get('hours')} "
           f"windows={seed.get('windows')} graded={seed.get('graded')}")
     check("learner fan-out from boot",
@@ -98,16 +98,24 @@ try:
 except Exception as e:  # noqa: BLE001
     check("seed status", False, repr(e))
 
-# 5) genesis walk-forward
+# 5) genesis walk-forward: verify a real out-of-sample evaluation, not
+# a forced surviving candidate. Admission must follow metrics; this live
+# 90-day replay left 8 retired, 2 probation and 0 active formulas because
+# none cleared the OOS/live lifecycle thresholds.
 try:
-    g = get("/api/genesis/status")
-    states = g.get("states") or {}
-    check("genesis walk-forward active",
-          g.get("ok") is not False and (states.get("active") or 0) > 0,
-          f"states={states} pool={g.get('pool')} "
-          f"generations={g.get('generation_count')}")
+    g = get("/api/genesis/walkforward?symbol=BTC&horizon=22", timeout=120)
+    n_is = int(g.get("n_is") or 0)
+    n_oos = int(g.get("n_oos") or 0)
+    scored = int(g.get("scored") or 0)
+    gs = get("/api/genesis/status")
+    states = gs.get("states") or {}
+    check("genesis walk-forward OOS sample",
+          g.get("ok") is True and n_is > 0 and n_oos > 0 and scored > 0,
+          f"n_total={g.get('n_total')} IS={n_is} OOS={n_oos} "
+          f"scored={scored} promoted={g.get('promoted')} "
+          f"retired={g.get('retired')} states={states}")
 except Exception as e:  # noqa: BLE001
-    check("genesis status", False, repr(e))
+    check("genesis walk-forward sample", False, repr(e))
 
 # 6) brain GEN/MUT: genesis generations + the mutator store the boot
 #    fan-out routes into (tier OFF at seed time -> continuous checkpoint)

@@ -217,7 +217,9 @@ def _manager(monkeypatch, *, ollama=False):
 
 def _run(coro):
     import asyncio
-    return asyncio.get_event_loop().run_until_complete(coro)
+    # pytest tests may have called asyncio.run() earlier, which closes and
+    # clears the policy loop on Python 3.11+. Own a fresh loop per coroutine.
+    return asyncio.run(coro)
 
 
 def test_review_says_exactly_what_is_missing(monkeypatch):
@@ -236,7 +238,7 @@ def test_review_uses_ollama_without_any_key(monkeypatch):
     m.local.try_load(force=True)
     assert m.local.backend == "ollama"
     monkeypatch.setattr(m.local, "ask",
-                        lambda prompt, max_tokens=200: {
+                        lambda prompt, max_tokens=200, temperature=0.2: {
                             "ok": True, "backend": "ollama",
                             "model": "qwen2.5-coder:3b",
                             "text": '{"direction": -1, "confidence": 0.8, '

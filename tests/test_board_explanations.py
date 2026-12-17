@@ -77,7 +77,7 @@ def test_regime_conflict_reads_this_assets_tape_not_btcs():
 
 def test_badge_prints_the_side_and_the_opposing_regime_together():
     """Never two fighting labels: one sentence naming both facts."""
-    i = APP_JS.index("const _sideTxt = dir > 0")
+    i = APP_JS.index("const _sideTxt = _standby")
     block = APP_JS[i:i + 2000]
     assert "OPPOSES THIS" in block
     assert "call stands and is graded, routing held" in block
