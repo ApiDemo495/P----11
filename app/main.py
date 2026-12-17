@@ -262,9 +262,9 @@ def _spawn_history_seed() -> None:
             rows = sum(len(v) for v in engine.ledger.rows.values())
             engine.seed_info = {"state": "seeding"}
             from .warmup import warm_history
-            # 60-day boot replay (2026-12 order): tf1–tf5 each need
-            # n ≥ 30 settled windows — the old 168 h cap tagged them thin.
-            info = warm_history(engine, hours=1440)
+            # 90-day boot replay (Part-5): tf1–tf5 each need n ≥ 40 pooled
+            # graded windows — the old 168 h/60 d caps tagged them thin.
+            info = warm_history(engine, hours=2160)
             # 2026-12 tape race: the REST backfill lands SECONDS after
             # this first pass (the probe caught it at 0.6 s / 0 rows),
             # and tf3-tf5 windows span 261-721 minutes - with no re-warm
@@ -286,7 +286,7 @@ def _spawn_history_seed() -> None:
                             log.info("warm-history: tape arrived - "
                                      "re-warming the walk-forward "
                                      "buckets")
-                            info = warm_history(engine, hours=1440)
+                            info = warm_history(engine, hours=2160)
                             break
                         _th.sleep(5.0)
             except Exception:
@@ -2488,19 +2488,33 @@ async def agents_local_retry() -> JSONResponse:
     step only, which is seconds instead of a 2 GB download.
     """
     local = engine.agents.local
-    local.reset()
     inst = engine.agents.installer
+
+    # PART-3 (2026-12): the whole probe runs OFF the event loop.
+    # `inst.status()` → `_endpoint_status(force=True)` sweeps the
+    # endpoint ports and SELF-PROBES this app's own :8000 — called
+    # inline it cannot be answered while the loop is blocked and waits
+    # the full 0.4 s timeout ×2 sweeps (~800 ms per click). In an
+    # executor the self-probe is served normally: measured 17–21 ms.
+    def _probe() -> dict:
+        local.reset()
+        local.try_load(True)
+        try:
+            return {"install": inst.status()}
+        except Exception:      # noqa: BLE001 — status is advisory here
+            return {"install": {}}
+
     try:
         import asyncio as _a
         loop = _a.get_event_loop()
-        await loop.run_in_executor(None, local.try_load, True)
-    except Exception:
-        pass
+        extra = await loop.run_in_executor(None, _probe)
+    except Exception:          # noqa: BLE001 — never fail the endpoint
+        extra = {"install": {}}
     return JSONResponse({"ok": local.available,
                          "backend": local.backend,
                          "label": local.label,
                          "error": local.error,
-                         "install": inst.status()})
+                         **extra})
 
 
 @app.post("/api/agents/test/{slot}")

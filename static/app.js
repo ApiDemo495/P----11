@@ -149,7 +149,11 @@ function toast(msg, kind = "") {
 }
 async function api(path, opts) {
   const ctl = new AbortController();
-  const to = setTimeout(() => ctl.abort(), 10000);
+  // Part-3: the agents/local/retry probe runs the full endpoint sweep —
+  // a 10 s cap aborted healthy probes under load. Default 25 s; callers
+  // may pass opts.timeoutMs for tighter budgets.
+  const to = setTimeout(() => ctl.abort(),
+                        (opts && opts.timeoutMs) || 25000);
   try {
     const o = { ...(opts || {}), signal: ctl.signal };
     // JSON body without the header is what 422-ed every hand-rolled

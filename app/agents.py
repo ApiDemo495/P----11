@@ -39,6 +39,7 @@ import asyncio
 import json
 import logging
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -1163,10 +1164,11 @@ class LocalModel:
                     f"Free cloud keys work too — see the Agents tab.")
             return False
         try:
-            # leave one core for the event loop: n_threads=all cores made
-            # every inference starve the loop behind the ENGINE BUSY banner
-            _cores = max(1, (os.cpu_count() or 4) - 1)
-            self.llm = Llama(model_path=path, n_ctx=2048, n_threads=_cores,
+            # Part-3 (2026-12): the Stage-8 responder runs inside a 20 s
+            # async wall — a small context +4 fixed threads keep a CPU
+            # llama answer inside it (n_ctx=2048/one-core-left starved
+            # the loop behind ENGINE BUSY and the stage always timed out).
+            self.llm = Llama(model_path=path, n_ctx=1024, n_threads=4,
                              verbose=False)
             self.path = path
             self.available = True
@@ -1199,7 +1201,8 @@ class LocalModel:
         return True
 
     # -- inference ------------------------------------------------------
-    def query(self, prompt: str, max_tokens: int = 120) -> str:
+    def query(self, prompt: str, max_tokens: int = 120,
+              temperature: float = 0.2) -> str:
         """Blocking text completion. Empty string means "no answer" — the
         caller must treat that as an abstention, never as neutral."""
         if not self.available:
@@ -1209,7 +1212,7 @@ class LocalModel:
             try:
                 if self.backend == "llama_cpp" and self.llm is not None:
                     out = self.llm(prompt, max_tokens=max_tokens,
-                                   temperature=0.2)
+                                   temperature=temperature)
                     text = out["choices"][0]["text"]
                 elif self.backend == "openai":
                     res = openai_compatible_chat(
@@ -1234,12 +1237,13 @@ class LocalModel:
                 self.error = f"inference failed: {type(exc).__name__}"
                 return ""
 
-    def ask(self, prompt: str, max_tokens: int = 200) -> dict:
+    def ask(self, prompt: str, max_tokens: int = 200,
+            temperature: float = 0.2) -> dict:
         """Structured ask: {ok, text, backend, model, reason}."""
         if not self.available:
             return {"ok": False, "reason": self.error or "local model not loaded",
                     "backend": "", "text": ""}
-        text = self.query(prompt, max_tokens=max_tokens)
+        text = self.query(prompt, max_tokens=max_tokens, temperature=temperature)
         return {"ok": bool(text), "text": text, "backend": self.backend,
                 "model": self.ollama_model or os.path.basename(self.path or ""),
                 "reason": "" if text else (self.error or "empty reply")}
@@ -2259,14 +2263,14 @@ class AgentManager:
                         or "claude-3-5-sonnet-latest")
             body = {"model": model, "max_tokens": 400,
                     "messages": [{"role": "user", "content": prompt}]}
-        else:                                     # Gemini (primary + backup1)
+        r = None
+        if slot in ("gemini", "backup1"):
             # I-2: the model id comes from ListModels when the key is tested;
             # the default is a CURRENT flash model. Gemini 1.5 was retired,
             # and the old hard-coded id made a perfectly valid key answer 404.
             model = ((self.keyring.get(slot) or {}).get("model")
                      or self.settings.get("gemini_model")
                      or GEMINI_DEFAULT_MODEL)
-            url = GEMINI_URL.format(model=model, key=key)
             headers = {"Content-Type": "application/json"}
             body = {"contents": [{"parts": [{"text": prompt}]}],
                     # Gemini 2.5/3.x are thinking models: a 400-token cap can
@@ -2274,19 +2278,66 @@ class AgentManager:
                     # text. 1024 leaves room for the JSON answer.
                     "generationConfig": {"temperature": 0.2,
                                          "maxOutputTokens": 1024}}
-        try:
-            async with httpx.AsyncClient(timeout=self.HTTP_TIMEOUT_S) as client:
-                r = await client.post(url, json=body, headers=headers)
-        except Exception as e:
-            # OFFLINE BUDGET: a dead/unreachable endpoint must not be
-            # re-dialled on the very next analysis — cool the slot so
-            # "mostly offline" providers cost one fast failure per
-            # 90 s instead of a 12 s stall on every run
-            kr.update(state="offline",
-                      last_error=e.__class__.__name__,
-                      failures=int(kr.get("failures", 0)) + 1,
-                      cooldown_until=time.time() + 90.0)
-            return {"ok": False, "reason": e.__class__.__name__}
+            # PART-3 (2026-12): jittered exponential backoff + model
+            # fallback on 429/503. A transient overload used to burn the
+            # slot for 60 s; now each model gets3 attempts spaced
+            # 0.7 s → 1.4 s → 1.8 s (×jitter), then the chain walks
+            # 3.8-flash → 2.5-flash → 3.5-flash-lite. The winning model
+            # is written back to the keyring (I-2) so the next call
+            # starts there. Transport failures skip the retries — the
+            # offline budget below still applies.
+            _chain = [model]
+            for _fm in ("gemini-2.5-flash", "gemini-3.5-flash-lite"):
+                if _fm not in _chain:
+                    _chain.append(_fm)
+            _exc: Exception | None = None
+            _win = model
+            for _m in _chain:
+                url = GEMINI_URL.format(model=_m, key=key)
+                for _att in range(3):
+                    _exc = None
+                    try:
+                        async with httpx.AsyncClient(
+                                timeout=self.HTTP_TIMEOUT_S) as client:
+                            r = await client.post(url, json=body,
+                                                  headers=headers)
+                    except Exception as e:      # noqa: BLE001 — transport probe
+                        _exc = e
+                        r = None
+                    if r is None:
+                        break                  # transport: no model retry
+                    if r.status_code not in (429, 503):
+                        _win = _m
+                        break
+                    await asyncio.sleep(
+                        min(1.8, 0.7 * (2 ** _att))
+                        * random.uniform(0.8, 1.2))
+                if r is None or r.status_code not in (429, 503):
+                    break
+            if r is None:
+                e = _exc or ConnectionError("no response")
+                kr.update(state="offline",
+                          last_error=e.__class__.__name__,
+                          failures=int(kr.get("failures", 0)) + 1,
+                          cooldown_until=time.time() + 90.0)
+                return {"ok": False, "reason": e.__class__.__name__}
+            if r.status_code == 200 and _win:
+                kr["model"] = _win
+        else:
+            try:
+                async with httpx.AsyncClient(
+                        timeout=self.HTTP_TIMEOUT_S) as client:
+                    r = await client.post(url, json=body, headers=headers)
+            except Exception as e:
+                # OFFLINE BUDGET: a dead/unreachable endpoint must not be
+                # re-dialled on the very next analysis — cool the slot so
+                # "mostly offline" providers cost one fast failure per
+                # 90 s instead of a 12 s stall on every run
+                kr.update(state="offline",
+                          last_error=e.__class__.__name__,
+                          failures=int(kr.get("failures", 0)) + 1,
+                          cooldown_until=time.time() + 90.0)
+                return {"ok": False, "reason": e.__class__.__name__}
         if r.status_code == 429:
             kr.update(state="rate-limited", cooldown_until=time.time() + 60,
                       failures=int(kr.get("failures", 0)) + 1,
@@ -2319,7 +2370,8 @@ class AgentManager:
         return parsed
 
     # ---------------- local provider (llama.cpp or Ollama) --------------
-    async def _call_local(self, prompt: str, max_tokens: int = 200) -> dict:
+    async def _call_local(self, prompt: str, max_tokens: int = 200,
+                          temperature: float = 0.2) -> dict:
         """Ask the local agent without blocking the event loop."""
         if not self.settings.get("local_enabled", True):
             return {"ok": False, "reason": "local agent disabled in settings"}
@@ -2338,14 +2390,17 @@ class AgentManager:
         except Exception:
             pass
         # the local model is ADVISORY — cap it: a CPU-bound llama on a
-        # starved box must not eat the analysis (paired with the engine
-        # stage's 8 s wall; timeout ⇒ honest "too slow" skip)
+        # starved box must not eat the analysis. Part-3 (2026-12): the
+        # wall moved 5 s → 20 s so the Qwen Stage-8 verdict can actually
+        # land (the gate is a REAL local answer, not an honest skip).
         try:
             res = await asyncio.wait_for(
-                _to_thread(self.local.ask, prompt, max_tokens), timeout=5.0)
+                _to_thread(self.local.ask, prompt, max_tokens,
+                           temperature=temperature),
+                timeout=20.0)
         except (asyncio.TimeoutError, TimeoutError):
             res = {"ok": False, "backend": self.local.backend or "local",
-                   "reason": "local review timed out (5 s) — backend too "
+                   "reason": "local review timed out (20 s) — backend too "
                              "slow or offline"}
         self.last_replies["local"] = {k: v for k, v in res.items()
                                       if k != "text"}
@@ -2538,7 +2593,10 @@ class AgentManager:
         # The local model (llama.cpp GGUF or Ollama) is the PRIMARY
         # reviewer — short JSON only: 200 tokens on CPU took ~132 s and
         # starved the loop (banner).
-        local_res = await self._call_local(prompt, max_tokens=120)
+        # Part-3: the Stage-8 responder spec — short, near-deterministic
+        # JSON (max_tokens=110, temperature=0.1) inside the 20 s wall.
+        local_res = await self._call_local(prompt, max_tokens=110,
+                                           temperature=0.1)
         if local_res.get("ok"):
             reviews["local"] = {"ok": True,
                                 "reason": local_res.get("insight", ""),

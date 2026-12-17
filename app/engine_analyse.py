@@ -1762,9 +1762,10 @@ async def _analyse_ai_review(self, job: dict, store: dict,
     symbol = job["symbol"]
     # OFFLINE/SLOW-AGENT BUDGET (user order: "agents mostly,
     # always or partially offline"): the advisory review gets a
-    # hard 8 s wall — a dead cloud endpoint (12 s transport
-    # timeout each) or a CPU-bound llama must never stall the
-    # analysis for tens of seconds.  Timeout ⇒ honest skip note.
+    # hard 20 s wall (Part-3: was5→8 s, which GUARANTEED the local
+    # Qwen Stage-8 verdict was skipped on CPU — the gate wants a
+    # REAL local answer). A dead cloud endpoint still can't stall
+    # the analysis beyond the wall. Timeout ⇒ honest skip note.
     try:
         review = await asyncio.wait_for(
             self.agents.review(
@@ -1772,10 +1773,10 @@ async def _analyse_ai_review(self, job: dict, store: dict,
                 result={"direction": int(
                     (self.last_result.get((symbol, tf)) or {}).get(
                         "direction") or 0)}),
-            timeout=8.0)
+            timeout=20.0)
     except TimeoutError:
         review = {"available": False, "backend": "",
-                  "note": ("agent review exceeded the 8 s budget — "
+                  "note": ("agent review exceeded the 20 s budget — "
                            "slow/offline backend skipped (deterministic "
                            "pipeline only)"),
                   "reviews": {}, "correction": None}
