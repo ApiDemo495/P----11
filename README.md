@@ -106,6 +106,116 @@ Five deliverables on `arena/6a41995a-p-11`, gate file `tests/test_part2_price_ac
 
 **wr_continuous — receipt + determinism finding (Part-2 diagnosis):** under the P5 protocol (parallel symbol pool, clean `data/meta_router.jsonl`) *identical code* lands in two basins: P5's receipts and a `dbe6479` worktree rerun measured **61.1 % (n388)** while the same `dbe6479` code later measured **56.4–56.6 % (n385)** — and Part-2 measured the 56.6 % basin four times. The cause is pre-existing, not Part-2: five workers read the shared `meta_router.jsonl` ring tail while siblings append to the same `(source, tf)` cells, so `meta_flip` timing (302 vs 51 mirrored trades between basins) follows scheduler interleaving. Diagnosis (the Part-2 spy scripts, since deep-cleaned): with the pool serialised, the two trees produce **byte-identical walks — base ≡ Part-2, 56.7 / 53.5 / 56.7 % (n383/333/305), 0 side / 0 source / 0 win-bps diffs across all 4 632 trades, run1 ≡ run2** — Part-2 has exactly zero effect on the walk, and the historical `wr1:1 ≥ 61.0` line above is a property of the racy parallel protocol (both trees currently measure 56.6 % under it), not of the code. The live `:8000` verify receipt follows in the Part-5 section.
 
+## Session audit & gap closure (2026-12-17, `arena/4f502e09-p-11`)
+
+Fresh-branch recovery pass. This section is the audit that was asked for
+first, then the gaps it found, then what was fixed — and, at the end, what
+was **not** finished with the reason stated.
+
+### Phase 0 — what is actually on the remote
+
+* **The two "unpushed" commits are on the remote.** The checkout is a
+  single-commit shallow clone at `51f2072`, and
+  `git ls-remote origin` reports
+  `refs/heads/arena/6a41995a-p-11 = 51f207271f9e…` — the same SHA.
+  `git diff --stat origin/arena/6a41995a-p-11..HEAD` is **empty**, working
+  tree clean.
+* **The −111,086-line deletion is not in the tree.** 425 tracked files,
+  **122,726 lines of Python**, 88 modules under `app/`, 143 test modules
+  under `tests/`, and every `rust_core/src/*.rs`
+  (`lib`, `physics`, `price_action`, `consensus`, `emotion`, `formulas`).
+  A static pass over every relative import in `app/` resolves (the only
+  "misses" are the `app/formulas` package directory and names imported
+  from it, i.e. false positives).
+* **The one file the handoff listed that is genuinely absent is
+  `backtest/dead_code.py` — by design.** It was deleted in the Part-6 deep
+  clean (README bullet: "the deep clean removed the 13 unreferenced probe
+  scripts (`p2_*`, …, `backtest/{collect_btc1m,dead_code,geometry_ev,
+  trend_validate,wr_audit,wr_sweep_r}.py`)"). No test, runner or module
+  references it, so it was **not** restored: it is a removed audit tool,
+  not a lost active module.
+* **Rust core live:** `p11_fast_core.BACKEND == "ctypes"` from the
+  committed `_native.so`; `tests/test_fast_core_parity.py` +
+  `test_fast_core_batch.py` + `test_honesty_core.py` = **34 passed**.
+
+### Gaps found and closed
+
+1. **The 25-cell matrix had no LIVE half** (Phase 1.4 asked for "both
+   walk-forward OOS *and* live settled stats"). `GET /api/continuous-matrix`
+   served only the frozen artifact. New
+   `engine_continuous.live_matrix_block` reads the sealed prediction locks
+   and publishes, per (asset, tf): `settled`, `wins`, `losses`, `wr`,
+   `net_bp`, `streak` (longest losing run in settlement order), `open`,
+   `ambiguous`, plus an `all25` aggregate and per-asset/per-tf averages
+   that only average **measured** cells. An unsettled cell reports
+   `wr = None` (the board prints `—`); `ambiguous`/`push` never enter the
+   win rate. UI: new **LIVE SETTLED** grids on Dashboard (`#cm-live`, WR %)
+   and History (`#cm-live-hist`, `W/L (n) · net bp · streak`), same 1-click
+   cell switch as the OOS grid. `tests/test_continuous_matrix_live.py`
+   = **6 passed**.
+2. **`p(complete)` was falling back to a hardcoded 0.5 on a tape full of
+   approaches.** The approach scan counted a bar only when its high or low
+   landed within 10 bps of the level; a 130-minute bar routinely trades
+   *through* a level without an extreme landing near it, so the level was
+   invisible. Touch semantics (`low ≤ level ≤ high`) are now accepted too.
+   Offline receipt (BNB 1h mirror → tf3): `p_complete` **0.5 "uninformative
+   prior" → 0.8039 "measured on tape (n=51 approaches)"**, `post-WR`
+   **0.3659 "measured post-transition (n=41)"**. When a level exists but the
+   tape never approached it inside the scan window, the fallback is now the
+   tape's own continuation rate (`tape continuation prior (n=…)`) instead of
+   a flat 0.5 — live BNB tf3 today: **0.5051 (n=394)**, labelled, with both
+   UTC and IST formation stamps and a 70.13-minute countdown.
+3. **Step-2 badges could not say WHY.** Every event now carries
+   `bars_after`, `step2_decided` and a plain-language `step2_reason`
+   ("no forward bar yet (event sits on the live edge)", "no close beyond
+   the trigger in N bar(s)", "close confirmed but volume under 1x its
+   20-bar mean", …), so `STEP-1 ONLY` can no longer be read as a failed
+   confirmation. `counts` publishes **both** denominators:
+   `verified_rate` (of every event — pending aftermath included, so it
+   under-reads at the live edge) and `decided_rate` (of verified +
+   fakeout). Live BNB tf3: **verified 32/120 = 26.7 % of all,
+   32/67 = 47.8 % of decided** (the ≥35 % confirmation target reads the
+   decided base and clears it). The PA tab prints both, labelled.
+   The stale Step-2 docstring (it claimed "1.2× its 20-bar mean";
+   `_VOL_MULT` is `1.00`) was corrected.
+
+### Gates re-run in this session (exact values)
+
+| gate | result |
+|---|---|
+| `wr_noflat` | **60.0 / 59.3 / 59.2 %** at 1:1 / 1.5:1 / 2:1, n=1025, **0 abstentions** — reproduces the committed baseline |
+| `wr_matrix --reuse-capture` | ALL25 **54.83 %** @1:1, **+29.97 bp** net, n=1025, 0 abstentions; 25 rows; only the generation timestamp differs from the committed receipt |
+| `ruff check .` | **1658** findings (budget ≤1720, target ≤1660) — unchanged from baseline |
+| `node --check static/app.js` / `LineChart.js` | both clean |
+| Rust core parity | **34 passed** (`test_fast_core_parity` + `_batch` + `test_honesty_core`), `BACKEND == "ctypes"` |
+| `scripts/p5_live_verify.py` | **10/14** — the 4 failures are the warm-seed trio (`seed done + backfill`, `learner fan-out`, `MUT>0`, `nn online_updates`) because the 90-day replay had only reached `state=pending` 42 s into boot; see "Not finished" |
+| live `POST /api/analyse` (BTC tf1) | BUY **conf 0.6465**, entry 279217.24 / TP 281020.43 / SL 278315.65 → `SL < entry < TP` ✓, R:R floor `2.0003 → 2.0` canonical 2:1, recheck 7 checks |
+| live `GET /api/price-action/BNB?tf3` | **152** registered detectors, 120 events, `counts` above, forecast measured (see gap 2) |
+| live `GET /api/continuous-matrix` | OOS rows + `live` block: 25 cells, **1 open / 0 settled** → `wr = None` on every unmeasured cell |
+| live genesis walk-forward | n_total 1200, IS 720, OOS 458, scored 6, **promoted 0, retired 2**, pool `retired 6 / candidate 4`, `generation_count 9` — abstains rather than force-promoting |
+
+### Not finished in this session (with the reason)
+
+* **Full `pytest tests/` and `tier_wf` / `wr_continuous` were not re-run to
+  completion.** This sandbox has **2 vCPU**; the suite that took 1,545 s on
+  the previous host needs several hours here, `tier_wf` is three consecutive
+  ~1,600 s walks, and the serialized `wr_continuous` walk is ~590 engine
+  calls per asset (it was still inside BTC after 9 minutes and was
+  stopped). Targeted suites were run instead — the batch covering the
+  changed surfaces is recorded with its exact pass count above; the
+  committed artifacts and baselines were **not** regenerated by hand.
+* **Warm seed / `MUT>0` / `loss_ema` live receipt.** The 90-day replay
+  (`BACKFILL_BARS = 129 600` per symbol) writes ~11 ledger rows/minute here
+  and had not finished, so `GEN>0` is real (9 generations) while `MUT=0`
+  and `updates=0` are simply downstream of a replay that has not fanned out
+  yet. Nothing was faked to make these read non-zero.
+* **Local Stage-8 AI (`Qwen2.5-Coder-3B` / `llama_cpp`).** The GGUF route
+  needs `huggingface.co` (`app/agents.py` `PREDICT_HF_BASE`), which this
+  sandbox cannot reach (outbound is limited to GitHub/PyPI), so no model
+  can be downloaded; `/api/agents/local/retry` correctly answers
+  `llama-cpp-python not installed · Ollama not reachable` instead of
+  inventing a verdict.
+
 ## Part-6 — live visualization (2026-12, this branch)
 
 Every data view updates itself while it is open, on **the one master scheduler** (advice H-2, `static/app.js` — `schedRun(key, fn)` latest-wins coalescing inside the single `setInterval`; `test_ui_honesty_guards` fails any second interval):
