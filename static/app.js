@@ -4948,19 +4948,18 @@ async function loadBrains() {
         const cmEl = $("#br-chan-matrix");
         if (cm && cmEl) {
           const cmap = bst.channel_map || [];
-          // columns: top classes by total |drive|, but a class whose
-          // summed drive is 0 is an all-zero neuropil column (CX/AN)
-          // and is hidden — dbMatrixKeep, capped at 9.
+          // columns: EXPLICIT all-zero filter first (chanVisibleCols),
+          // then top classes by total |drive| among the nonzero ones.
+          // The |drive| totals are computed here once and passed in —
+          // same loop shape as the block matrix's bTotals.
           const driveTot = {};
           cm.classes.forEach((cName, ci) => {
             let s2 = 0;
             cm.matrix.forEach(r => { s2 += Math.abs(Number(r?.[ci]) || 0); });
             driveTot[cName] = s2;
           });
-          const keepN = dbMatrixKeep(
-            cm.classes.slice().sort((a2, b2) =>
-              (driveTot[b2] || 0) - (driveTot[a2] || 0)), driveTot, 9);
-          const kx = keepN.map(c => cm.classes.indexOf(c)).filter(x => x >= 0);
+          const vis = chanVisibleCols(cm.classes, cm.matrix, driveTot);
+          const kx = vis.cols;
           const mmax = Math.max(1e-9, ...cm.matrix.flat().map(Math.abs));
           const cellv = v2 => {
             const al2 = v2 !== 0 ? Math.min(0.85, (Math.log1p(Math.abs(v2)) / Math.log1p(mmax)) * 0.85) : 0;
@@ -4971,12 +4970,15 @@ async function loadBrains() {
               : Math.abs(num) < 0.01 ? num.toExponential(1) : num.toFixed(3);
             return `<td style="background:${bg};text-align:right;font-family:var(--mono);font-size:11px" title="${Number.isFinite(num) ? num : "n/a"}">${txt}</td>`;
           };
+          const zeroNote = vis.hidden > 0
+            ? ` ${vis.hidden} all-zero class column${vis.hidden > 1 ? "s" : ""} hidden (Σ|drive| = 0); showing top ${kx.length} of ${vis.nonzero}.`
+            : ` showing top ${kx.length} of ${vis.nonzero}.`;
           cmEl.innerHTML = `<div style="overflow-x:auto"><table class="blk-matrix">
             <tr><th>channel</th>${kx.map(ci => `<th title="${esc(cm.classes[ci])}">${esc(cm.classes[ci]).slice(0, 8)}</th>`).join("")}</tr>
             ${cm.matrix.slice(0, 30).map((row, ci) =>
               `<tr><th title="${esc(cmap[ci]?.name || ("ch" + (ci + 1)))}">${esc(cmap[ci]?.name || ("ch" + (ci + 1)))}</th>${kx.map(cki => cellv(row[cki])).join("")}</tr>`).join("")}
           </table></div>
-          <div class="hint">${esc(cm.note || "")} — green = net excitatory push, red = inhibitory.</div>`;
+          <div class="hint">${esc(cm.note || "")} — green = net excitatory push, red = inhibitory.${zeroNote}</div>`;
         }
       }
       // ── WHERE THE FLY BRAIN IS USED (live wiring explainer)
@@ -5045,6 +5047,37 @@ async function loadBrains() {
       <div class="kv"><span>double-check</span><b>${s.double_check ? s.double_check.label + (s.double_check.agree ? " ✓" : " ✗") : "—"}</b></div>
       <div class="hint">Seams update every GRC; corel edges accumulate over the 50-GRC window.</div>`;
   } catch (e) { toast("brains: " + e.message, "err"); }
+}
+/* Phase 2 (P-11): explicit all-zero-column filter for the DB BRAIN
+   channel heatmap. A class column whose |drive| sums to 0 across every
+   channel contributes nothing to the picture — hide it OUTRIGHT and
+   say how many were hidden, instead of relying on the top-9 sort to
+   push zeros below the cut (which silently fails once fewer than 9
+   nonzero classes exist). Pure function: tests extract and execute
+   it under Node. Returns col indices sorted by descending |drive|. */
+function chanVisibleCols(classes, matrix, driveTot) {
+  // `driveTot` (name → Σ|drive|) may be supplied by the caller — the
+  // renderer computes it once per matrix; direct calls (tests) fall
+  // back to deriving it from the matrix here.
+  const tot = driveTot || (() => {
+    const t = {};
+    classes.forEach((c2, ci) => {
+      let s2 = 0;
+      matrix.forEach(r => { s2 += Math.abs(Number(r?.[ci]) || 0); });
+      t[c2] = s2;
+    });
+    return t;
+  })();
+  const colAbs = classes.map(c2 => Number(tot[c2]) || 0);
+  const nonzero = classes.map((c2, ci) => ci).filter(ci => colAbs[ci] > 0);
+  // top-9 among the nonzero by descending |drive| — routed through the
+  // shared dbMatrixKeep filter (candidates = column indices in display
+  // order, totals = the |drive| array) so BOTH DB BRAIN heatmaps apply
+  // exactly one zero-column policy.
+  const cols = dbMatrixKeep(
+    nonzero.slice().sort((a2, b2) => colAbs[b2] - colAbs[a2]), colAbs, 9);
+  return { cols, hidden: classes.length - nonzero.length,
+           nonzero: nonzero.length };
 }
 function renderCorel(corel) {
   const cv = $("#corel-canvas"); if (!cv) return;
@@ -5721,93 +5754,120 @@ function _cmGridHtml(m, metric, fmt, clsFn, opts) {
   return h;
 }
 /* LIVE settled stats block (Part-1.4): the same 25 cells as THIS
-   process's ledger has actually settled — real graded rows only (the
-   tick auto-settler + warm-seed replay feed it). A cell with no graded
-   rows says n/a; the footer is the pooled live WR over every settled
-   cell, with its n — never a fabricated rate. */
+   process's sealed prediction journal has actually settled — graded
+   won/lost locks only (tick auto-settler + warm-seed replay feed it),
+   fee-netted with the same ROUND_TRIP_BPS model as the OOS column.
+   Rendered on BOTH the Dashboard and the History tab beside the
+   walk-forward OOS grids. A cell with no graded rows says n/a; the
+   pooled footer comes from the endpoint's row/col/ALL25 summaries —
+   never a fabricated rate. */
 function _cmLiveHtml(m) {
   const live = m.live || {};
   const cells = live.cells || [];
   if (!live.ok && !cells.length) {
-    return `<div class="cm-block"><div class="panel-h">LIVE settled (this process)</div>` +
+    return `<div class="cm-block"><div class="panel-h">LIVE settled (sealed locks)</div>` +
       `<span class="dim">${esc(live.reason || "live stats unavailable")}</span></div>`;
   }
   const byKey = {};
   cells.forEach(c => { byKey[c.asset + "|" + c.tf] = c; });
-  const colN = {}, colW = {};
-  cells.forEach(c => {
-    colN[c.tf] = (colN[c.tf] || 0) + (c.settled || 0);
-    colW[c.tf] = (colW[c.tf] || 0) + (c.wins || 0);
-  });
-  const tn = cells.reduce((s, c) => s + (c.settled || 0), 0);
-  const tw = cells.reduce((s, c) => s + (c.wins || 0), 0);
+  const all = live.all25 || {};
+  const rowAvg = live.row_avgs || {};
+  const colAvg = live.col_avgs || {};
+  const tn = all.n ?? cells.reduce((s, c) => s + (c.n || 0), 0);
+  const tw = all.wins ?? cells.reduce((s, c) => s + (c.wins || 0), 0);
   const pct = (w, n) => n ? (w / n * 100).toFixed(1) + "%" : "n/a";
+  const bp = v => v == null ? "—" : (v > 0 ? "+" : "") + Number(v).toFixed(1);
+  const axesTfs = live.tfs || m.tfs || [];
+  const axesAssets = live.assets || m.assets || [];
   let h = `<div class="cm-block"><div class="panel-h">LIVE settled ` +
-    `(this process · abstention OFF · n = graded settles)</div>` +
+    `(sealed locks · abstention OFF · n = graded settles)</div>` +
     `<table class="cm-grid"><thead><tr><th class="cm-lbl"></th>` +
-    (m.tfs || []).map(t => `<th>${t.toUpperCase()}</th>`).join("") +
+    axesTfs.map(t => `<th>${t.toUpperCase()}</th>`).join("") +
     `<th class="cm-avg">all</th></tr></thead><tbody>`;
-  (m.assets || []).forEach(a => {
+  axesAssets.forEach(a => {
     h += `<tr><th class="cm-lbl">${a}</th>`;
     (m.tfs || []).forEach(t => {
       const c = byKey[a + "|" + t] || {};
-      const cls = c.settled
+      const cls = c.n
         ? (c.wr >= 0.60 ? "cm-hot" : c.wr >= 0.50 ? "cm-warm" : "cm-cold")
         : "cm-na";
-      const txt = c.settled
-        ? `${(c.wr * 100).toFixed(1)}%<br><span style="font-size:10px">n=${c.settled}` +
-          ` · ${c.net_bp == null ? "—" : (c.net_bp > 0 ? "+" : "") + Number(c.net_bp).toFixed(1)}bp` +
-          ` · str ${c.streak ?? 0}</span>`
+      const txt = c.n
+        ? `${(c.wr * 100).toFixed(1)}%<br><span style="font-size:10px">n=${c.n}` +
+          ` · ${bp(c.net_bp)}bp · str ${c.streak ?? 0}` +
+          (c.open ? ` · ${c.open} open` : "") + `</span>`
         : "n/a";
-      const title = `${a} ${t.toUpperCase()} — live settled ${c.settled ?? 0}` +
-        ` · W/L ${c.wins ?? 0}/${c.losses ?? 0} · skipped ${c.skipped ?? 0}` +
+      const title = `${a} ${t.toUpperCase()} — live n=${c.n ?? 0}` +
+        ` · W/L ${c.wins ?? 0}/${c.losses ?? 0} · open ${c.open ?? 0}` +
+        (c.ambiguous ? ` · ${c.ambiguous} ambiguous` : "") +
         ` · click to open this cell`;
       h += `<td><button class="cm-cell ${cls}" data-cm-sym="${a}" data-cm-tf="${t}" ` +
-        `title="${title}">${txt}</button></td>`;
+        `title="${esc(title)}">${txt}</button></td>`;
     });
-    const rn = cells.filter(c => c.asset === a)
-      .reduce((s, c) => s + (c.settled || 0), 0);
-    const rw = cells.filter(c => c.asset === a)
-      .reduce((s, c) => s + (c.wins || 0), 0);
-    h += `<td class="cm-avg">${pct(rw, rn)}</td></tr>`;
+    const ra = rowAvg[a] || {};
+    h += `<td class="cm-avg">${ra.n ? pct(ra.wins, ra.n) : "n/a"}</td></tr>`;
   });
   h += `</tbody><tfoot><tr><th class="cm-lbl">all</th>` +
-    (m.tfs || []).map(t => `<td class="cm-avg">${pct(colW[t] || 0, colN[t] || 0)}</td>`).join("") +
-    `<td class="cm-avg cm-all">${pct(tw, tn)}</td></tr></tfoot></table>` +
+    axesTfs.map(t => {
+      const ca = colAvg[t] || {};
+      return `<td class="cm-avg">${ca.n ? pct(ca.wins, ca.n) : "n/a"}</td>`;
+    }).join("") +
+    `<td class="cm-avg cm-all">${tn ? pct(tw, tn) : "n/a"}</td></tr></tfoot></table>` +
     `<div class="hint">pooled live WR ${pct(tw, tn)} over n=${tn} graded settles` +
-    ` · skipped rows never count as wins</div></div>`;
+    ` · net ${bp(all.net_bp)} bp/lock after venue fees · ` +
+    `longest losing streak L${all.streak ?? 0} · ${live.open_locks ?? 0} open · ` +
+    `${live.measured_cells ?? 0}/25 cells measured · ` +
+    `unmeasured cells print n/a, never a borrowed walk-forward number</div></div>`;
   return h;
 }
 function renderContinuousMatrix() {
   const m = S.cm;
-  if (!m || !m.ok) return;
+  if (!m) return;
+  const hasLive = !!(m.live && m.live.cells && m.live.cells.length);
   const dash = $("#cm-dash");
   if (dash) {
-    const all = m.all25 || {};
-    dash.innerHTML =
-      `<div class="cm-head"><span class="dim">WR% @1:1 after fees · ` +
-      `generated ${esc(m.generated_at || "")} · ALL25 <b>${_cmFmtPct(all.wr1)}</b> ` +
-      `n=${all.slots ?? "?"} · abst ${all.abst ?? 0}</span></div>` +
-      _cmGridHtml(m, "wr1", _cmFmtPct, _cmWrClass, { avgMetric: "wr1" });
+    if (m.ok) {
+      const all = m.all25 || {};
+      dash.innerHTML =
+        `<div class="cm-head"><span class="dim">WR% @1:1 after fees · ` +
+        `generated ${esc(m.generated_at || "")} · ALL25 <b>${_cmFmtPct(all.wr1)}</b> ` +
+        `n=${all.slots ?? "?"} · abst ${all.abst ?? 0}</span></div>` +
+        _cmGridHtml(m, "wr1", _cmFmtPct, _cmWrClass, { avgMetric: "wr1" }) +
+        (hasLive ? _cmLiveHtml(m) : "");
+    } else if (hasLive) {
+      // OOS artifact missing but the live journal exists — show the
+      // live half instead of an empty board (endpoint serves both).
+      dash.innerHTML =
+        `<div class="cm-head"><span class="dim">walk-forward OOS artifact ` +
+        `unavailable — showing LIVE settled only</span></div>` +
+        _cmLiveHtml(m);
+    } else {
+      dash.innerHTML = `<span class="dim">${esc(m.reason || "matrix artifact unavailable")}</span>`;
+    }
   }
   const hist = $("#cm-hist");
   if (hist) {
-    const all = m.all25 || {};
-    // W/L is derived honestly from the WR and the slot count
-    const wlRows = (m.rows || []).map(r => Object.assign({}, r, {
-      wl: r.wr1 == null || !r.slots ? null
-        : Math.round(r.wr1 * r.slots) + "/" + Math.round((1 - r.wr1) * r.slots)
-    }));
-    const mWl = Object.assign({}, m, { rows: wlRows });
-    hist.innerHTML =
-      `<div class="cm-block"><div class="panel-h">W/L @1:1 (wins/losses)</div>` +
-      _cmGridHtml(mWl, "wl", v => v == null ? "—" : v,
-        (v, r) => _cmWrClass(r && r.wr1)) + `</div>` +
-      `<div class="cm-block"><div class="panel-h">Net bp @1:1 after fees</div>` +
-      _cmGridHtml(m, "net1", _cmFmtBp, _cmNetClass, { avgMetric: "net1" }) + `</div>` +
-      `<div class="cm-block"><div class="panel-h">Max losing streak @tuned R*</div>` +
-      _cmGridHtml(m, "streak", _cmFmtStreak, _cmStreakClass, { avgMetric: "streak" }) + `</div>` +
-      _cmLiveHtml(m);
+    if (m.ok) {
+      const all = m.all25 || {};
+      // W/L is derived honestly from the WR and the slot count
+      const wlRows = (m.rows || []).map(r => Object.assign({}, r, {
+        wl: r.wr1 == null || !r.slots ? null
+          : Math.round(r.wr1 * r.slots) + "/" + Math.round((1 - r.wr1) * r.slots)
+      }));
+      const mWl = Object.assign({}, m, { rows: wlRows });
+      hist.innerHTML =
+        `<div class="cm-block"><div class="panel-h">W/L @1:1 (wins/losses)</div>` +
+        _cmGridHtml(mWl, "wl", v => v == null ? "—" : v,
+          (v, r) => _cmWrClass(r && r.wr1)) + `</div>` +
+        `<div class="cm-block"><div class="panel-h">Net bp @1:1 after fees</div>` +
+        _cmGridHtml(m, "net1", _cmFmtBp, _cmNetClass, { avgMetric: "net1" }) + `</div>` +
+        `<div class="cm-block"><div class="panel-h">Max losing streak @tuned R*</div>` +
+        _cmGridHtml(m, "streak", _cmFmtStreak, _cmStreakClass, { avgMetric: "streak" }) + `</div>` +
+        (hasLive ? _cmLiveHtml(m) : "");
+    } else if (hasLive) {
+      hist.innerHTML = _cmLiveHtml(m);
+    } else {
+      hist.innerHTML = `<span class="dim">${esc(m.reason || "matrix artifact unavailable")}</span>`;
+    }
   }
   // one delegated handler serves both grids: 1-click cell switch
   $$(".cm-wrap").forEach(w => {
@@ -5829,7 +5889,9 @@ async function loadContinuousMatrix() {
   try {
     const m = await api("/api/continuous-matrix");
     S.cm = m;
-    if (!m.ok) {
+    // A missing OOS artifact must not blank the board when the LIVE
+    // journal half is there (the endpoint serves `live` on every path).
+    if (!m.ok && !(m.live && m.live.cells && m.live.cells.length)) {
       const why = esc(m.reason || "matrix artifact unavailable");
       ["#cm-dash", "#cm-hist"].forEach(sel => {
         const el = $(sel);
@@ -5839,8 +5901,15 @@ async function loadContinuousMatrix() {
     }
     renderContinuousMatrix();
     const meta = $("#cm-dash-meta");
-    if (meta) meta.textContent =
-      `walk-forward OOS · abstention OFF · ALL25 WR ${_cmFmtPct((m.all25 || {}).wr1)}`;
+    if (meta) {
+      const lAll = (m.live || {}).all25 || {};
+      meta.textContent = m.ok
+        ? `walk-forward OOS · abstention OFF · ALL25 WR ${_cmFmtPct((m.all25 || {}).wr1)}` +
+          (m.live && m.live.ok
+            ? ` · LIVE n=${lAll.n ?? 0} WR ${lAll.n ? _cmFmtPct(lAll.wr) : "n/a"}`
+            : "")
+        : `LIVE settled only · n=${lAll.n ?? 0}`;
+    }
   } catch (e) {
     ["#cm-dash", "#cm-hist"].forEach(sel => {
       const el = $(sel);
@@ -6649,10 +6718,16 @@ async function loadPriceAction() {
         `<span class="kv">premium from ${fmt(f.premium_from)}</span>`;
     }
     const c = r.counts || {};
+    // Part-3 honesty: quote the rate on BOTH bases. An event whose 3-bar
+    // aftermath has not printed is pending, not a miss; the decided base
+    // (verified + fakeout) is the one the confirmation target reads.
+    const _pctR = v => v == null ? "—" : (v * 100).toFixed(1) + "%";
     $("#pa-counts").innerHTML =
       `<span class="kv">✅ VERIFIED (2/2) ${c.verified || 0}</span>` +
       `<span class="kv">⏳ STEP-1 ONLY ${c.step1_only || 0}</span>` +
-      `<span class="kv">❌ REJECTED ${c.rejected || 0}</span>`;
+      `<span class="kv">❌ REJECTED ${c.rejected || 0}</span>` +
+      `<span class="kv" title="verified ÷ every event (pending aftermath included — under-reads at the live edge)">verified ${_pctR(c.verified_rate)} of all ${c.total || 0}</span>` +
+      `<span class="kv" title="verified ÷ (verified + fakeout) — only events whose 3-bar aftermath actually printed">decided ${_pctR(c.decided_rate)} of ${c.decided || 0}</span>`;
     renderPaTop7(r);
     const tbody = $("#pa-table tbody");
     if (tbody) {

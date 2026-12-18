@@ -256,9 +256,36 @@ def _realign_after_flips(_lv, direction, cyc, minutes, entry_used, sl,
     cannot be mirrored drops to a one-rung preview on the final side —
     a wrong-side level is not a level at all.
     """
-    if (not _lv or int(direction or 0) not in (-1, 1)
-            or int(_lv.get("direction") or 0) == int(direction)):
+    if not _lv or int(direction or 0) not in (-1, 1):
         return _lv, entry_used, sl, ratio_used, tps, levels_source
+    # NEVER TRUST THE LABEL: read the pair's own geometry.  A frozen
+    # contract can carry `direction: +1` over a stop that sits ABOVE its
+    # entry (live defect 2026-12-17: BUY entry 278,987.95 with SL
+    # 279,883.78 and TP 280,779.61 → the ladder's stop was on the trade's
+    # own side, so "risk" was a second target).  The old guard compared
+    # the stored label to the final side and returned early when they
+    # matched, which published exactly that pair.  Geometry decides.
+    _d_lv = int(direction)
+    try:
+        _e_lv = float(_lv.get("entry") or 0.0)
+        _tp_lv = float(_lv.get("tp") or 0.0)
+        _sl_lv = float(_lv.get("sl") or 0.0)
+    except (TypeError, ValueError):
+        _e_lv = _tp_lv = _sl_lv = 0.0
+    _geom_ok = (_e_lv > 0 and _tp_lv > 0 and _sl_lv > 0
+                and (_tp_lv - _e_lv) * _d_lv > 0        # target ahead
+                and (_e_lv - _sl_lv) * _d_lv > 0)       # stop behind
+    if int(_lv.get("direction") or 0) == _d_lv and _geom_ok:
+        return _lv, entry_used, sl, ratio_used, tps, levels_source
+    if int(_lv.get("direction") or 0) == _d_lv and not _geom_ok:
+        log.warning("analyse frozen contract on %s|%s claims side %+d but "
+                    "its own ladder is entry %.8g / tp %.8g / sl %.8g — "
+                    "re-deciding the side from the geometry",
+                    getattr(cyc, "symbol", "?"), getattr(cyc, "tf", "?"),
+                    _d_lv, _e_lv, _tp_lv, _sl_lv)
+        # the stored pair is self-contradictory: let levels.mirror()
+        # rebuild it about the entry so the published stop is behind it
+        _lv = {**_lv, "direction": -_d_lv}
     try:
         from .levels import mirror as _lv_mirror
         _m = _lv_mirror(dict(_lv), int(direction))
@@ -1038,6 +1065,63 @@ async def _analyse_body(self, job: dict) -> None:
         _st = self.feed.state(symbol)
         _age = (round(time.time() - float(_st.last_tick), 1)
                 if getattr(_st, "last_tick", 0) else None)
+        # ── PUBLISHED-SIDE INVARIANT (2026-12-17) ────────────────────
+        # Whatever upstream produced — a frozen contract, a pre-flip risk
+        # block, a level pack that ran before the last direction mutation
+        # — the pair that gets PUBLISHED must obey the side it is
+        # published under: SL < entry < TP for a BUY, TP < entry < SL for
+        # a SELL. A stop on the trade's own side is not a stop; it is a
+        # second target, and every risk number derived from it (R, PF,
+        # the break-even ratchet, the chart lines) is fiction. Live
+        # defect receipt: BTC tf1 published BUY entry 279,206.69 with
+        # SL 280,133.94 above it.
+        _d_inv = int(direction or 0)
+        if _d_inv in (-1, 1) and entry_used:
+            _e_inv = float(entry_used)
+            if isinstance(_lv, dict) and _lv.get("tp") and _lv.get("sl"):
+                try:
+                    _ltp_inv = float(_lv["tp"])
+                    _lsl_inv = float(_lv["sl"])
+                except (TypeError, ValueError):
+                    _ltp_inv = _lsl_inv = 0.0
+                if _ltp_inv > 0 and _lsl_inv > 0 and (
+                        (_ltp_inv - _e_inv) * _d_inv <= 0
+                        or (_e_inv - _lsl_inv) * _d_inv <= 0):
+                    from .levels import mirror as _lv_mirror2
+                    _mir_inv = _lv_mirror2(dict(_lv), _d_inv)
+                    if _mir_inv:
+                        _lv = _mir_inv
+                        log.warning(
+                            "frozen contract for %s|%s was self-"
+                            "contradictory — mirrored onto side %+d "
+                            "(tp %.8g sl %.8g)", symbol, tf, _d_inv,
+                            float(_lv["tp"]), float(_lv["sl"]))
+            if sl:
+                try:
+                    _sl_inv = float(sl)
+                except (TypeError, ValueError):
+                    _sl_inv = 0.0
+                if _sl_inv > 0 and (_e_inv - _sl_inv) * _d_inv <= 0:
+                    sl = _e_inv - _d_inv * abs(_e_inv - _sl_inv)
+                    log.warning(
+                        "published stop for %s|%s sat on the trade's own "
+                        "side (%.8g with entry %.8g, side %+d) — rebuilt "
+                        "behind the entry at its own distance (%.8g)",
+                        symbol, tf, _sl_inv, _e_inv, _d_inv, sl)
+            if tps:
+                _tps_fix = []
+                for _t in tps:
+                    try:
+                        _lvl_inv = float((_t or {}).get("level") or 0.0)
+                    except (TypeError, ValueError, AttributeError):
+                        _tps_fix.append(_t)
+                        continue
+                    if _lvl_inv > 0 and (_lvl_inv - _e_inv) * _d_inv <= 0:
+                        _t = {**_t,
+                              "level": round(_e_inv + _d_inv
+                                             * abs(_lvl_inv - _e_inv), 6)}
+                    _tps_fix.append(_t)
+                tps = _tps_fix
         _tp_lv = (float(_lv["tp"]) if _lv else
                   (tps[-1]["level"] if tps else None))
         # Published pair: keep the observed stop and derive the target

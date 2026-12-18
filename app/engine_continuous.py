@@ -637,3 +637,135 @@ def hold_cells_block(self, now: float | None = None) -> dict:
         out[f"{symbol}|{tf}"] = row
     return out
 
+
+
+def live_matrix_block(self, now: float | None = None) -> dict:
+    """LIVE settled half of the 25-cell continuous matrix.
+
+    The walk-forward artifact behind ``GET /api/continuous-matrix`` is a
+    research receipt frozen when the replay ran; the question the board
+    actually asks is "how are the cells doing NOW". This block reads the
+    sealed prediction journal (``PredictionJournal`` — locks graded
+    won/lost by ``tick_settle``) and reports, per (asset, tf) cell:
+
+      * ``n`` / ``settled`` — graded rows only (``won`` / ``lost``);
+        ``ambiguous`` and open locks are counted separately and never
+        folded into the win rate,
+      * ``wr`` — wins / n, ``None`` when nothing has settled yet (the
+        UI prints —, never a fabricated 0 %),
+      * ``net_bp`` — MEAN net bp per graded lock after the SAME venue
+        round-trip fee (``ROUND_TRIP_BPS``) ``backtest.wr_matrix``
+        charges, so the live and OOS net columns are comparable. The
+        journal's ``bps`` field is a raw price move — the fee is
+        subtracted here,
+      * ``streak`` — longest run of consecutive losses in seal order,
+      * ``open`` — locks still riding, so a cell can say "1 open, 0
+        settled" instead of pretending a fill,
+
+    plus pooled per-asset / per-tf / ALL25 summaries (pooled per lock:
+    total wins / total n — live cells carry unequal n, so pooling is
+    the honest aggregate) and ``measured_cells`` / ``open_locks``
+    counters. No cell invents a number: an empty cell carries
+    ``wr = None``.
+    """
+    import time as _time
+
+    from backtest.data import ROUND_TRIP_BPS
+
+    from .config import SYMBOL_ORDER as _SYMS
+    from .config import TF_ORDER as _TFS
+    now = float(now if now is not None else _time.time())
+    try:
+        rows = list(getattr(self.predlocks, "rows", []) or [])
+    except Exception:                    # noqa: BLE001 — a broken journal
+        rows = []                        # must not take the endpoint down
+
+    cells: list[dict] = []
+    for a in _SYMS:
+        for t in _TFS:
+            sub = [r for r in rows
+                   if r.get("symbol") == a and r.get("tf") == t]
+            # journal order IS seal order — the live analog of the OOS
+            # settlement order (one lock per window, appended on seal).
+            graded = [r for r in sub if r.get("outcome") in ("won", "lost")]
+            n = len(graded)
+            wins = sum(1 for r in graded if r.get("outcome") == "won")
+            fee = float(ROUND_TRIP_BPS.get(a, 0.0))
+            raw_net = (sum(float(r.get("bps") or 0.0) for r in graded)
+                       - fee * n)
+            streak = cur = 0
+            for r in graded:
+                if r.get("outcome") == "lost":
+                    cur += 1
+                    streak = max(streak, cur)
+                else:
+                    cur = 0
+            cells.append({
+                "asset": a, "tf": t,
+                "n": n, "settled": n,          # both names: mandate `n`,
+                "wins": wins, "losses": n - wins,   # board pins `settled`
+                "wr": round(wins / n, 4) if n else None,
+                "net_bp": round(raw_net / n, 1) if n else None,
+                "streak": streak if n else None,
+                "open": sum(1 for r in sub if r.get("status") == "open"),
+                "ambiguous": sum(1 for r in sub
+                                 if r.get("outcome") == "ambiguous"),
+                "abst": 0,
+                "_net_sum": raw_net,           # pooled math, stripped below
+            })
+
+    def _pooled(sel: list[dict]) -> dict:
+        nn = sum(c["n"] for c in sel)
+        ww = sum(c["wins"] for c in sel)
+        tot = sum(c["_net_sum"] for c in sel)
+        streaks = [c["streak"] for c in sel if c["streak"] is not None]
+        return {
+            "n": nn, "settled": nn, "wins": ww, "losses": nn - ww,
+            "wr": round(ww / nn, 4) if nn else None,
+            "net_bp": round(tot / nn, 1) if nn else None,
+            "streak": max(streaks) if nn else None,
+            "open": sum(c["open"] for c in sel),
+            "abst": 0,
+        }
+
+    graded_all = [r for r in rows if r.get("outcome") in ("won", "lost")]
+    best = cur = 0
+    for r in graded_all:
+        if r.get("outcome") == "lost":
+            cur += 1
+            best = max(best, cur)
+        else:
+            cur = 0
+    all25 = _pooled(cells)
+    all25["streak"] = best if all25["n"] else None   # pooled seal order
+    measured = sum(1 for c in cells if c["n"])
+    out = {
+        "ok": True,
+        "abstention": False,
+        "source": "live prediction journal (sealed locks, tick_settle)",
+        "generated_at": now,
+        "as_of": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime(now)),
+        "assets": list(_SYMS),
+        "tfs": list(_TFS),
+        "cells": cells,
+        "settled_total": all25["n"],
+        "measured_cells": measured,
+        "open_locks": sum(c["open"] for c in cells),
+        "row_avgs": {a: _pooled([c for c in cells if c["asset"] == a])
+                     for a in _SYMS},
+        "col_avgs": {t: _pooled([c for c in cells if c["tf"] == t])
+                     for t in _TFS},
+        "all25": all25,
+        "rule": ("sealed prediction locks graded won/lost by tick_settle "
+                 "(push/ambiguous excluded); net_bp = mean bp per lock "
+                 "after the same venue round-trip fee as "
+                 "backtest.wr_matrix; row/col/ALL25 pooled per lock; "
+                 "streak = max consecutive losses in seal order"),
+        "note": ("live settlement, not the research replay: a cell with "
+                 "settled=0 shows — rather than borrowing its walk-forward "
+                 "number"),
+    }
+    # `_net_sum` was an internal pooled-math accumulator only.
+    for c in cells:
+        c.pop("_net_sum", None)
+    return out

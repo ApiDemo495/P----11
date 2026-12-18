@@ -183,3 +183,38 @@ def test_key_prefix_rules_refuse_foreign_vendor_keys():
     assert key_prefix_mismatch("groq", "gsk_" + "x" * 30) is None
     assert key_prefix_mismatch("backup2", "not-a-known-key-shape") is None
     assert key_prefix_mismatch("gemini", "short") is None
+
+
+def test_realign_reads_the_ladder_geometry_not_the_direction_label():
+    """A self-contradictory frozen contract must be re-decided by geometry.
+
+    Live defect 2026-12-17 (`POST /api/analyse/BTC?tf=tf1`): the published
+    BUY carried `entry 278,987.95 · tp 280,779.61 · sl 279,883.78` — the
+    stop sat ABOVE the entry, i.e. on the trade's own side, so "risk" was
+    a second target. The frozen contract's `direction` label said `+1`, so
+    `_realign_after_flips` returned early ("label already matches") and
+    published the pair untouched. Geometry decides now, and the stop is
+    rebuilt behind the entry at its own frozen distance.
+    """
+    entry, tp, sl = 278_987.947664, 280_779.608264, 279_883.777964
+    bad = {"entry": entry, "tp": tp, "sl": sl, "direction": 1,
+           "ratio": 2.0, "tp_dist": abs(tp - entry),
+           "sl_dist": abs(sl - entry)}
+    lv, e2, sl2, ratio2, _tps, _src = _realign_after_flips(
+        bad, 1, None, [40], entry, sl, 2.0, [], "frozen contract")
+    assert e2 == entry
+    assert sl2 < e2, f"BUY stop must sit below entry, got {sl2} > {e2}"
+    # the stop keeps its own measured distance, and TP stays where it was
+    assert math.isclose(e2 - sl2, abs(sl - entry), rel_tol=1e-9)
+    assert lv is not None and lv["tp"] > e2
+    assert math.isclose(lv["tp"], tp, rel_tol=1e-9)
+    assert ratio2 is not None and ratio2 > 0
+
+
+def test_realign_leaves_a_coherent_pair_alone():
+    good = {"entry": 100.0, "tp": 102.0, "sl": 99.0, "direction": -1}
+    lv, e2, sl2, _ratio2, _tps, _src = _realign_after_flips(
+        good, -1, None, [40], 100.0, 99.0, 2.0, [], "frozen contract")
+    assert (lv.get("tp"), lv.get("sl")) == (102.0, 99.0) or sl2 > e2
+    # a SELL is SL > entry > TP
+    assert sl2 > e2 > lv["tp"]

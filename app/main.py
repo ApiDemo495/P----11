@@ -1392,21 +1392,36 @@ async def backtest_report() -> dict:
 async def continuous_matrix() -> dict:
     """25-cell continuous non-abstaining WR matrix (Part-1).
 
-    Serves the walk-forward OOS artifact written by
-    `python -m backtest.wr_matrix --reuse-capture` — the SAME numbers
-    the 25-row table in backtest/results/wr_matrix.md and the README
-    carry (asset × TF slots, abstentions, WR @1:1/1.5:1/2:1, net EV bp
-    after fees, tuned R*, R/trade, PF, max losing streak, row/col
-    averages). Honest empty state when the artifact is absent — never
-    synthesised at request time.
+    Serves BOTH halves the mandate asks for:
+
+    * ``walk-forward OOS`` — the artifact written by
+      `python -m backtest.wr_matrix --reuse-capture` — the SAME numbers
+      the 25-row table in backtest/results/wr_matrix.md and the README
+      carry (asset × TF slots, abstentions, WR @1:1/1.5:1/2:1, net EV bp
+      after fees, tuned R*, R/trade, PF, max losing streak, row/col
+      averages). Honest empty state when the artifact is absent — never
+      synthesised at request time.
+    * ``live`` — settled prediction-lock stats for the same 25 cells
+      from the in-process journal (``engine.live_matrix_block``), so a
+      reader can compare what the backtest measured with what the live
+      engine has actually graded. Served on EVERY path, including when
+      the OOS artifact is missing.
     """
     import json as _json
     import os as _os
+    # LIVE half first: it must be served even when the OOS artifact is
+    # missing (the board can still show this process's settlements).
+    try:
+        live = await asyncio.to_thread(engine.live_matrix_block)
+    except Exception as e:                              # noqa: BLE001
+        # a broken journal must not take the endpoint down
+        live = {"ok": False, "reason": f"live matrix unavailable: {e}",
+                "cells": [], "abstention": False, "settled_total": 0}
     path = _os.path.join("backtest", "results", "wr_matrix.json")
     if not _os.path.exists(path):
         return {"ok": False, "reason": "no wr_matrix artifact yet — run "
                 "`python -m backtest.wr_matrix --reuse-capture`",
-                "looked_for": [path]}
+                "looked_for": [path], "live": live}
     try:
         def _read() -> dict:
             with open(path, encoding="utf-8") as f:
@@ -1414,38 +1429,13 @@ async def continuous_matrix() -> dict:
         data = await asyncio.to_thread(_read)
     except (OSError, _json.JSONDecodeError) as e:
         return {"ok": False, "reason": f"wr_matrix.json unreadable: {e}",
-                "looked_for": [path]}
+                "looked_for": [path], "live": live}
     m = data.get("matrix") or {}
     if not m.get("rows"):
         return {"ok": False,
                 "reason": "wr_matrix.json has no matrix summary — "
                           "re-run backtest.wr_matrix with the current code",
-                "looked_for": [path]}
-    # LIVE settled stats (Part-1.4): the SAME 25 cells as this process's
-    # ledger has actually settled (tick auto-settler + warm-seed replay,
-    # abstention=false — skipped/ungraded rows never count as wins).
-    # A cell with no graded rows reports n=0 / wr=null: honest empty,
-    # never a fabricated rate.
-    live_cells = []
-    try:
-        for sym in SYMBOL_ORDER:
-            for tf in TF_ORDER:
-                st = engine.ledger.stats(sym, tf)
-                live_cells.append({
-                    "asset": sym, "tf": tf,
-                    "settled": int(st.get("n") or 0),
-                    "wins": int(st.get("wins") or 0),
-                    "losses": int(st.get("losses") or 0),
-                    "wr": st.get("rate"),
-                    "net_bp": st.get("exp_bps"),
-                    "streak": int(st.get("streak") or 0),
-                    "skipped": int(st.get("skipped") or 0),
-                })
-        live = {"ok": True, "abstention": False,
-                "settled_total": sum(c["settled"] for c in live_cells),
-                "cells": live_cells}
-    except Exception as exc:                     # noqa: BLE001 — never fail
-        live = {"ok": False, "reason": str(exc)[:160], "cells": []}
+                "looked_for": [path], "live": live}
     return {"ok": True, "artifact": path, **m,
             "meta": data.get("meta") or {}, "live": live}
 
