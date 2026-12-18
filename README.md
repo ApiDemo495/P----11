@@ -129,6 +129,7 @@ Receipts: `node --check static/app.js` clean; UI contract suites **48 passed** (
   - **Live P5:** the latest `/api` verification reported **14/14** checks passed. The measured warm replay was `fresh-sim`, **2160 h**, 1100 windows/settlements, 114 new settlements, 33 graded, 33 NN updates + 33 mutations, 1275 ledger rows, and pooled tf1–tf5 n=97/93/92/74/66. BTC analysis returned BUY with a valid ladder, 9 recheck checks, and the canonical 2:1 TP contract; PA returned 120 events; FlyWire was ready; GEN=47, MUT generation 5 / 32 mutations, NN online updates=255, loss_ema=1.05212, rolling WR=0.4667.
   - **Genesis OOS honesty:** the BTC walk-forward measured n_total=1200, IS=720, OOS=458, scored=6, promoted=0, retired=0. The pool held 2 probation / 8 retired / 0 active: measured OOS autopsies and live IC/retirement rules left no formula above admission thresholds, so Genesis abstains rather than force-promoting one. The verifier now requires a 2160 h seed and a non-empty OOS score sample; both values were recorded in this session. The final tighter predicates were added after the captured 14/14 run and were not re-run against a newly booted server (a fresh boot repeats the 90-day replay).
   - **Live local agent / BNB:** local retry returned in 1.7 ms and 1.4 ms. BNB tf3 analysis returned BUY (confidence 0.8949; entry 912.282359, TP 938.696583, SL 899.075247; canonical 2:1 contract). BNB PA had 152 registered detectors, 85 deck-eligible events, 27 verified, and a top-7 deck. Count-based P10 first-touch up/down counts across tf1–tf5 were 526/474, 440/560, 348/652, 571/429, 657/343; P18 was honestly zero for materiality on all five.
+  - **PA Step-2 rate remeasured (2026-12-18, Phase 3):** the README's "≥35 % VERIFIED" claim (introduced in `5171c20` with no test or script behind it) was measured against the live app instead of assumed. Server on `:8000` at `b2e1696`, `FEED_MODE=sim`, tape 129,606 ×1m bars, `/api/price-action/{sym}?{tf}` over all 5 symbols × 5 TFs → **754 VERIFIED / 2890 events = 26.1 %** of all detected events (per-cell 11.4 % PAXG-tf1 … 38.3 % PAXG-tf3), **38.5 %** of the 1959 deck-eligible (VERIFIED+STEP-1) events, 44.7 % of the 1685 events whose step 2 had concluded (VERIFIED+REJECTED). Cross-check on real market data (offline `backtest/cache/*_1h.csv`, tf2, same code): 104/584 = 17.8 %. The plain reading (verified / all events) is **below 35 %**, and the claim's own receipt (27/85 = 31.8 %) was below it too — so items 2 and 7 now carry the measured rates and `tests/test_price_action.py` keeps pinning the status vocabulary, not a share. No threshold was forced.
   - **Backtest receipts (`e3b3138`):** protocol was live server down, `data/meta_router.jsonl` truncated, `data/models/live_nn_state.npz` removed, then `PYTHONHASHSEED=0 FEED_MODE=sim CRYPTO_DATA=/tmp/crypto`. `wr_continuous` = **61.2 / 58.2 / 57.0%** (1:1 / 1.5:1 / 2:1, n=389/330/309); `wr_noflat` = **60.0 / 59.3 / 59.2%**, n=1025, zero abstentions; `wr_matrix` ALL25 = **54.8% at 1:1**, +30.0 bp net, n=1025, zero abstentions; tier isolation = n=179/214/163/218/253, WR=56.6/66.7/72.7/92.0/92.9%, pooled p95=95.7%, all gates pass. The receipt tape and generated caches remain outside Git.
 
 ## Deep full-stack overhaul — 7 parts (2026-12, this branch)
@@ -154,8 +155,12 @@ The seven-part overhaul of the live stack, in the order the parts ship:
    + `app/price_action.py`: ≥150 distinct detectors across
    15m/1H/4H/1D/1W **and** TF1–TF5 in six pillars (structure, levels,
    candles, classical, volatility, MTF), with the Step-2 verification
-   pass (≥35 % VERIFIED, 2/2 status pinned in
-   `tests/test_price_action.py`), the live Top-7 formation deck with
+   pass (remeasured live 2026-12-18 across all 25 symbol×TF reports:
+   VERIFIED (2/2) = 754/2890 = **26.1 %** of detected events, 38.5 %
+   of the 1959 deck-eligible non-rejected ones — the earlier "≥35 %"
+   claim did not survive measurement, so no share threshold is
+   asserted; `tests/test_price_action.py` pins the 4-state status
+   vocabulary), the live Top-7 formation deck with
    inline SVG anatomy and Binance/TradingView badges, and the
    empirical projection (p(complete)/post-WR measured from the kline
    cache — never a hardcoded 0.5 — with projected formation, trigger
@@ -199,7 +204,8 @@ The seven-part overhaul of the live stack, in the order the parts ship:
    artifact is either a receipt or read by a test/runner).
 7. **Gates.** `backtest/results/wr_matrix.{json,md}` (25-row table),
    live `/api/continuous-matrix` + heatmaps on `:8000`, ≥150
-   detectors with ≥35 % VERIFIED(2/2) and the Top-7 SVG deck, a real
+   detectors with the measured VERIFIED(2/2) share (26.1 % of events
+   live — receipt below, no forced threshold) and the Top-7 SVG deck, a real
    local Stage-8 verdict on `POST /api/analyse/BNB?tf3`, genesis
    n > 0, tf1–tf5 n ≥ 40 with no `thin`, physics D2/P10/TF1↔TF2
    non-zero, brain `GEN>0 · MUT>0`, then the receipt runs
