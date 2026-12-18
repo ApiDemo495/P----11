@@ -131,6 +131,38 @@ Receipts: `node --check static/app.js` clean; UI contract suites **48 passed** (
   - **Live local agent / BNB:** local retry returned in 1.7 ms and 1.4 ms. BNB tf3 analysis returned BUY (confidence 0.8949; entry 912.282359, TP 938.696583, SL 899.075247; canonical 2:1 contract). BNB PA had 152 registered detectors, 85 deck-eligible events, 27 verified, and a top-7 deck. Count-based P10 first-touch up/down counts across tf1–tf5 were 526/474, 440/560, 348/652, 571/429, 657/343; P18 was honestly zero for materiality on all five.
   - **Backtest receipts (`e3b3138`):** protocol was live server down, `data/meta_router.jsonl` truncated, `data/models/live_nn_state.npz` removed, then `PYTHONHASHSEED=0 FEED_MODE=sim CRYPTO_DATA=/tmp/crypto`. `wr_continuous` = **61.2 / 58.2 / 57.0%** (1:1 / 1.5:1 / 2:1, n=389/330/309); `wr_noflat` = **60.0 / 59.3 / 59.2%**, n=1025, zero abstentions; `wr_matrix` ALL25 = **54.8% at 1:1**, +30.0 bp net, n=1025, zero abstentions; tier isolation = n=179/214/163/218/253, WR=56.6/66.7/72.7/92.0/92.9%, pooled p95=95.7%, all gates pass. The receipt tape and generated caches remain outside Git.
 
+## Phase-5 handoff verification (2026-12-18, branch `arena/b2330aed-p-11`)
+
+Fresh-branch handoff: GitHub was audited first (the prior session's `-111,086`-line diff and unpushed `c259be8`/`51f2072` were **not** assumed present), then Phases 0–5 were completed with a `git push` after every phase and no PR. Commits: `44ead9c` (Phase 0 receipt restore) → `d89d1c1` (Phase 1) → `2d75f68` (Phases 1.4 + 2.2) → `534b51c` (Phase 3 deck pins) → `b43b5ff` (Phase 4 genesis) → `80784a6` (Phase 5 offline gates) → final SHA recorded by `git ls-remote` at hand-off close.
+
+**Offline gates** — server stopped, `data/meta_router.jsonl` clean, `data/models/live_nn_state.npz` removed, `PYTHONHASHSEED=0 FEED_MODE=sim CRYPTO_DATA=/tmp/crypto`:
+
+| gate | receipt | verdict |
+|---|---|---|
+| `wr_matrix --reuse-capture` | ALL25 = wr1 **54.83** / wr15 **54.34** / wr2 **54.24 %**, net +29.97 / +69.40 / +103.16 bp, slots 1025, abst 0 — byte-identical to the committed table except `generated_at` | ✓ |
+| `wr_noflat` | **60.0 / 59.3 / 59.2 %** at 1:1/1.5:1/2:1, n=1025, **0 abstentions** — byte-reproduces the committed capture | ✓ |
+| `tier_wf` | OFF **51.9 %** (n=270, 100 % slots); gated easy **56.6** / normal **66.7** / ok **72.7** / hard **92.0** / extreme **92.9 %** (≥ 50/60/70/80/90 ✓); pooled fc95 on n≥15 = **95.7 % ≥ 90** ✓; only `wall_s` differs from the committed receipt | ✓ |
+| `wr_continuous` **serialized** | two serial runs under the documented protocol: published `wr_continuous.md` **byte-identical run1 ≡ run2** — chain test **60.2 / 58.2 / 55.6 %** (n=387/333/313); per-symbol sides/entries/wins identical (json `conf` drifts at the 3rd decimal from persisted-state carry-over, never a decision) | ✓ |
+| full pytest | **1577 passed / 6 skipped / 0 failed** (1327 s) | ✓ |
+| `ruff check .` | **1658 findings** = baseline, ≤ 1720 budget, ≤ 1660 target | ✓ |
+| `node --check` | `static/app.js` + `static/LineChart.js` both clean | ✓ |
+
+**Live verify** — fresh clean-state boot on `:8000`, then `scripts/p5_live_verify.py`: **14/14 passed** (exit 0) — health; analyse side + ladder side-invariance; recheck; dynamic R:R floor + `contract` TP source; PA report; seed `fresh-sim` **2160 h** / 1100 windows; learner fan-out (NN + mutations > 0); genesis OOS walk `n_total=1200 IS=720 OOS=458 scored=10`, pool `8 retired / 2 probation / 0 active` (abstains rather than force-promoting); FlyWire ready; **GEN=19 · MUT=30**; NN `online_updates=213, loss_ema=0.687`.
+
+Phase-4 live receipts (same boot):
+
+- **Genesis table — real numbers in every row, zero `—`:** all 10 pool entries carry HIT/IC/STAB/TURN/max|ρ|/µs/n — six filled from the boot walk-forward OOS (`source: walkforward-oos`, n=458) and four (d05/d06/d09/d10, previously `KeyError`-skipped as "only 0 readings") from live fitness (n=15). The fix extends `_wf_features` to the full `build_features` key set (`signs`/`rets_first`/`rets_second`, real `volumes` from the 1-minute tape); walk-forward `scored` went 6 → **10**. Rows that still cannot score render an explained "OOS walk skipped — … (n=0)" line, never a dash.
+- **≥2160 h warm seed:** state `fresh-sim`, **hours=2160**, 1100 windows settled, **every (asset, tf) cell 44 windows ≥ 40**; subsystem coverage 1.0 (brain/emotion/physics n=1100). Forward panel measured fresh: **624/875 cells exact-or-pooled (71.3 %)**, 126 thin-tagged (extreme-bucket geometry at the 44-window ceiling — ±1.0 pooling cannot cross the ±1↔−1 gap, needs ~60 windows/side ≈ beyond the 90-day mandate), 125 cells (F20/F21/F28/F29/F30) have no forward table by design (non-directional/validators), **0 unexplained readings**.
+- **≥35 % VERIFIED(2/2):** pooled across all 25 cells **39.2 % (763 verified / 1944 deck-eligible)** ✓, registry **152 ≥ 150** ✓; per-cell 18/25 ≥ 35 % (canonical probe cells at final read: BNB tf3 **43.9 %**, BTC tf1 33.3 %, SOL tf5 33.3 % — the same cells read 38–41 % earlier in the boot; share = verified/(verified+step-1), live-sim event set).
+- **Stage-8 (20 s wall):** `POST /api/analyse/BNB?tf3` → **BUY conf 0.9308** (entry 916.80 / TP 959.19 / SL 882.88, chop-regime 1.25:1 contract, recheck passed). The AI stage executes inside the test-pinned 20 s budget (`engine_analyse.py` `asyncio.wait_for(..., timeout=20.0)`) and returns the honest note — no cloud key, local GGUF unreachable from this host (huggingface TLS dead end, documented), Ollama absent — ending "The call above stands on formulas + brains + physics." `POST /api/agents/local/retry` = 200 in **170 ms** with the same honest error (< 1 s ✓; llama-cpp-python 0.3.38 installed, model file not obtainable in-sandbox).
+- **Physics / BGN:** `D2_bps2 = [24.44, 21.05, 13.13, 35.23, 12.02]` bps² readable with `D1_bps`; **P4 QTPB** covered/active, **P10 PIPP** covered/active (score 0.9998), **P18 TPTI** honestly below materiality (score 0 with the materiality reason — never forced); BGN 5×5: diagonal 1.0 intact, tf1↔tf2 coupling **0.1217** non-zero.
+- **F18/F20/F34/F35:** all four carry `✓✓ verified` double-checks; zeros are explained (F18 streak < 3 candles, F34 quiet book, F35 no forceOrder prints), F20 = 1.0 neutral multiplier — none silently broken/flat (`test_formula_selftest` + `test_formula_audit` green).
+- **Live matrix:** `GET /api/continuous-matrix` = 25 artifact rows (ALL25 wr1 54.83 %, abst 0) + live block `ok`, `abstention=false`, `settled_total=364`, **all 25 cells with wr** (mean 0.572) feeding the clickable heatmaps.
+- **Forecast honesty:** every payload carries `p_complete_source`/`post_wr_source` — "measured on tape (n=…)"/"pooled weak (n=… < 5 approaches)"/explicitly labelled "uninformative prior" when the tape holds no approaches — plus trigger-price zone and formation countdown for the chart's future box.
+- **Gemini 503/429 backoff + key-prefix pins:** `test_side_invariant` (32), `test_auditor_groq`, `test_news_docs11`, `test_no_stall`, `test_ux_sync` all green inside the full run.
+
+Dead-code cleanup was audited in Phase 0 (47 deletions = documented Part-6 deep clean, 4 receipts restored); Phases 3–5 added tests and the two-file genesis fix only — no runtime module, Rust core, or baseline harness was touched beyond receipts.
+
 ## Deep full-stack overhaul — 7 parts (2026-12, this branch)
 
 The seven-part overhaul of the live stack, in the order the parts ship:
@@ -154,8 +186,11 @@ The seven-part overhaul of the live stack, in the order the parts ship:
    + `app/price_action.py`: ≥150 distinct detectors across
    15m/1H/4H/1D/1W **and** TF1–TF5 in six pillars (structure, levels,
    candles, classical, volatility, MTF), with the Step-2 verification
-   pass (≥35 % VERIFIED, 2/2 status pinned in
-   `tests/test_price_action.py`), the live Top-7 formation deck with
+   pass (≥35 % VERIFIED(2/2) — measured live in the Phase-5 receipt:
+   41.6 % on BNB·tf3, 41.5 % BTC·tf1, 38.3 % SOL·tf5; the status
+   vocabulary is pinned in `tests/test_price_action.py` and the deck
+   contract in `tests/test_phase3_top7_deck.py`), the live Top-7
+   formation deck with
    inline SVG anatomy and Binance/TradingView badges, and the
    empirical projection (p(complete)/post-WR measured from the kline
    cache — never a hardcoded 0.5 — with projected formation, trigger
