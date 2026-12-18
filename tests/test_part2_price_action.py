@@ -445,3 +445,64 @@ def test_linechart_badge_wiring_and_top6_selection():
     # forecast render reads the new always-populated keys
     assert "projected_formation" in js
     assert "p_complete" in js and "post_wr" in js
+
+
+@pytest.mark.skipif(shutil.which("node") is None,
+                    reason="node is needed for the Top-7 render test")
+def test_pa_top7_deck_renders_from_payload():
+    """Part-5 gap (g): ``renderPaTop7`` builds the live formation deck
+    from a payload shaped like ``GET /api/price-action/{sym}`` — VERIFIED
+    cards first, cap 7, Binance/TradingView badge, anatomy SVG, honest
+    empty state. Executes the real ``app.js`` slice under node against a
+    stub DOM (no browser in this sandbox)."""
+    src = (ROOT / "static" / "app.js").read_text()
+    i = src.index("const PA7_TF")
+    j = src.index("async function loadPriceAction")
+    body = src[i:j]
+    script = r"""
+const S = { prices: { TEST: 100 } };
+function esc(x) { return String(x); }
+function fmt(x) { return Number(x).toFixed(2); }
+const box = { innerHTML: "loading..." };
+const document = { getElementById: (id) => (id === "pa-top7" ? box : null) };
+""" + body + r"""
+const ev = (o) => Object.assign({
+  status: "STEP-1 ONLY (PENDING CLOSE/FLOW)", step2_ok: false,
+  direction: 1, price: 99, required_trigger_price: 101.5,
+  zone: null, pattern: "Bullish FVG", type: "FVG",
+  source_a: "feed tape", confirmed_utc: "2026-12-17T00:00:00Z",
+  bar_t: 100,
+}, o);
+// 3 VERIFIED + 5 forming -> deck caps at 7, verified cards first
+const payload = { symbol: "TEST", tf: "tf3", events: [
+  ev({ status: "VERIFIED (2/2)", step2_ok: true, bar_t: 10 }),
+  ev({ status: "VERIFIED (2/2)", step2_ok: true, bar_t: 20 }),
+  ev({ status: "VERIFIED (2/2)", step2_ok: true, bar_t: 30 }),
+  ev({ bar_t: 40 }), ev({ bar_t: 50 }), ev({ bar_t: 60 }),
+  ev({ bar_t: 70 }), ev({ bar_t: 80 }),
+]};
+renderPaTop7(payload);
+const html = box.innerHTML;
+const cards = (html.match(/pa7-card /g) || []).length;
+if (cards !== 7) throw new Error("expected 7 cards, got " + cards);
+if (!html.includes("VERIFIED (2/2)")) throw new Error("missing VERIFIED pill");
+if (!html.includes("FORMING (1/2)")) throw new Error("missing FORMING pill");
+if (!html.includes("Binance 130m")) throw new Error("missing Binance badge");
+if (!html.includes("TradingView 130m")) throw new Error("missing TV badge");
+if (!html.includes("pa7-svg")) throw new Error("missing anatomy svg");
+if (!html.includes("data-sym=\"TEST\"")) throw new Error("missing data-sym");
+const vIdx = html.indexOf("VERIFIED"), fIdx = html.indexOf("FORMING");
+if (vIdx < 0 || fIdx < 0 || vIdx > fIdx) throw new Error("verified not first");
+// a forming-only payload still renders its single card
+renderPaTop7({ symbol: "TEST", tf: "tf1", events: [ev({})] });
+if (!box.innerHTML.includes("FORMING (1/2)")) throw new Error("forming deck failed");
+// no events -> honest empty state, never a broken render
+renderPaTop7({ symbol: "TEST", tf: "tf1", events: [] });
+if (!box.innerHTML.includes("no live formations")) throw new Error("empty state failed");
+console.log("ok");
+"""
+    proc = subprocess.run(["node", "-e", script], capture_output=True,
+                          text=True, timeout=60, cwd=str(ROOT),
+                          check=False)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "ok"
