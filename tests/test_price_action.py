@@ -64,6 +64,47 @@ def test_analyze_full_report_two_step():
     assert rep["counts"]["total"] == len(rep["events"])
 
 
+def test_counts_carry_both_verified_denominators():
+    """Part-3 honesty: counts publish BOTH bases for the VERIFIED share.
+
+    `verified_rate` divides by EVERY event (pending aftermath included —
+    it under-reads at the live edge); `decided_rate` divides by
+    verified + fakeout only (events whose 3-bar aftermath actually
+    printed). Neither may be quoted without its denominator, and the
+    arithmetic must match the event list exactly.
+    """
+    from app.price_action import analyze
+    bars = []
+    base = 1700000000000
+    for i in range(4000):
+        c = 2000 + i * 0.05 + ((i * 37) % 11 - 5)
+        bars.append({"t": base + i * 60000, "o": c - 0.4,
+                     "h": c + 1.2, "l": c - 1.1, "c": c, "v": 5.0})
+    rep = analyze("ETH", "tf1", bars_1m=bars, price=bars[-1]["c"],
+                  tf_minutes=40, daily=list(bars[::1440])[:40],
+                  now=bars[-1]["t"] / 1000.0 + 840.0)
+    c = rep["counts"]
+    for key in ("verified", "step1_only", "rejected", "total",
+                "decided", "verified_rate", "decided_rate"):
+        assert key in c, f"counts missing {key!r}"
+    verified, step1, rejected = (c["verified"], c["step1_only"],
+                                 c["rejected"])
+    assert c["total"] == verified + step1 + rejected
+    assert c["decided"] == verified + rejected
+    if c["total"]:
+        assert c["verified_rate"] == round(verified / c["total"], 4)
+    else:
+        assert c["verified_rate"] is None
+    if c["decided"]:
+        assert c["decided_rate"] == round(verified / c["decided"], 4)
+    else:
+        assert c["decided_rate"] is None
+    # the two bases are genuinely different populations whenever any
+    # event is still pending — that is the whole point of publishing both
+    if step1 > 0:
+        assert c["verified_rate"] != c["decided_rate"]
+
+
 def test_intraday_report_and_event_status_vocab():
     """2026-12 Part 5: intraday matrix + 3-state verification vocab."""
     from app.price_action import analyze, detect_events, verify_events
