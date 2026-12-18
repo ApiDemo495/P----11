@@ -4911,12 +4911,10 @@ async function loadBrains() {
         const cmEl = $("#br-chan-matrix");
         if (cm && cmEl) {
           const cmap = bst.channel_map || [];
-          // columns: top classes by total |drive|
-          const kx = cm.classes.map((c2, ci) => ci)
-            .sort((a2, b2) =>
-              Math.abs(cm.matrix.reduce((s2, r) => s2 + Math.abs(r[b2] || 0), 0)) -
-              Math.abs(cm.matrix.reduce((s2, r) => s2 + Math.abs(r[a2] || 0), 0)))
-            .slice(0, 9);
+          // columns: EXPLICIT all-zero filter first (chanVisibleCols),
+          // then top classes by total |drive| among the nonzero ones
+          const vis = chanVisibleCols(cm.classes, cm.matrix);
+          const kx = vis.cols;
           const mmax = Math.max(1e-9, ...cm.matrix.flat().map(Math.abs));
           const cellv = v2 => {
             const al2 = v2 !== 0 ? Math.min(0.85, (Math.log1p(Math.abs(v2)) / Math.log1p(mmax)) * 0.85) : 0;
@@ -4927,12 +4925,15 @@ async function loadBrains() {
               : Math.abs(num) < 0.01 ? num.toExponential(1) : num.toFixed(3);
             return `<td style="background:${bg};text-align:right;font-family:var(--mono);font-size:11px" title="${Number.isFinite(num) ? num : "n/a"}">${txt}</td>`;
           };
+          const zeroNote = vis.hidden > 0
+            ? ` ${vis.hidden} all-zero class column${vis.hidden > 1 ? "s" : ""} hidden (Σ|drive| = 0); showing top ${kx.length} of ${vis.nonzero}.`
+            : ` showing top ${kx.length} of ${vis.nonzero}.`;
           cmEl.innerHTML = `<div style="overflow-x:auto"><table class="blk-matrix">
             <tr><th>channel</th>${kx.map(ci => `<th title="${esc(cm.classes[ci])}">${esc(cm.classes[ci]).slice(0, 8)}</th>`).join("")}</tr>
             ${cm.matrix.slice(0, 30).map((row, ci) =>
               `<tr><th title="${esc(cmap[ci]?.name || ("ch" + (ci + 1)))}">${esc(cmap[ci]?.name || ("ch" + (ci + 1)))}</th>${kx.map(cki => cellv(row[cki])).join("")}</tr>`).join("")}
           </table></div>
-          <div class="hint">${esc(cm.note || "")} — green = net excitatory push, red = inhibitory.</div>`;
+          <div class="hint">${esc(cm.note || "")} — green = net excitatory push, red = inhibitory.${zeroNote}</div>`;
         }
       }
       // ── WHERE THE FLY BRAIN IS USED (live wiring explainer)
@@ -5001,6 +5002,22 @@ async function loadBrains() {
       <div class="kv"><span>double-check</span><b>${s.double_check ? s.double_check.label + (s.double_check.agree ? " ✓" : " ✗") : "—"}</b></div>
       <div class="hint">Seams update every GRC; corel edges accumulate over the 50-GRC window.</div>`;
   } catch (e) { toast("brains: " + e.message, "err"); }
+}
+/* Phase 2 (P-11): explicit all-zero-column filter for the DB BRAIN
+   channel heatmap. A class column whose |drive| sums to 0 across every
+   channel contributes nothing to the picture — hide it OUTRIGHT and
+   say how many were hidden, instead of relying on the top-9 sort to
+   push zeros below the cut (which silently fails once fewer than 9
+   nonzero classes exist). Pure function: tests extract and execute
+   it under Node. Returns col indices sorted by descending |drive|. */
+function chanVisibleCols(classes, matrix) {
+  const colAbs = classes.map((c2, ci) =>
+    matrix.reduce((s2, r) => s2 + Math.abs(r[ci] || 0), 0));
+  const nonzero = classes.map((c2, ci) => ci).filter(ci => colAbs[ci] > 0);
+  const cols = nonzero.slice()
+    .sort((a2, b2) => colAbs[b2] - colAbs[a2]).slice(0, 9);
+  return { cols, hidden: classes.length - nonzero.length,
+           nonzero: nonzero.length };
 }
 function renderCorel(corel) {
   const cv = $("#corel-canvas"); if (!cv) return;

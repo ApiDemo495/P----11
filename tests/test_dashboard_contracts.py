@@ -227,3 +227,52 @@ def test_feed_reports_why_the_tape_is_simulated():
     src = (ROOT / "app" / "feed.py").read_text()
     assert '"real_reason"' in src and '"real_attempts"' in src
     assert "_real_error" in src, "the failure must be recorded, not swallowed"
+
+
+def test_chan_visible_cols_hides_all_zero_columns():
+    """Phase 2 (P-11): the DB BRAIN channel heatmap hides all-zero class
+    columns EXPLICITLY (Σ|drive| = 0 → gone, count reported), instead of
+    relying on the top-9 sort to push zeros below the cut — which
+    silently fails once fewer than 9 nonzero classes exist.
+
+    Extracts the pure helper from app.js verbatim and executes it under
+    Node against synthetic matrices, exactly like the render blocks
+    above.
+    """
+    script = _slice("function chanVisibleCols", "function renderCorel") + r"""
+    // 5 classes, 2 all-zero columns (the CX/AN-shaped failure mode)
+    const classes = ["A", "ZERO1", "B", "ZERO2", "C"];
+    const matrix = [
+      [1, 0, 2, 0, 3],
+      [-4, 0, 0.5, 0, 0],
+    ];
+    const out = chanVisibleCols(classes, matrix);
+    if (out.hidden !== 2) throw new Error("hidden=" + out.hidden);
+    if (out.nonzero !== 3) throw new Error("nonzero=" + out.nonzero);
+    // descending |drive|: A=5, C=3, B=2.5
+    const names = out.cols.map(i => classes[i]);
+    if (JSON.stringify(names) !== JSON.stringify(["A", "C", "B"]))
+      throw new Error("order=" + JSON.stringify(names));
+    if (out.cols.some(i => classes[i].indexOf("ZERO") === 0))
+      throw new Error("zero column visible");
+
+    // more than 9 nonzero → top-9 kept, the zero column still absent
+    const many = Array.from({length: 12}, (_, i) => "K" + i).concat(["Z"]);
+    const m2 = [many.map((_, j) => j === 12 ? 0 : (j + 1))];  // 13 cols, Z all-zero
+    const out2 = chanVisibleCols(many, m2);
+    if (out2.cols.length !== 9) throw new Error("top9=" + out2.cols.length);
+    if (out2.hidden !== 1) throw new Error("hidden2=" + out2.hidden);
+    if (out2.cols.includes(12)) throw new Error("zero in top9");
+
+    // everything zero → nothing shown, all hidden (honest empty)
+    const out3 = chanVisibleCols(["X", "Y"], [[0, 0], [0, 0]]);
+    if (out3.cols.length !== 0 || out3.hidden !== 2)
+      throw new Error("all-zero case failed: " + JSON.stringify(out3));
+    console.log("OK");
+    """
+    assert _node(script) == "OK"
+
+    # the renderer must actually call the helper (wiring pin)
+    src = APP_JS.read_text()
+    assert "chanVisibleCols(cm.classes, cm.matrix)" in src
+    assert "all-zero class column" in src, "the hidden count must be shown"
