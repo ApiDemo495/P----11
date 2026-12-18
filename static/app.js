@@ -5659,8 +5659,12 @@ function _cmGridHtml(m, metric, fmt, clsFn, opts) {
     tfs.forEach(t => {
       const r = byKey[a + "|" + t] || {};
       const v = r[metric];
+      // OOS rows carry slots/abst; live rows carry n/open — say what each has
+      const detail = r.n !== undefined
+        ? `live n=${r.n} · wins ${r.wins ?? 0} · open ${r.open ?? 0}`
+        : `slots ${r.slots ?? "?"} · abst ${r.abst ?? 0}`;
       h += `<td><button class="cm-cell ${clsFn(v, r)}" data-cm-sym="${a}" data-cm-tf="${t}" ` +
-        `title="${a} ${t.toUpperCase()} — slots ${r.slots ?? "?"} · abst ${r.abst ?? 0} · click to open this cell">${fmt(v)}</button></td>`;
+        `title="${a} ${t.toUpperCase()} — ${detail} · click to open this cell">${fmt(v)}</button></td>`;
     });
     const av = avgs ? avgs[a] : null;
     const avgV = av ? av[opts.avgMetric || metric] : null;
@@ -5678,33 +5682,75 @@ function _cmGridHtml(m, metric, fmt, clsFn, opts) {
 }
 function renderContinuousMatrix() {
   const m = S.cm;
-  if (!m || !m.ok) return;
+  if (!m) return;
+  const live = m.live || null;
+  const liveM = live && live.cells
+    ? Object.assign({}, live, { rows: live.cells }) : null;
   const dash = $("#cm-dash");
-  if (dash) {
+  if (dash && m.ok) {
     const all = m.all25 || {};
+    const lAll = liveM ? liveM.all25 || {} : null;
     dash.innerHTML =
       `<div class="cm-head"><span class="dim">WR% @1:1 after fees · ` +
       `generated ${esc(m.generated_at || "")} · ALL25 <b>${_cmFmtPct(all.wr1)}</b> ` +
-      `n=${all.slots ?? "?"} · abst ${all.abst ?? 0}</span></div>` +
-      _cmGridHtml(m, "wr1", _cmFmtPct, _cmWrClass, { avgMetric: "wr1" });
+      `n=${all.slots ?? "?"} · abst ${all.abst ?? 0}` +
+      (lAll ? ` · <b>LIVE</b> WR <b>${_cmFmtPct(lAll.wr)}</b> n=${lAll.n ?? 0}` : "") +
+      `</span></div>` +
+      _cmGridHtml(m, "wr1", _cmFmtPct, _cmWrClass, { avgMetric: "wr1" }) +
+      (liveM
+        ? `<div class="cm-block"><div class="panel-h">LIVE settled — WR% ` +
+          `(graded locks, fee-netted)</div>` +
+          _cmGridHtml(liveM, "wr", _cmFmtPct, _cmWrClass, { avgMetric: "wr" }) +
+          `</div>`
+        : "");
+  } else if (dash && liveM) {
+    // OOS artifact missing but live journal exists — show the live half
+    dash.innerHTML =
+      `<div class="cm-head"><span class="dim">walk-forward OOS artifact ` +
+      `unavailable — showing LIVE settled only</span></div>` +
+      `<div class="cm-block"><div class="panel-h">LIVE settled — WR% ` +
+      `(graded locks, fee-netted)</div>` +
+      _cmGridHtml(liveM, "wr", _cmFmtPct, _cmWrClass, { avgMetric: "wr" }) +
+      `</div>`;
   }
   const hist = $("#cm-hist");
   if (hist) {
-    const all = m.all25 || {};
-    // W/L is derived honestly from the WR and the slot count
-    const wlRows = (m.rows || []).map(r => Object.assign({}, r, {
-      wl: r.wr1 == null || !r.slots ? null
-        : Math.round(r.wr1 * r.slots) + "/" + Math.round((1 - r.wr1) * r.slots)
-    }));
-    const mWl = Object.assign({}, m, { rows: wlRows });
-    hist.innerHTML =
-      `<div class="cm-block"><div class="panel-h">W/L @1:1 (wins/losses)</div>` +
-      _cmGridHtml(mWl, "wl", v => v == null ? "—" : v,
-        (v, r) => _cmWrClass(r && r.wr1)) + `</div>` +
-      `<div class="cm-block"><div class="panel-h">Net bp @1:1 after fees</div>` +
-      _cmGridHtml(m, "net1", _cmFmtBp, _cmNetClass, { avgMetric: "net1" }) + `</div>` +
-      `<div class="cm-block"><div class="panel-h">Max losing streak @tuned R*</div>` +
-      _cmGridHtml(m, "streak", _cmFmtStreak, _cmStreakClass, { avgMetric: "streak" }) + `</div>`;
+    let h = "";
+    if (m.ok) {
+      const all = m.all25 || {};
+      // W/L is derived honestly from the WR and the slot count
+      const wlRows = (m.rows || []).map(r => Object.assign({}, r, {
+        wl: r.wr1 == null || !r.slots ? null
+          : Math.round(r.wr1 * r.slots) + "/" + Math.round((1 - r.wr1) * r.slots)
+      }));
+      const mWl = Object.assign({}, m, { rows: wlRows });
+      h +=
+        `<div class="cm-block"><div class="panel-h">W/L @1:1 (wins/losses)</div>` +
+        _cmGridHtml(mWl, "wl", v => v == null ? "—" : v,
+          (v, r) => _cmWrClass(r && r.wr1)) + `</div>` +
+        `<div class="cm-block"><div class="panel-h">Net bp @1:1 after fees</div>` +
+        _cmGridHtml(m, "net1", _cmFmtBp, _cmNetClass, { avgMetric: "net1" }) + `</div>` +
+        `<div class="cm-block"><div class="panel-h">Max losing streak @tuned R*</div>` +
+        _cmGridHtml(m, "streak", _cmFmtStreak, _cmStreakClass, { avgMetric: "streak" }) + `</div>`;
+    }
+    if (liveM) {
+      // live W/L comes straight from graded counts — no derivation needed
+      const lWl = Object.assign({}, liveM, {
+        rows: (liveM.rows || []).map(r => Object.assign({}, r, {
+          wl: r.n ? r.wins + "/" + r.losses : null
+        }))
+      });
+      h +=
+        `<div class="cm-block"><div class="panel-h">LIVE settled — W/L (graded locks)</div>` +
+        _cmGridHtml(lWl, "wl", v => v == null ? "—" : v,
+          (v, r) => _cmWrClass(r && r.wr)) + `</div>` +
+        `<div class="cm-block"><div class="panel-h">LIVE settled — Net bp per lock after fees</div>` +
+        _cmGridHtml(liveM, "net_bp", _cmFmtBp, _cmNetClass, { avgMetric: "net_bp" }) + `</div>` +
+        `<div class="cm-block"><div class="panel-h">LIVE settled — Max losing streak (seal order)</div>` +
+        _cmGridHtml(liveM, "streak", _cmFmtStreak, _cmStreakClass, { avgMetric: "streak" }) + `</div>`;
+    }
+    hist.innerHTML = h ||
+      `<span class="dim">no matrix data yet</span>`;
   }
   // one delegated handler serves both grids: 1-click cell switch
   $$(".cm-wrap").forEach(w => {
@@ -5726,7 +5772,7 @@ async function loadContinuousMatrix() {
   try {
     const m = await api("/api/continuous-matrix");
     S.cm = m;
-    if (!m.ok) {
+    if (!m.ok && !(m.live && m.live.cells)) {
       const why = esc(m.reason || "matrix artifact unavailable");
       ["#cm-dash", "#cm-hist"].forEach(sel => {
         const el = $(sel);
@@ -5736,8 +5782,14 @@ async function loadContinuousMatrix() {
     }
     renderContinuousMatrix();
     const meta = $("#cm-dash-meta");
-    if (meta) meta.textContent =
-      `walk-forward OOS · abstention OFF · ALL25 WR ${_cmFmtPct((m.all25 || {}).wr1)}`;
+    if (meta) {
+      const lAll = ((m.live || {}).all25) || {};
+      meta.textContent = m.ok
+        ? `walk-forward OOS · abstention OFF · ALL25 WR ${_cmFmtPct((m.all25 || {}).wr1)}` +
+          ` · LIVE settled WR ${_cmFmtPct(lAll.wr)} n=${lAll.n ?? 0}`
+        : `LIVE settled WR ${_cmFmtPct(lAll.wr)} n=${lAll.n ?? 0}` +
+          ` · OOS artifact unavailable`;
+    }
   } catch (e) {
     ["#cm-dash", "#cm-hist"].forEach(sel => {
       const el = $(sel);

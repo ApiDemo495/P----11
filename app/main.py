@@ -1388,25 +1388,122 @@ async def backtest_report() -> dict:
             "per_asset": by_asset(raw), "combined": metrics(raw)}
 
 
+def _live_matrix_cells() -> dict:
+    """Live settled prediction-lock stats for all 25 (asset, TF) cells.
+
+    Served alongside the walk-forward OOS artifact so the dashboard can
+    show BOTH what the offline walk-forward measured and what the live
+    journal has actually graded. Every number comes from
+    ``engine.predlocks.rows`` — sealed locks graded won/lost by
+    ``tick_settle``; pushes/ambiguous are excluded (never invented), an
+    empty cell reports n=0 with null wr (an honest empty, never a 0 %).
+
+    ``net_bp`` is the MEAN net bp per graded lock — the SAME per-trade
+    semantics as the OOS ``net1`` column — after charging the venue
+    round-trip fee per lock (``ROUND_TRIP_BPS``, identical to
+    ``backtest.wr_matrix``), so live and OOS columns are comparable.
+    Row/col/ALL25 WR and net are pooled per lock (total wins / total n,
+    total net / total n): live cells carry unequal n, so pooling is the
+    honest aggregate. Streak is the max consecutive-loss run in seal
+    order (the journal's own order — the live analog of the OOS
+    settlement order).
+    """
+    from backtest.data import ROUND_TRIP_BPS
+
+    rows = engine.predlocks.rows
+    cells = []
+    for a in SYMBOL_ORDER:
+        for t in TF_ORDER:
+            sub = [r for r in rows
+                   if r.get("symbol") == a and r.get("tf") == t]
+            graded = [r for r in sub
+                      if r.get("outcome") in ("won", "lost")]
+            n = len(graded)
+            wins = sum(1 for r in graded if r.get("outcome") == "won")
+            fee = float(ROUND_TRIP_BPS.get(a, 0.0))
+            net = (sum(float(r.get("bps") or 0.0) for r in graded)
+                   - fee * n)
+            streak = cur = 0
+            for r in graded:
+                if r.get("outcome") == "lost":
+                    cur += 1
+                    streak = max(streak, cur)
+                else:
+                    cur = 0
+            cells.append({
+                "asset": a, "tf": t,
+                "n": n, "wins": wins, "losses": n - wins,
+                "wr": round(wins / n, 4) if n else None,
+                "net_bp": round(net / n, 1) if n else None,
+                "streak": streak if n else None,
+                "open": sum(1 for r in sub if r.get("status") == "open"),
+            })
+
+    def _pooled(sel):
+        nn = sum(c["n"] for c in sel)
+        ww = sum(c["wins"] for c in sel)
+        tot = sum((c["net_bp"] or 0.0) * c["n"] for c in sel)
+        streaks = [c["streak"] for c in sel if c["streak"] is not None]
+        return {"wr": round(ww / nn, 4) if nn else None,
+                "net_bp": round(tot / nn, 1) if nn else None,
+                "streak": max(streaks) if nn else None,
+                "n": nn, "wins": ww}
+
+    graded_all = [r for r in rows
+                  if r.get("outcome") in ("won", "lost")]
+    cur = best = 0
+    for r in graded_all:
+        if r.get("outcome") == "lost":
+            cur += 1
+            best = max(best, cur)
+        else:
+            cur = 0
+    return {
+        "assets": list(SYMBOL_ORDER), "tfs": list(TF_ORDER),
+        "cells": cells,
+        "row_avgs": {a: _pooled([c for c in cells if c["asset"] == a])
+                     for a in SYMBOL_ORDER},
+        "col_avgs": {t: _pooled([c for c in cells if c["tf"] == t])
+                     for t in TF_ORDER},
+        "all25": {**_pooled(cells),
+                  "streak": best if any(c["n"] for c in cells) else None,
+                  "open": sum(1 for r in rows
+                              if r.get("status") == "open")},
+        "rule": ("sealed prediction locks graded won/lost by tick_settle "
+                 "(push/ambiguous excluded); net_bp = mean bp per lock "
+                 "after the same venue round-trip fee as "
+                 "backtest.wr_matrix; row/col/ALL25 pooled per lock; "
+                 "streak = max consecutive losses in seal order"),
+        "as_of": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+
+
 @app.get("/api/continuous-matrix")
 async def continuous_matrix() -> dict:
     """25-cell continuous non-abstaining WR matrix (Part-1).
 
-    Serves the walk-forward OOS artifact written by
-    `python -m backtest.wr_matrix --reuse-capture` — the SAME numbers
-    the 25-row table in backtest/results/wr_matrix.md and the README
-    carry (asset × TF slots, abstentions, WR @1:1/1.5:1/2:1, net EV bp
-    after fees, tuned R*, R/trade, PF, max losing streak, row/col
-    averages). Honest empty state when the artifact is absent — never
-    synthesised at request time.
+    Serves BOTH halves the mandate asks for:
+
+    * ``walk-forward OOS`` — the artifact written by
+      `python -m backtest.wr_matrix --reuse-capture` — the SAME numbers
+      the 25-row table in backtest/results/wr_matrix.md and the README
+      carry (asset × TF slots, abstentions, WR @1:1/1.5:1/2:1, net EV bp
+      after fees, tuned R*, R/trade, PF, max losing streak, row/col
+      averages). Honest empty state when the artifact is absent — never
+      synthesised at request time.
+    * ``live`` — settled prediction-lock stats for the same 25 cells
+      from the in-process journal (see ``_live_matrix_cells``), so a
+      reader can compare what the backtest measured with what the live
+      engine has actually graded.
     """
     import json as _json
     import os as _os
+    live = _live_matrix_cells()
     path = _os.path.join("backtest", "results", "wr_matrix.json")
     if not _os.path.exists(path):
         return {"ok": False, "reason": "no wr_matrix artifact yet — run "
                 "`python -m backtest.wr_matrix --reuse-capture`",
-                "looked_for": [path]}
+                "looked_for": [path], "live": live}
     try:
         def _read() -> dict:
             with open(path, encoding="utf-8") as f:
@@ -1414,15 +1511,15 @@ async def continuous_matrix() -> dict:
         data = await asyncio.to_thread(_read)
     except (OSError, _json.JSONDecodeError) as e:
         return {"ok": False, "reason": f"wr_matrix.json unreadable: {e}",
-                "looked_for": [path]}
+                "looked_for": [path], "live": live}
     m = data.get("matrix") or {}
     if not m.get("rows"):
         return {"ok": False,
                 "reason": "wr_matrix.json has no matrix summary — "
                           "re-run backtest.wr_matrix with the current code",
-                "looked_for": [path]}
+                "looked_for": [path], "live": live}
     return {"ok": True, "artifact": path, **m,
-            "meta": data.get("meta") or {}}
+            "meta": data.get("meta") or {}, "live": live}
 
 
 @app.get("/api/profit-book")
