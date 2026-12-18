@@ -428,6 +428,54 @@ def parse_agent_reply(text: str) -> dict:
     return out
 
 
+def sanitize_local_reply(text: str, prompt: str = "") -> tuple[str, str]:
+    """Strict Stage-8 validator for LOCAL model replies.
+
+    An instruct GGUF driven through a raw completion (no chat template)
+    routinely echoes the prompt back — live audit 2026-12: ~8.86 s of
+    repeated prompt text with a neutral direction, which
+    ``parse_agent_reply``'s heuristic then dressed up as an insight.
+    The engine must never display that as an AI review.
+
+    Returns ``(text, "")`` when the reply may be parsed, or
+    ``("", reason)`` when it must be rejected — the caller then reports
+    an honest status note instead of garbage:
+
+    * empty replies,
+    * prompt echoes — the reply contains the prompt's opening fragment
+      or its instruction header,
+    * non-verdicts — no JSON object that parses (after the same cleanup
+      ``parse_agent_reply`` applies) into a dict carrying at least one
+      of the contract fields (direction/confidence/insight/errors).
+    """
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return "", "empty reply"
+    probe = (prompt or "").strip()
+    if probe:
+        head = probe[:80]
+        if head and head in cleaned:
+            return "", "echoed prompt fragment"
+        for marker in ('"direction": 1 or -1 or 0',
+                       "You are the review agent"):
+            if marker in probe and marker in cleaned:
+                return "", "echoed prompt instructions"
+    m = re.search(r"\{.*\}", cleaned, re.DOTALL)
+    if not m:
+        return "", "no JSON verdict in reply"
+    blob = (m.group(0).replace("−", "-").replace("–", "-")
+            .replace("’", "'").replace("'", '"'))
+    try:
+        data = json.loads(blob)
+    except (ValueError, TypeError):
+        return "", "malformed JSON verdict"
+    if not isinstance(data, dict) or not any(
+            k in data for k in ("direction", "confidence", "insight",
+                                "errors")):
+        return "", "JSON object carries no verdict fields"
+    return cleaned, ""
+
+
 # ══════════════════════════════════════════════════════════════════════
 # Ollama (the rung that needs no compiler)
 # ══════════════════════════════════════════════════════════════════════
@@ -1211,9 +1259,18 @@ class LocalModel:
             t0 = time.time()
             try:
                 if self.backend == "llama_cpp" and self.llm is not None:
-                    out = self.llm(prompt, max_tokens=max_tokens,
-                                   temperature=temperature)
-                    text = out["choices"][0]["text"]
+                    # Instruct GGUFs (Qwen2.5-Coder-3B-Instruct & co.)
+                    # must run through their CHAT template — a raw
+                    # completion call let the model echo the prompt back
+                    # (live audit 2026-12: ~8.86 s of repeated prompt,
+                    # neutral verdict). Stops cut a re-echo loop short.
+                    out = self.llm.create_chat_completion(
+                        messages=[{"role": "user", "content": prompt}],
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                        stop=["You are the review agent",
+                              "\nAnalysis: "])
+                    text = out["choices"][0]["message"]["content"]
                 elif self.backend == "openai":
                     res = openai_compatible_chat(
                         prompt, base=self.endpoint or "",
@@ -2409,7 +2466,14 @@ class AgentManager:
         if not res.get("ok"):
             return {"ok": False, "backend": res.get("backend", ""),
                     "reason": res.get("reason", "empty reply")}
-        parsed = parse_agent_reply(res["text"])
+        # STRICT STAGE-8 GUARD: an echoed prompt or a non-JSON blob is
+        # NOT a review — reject it with an honest reason instead of
+        # letting the heuristic dress garbage up as an insight.
+        clean, why = sanitize_local_reply(res.get("text") or "", prompt)
+        if not clean:
+            return {"ok": False, "backend": res.get("backend", ""),
+                    "reason": f"local reply rejected: {why}"}
+        parsed = parse_agent_reply(clean)
         parsed.update(ok=True, slot="local", backend=res.get("backend", ""),
                       model=res.get("model", ""))
         return parsed
