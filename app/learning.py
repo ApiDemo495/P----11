@@ -1052,6 +1052,11 @@ class LiveOnlineNet:
         # 2.90 when it disagreed with the settle; p_hat still feeds the
         # buffer priority below, it just no longer defines the shown loss.
         p = nn_p if nn_p is not None else p_hat
+        # no model reading and no p_hat (e.g. a live settle with no
+        # features): the trade's own STATED confidence is the recorded
+        # prediction for this settle. A real value, never a constant.
+        if p is None and confidence:
+            p = float(min(1.0, max(0.0, abs(float(confidence)))))
         if p is not None:
             loss = _bce(p, y)
             self.loss_ema = (loss if self.loss_ema is None

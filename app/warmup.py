@@ -29,8 +29,10 @@ whole pass runs in a background thread (never on the event loop).
 """
 from __future__ import annotations
 
+import json
 import logging
 import math
+import os
 import time
 from typing import Any
 
@@ -289,6 +291,37 @@ def _news_proxy(window: list[float], volumes: list[float]) -> float:
     return max(-1.0, min(1.0, _sign(d) * min(1.0, max(0.0, shock - 0.5))))
 
 
+FANOUT_IDS_CAP = 20000
+
+
+def _load_fanned_ids(path: str) -> list[str]:
+    """Record ids that already reached the live learners (oldest first)."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [str(x) for x in data][-FANOUT_IDS_CAP:]
+
+
+def _save_fanned_ids(path: str, ids: list[str]) -> bool:
+    """Atomically persist the fanned-out id journal (capped)."""
+    try:
+        d = os.path.dirname(path)
+        if d:
+            os.makedirs(d, exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(list(ids)[-FANOUT_IDS_CAP:], fh)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        log.exception("warm fan-out id journal write failed")
+        return False
+
+
 def warm_history(engine, *, hours: int = 2160,
                  windows: dict[str, int] | None = None,
                  now: float | None = None) -> dict:
@@ -343,6 +376,18 @@ def warm_history(engine, *, hours: int = 2160,
     # real from boot, at a capped cost (most recent 200 rows).
     import collections as _coll
     learner_fanout = _coll.deque(maxlen=200)
+    # Each graded replay row must reach the live learners EXACTLY ONCE
+    # across boots. The ledger de-duplicates the replay (every boot after
+    # the first sees the rows as duplicates), so the old "new rows only"
+    # test left the fan-out empty forever. The ids that were fanned out
+    # are kept on disk instead; the per-boot cap is unchanged.
+    import os as _os_f
+    _fan_path = os.path.join("data", "warm_fanout_ids.json")
+    _fan_live = (not _os_f.environ.get("PYTEST_CURRENT_TEST")
+                 or bool(_os_f.environ.get("P11_LEARNER_FANOUT")))
+    fanned_ids: list[str] = _load_fanned_ids(_fan_path) if _fan_live else []
+    fanned_set = set(fanned_ids)
+    fanout_sent: list[str] = []
 
     try:
         from .moves_risk import risk_block
@@ -513,9 +558,11 @@ def warm_history(engine, *, hours: int = 2160,
                     if res.get("result") in ("win", "loss"):
                         row["graded"] += 1
                         status["graded"] += 1
-                        learner_fanout.append(
-                            (symbol, tf, res.get("result") == "win",
-                             confidence))
+                if (res.get("result") in ("win", "loss")
+                        and rid not in fanned_set):
+                    learner_fanout.append(
+                        (symbol, tf, res.get("result") == "win",
+                         confidence, rid))
                     # ── forward P(up) table (batched, new rows only) ──
                     try:
                         forward.record(
@@ -798,7 +845,7 @@ def warm_history(engine, *, hours: int = 2160,
         try:
             from .brain import mutate_on_settle as _mos
             from .learning import live_nn as _lnn
-            for _s, _tf, _won, _conf in learner_fanout:
+            for _s, _tf, _won, _conf, _rid in learner_fanout:
                 try:
                     # Part 2: the fan-out carries a real24-dim boot
                     # reading (feed price16 + engine8 honest zeros) so
@@ -826,14 +873,18 @@ def warm_history(engine, *, hours: int = 2160,
                          p_hat=float(_conf or 0.0),
                          confidence=float(_conf or 0.0), cont=not _on)
                     _mut_fed += 1
+                    fanout_sent.append(_rid)
                 except Exception:
                     log.exception("warm learner fan-out failed %s/%s",
                                   _s, _tf)
         except ImportError:
             pass
+    if _fan_live and fanout_sent:
+        _save_fanned_ids(_fan_path, fanned_ids + fanout_sent)
     status["learner_fanout"] = {"nn_updates": _nn_fed,
                                 "mutated": _mut_fed,
                                 "capped_at": 200,
+                                "already_fanned": len(fanned_set),
                                 "live": _fanout_live}
     log.info("warm history done: %s", {
         k: status[k] for k in ("state", "windows", "new_settled", "graded",
