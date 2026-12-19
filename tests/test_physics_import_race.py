@@ -3,7 +3,9 @@ import importlib
 
 import numpy as np
 
-from app.physics import betti_numbers
+from scipy.spatial.distance import pdist
+
+from app.physics import P18_RIPS_QUANTILE, betti_numbers
 
 
 def test_betti_uses_equivalent_distances_without_sklearn_pairwise(monkeypatch):
@@ -11,7 +13,8 @@ def test_betti_uses_equivalent_distances_without_sklearn_pairwise(monkeypatch):
     prices = [100 + i * 0.07 + np.sin(i * 0.7) for i in range(40)]
     returns = np.diff(prices) / np.asarray(prices[:-1])
     points = np.column_stack((returns[1:], returns[:-1]))
-    eps = 2 * np.std(returns)
+    # same calibrated threshold betti_numbers uses (P18_RIPS_QUANTILE)
+    eps = float(np.quantile(pdist(points), P18_RIPS_QUANTILE))
     diagrams = ripser_module.ripser(points, thresh=eps, maxdim=1)["dgms"]
     expected = tuple(int(np.sum((d[:, 0] <= eps) &
                                 (np.isinf(d[:, 1]) | (d[:, 1] > eps))))

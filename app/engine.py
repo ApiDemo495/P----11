@@ -1106,6 +1106,7 @@ class PredictionEngine:
         market = self._build_market(symbol)
         self.news.refresh()
         news_agg = self.news.aggregate(symbol)
+        self._news_snap = {**(getattr(self, "_news_snap", None) or {}), symbol: news_agg}
         market["news_value"] = news_agg["value"]
         market["news_impacts"] = news_agg["impacts"]
         # minute-epoch news arrival map (P9 hot flags / P21 events) + the
@@ -2296,11 +2297,9 @@ class PredictionEngine:
                 ("Strongest channels: " + "; ".join(_eparts) + ". ") if _eparts else
                 "All 21 channels sit at their neutral reading. "
             ) + (
-                f"Net emotion [{em.get('net_emotion', 0.0):+.3f}] "
-                f"({em.get('breadth', {}).get('bull', 0)}▲/"
-                f"{em.get('breadth', {}).get('bear', 0)}▼, "
-                f"{round(100 * em.get('agreement', 0.0))}% directional) · "
-                f"CERC agreement sum {em['cerc']:+.4f} — " + (
+                # Phase-5 dedupe: the net-emotion, breadth and CERC figures are
+                # printed in the KV rows under this narrative; keep only the verdict.
+                "Net emotion reads as: " + (
                     "bulls in control." if em.get("net_emotion", 0.0) > 0.15 else
                     "bears in control." if em.get("net_emotion", 0.0) < -0.15 else
                     "balanced tug-of-war (conflict keeps confidence low)."
@@ -2755,8 +2754,15 @@ class PredictionEngine:
                     "p1": phys["details"].get("p1"),
                     "alpha": {str(k): round(v, 5) for k, v in
                               self.physics._weights(symbol, tf).items()},
-                    "accuracy": {str(k): round(v, 4) for k, v in
-                                 self.physics._accuracy(symbol, tf).items()},
+                    "accuracy": {
+                        **{str(k): round(v, 4) for k, v in
+                           self.physics._accuracy(symbol, tf).items()},
+                        # P22 (UFP) is graded from its own pacc22 ring (±1 per
+                        # pass); map mean-sign to a 0..1 accuracy like the rest.
+                        "22": round((sum(_ufp_ring) / len(_ufp_ring) + 1.0) / 2.0, 4)
+                        if (_ufp_ring := list(self.hist.ring(self.hist.tf_key(
+                            symbol, tf, "pacc22"), 50))) else 0.5,
+                    },
                     "n_updates": self.physics.n_updates.get((symbol, tf), 0),
                 },
                 "hedge": phys["hedge"],
@@ -3743,7 +3749,10 @@ class PredictionEngine:
                 "brain_consensus": tf1.get("brain", {}).get("polarity"),
                 "headline": ((self.news._live_items() or [{}])[0]
                              .get("headline", "")),
-                "news_sentiment": round(self.news.aggregate(symbol).get("polarity", 0.0), 4),
+                # Phase-5: reuse this pass's news snapshot (same number the card
+                # shows) instead of a second aggregate() at a later timestamp.
+                "news_sentiment": round(float(((getattr(self, "_news_snap", {}) or {}).get(symbol)
+                                               or self.news.aggregate(symbol)).get("polarity", 0.0)), 4),
                 "cerc": tf1.get("emotion", {}).get("cerc"),
             }
             # §11.2: one call per (asset, window) — never two calls for

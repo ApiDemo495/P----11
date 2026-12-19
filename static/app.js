@@ -25,36 +25,52 @@ const EMO = ["Valence","Arousal","Dominance","Positive affect","Negative affect"
   "Extrapolation / chase","Volatility stress","Momentum vs mean",
   "Market breadth","News sentiment","Trend exhaustion","Net emotion"];
 const P_NAMES = {
-  1:"QTPB quantised price ladder",2:"WFCP wave-function collapse",3:"TME trend memory",
-  4:"QTPB ladder density",5:"PSI phase state",6:"DRHE/DRPT trend decoherence",
-  7:"Lambda critical burst",8:"PSI-2 phase drift",9:"TME×coupling",10:"Lambda-2",
-  11:"PDI phase decoherence",12:"Cohesion",13:"Entanglement",14:"Tunnelling prob.",
-  15:"Superposition width",16:"Observation collapse",17:"Decoherence rate",
-  18:"Interference term",19:"GSPI gauge non-invariance",20:"Tunnelling cost",
-  21:"QDPC correlation time",
+  1:"PSSA",
+  2:"WFCP",
+  3:"HPVU",
+  4:"QTPB",
+  5:"MEE",
+  6:"DRPT",
+  7:"BEOFC",
+  8:"FDPD",
+  9:"TME",
+  10:"PIPP",
+  11:"RGVF",
+  12:"SSBD",
+  13:"GLPLO",
+  14:"CELG",
+  15:"DSMS",
+  16:"RTDMP",
+  17:"BBIR",
+  18:"TPTI",
+  19:"GSPI",
+  20:"PDOBV",
+  21:"QDPC",
+  22:"UFP",
 };
 const P_LOGIC = {
-  1:"Quantised price ladder — P(x) over ATR-spaced levels → predicted levels",
-  2:"Wave-function collapse probability of the price state → confidence ×(0.5+0.5·WFCP)",
-  3:"Trend memory: how long the current drift has persisted",
-  4:"Ladder density — concentration of probability mass on nearby levels",
-  5:"Phase state of the cycle (ψ components)",
-  6:"Trend decoherence DRPT — kills confidence ×(1−DRPT) in chop",
-  7:"λ-critical: burst-probability when autocorrelation spikes",
-  8:"Phase drift of the order-flow state",
-  9:"TME × Bgn coupling term",
-  10:"Secondary criticality (λ₂)",
-  11:"Phase decoherence index",
-  12:"Cross-window cohesion of the probability ladder",
-  13:"Entanglement of tf↔tf signals (Bgn β=1.2)",
-  14:"Tunnelling probability through the resistance level",
-  15:"Superposition width σ_q of the predicted price",
-  16:"Observation collapse: how observation (volume) narrows σ",
-  17:"Decoherence rate of the quantum state",
-  18:"Interference term between up/down branches",
-  19:"GSPI gauge non-invariance — final confidence gate ×(1−GSPI)",
-  20:"Tunnelling cost (barrier thickness)",
-  21:"QDPC correlation time τ of the price state",
+  1:"Price State Superposition Amplitude — predicted levels from the ATR-spaced ladder",
+  2:"Wave Function Collapse Probability — confidence ×(0.5+0.5·WFCP)",
+  3:"Heisenberg Price-Volatility Uncertainty — volatility-of-volatility bound",
+  4:"Quantum Tunneling Probability Through Barriers — breakout vs barrier",
+  5:"Market Entanglement Entropy — cross-asset coupling",
+  6:"Decoherence Rate of Price Trends — kills confidence ×(1−DRPT) in chop",
+  7:"Bose-Einstein Order Flow Condensation — order-flow condensate",
+  8:"Fermi-Dirac Participant Distribution — participant occupancy",
+  9:"Thermodynamic Market Efficiency — hot/cold minute coupling (feeds CCI id 99)",
+  10:"Path Integral Price Probability — first-touch barrier paths",
+  11:"Renormalization Group Volatility Flow — volatility scale flow",
+  12:"Spontaneous Symmetry Breaking Detector — Ising neighbour alignment",
+  13:"Gravitational Lensing of Price by Large Orders — volume-profile bending",
+  14:"Casimir Effect of Liquidity Gaps — liquidity-gap pressure",
+  15:"Doppler Shift of Momentum Signals — leader-lag momentum",
+  16:"Relativistic Time Dilation of Market Perception — time-dilation factor",
+  17:"Black Body Information Radiation — Planck intensity ratio, hot/cold vs baseline",
+  18:"Topological Phase Transition Index — Betti β0/β1 change",
+  19:"Gauge Symmetry Price Invariance — final confidence gate ×(1−GSPI)",
+  20:"Phonon Dispersion of Order Book Vibrations — book oscillation",
+  21:"Quantum Decoherence of Prediction Confidence — confidence lifetime",
+  22:"Unified Field Prediction — Σα-weighted mix of P1–P21, TME (P9) clause",
 };
 const FORMULA_LOGIC = {
   1:"EMA-fast vs EMA-slow separation / ATR → trend push strength",
@@ -4500,7 +4516,9 @@ async function loadPhysics() {
       const blocks = ["kramers_moyal", "ising", "fdt", "maxent"].filter(k => est[k]).map(k => {
         const e = est[k];
         const nums = Object.entries(e).filter(([kk, vv]) => kk !== "derivation" && !(["D2", "d1_slope", "kyle_lambda"].includes(kk) && Object.keys(e).some(x => x.endsWith("_bps"))))
-          .map(([kk, vv]) => `${kk} ${Array.isArray(vv) ? vv.map(x => x == null ? "—" : fmt(x, 5)).join(",") : (vv == null ? "—" : fmt(vv, 5))}`)
+          .map(([kk, vv]) => `${kk} ${Array.isArray(vv)
+            ? vv.map(x => x == null ? "—" : typeof x === "boolean" ? (x ? "✓" : "✗") : typeof x === "string" ? esc(x) : fmt(x, 5)).join(",")
+            : (vv == null ? "—" : typeof vv === "string" ? esc(vv) : typeof vv === "boolean" ? (vv ? "✓" : "✗") : fmt(vv, 5))}`)
           .join(" · ");
         const _lam0 = k === "maxent" && e.lambda1 === 0 && e.lambda2 === 0;
         return `<div class="logic"><b>${k.replace("_", " ").toUpperCase()}</b> — ${nums}
@@ -4520,10 +4538,12 @@ async function loadPhysics() {
         const d15 = det.p15;
         extra = `<div class="logic">Doppler ${fmt(d15.doppler, 3)} · β ${fmt(d15.beta, 4)} · leader ${esc(String(d15.leader || "—"))} · momentum ${fmt(d15.momentum_raw, 3)} · ${d15.blueshift ? "blueshift (approaching)" : "redshift (receding)"}</div>`;
       }
-      const aW = (ph.alpha || {})[String(p)];
+      // P22 is the aggregate, not an α-weighted term: its weight is Σα (≈1).
+      const aSum = Object.values(ph.alpha || {}).reduce((a, b) => a + (+b || 0), 0);
+      const aW = p === 22 ? (Object.keys(ph.alpha || {}).length ? aSum : null) : (ph.alpha || {})[String(p)];
       const aA = (ph.accuracy || ph.alpha_accuracy || {})[String(p)];
       const accLine = aW != null
-        ? `<div class="kv-row"><div class="kv"><span>α weight</span><b>${fmt(aW, 4)}</b></div>` +
+        ? `<div class="kv-row"><div class="kv"><span>${p === 22 ? "Σα weight" : "α weight"}</span><b>${fmt(aW, 4)}</b></div>` +
           (aA != null ? `<div class="kv"><span>accuracy</span><b class="${aA >= 0.55 ? "acc-up" : aA <= 0.45 ? "acc-dn" : ""}">${Math.round(aA * 100)}%</b></div>` : "") +
           `</div>`
         : "";
@@ -4638,7 +4658,7 @@ async function loadNews() {
         <td>${new Date((it.ts || 0) * 1000).toLocaleTimeString()}</td>
         <td style="font-family:inherit">${esc(it.headline)}</td>
         <td class="tier-${tier}">${tier} ${fmt(it.reliability, 2)}</td>
-        <td>${it.category} <span class="dim">×${fmt(cat.weight, 2)}</span></td>
+        <td>${it.category}${cat.weight != null ? ` <span class="dim">×${fmt(cat.weight, 2)}</span>` : ""}</td>
         <td style="color:${it.sentiment >= 0 ? "var(--green)" : "var(--red)"}">${it.sentiment >= 0 ? "+" : ""}${fmt(it.sentiment, 2)}</td>
         <td>${fmt(it.impact, 3)}</td>
         <td class="dim">${decay > 0 ? Math.floor(decay) + "m left" : "expired"}</td>`;

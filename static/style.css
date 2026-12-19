@@ -225,7 +225,7 @@ code { font-family: var(--mono); background: var(--panel2); padding: 1px 5px; bo
 .em-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
 .em-cell { background: var(--panel2); border: 1px solid var(--line); border-radius: 9px; padding: 10px 8px; text-align: center; }
 .em-cell.bullish { border-color: #22c98a66; } .em-cell.bearish { border-color: #f0385a66; }
-.em-alias { font-size: 11px; letter-spacing: .5px; color: var(--dim); text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.em-alias { font-size: 11px; letter-spacing: .5px; color: var(--dim); text-transform: uppercase; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.2; overflow-wrap: anywhere; }
 .em-id { font: 700 10px/1 var(--mono); color: var(--gold); margin: 3px 0 6px; }
 .em-ring { width: 46px; height: 46px; margin: 0 auto 6px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
   background: conic-gradient(var(--cyan) var(--p, 0%), #1a1a2c 0); }

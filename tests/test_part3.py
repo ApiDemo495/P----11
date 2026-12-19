@@ -203,7 +203,10 @@ def test_news_seeds_and_status():
     assert st["ready"] and st["items"] >= 5 and st["categories"] == 7
     agg = ns.aggregate("ETH")
     assert -1.0 <= agg["value"] <= 1.0
-    assert agg["count"] >= 1
+    # Phase-5: synthetic/seed headlines never score (docs11 §4.7). A seed-only
+    # feed therefore reports no scored items and a zero aggregate.
+    assert agg["count"] == 0
+    assert agg["value"] == 0.0
     from app.config import TF_ORDER
     assert set(agg["impacts"]) == set(TF_ORDER)
 

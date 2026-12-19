@@ -581,8 +581,12 @@ def p02_wfcp(sc: Scene) -> tuple[float, dict]:
     c = c / nrm
     e_state = float(c @ H @ c)
     e_ground = float(np.linalg.eigvalsh(H).min())
-    gamma = abs(e_state - e_ground) / sc.h_eff
-    wfcp = 1.0 - math.exp(-gamma * sc.tau)
+    # Phase-4 P2 units fix: gap/h_eff with h_eff ≈ 0.004 gave γτ ≈ 10²–10⁵, so
+    # WFCP was pinned at 1.000 on every tape. Measure the gap against the
+    # diffusive scale ATR·√τ (dimensionless); on synthetic AR(1) tapes this
+    # gives 0% pegged at 1.0 (median 0.32, full range 0.002–1.0).
+    gamma = abs(e_state - e_ground) / max(sc.atr * math.sqrt(max(sc.tau, 1.0)), EPS)
+    wfcp = 1.0 - math.exp(-gamma)
     wfcp = max(0.0, min(1.0, wfcp))
     return wfcp, {"gamma": round(gamma, 6), "energy": round(e_state, 6),
                   "ground": round(e_ground, 6), "gap": round(abs(e_state - e_ground), 6)}
@@ -629,7 +633,10 @@ def p04_qtpb(sc: Scene) -> tuple[float, dict]:
             v_p = sc.v_eff(p_mid)
             if v_p > e_current:
                 forbidden_max = max(forbidden_max, v_p - e_current)
-                integral += math.sqrt(2.0 * m * (v_p - e_current)) / sc.h_eff
+                # Phase-4 units fix: the action was divided by h_eff ≈ 0.004 (price
+                # units), giving exponents 10¹–10⁴ so every barrier read 0 or 1 and
+                # P4 pinned at ±1. Measure the action in ATR units instead.
+                integral += math.sqrt(2.0 * m * (v_p - e_current)) / max(sc.atr, EPS)
         if forbidden_max <= 0.0:
             return 1.0                       # classically surmountable
         # 20-point Riemann sum * segment width
@@ -725,6 +732,12 @@ def p06_drpt(sc: Scene, msrc: float, cthr: float) -> float:
 # ===========================================================================
 # P7 — Bose-Einstein Order Flow Condensation (BEOFC)
 # ===========================================================================
+# P7 calibration: decades of log10(t_ratio) per unit tanh argument. Zero sits at
+# the BEC threshold t_ratio = 1; the observed tape band (≈0.002–0.01) maps to
+# |value| ≈ 0.45–0.60 (tail ≈0.64 near t_ratio ≈ 0.001). Larger width = gentler curve.
+P7_LOG_WIDTH = 4.0
+
+
 def p07_beofc(sc: Scene) -> tuple[float, dict]:
     n_total = sum(sc.V)
     if n_total <= 0 or sc.sigma_r <= 0 or sc.m_eff <= 0:
@@ -742,7 +755,14 @@ def p07_beofc(sc: Scene) -> tuple[float, dict]:
     # condensate = highest-volume density price level
     cond = max(zip(sc.profile["mid"], sc.profile["vol"]),
                key=lambda kv: kv[1])[0] if sc.profile["vol"] else sc.price
-    value = _tanh((n0_frac - t_ratio) * (1 if sc.price > cond else -1))
+    # Phase-4 P7 scaling fix: on real tapes t_ratio sits near 0.002–0.01, so
+    # n0_frac ≈ 1 and (n0_frac − t_ratio) ≈ 1 for every series: tanh pinned the
+    # reading at ±0.76 (sign-only). Map −log10(t_ratio) monotonically instead
+    # (zero at the BEC threshold t_ratio = 1), so readings vary with the tape.
+    # Calibration: P7_LOG_WIDTH.
+    log_t = math.log10(max(t_ratio, EPS))
+    magnitude = _tanh(-log_t / P7_LOG_WIDTH)  # >0 below threshold, no flip
+    value = magnitude * (1 if sc.price > cond else -1)
     return value, {"t_ratio": round(t_ratio, 6), "n0_frac": round(n0_frac, 6),
                    "condensate": round(cond, 4)}
 
@@ -1144,9 +1164,13 @@ def p17_bbir(sc: Scene, t_baseline: float) -> tuple[float, dict]:
 # ===========================================================================
 # P18 — Topological Phase Transition Index (TPTI)
 # ===========================================================================
+P18_RIPS_QUANTILE = 0.10
+
+
 def betti_numbers(P: list[float]) -> tuple[int, int]:
     """(beta0, beta1) of the return-pair point cloud under the Vietoris-
-    Rips filtration at epsilon = 2 sigma (handled by ripser)."""
+    Rips filtration at epsilon = the P18_RIPS_QUANTILE pairwise distance
+    (handled by ripser)."""
     if _ripser is None or len(P) < 6:        # pragma: no cover - fallback
         return 1, 0
     rets = [(P[i] - P[i - 1]) / P[i - 1] for i in range(1, len(P))
@@ -1155,14 +1179,21 @@ def betti_numbers(P: list[float]) -> tuple[int, int]:
         return 1, 0
     pts = np.array([[rets[i], rets[i - 1]] for i in range(1, len(rets))])
     sigma = float(np.std(rets))
-    eps = 2.0 * sigma
-    if eps <= 1e-12:
+    if sigma <= 1e-12:
         return 1, 0
     # Supplying Euclidean distances directly avoids ripser's sklearn
     # pairwise_distances path, which can inspect a partially initialized
     # pyarrow module while the brain loader imports it on another thread.
-    from scipy.spatial.distance import cdist
+    from scipy.spatial.distance import cdist, pdist
     distances = cdist(pts, pts, metric="euclidean")
+    # Phase-4 P18 fix: eps = 2σ sat above almost every pairwise distance of
+    # the (r_i, r_{i-1}) cloud, so the graph was always one component and
+    # β0 ≡ 1 (Δβ0 ≡ 0). Calibrate eps to the P18_RIPS_QUANTILE distance
+    # instead; on synthetic AR(1) tapes this gives β0 ≈ 2–11 and non-zero
+    # Δβ0 on ~22% of rolling bars. A constant tape still gives Δβ0 = 0.
+    eps = float(np.quantile(pdist(pts, metric="euclidean"), P18_RIPS_QUANTILE))
+    if eps <= 1e-12:
+        return 1, 0
     res = _ripser(distances, distance_matrix=True, thresh=eps, maxdim=1)
     dgm0, dgm1 = res["dgms"][0], res["dgms"][1]
 

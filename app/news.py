@@ -780,7 +780,10 @@ class NewsSystem:
     def aggregate(self, symbol: str) -> dict:
         """Signed News Impact Aggregate + per-TF impacts for one asset."""
         now = time.time()
-        live = self._live_items()
+        # Phase-5: synthetic/simulated headlines never score (docs11 §4.7 — the
+        # per-horizon layer already says "not scored"). Scoring them here made
+        # AGGREGATE IMPACT disagree with PER-HORIZON.
+        live = [it for it in self._live_items() if not it.get("synthetic")]
         # relevance gate (C-4): candidates carry this symbol; score == 0
         # candidates are DROPPED AND COUNTED. Macro-scored items (≥0.6)
         # reach EVERY asset even when the tag list omits it — that is what
@@ -801,8 +804,14 @@ class NewsSystem:
         bear = 0.0
         rows: list[dict] = []
         impacts = {tf: 0.0 for tf in TF_ORDER}
+        n_expired = 0
         for it in mine:
             age = (now - it["ts"]) / 60.0
+            # Phase-5: an item past its category duration is expired (same rule
+            # as the UI table: duration − age ≤ 0). It is reported separately
+            # and no longer counted as active.
+            if float(it.get("duration") or 0.0) - age <= 0.0:
+                n_expired += 1
             score = impact_score(
                 it["category"], it["sentiment"], age, it["reliability"]
             )
@@ -852,7 +861,8 @@ class NewsSystem:
             "bull": round(max(0.0, min(1.0, bull)), 4),
             "bear": round(max(0.0, min(1.0, -bear)), 4),
             "polarity": round(total, 4),
-            "count": len(mine),
+            "count": len(mine) - n_expired,
+            "expired": n_expired,
             "impacts": {tf: round(max(-1.0, min(1.0, impacts[tf])), 4)
                         for tf in TF_ORDER},
             "source": self.source,
@@ -1137,13 +1147,19 @@ class NewsSystem:
                 if n:
                     reasons[f"{name}: {label}"] = n
                     total += n
+        # Phase-5 count fix: every relevance drop increments BOTH self.filtered
+        # and the per-source "filtered" counter, so adding the feed gate on top
+        # counted each drop twice (total 4 vs 3 listed). Only the residual that no
+        # source attributes is reported as the feed-level gate.
         try:
             feed_gate = int(self.filtered or 0)
         except (TypeError, ValueError):
             feed_gate = 0
-        if feed_gate:
-            reasons["feed-level relevance gate"] = feed_gate
-            total += feed_gate
+        attributed = sum(v for k, v in reasons.items() if k.endswith("no crypto relevance"))
+        feed_residual = max(0, feed_gate - attributed)
+        if feed_residual:
+            reasons["feed-level relevance gate"] = feed_residual
+            total += feed_residual
         seen = int(getattr(self, "_dropped_seen", 0) or 0)
         last = max(0, total - seen)
         self._dropped_seen = total
@@ -1244,13 +1260,19 @@ class NewsSystem:
         recent = len([i for i in self.items
                       if now - float(i.get("ts") or 0) < 900.0
                       and not i.get("synthetic")])
-        seeds = len(self.items) - recent
+        # Phase-5 coverage fix: SEED counts only synthetic/seed items. Older
+        # LIVE headlines (>15 min) were mislabelled SEED, so the header claimed
+        # synthetic coverage for real wire items.
+        seeds = len([i for i in self.items if i.get("synthetic")])
+        stale_live = len(self.items) - recent - seeds
         parts = []
         if live:
             parts.append("LIVE " + " ".join(sorted(live)))
         if seeds:
             parts.append(f"SEED x{seeds}")
         parts.append(f"last 15 min {recent} items")
+        if stale_live:
+            parts.append(f"{stale_live} older live (not in window)")
         if self.filtered:
             parts.append(
                 f"{self.filtered} topics skipped for no crypto relevance")
