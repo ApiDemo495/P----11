@@ -1869,9 +1869,16 @@ async def settings_put(body: dict) -> JSONResponse:
         if k == "feed_mode":
             rejected.append(k)      # applied through /api/feeds/connect
         elif k in engine.agents.settings or k in KEY_ALIASES:
-            # blank key field = keep: never reported as applied
+            # blank key field = keep: never reported as applied.
+            # Phase-3: the GET mask ("•••• set") must also count as
+            # blank — a client that round-tripped the mask could have
+            # overwritten a real key (and the literal mask) into ANOTHER
+            # slot. Any all-bullet string is a display artifact, never
+            # a key.
             if (KEY_ALIASES.get(k, k) in KEY_FIELDS
-                    and isinstance(v, str) and not v.strip()):
+                    and isinstance(v, str)
+                    and (not v.strip()
+                         or set(v.strip()) <= {"•", "·", "∗", "*"})):
                 continue
             engine.agents.configure(**{k: v})
             applied.append(k)

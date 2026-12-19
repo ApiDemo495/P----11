@@ -290,8 +290,10 @@ async def explain(view: str, symbol: str, tf: str,
     st = await asyncio.to_thread(status)
     if st["available"]:
         try:
+            # Phase-3: compact engine JSON — n_ctx is 768, and the old
+            # 4000-char dump (~1000 tokens) overflowed the window.
             prompt = (f"Tab: {view} | {symbol}/{tf}\nEngine JSON:\n"
-                      f"{json.dumps(ctx, default=str)[:4000]}\n\n"
+                      f"{json.dumps(ctx, default=str)[:1400]}\n\n"
                       f"{SYSTEM}")
             async with httpx.AsyncClient(timeout=45.0) as client:
                 r = await client.post(
@@ -314,7 +316,7 @@ async def explain(view: str, symbol: str, tf: str,
         if alt is not None:
             try:
                 prompt = (f"Tab: {view} | {symbol}/{tf}\nEngine JSON:\n"
-                          f"{json.dumps(ctx, default=str)[:4000]}\n\n"
+                          f"{json.dumps(ctx, default=str)[:1400]}\n\n"
                           f"{SYSTEM}")
                 res = await asyncio.wait_for(alt(prompt), timeout=45.0)
                 res = res if isinstance(res, dict) else {}

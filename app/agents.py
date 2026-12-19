@@ -1177,8 +1177,13 @@ class LocalModel:
     def _try_llama_cpp(self) -> bool:
         probe = llama_cpp_ready()
         if not probe["ok"]:
-            self.error = (f"llama-cpp-python not installed ({probe['detail']}); "
-                          "checking Ollama next")
+            # Phase-3: never print the phrase twice ("not installed
+            # (not installed)") — one clean statement of what failed.
+            _why = str(probe.get("detail") or "not installed")
+            self.error = (("llama-cpp-python not installed"
+                           if _why == "not installed"
+                           else f"llama-cpp-python unavailable ({_why})")
+                          + "; checking Ollama next")
             return False
         try:
             from llama_cpp import Llama  # type: ignore
@@ -1216,7 +1221,10 @@ class LocalModel:
             # async wall — a small context +4 fixed threads keep a CPU
             # llama answer inside it (n_ctx=2048/one-core-left starved
             # the loop behind ENGINE BUSY and the stage always timed out).
-            self.llm = Llama(model_path=path, n_ctx=1024, n_threads=4,
+            # Phase-3: n_ctx 1024 → 768 (top of the 512–768 band) — the
+            # Stage-8 prompt is a compact <=1600-char JSON, so a smaller
+            # context lowers prefill time on CPU without clipping it.
+            self.llm = Llama(model_path=path, n_ctx=768, n_threads=4,
                              verbose=False)
             self.path = path
             self.available = True
@@ -1986,6 +1994,33 @@ AGENT_CATALOG = [
 
 GEMINI_URL = ("https://generativelanguage.googleapis.com/v1beta/models/"
               "{model}:generateContent?key={key}")
+
+_GEMINI_EP: dict = {"t": 0.0, "ok": True, "detail": ""}
+
+
+def gemini_endpoint_check(max_age: float = 60.0) -> dict:
+    """Is generativelanguage.googleapis.com reachable WITHOUT a key.
+
+    Phase-3: a ReadTimeout used to be reported as an offline slot with no
+    way to tell a blocked network from a bad key. This probe carries no
+    credential and is cached for a minute, so the status line can say
+    "endpoint unreachable" or "endpoint reachable" honestly — and it
+    never has the key to leak (the request URL does, so URLs are never
+    logged).
+    """
+    now = time.time()
+    if now - float(_GEMINI_EP.get("t") or 0.0) < max_age:
+        return dict(_GEMINI_EP)
+    ok, detail = True, ""
+    try:
+        with httpx.Client(timeout=httpx.Timeout(4.0, connect=3.0)) as c:
+            r = c.get("https://generativelanguage.googleapis.com/")
+            ok = r.status_code < 500
+            detail = f"http {r.status_code}"
+    except Exception as exc:                    # noqa: BLE001 — probe
+        ok, detail = False, type(exc).__name__
+    _GEMINI_EP.update(t=now, ok=ok, detail=detail)
+    return dict(_GEMINI_EP)
 OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 #: Free OpenAI-compatible clouds, used by the ``openai`` slot when it is
@@ -2347,37 +2382,61 @@ class AgentManager:
             for _fm in ("gemini-2.5-flash", "gemini-3.5-flash-lite"):
                 if _fm not in _chain:
                     _chain.append(_fm)
+            # Phase-3 (AQ.A… key symptom): connect 5 s / read 15 s —
+            # a 12 s flat budget let a slow read die as ReadTimeout, which
+            # latched the slot offline with NO retry and NO model fallback.
+            # Transport errors now get the same 3 jittered attempts and the
+            # same walk down the chain as 429/503; the endpoint check below
+            # distinguishes a blocked network from a rejected key, and no
+            # URL (which carries ?key=) is ever put in a log line.
+            _gtimeout = httpx.Timeout(15.0, connect=5.0)
             _exc: Exception | None = None
             _win = model
             for _m in _chain:
                 url = GEMINI_URL.format(model=_m, key=key)
+                _transport = False
                 for _att in range(3):
                     _exc = None
                     try:
                         async with httpx.AsyncClient(
-                                timeout=self.HTTP_TIMEOUT_S) as client:
+                                timeout=_gtimeout) as client:
                             r = await client.post(url, json=body,
                                                   headers=headers)
                     except Exception as e:      # noqa: BLE001 — transport probe
                         _exc = e
                         r = None
                     if r is None:
-                        break                  # transport: no model retry
+                        # retriable transport: back off and try again
+                        await asyncio.sleep(
+                            min(1.8, 0.7 * (2 ** _att))
+                            * random.uniform(0.8, 1.2))
+                        if _att < 2:
+                            continue
+                        _transport = True      # this model exhausted → next
+                        break
                     if r.status_code not in (429, 503):
                         _win = _m
                         break
                     await asyncio.sleep(
                         min(1.8, 0.7 * (2 ** _att))
                         * random.uniform(0.8, 1.2))
+                if _transport:
+                    continue                   # walk the fallback chain
                 if r is None or r.status_code not in (429, 503):
                     break
             if r is None:
                 e = _exc or ConnectionError("no response")
+                _ep = gemini_endpoint_check()
+                _cls = e.__class__.__name__
+                _status = ("endpoint reachable" if _ep.get("ok")
+                           else f"endpoint unreachable ({_ep.get('detail')})")
+                # exact status for the panel — class name + endpoint state,
+                # never the URL (it embeds the key) and never the key itself
                 kr.update(state="offline",
-                          last_error=e.__class__.__name__,
+                          last_error=f"{_cls} · {_status}",
                           failures=int(kr.get("failures", 0)) + 1,
                           cooldown_until=time.time() + 90.0)
-                return {"ok": False, "reason": e.__class__.__name__}
+                return {"ok": False, "reason": f"{_cls} · {_status}"}
             if r.status_code == 200 and _win:
                 kr["model"] = _win
         else:
@@ -2432,7 +2491,11 @@ class AgentManager:
         """Ask the local agent without blocking the event loop."""
         if not self.settings.get("local_enabled", True):
             return {"ok": False, "reason": "local agent disabled in settings"}
-        if not self.local.available and not self.local.error:
+        # Phase-3: DYNAMIC readiness — a boot-miss error used to latch
+        # for the whole process (the guard never re-probed once set).
+        # try_load() self-rate-limits (RETRY_S) and is a no-op when the
+        # backend is already available, so calling it every time is safe.
+        if not self.local.available:
             await _to_thread(self.local.try_load)
         if not self.local.available:
             return {"ok": False, "backend": "", "reason":
@@ -2611,7 +2674,11 @@ class AgentManager:
         if not self.settings.get("local_enabled", True):
             return {"ok": False, "reason": "local agent disabled in settings",
                     "backend": "", "text": ""}
-        if not self.local.available and not self.local.error:
+        # Phase-3: DYNAMIC readiness — a boot-miss error used to latch
+        # for the whole process (the guard never re-probed once set).
+        # try_load() self-rate-limits (RETRY_S) and is a no-op when the
+        # backend is already available, so calling it every time is safe.
+        if not self.local.available:
             await _to_thread(self.local.try_load)
         if not self.local.available:
             cloud = self.best_slot()
@@ -2660,8 +2727,10 @@ class AgentManager:
         # reviewer — short JSON only: 200 tokens on CPU took ~132 s and
         # starved the loop (banner).
         # Part-3: the Stage-8 responder spec — short, near-deterministic
-        # JSON (max_tokens=110, temperature=0.1) inside the 20 s wall.
-        local_res = await self._call_local(prompt, max_tokens=110,
+        # JSON (temperature=0.1) inside the 20 s wall. Phase-3 tightened
+        # the token budget to 72 (the 64–80 band): the answer contract is
+        # 4 small fields, and110 tokens was ~35 % of every generation.
+        local_res = await self._call_local(prompt, max_tokens=72,
                                            temperature=0.1)
         if local_res.get("ok"):
             reviews["local"] = {"ok": True,

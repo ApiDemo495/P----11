@@ -496,12 +496,12 @@
     <div class="panel">
       <div class="panel-h">API keys — optional, stored locally in data/settings.json</div>
       <div class="key-grid">
-        <label>Gemini primary<input type="password" id="key-gemini" placeholder="AIza…" /></label>
-        <label>Backup 1 · Gemini<input type="password" id="key-backup1" /></label>
-        <label>Backup 2 · OpenAI<input type="password" id="key-backup2" /></label>
-        <label>Backup 3 · Anthropic<input type="password" id="key-backup3" /></label>
-        <label>NewsAPI<input type="password" id="key-newsapi" /></label>
-        <label>neuPrint<input type="password" id="key-neuprint" /></label>
+        <label>Gemini primary<input type="password" id="key-gemini" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" placeholder="AIza…" /></label>
+        <label>Backup 1 · Gemini<input type="password" id="key-backup1" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" /></label>
+        <label>Backup 2 · OpenAI<input type="password" id="key-backup2" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" /></label>
+        <label>Backup 3 · Anthropic<input type="password" id="key-backup3" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" /></label>
+        <label>NewsAPI<input type="password" id="key-newsapi" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" /></label>
+        <label>neuPrint<input type="password" id="key-neuprint" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" /></label>
       </div>
       <button class="btn" id="ag-save">save keys</button>
       <div class="hint">No keys → Drosophila mode: brain + every core formula + physics run everything. Guide: <b>API_SETUP.md</b>.</div>
@@ -585,8 +585,8 @@
         <div class="kv"><span>orders today</span><b id="tr-today">—</b></div>
       </div>
       <div class="kv-row" style="margin-top:8px">
-        <label class="kv"><span>API key</span><input id="tr-key" type="password" placeholder="binance futures key" style="width:170px"></label>
-        <label class="kv"><span>API secret</span><input id="tr-secret" type="password" placeholder="secret" style="width:150px"></label>
+        <label class="kv"><span>API key</span><input id="tr-key" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" type="password" placeholder="binance futures key" style="width:170px"></label>
+        <label class="kv"><span>API secret</span><input id="tr-secret" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" type="password" placeholder="secret" style="width:150px"></label>
         <label class="kv"><span>max order USDT</span><input id="tr-max" type="number" value="150" min="5" max="5000" style="width:80px"></label>
         <div class="conf" id="tr-floors">checking exchange minimums…</div>
         <label class="kv"><span>max orders/day</span><input id="tr-cap" type="number" value="4" min="1" max="20" style="width:55px"></label>
@@ -607,8 +607,8 @@
       <div class="hint">Separate credentials from execution. This panel uses signed GET requests only: it cannot submit/cancel orders. Futures positions and fills include exchange-reported realized PnL and fees; spot fills show fees, while realized PnL is unavailable from spot myTrades alone. Prediction-lock matching is asset/side reconciliation only—there is no exchange clientOrderId link.</div>
       <div id="demo-sync-badge" class="acc-warn" style="margin:8px 0">APP PREDICTION LOCKS (SIMULATED) — NO TESTNET KEYS LINKED</div>
       <div class="kv-row">
-        <label class="kv"><span>sync API key</span><input id="ds-key" type="password" placeholder="read-only Binance key" style="width:190px"></label>
-        <label class="kv"><span>sync API secret</span><input id="ds-secret" type="password" placeholder="stored locally; never returned" style="width:190px"></label>
+        <label class="kv"><span>sync API key</span><input id="ds-key" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" type="password" placeholder="read-only Binance key" style="width:190px"></label>
+        <label class="kv"><span>sync API secret</span><input id="ds-secret" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" type="password" placeholder="stored locally; never returned" style="width:190px"></label>
         <label class="kv"><span>market</span><select id="ds-market"><option value="futures">USD-M futures</option><option value="spot">spot</option></select></label>
         <label class="kv"><span>testnet</span><input id="ds-testnet" type="checkbox" checked></label>
       </div>
