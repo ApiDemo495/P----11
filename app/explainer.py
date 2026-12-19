@@ -139,8 +139,8 @@ def _tp_sl_block(ctx: dict) -> str:
     TP < entry < SL for SELL), and only the ACTUAL ratio is printed —
     an inconsistent pair prints no ratio at all rather than a fiction.
 
-    Source (2026-12): when an OPEN analyse lock exists for the asset/tf,
-    ctx carries the lock's sealed levels (source == "active analyse lock")
+    Source (2026-12): when an analyse lock exists for the asset/tf,
+    ctx carries the newest analyse lock's sealed levels (source == "analyse lock")
     and the block states that; otherwise it is the periodic preview.
     """
     atr = ctx.get("atr")
@@ -149,13 +149,14 @@ def _tp_sl_block(ctx: dict) -> str:
     direction = ctx.get("direction", 0)
     tps = ctx.get("tps") or []
     sl = ctx.get("sl")
-    from_lock = ctx.get("source") == "active analyse lock"
+    from_lock = ctx.get("source") == "analyse lock"
     side = "long (buy)" if direction > 0 else (
         "short (sell)" if direction < 0 else "flat")
     lines = []
     if from_lock and entry and (ctx.get("tp") or tps):
         lines.append(
-            f"TP/SL MATH — active analyse lock {ctx.get('lock_id')}: "
+            f"TP/SL MATH — analyse lock {ctx.get('lock_id')} "
+            f"({ctx.get('lock_status') or 'status n/a'}): "
             f"side {side}, sealed entry {_fmt(entry, 2)}, "
             f"TP {_fmt(ctx.get('tp'), 2)}, SL {_fmt(sl, 2)} "
             f"(levels as sealed; ratio below is the actual TP:SL)")

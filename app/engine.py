@@ -5471,12 +5471,15 @@ class PredictionEngine:
         return rep
 
     def _explain_lock_overlay(self, symbol: str, tf: str) -> dict:
-        """Levels for the WHY panels: the newest OPEN analyse lock for
-        (symbol, tf) when one exists, else a periodic-preview label."""
-        locks = self.predlocks.open_for(symbol, tf)
-        if not locks:
+        """Levels for the WHY panels: the NEWEST analyse lock for
+        (symbol, tf) whatever its status (open, won, lost, expired), so the
+        panels show the same side and levels as the analyse result. Only
+        when no lock exists at all is the periodic card shown, labelled."""
+        rows = [r for r in self.predlocks.rows
+                if r.get("symbol") == symbol and r.get("tf") == tf]
+        if not rows:
             return {"source": "periodic preview — no lock"}
-        lock = max(locks, key=lambda r: float(r.get("created_at") or 0.0))
+        lock = max(rows, key=lambda r: float(r.get("created_at") or 0.0))
         direction = int(lock.get("direction") or 0)
         entry = float(lock.get("entry") or 0.0)
         tp = float(lock.get("tp") or 0.0) or None
@@ -5484,8 +5487,9 @@ class PredictionEngine:
         label = ("BUY" if direction > 0 else "SELL" if direction < 0
                  else "FLAT")
         return {
-            "source": "active analyse lock",
+            "source": "analyse lock",
             "lock_id": lock.get("id"),
+            "lock_status": str(lock.get("status") or ""),
             "direction": direction, "direction_label": label,
             "signal": label, "entry": entry or None,
             "tp": tp, "sl": sl,

@@ -46,7 +46,7 @@ def test_lock_overrides_periodic_card_in_all_four_why_blocks(tmp_path):
     engine = _engine_with([SELL_LOCK], tmp_path)
     for view in VIEWS:
         ctx = engine.explain_ctx(view, "BTC", "tf2")
-        assert ctx["source"] == "active analyse lock"
+        assert ctx["source"] == "analyse lock"
         assert ctx["lock_id"] == "pl-50dd1099eab4"
         assert ctx["direction"] == -1 and ctx["direction_label"] == "SELL"
         text = fallback(view, "BTC", "tf2", ctx)
@@ -74,16 +74,23 @@ def test_no_open_lock_falls_back_to_labelled_periodic_card(tmp_path):
     assert "59446.76" in text                    # periodic entry still shown
 
 
-def test_settled_lock_is_not_treated_as_active(tmp_path):
-    settled = dict(SELL_LOCK, status="win")
-    engine = _engine_with([settled], tmp_path)
+def test_settled_lock_still_drives_the_panels_with_its_status(tmp_path):
+    """A lock already lost inside its window is the analyse result's lock:
+    the panels must show it (labelled with its status), not the card."""
+    from app.explainer import fallback
+
+    lost = dict(SELL_LOCK, status="lost")
+    engine = _engine_with([lost], tmp_path)
     ctx = engine.explain_ctx("formulas", "BTC", "tf2")
-    assert ctx["source"] == "periodic preview — no lock"
+    assert ctx["source"] == "analyse lock"
+    assert ctx["lock_status"] == "lost"
+    block = _block(fallback("formulas", "BTC", "tf2", ctx))
+    assert "(lost)" in block and "59453.28" in block
 
 
-def test_newest_open_lock_wins(tmp_path):
+def test_newest_lock_wins_whatever_its_status(tmp_path):
     older = dict(SELL_LOCK, id="pl-old", created_at=100.0, direction=1,
-                 entry=59000.0, tp=59500.0, sl=58500.0)
-    engine = _engine_with([older, SELL_LOCK], tmp_path)
+                 entry=59000.0, tp=59500.0, sl=58500.0, status="open")
+    engine = _engine_with([older, dict(SELL_LOCK, status="lost")], tmp_path)
     ctx = engine.explain_ctx("formulas", "BTC", "tf2")
     assert ctx["lock_id"] == "pl-50dd1099eab4"
