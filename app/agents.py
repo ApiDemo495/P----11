@@ -686,10 +686,29 @@ def configured_endpoints() -> list[dict]:
         out.append({"label": "configured endpoint", "base": base,
                     "source": "env"})
     if (os.environ.get(LOCAL_AUTODETECT_ENV) or "1").strip() not in ("0", "false", "no"):
+        own = own_app_port()
         for label, host, port in LOCAL_ENDPOINTS:
+            # This app's own listener (default :8000 = the vLLM default) is
+            # not a model server: probing it spammed `/v1/models 404` into
+            # the log every sweep. Skip it; every other port is still probed.
+            if port == own and host in ("127.0.0.1", "localhost"):
+                continue
             out.append({"label": label, "base": f"http://{host}:{port}",
                         "source": "default"})
     return out
+
+
+def own_app_port() -> int:
+    """The port this dashboard listens on (uvicorn --port; default 8000)."""
+    for key in ("P11_PORT", "PORT", "UVICORN_PORT"):
+        raw = (os.environ.get(key) or "").strip()
+        if raw.isdigit():
+            return int(raw)
+    return 8000
+
+
+#: a forced sweep (Agents tab polls) may not re-run sooner than this
+_FORCE_MIN_GAP_S = 3.0
 
 
 def probe_openai_endpoint(base: str, timeout: float = 0.4) -> dict:
@@ -745,6 +764,11 @@ def discover_local_endpoints(*, max_age: float = _PROBE_TTL_LOCAL_S,
     if not force and max_age > 0:
         hit = _ENDPOINT_CACHE.get("last")
         if hit and now - hit[0] < max_age:
+            return {**hit[1], "cached": True, "age_s": round(now - hit[0], 1)}
+    if force:
+        # forced sweeps come from polling tabs; never more than one per gap
+        hit = _ENDPOINT_CACHE.get("last")
+        if hit and now - hit[0] < _FORCE_MIN_GAP_S:
             return {**hit[1], "cached": True, "age_s": round(now - hit[0], 1)}
     tried: list[dict] = []
     deadline = now + ENDPOINT_SWEEP_BUDGET_S
