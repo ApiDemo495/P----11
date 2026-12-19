@@ -421,3 +421,32 @@ Every row is either **FIXED** (with the evidence that was actually run) or **UNV
 Honest read: Phases 1–3 and the highest-value Phase-2 honesty fixes are FIXED with tests. Phases 4–5 are **partially** done (rows 20–29); the rest remain OPEN and are listed above rather than claimed.
 
 `docs.html` is a generated, no-extension copy of this README and `API_SETUP.md`; regenerate it with `python scripts/make_docs_html.py`.
+
+## Part-2 completion + master verification — 2026-12-19 (branch `arena/b2330aed-p-11`)
+
+Code at `4b555b8` (plus the footer-format commit that follows it, which touched `static/app.js` only). Commits in this run: `444e30f` (P18 β1 at 2σ with β0 at the quantile threshold; PAXG safe-haven sign; news `as_of` and `pass_snapshot`; trading-floors placeholder), `9514ef6` (CCI renormalise after clamp; simulated news rows listed at impact 0; CERC named in the verdict), `b02c217` (Part 2 UI/API), `4b555b8` (CCI weight writers in `learning.py` renormalise through the clamp-aware helper).
+
+**Offline gates (`:8000` stopped first, `4b555b8`):** full `pytest` 1660 passed, 6 skipped, 1 failed — the failure is `test_audit_whitelist`, which needs `backtest/cache/PAXG_1h.csv` (absent in this offline sandbox). `ruff check .` = 1659, the same as the pre-run baseline (no new errors). `node --check static/app.js static/LineChart.js` OK. `p11_fast_core` `BACKEND == "ctypes"`.
+
+**Live `:8000` (clean reboot on `4b555b8`):** `scripts/p5_live_verify.py` = **10/14**. Failed: seed/backfill (still `seeding` after about 35 min of the offline sim replay), learner fan-out from boot (empty), mutator `MUT > 0` (0 applications), NN `online_updates > 0` (0). These need the seed to finish, so they are not code failures in this run.
+
+| Probe | HTTP | Latency | Key payload |
+|---|---|---|---|
+| `GET /api/health` | 200 | 191 ms | `commit 4b555b8`, `warmup.state = seeding`, `feed = sim` |
+| `GET /api/continuous-matrix` | 200 | 92 ms | OOS artifact has an older schema (no `rows`), so the OOS grid is empty until `wr_matrix --reuse-capture` runs (BLOCKED) |
+| `GET /api/history/days` | 200 | 102 ms | 1 day, 30 predictions, 1 resolved |
+| `GET /api/analyses?limit=60` | 200 | 71 ms | 1 record: BTC tf2 `SELL` conf 0.531, lock `pl-b03bcb59322b`, status `done` |
+| `GET /api/genesis/status` | 200 | 36 ms | pool 10, generation_count 20, active 2 |
+| `GET /api/price-action/BTC?tf2` | 200 | 1408 ms | 117 events; descending-triangle `level` 58576.15; 79/79 rejected rows carry `step2_reason`; UTC and IST stamps on every row; flat agreement `{compared 12, max_bps 0.0, agree true}` |
+| `GET /api/brain/status` | 200 | 1243 ms | anatomy `ready`; classes include `Kenyon_Cell` (no `Kenyon_C` key); pathways carry a source on every row (`ME>LO → ME`); `mutation` `brain_generation 0`, `mutations_applied 0` |
+| `GET /api/news/BTC` | 200 | 15826 ms | `pass_snapshot {polarity 0.0, value 0.0, as_of}`; `count 0`, `expired 0` (simulated feed) |
+| `POST /api/agents/local/retry` | 200 | 446 ms | local agent retry |
+| `POST /api/analyse/BTC?tf2` | 200 | 34 ms (returns queued; run completes in background) | stages `formulas → … → final`; completed within about 90 s |
+
+**WHY panels (BTC tf2, `POST /api/explain`, views formulas / emotion / news / physics):** all four print the same call: `long (buy)`, entry about 60296, `SL 60249.13`, ratio TP:SL 0.82, and `SL < entry < TP` holds. They do not agree with the on-demand ANALYSE lock (`SELL`, entry 59993.56, TP 57739.54, SL 61120.58, ratio 2.0). The explainer reads the periodic display card, not the lock. Recorded as an open finding, not fixed in this run.
+
+**News:** the live feed is simulated, so PAXG vs crypto sign is verified offline only (400 seeded samples: PAXG +1, BTC/ETH/SOL/BNB −1), not on live headlines. `/api/news/{symbol}` takes about 15 s per call on this sandbox; latency not yet profiled.
+
+**Blocked (offline sandbox, no cache):** `wr_noflat`, `wr_matrix --reuse-capture`, `wr_continuous`, `tier_wf` (`backtest/cache/` absent; Binance returns HTTP 000 from this sandbox). `FORMULA LAB tf2–tf5` is DONE on the verified code path (`TF_ORDER`) and remains data-gated.
+
+**P17 (BBIR):** BLOCKED on a reference temperature. The Planck exponent has no dimensionless reference on this tape (x_high about 125–150, t_market about 1000× below h·ν), so the ratio saturates near ±0.7616. The math is unchanged; the UI names this in the P17 description.

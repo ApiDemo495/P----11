@@ -402,7 +402,28 @@ node --check static/app.js
 <tr><td>49</td><td>Live-feed proof on the user's machine</td><td>BLOCKED</td><td>exchange endpoints unreachable from the sandbox; SIM feed only</td></tr>
 </table>
 <p>Honest read: Phases 1–3 and the highest-value Phase-2 honesty fixes are FIXED with tests. Phases 4–5 are <b>partially</b> done (rows 20–29); the rest remain OPEN and are listed above rather than claimed.</p>
-<p><code>docs.html</code> is a generated, no-extension copy of this README and <code>API_SETUP.md</code>; regenerate it with <code>python scripts/make_docs_html.py</code>.</p></article><article><h1 class="doc-title">API_SETUP.md</h1><h3>API Setup Guide</h3>
+<p><code>docs.html</code> is a generated, no-extension copy of this README and <code>API_SETUP.md</code>; regenerate it with <code>python scripts/make_docs_html.py</code>.</p>
+<h4>Part-2 completion + master verification — 2026-12-19 (branch <code>arena/b2330aed-p-11</code>)</h4>
+<p>Code at <code>4b555b8</code> (plus the footer-format commit that follows it, which touched <code>static/app.js</code> only). Commits in this run: <code>444e30f</code> (P18 β1 at 2σ with β0 at the quantile threshold; PAXG safe-haven sign; news <code>as_of</code> and <code>pass_snapshot</code>; trading-floors placeholder), <code>9514ef6</code> (CCI renormalise after clamp; simulated news rows listed at impact 0; CERC named in the verdict), <code>b02c217</code> (Part 2 UI/API), <code>4b555b8</code> (CCI weight writers in <code>learning.py</code> renormalise through the clamp-aware helper).</p>
+<p><b>Offline gates (<code>:8000</code> stopped first, <code>4b555b8</code>):</b> full <code>pytest</code> 1660 passed, 6 skipped, 1 failed — the failure is <code>test_audit_whitelist</code>, which needs <code>backtest/cache/PAXG_1h.csv</code> (absent in this offline sandbox). <code>ruff check .</code> = 1659, the same as the pre-run baseline (no new errors). <code>node --check static/app.js static/LineChart.js</code> OK. <code>p11_fast_core</code> <code>BACKEND == &quot;ctypes&quot;</code>.</p>
+<p><b>Live <code>:8000</code> (clean reboot on <code>4b555b8</code>):</b> <code>scripts/p5_live_verify.py</code> = <b>10/14</b>. Failed: seed/backfill (still <code>seeding</code> after about 35 min of the offline sim replay), learner fan-out from boot (empty), mutator <code>MUT &gt; 0</code> (0 applications), NN <code>online_updates &gt; 0</code> (0). These need the seed to finish, so they are not code failures in this run.</p>
+<table>
+<tr><td>Probe</td><td>HTTP</td><td>Latency</td><td>Key payload</td></tr>
+<tr><td>`GET /api/health`</td><td>200</td><td>191 ms</td><td>`commit 4b555b8`, `warmup.state = seeding`, `feed = sim`</td></tr>
+<tr><td>`GET /api/continuous-matrix`</td><td>200</td><td>92 ms</td><td>OOS artifact has an older schema (no `rows`), so the OOS grid is empty until `wr_matrix --reuse-capture` runs (BLOCKED)</td></tr>
+<tr><td>`GET /api/history/days`</td><td>200</td><td>102 ms</td><td>1 day, 30 predictions, 1 resolved</td></tr>
+<tr><td>`GET /api/analyses?limit=60`</td><td>200</td><td>71 ms</td><td>1 record: BTC tf2 `SELL` conf 0.531, lock `pl-b03bcb59322b`, status `done`</td></tr>
+<tr><td>`GET /api/genesis/status`</td><td>200</td><td>36 ms</td><td>pool 10, generation_count 20, active 2</td></tr>
+<tr><td>`GET /api/price-action/BTC?tf2`</td><td>200</td><td>1408 ms</td><td>117 events; descending-triangle `level` 58576.15; 79/79 rejected rows carry `step2_reason`; UTC and IST stamps on every row; flat agreement `{compared 12, max_bps 0.0, agree true}`</td></tr>
+<tr><td>`GET /api/brain/status`</td><td>200</td><td>1243 ms</td><td>anatomy `ready`; classes include `Kenyon_Cell` (no `Kenyon_C` key); pathways carry a source on every row (`ME>LO → ME`); `mutation` `brain_generation 0`, `mutations_applied 0`</td></tr>
+<tr><td>`GET /api/news/BTC`</td><td>200</td><td>15826 ms</td><td>`pass_snapshot {polarity 0.0, value 0.0, as_of}`; `count 0`, `expired 0` (simulated feed)</td></tr>
+<tr><td>`POST /api/agents/local/retry`</td><td>200</td><td>446 ms</td><td>local agent retry</td></tr>
+<tr><td>`POST /api/analyse/BTC?tf2`</td><td>200</td><td>34 ms (returns queued; run completes in background)</td><td>stages `formulas → … → final`; completed within about 90 s</td></tr>
+</table>
+<p><b>WHY panels (BTC tf2, <code>POST /api/explain</code>, views formulas / emotion / news / physics):</b> all four print the same call: <code>long (buy)</code>, entry about 60296, <code>SL 60249.13</code>, ratio TP:SL 0.82, and <code>SL &lt; entry &lt; TP</code> holds. They do not agree with the on-demand ANALYSE lock (<code>SELL</code>, entry 59993.56, TP 57739.54, SL 61120.58, ratio 2.0). The explainer reads the periodic display card, not the lock. Recorded as an open finding, not fixed in this run.</p>
+<p><b>News:</b> the live feed is simulated, so PAXG vs crypto sign is verified offline only (400 seeded samples: PAXG +1, BTC/ETH/SOL/BNB −1), not on live headlines. <code>/api/news/{symbol}</code> takes about 15 s per call on this sandbox; latency not yet profiled.</p>
+<p><b>Blocked (offline sandbox, no cache):</b> <code>wr_noflat</code>, <code>wr_matrix --reuse-capture</code>, <code>wr_continuous</code>, <code>tier_wf</code> (<code>backtest/cache/</code> absent; Binance returns HTTP 000 from this sandbox). <code>FORMULA LAB tf2–tf5</code> is DONE on the verified code path (<code>TF_ORDER</code>) and remains data-gated.</p>
+<p><b>P17 (BBIR):</b> BLOCKED on a reference temperature. The Planck exponent has no dimensionless reference on this tape (x_high about 125–150, t_market about 1000× below h·ν), so the ratio saturates near ±0.7616. The math is unchanged; the UI names this in the P17 description.</p></article><article><h1 class="doc-title">API_SETUP.md</h1><h3>API Setup Guide</h3>
 <h4>1. Gemini API (Primary Agent)</h4>
 <p>1. Go to https://aistudio.google.com/app/apikey</p>
 <p>2. Click &quot;Create API Key&quot;</p>
