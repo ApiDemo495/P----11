@@ -1500,7 +1500,9 @@ class FlyWireBrain:
         try:
             # ── class histogram (cheap, already in hand)
             classes, counts = np.unique(self.cls, return_counts=True)
-            class_names = [str(c) for c in classes]
+            # an empty cell_class used to print as a blank chip and a blank
+            # pathway source ("→ +2192 excitatory") — name it, don't hide it
+            class_names = [str(c).strip() or "unlabeled" for c in classes]
             k = len(class_names)
             cls_code = np.searchsorted(classes, self.cls).astype(np.int32)
 

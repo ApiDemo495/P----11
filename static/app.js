@@ -65,7 +65,10 @@ const P_LOGIC = {
   14:"Casimir Effect of Liquidity Gaps — liquidity-gap pressure",
   15:"Doppler Shift of Momentum Signals — leader-lag momentum",
   16:"Relativistic Time Dilation of Market Perception — time-dilation factor",
-  17:"Black Body Information Radiation — Planck intensity ratio, hot/cold vs baseline",
+  // BLOCKED (reference temp): the Planck exponent has no dimensionless
+  // reference temperature on this tape (x_high ≈ 125–150, t_market ≈ 1000×
+  // below h·ν), so the ratio saturates near ±0.7616 by construction.
+  17:"Black Body Information Radiation — Planck intensity ratio, hot/cold vs baseline (saturates near ±0.7616: no dimensionless reference temperature yet — BLOCKED)",
   18:"Topological Phase Transition Index — Betti β0/β1 change",
   19:"Gauge Symmetry Price Invariance — final confidence gate ×(1−GSPI)",
   20:"Phonon Dispersion of Order Book Vibrations — book oscillation",
@@ -3747,9 +3750,9 @@ function renderLedger() {
       <td class="mono acc-up">${st.wins}</td><td class="mono acc-dn">${st.losses}</td>
       <td class="mono">${st.skipped}</td>
       <td class="mono">${rateTxt}</td>
-      <td class="mono" title="mean signed bps per graded window · payoff = avg win ÷ avg loss (bps)">${st.exp_bps != null ? `${st.exp_bps >= 0 ? "+" : ""}${fmt(st.exp_bps, 1)}bp` : "—"}${st.payoff != null ? ` · ×${fmt(st.payoff, 2)}` : ""}</td>
+      <td class="mono" title="mean signed bps per graded window · payoff = avg win ÷ avg loss (bps)">${st.exp_bps != null ? `${st.exp_bps >= 0 ? "+" : ""}${fmt(st.exp_bps, 1)}bp` : "—"}${st.payoff != null ? ` · payoff ${fmt(st.payoff, 2)}× <span class="dim">(avg win ÷ avg loss)</span>` : ""}</td>
       <td class="mono">${st.streak} / ${st.best_streak}</td>
-      <td class="mono">${(st.last20 || []).map(r => r === "win" ? "W" : "L").join("") || "·"}</td>
+      <td class="mono">${(st.last20 || []).map(r => r === "win" ? "W" : r === "loss" ? "L" : "·").join("") || "·"}</td>
     </tr>`;
   }).join("");
   const pooled = Object.entries(led.pooled || {}).map(([tf, st]) =>
@@ -3758,11 +3761,17 @@ function renderLedger() {
   const ll = $("#led-live");
   if (ll) {
     if (led.last_settle_ago_s != null) {
+      // Skips = abstain ("skip") + barrier-less ("ungraded"): both are
+      // non-grades and both are named, so the total equals the row sum.
+      const t = led.totals || {};
+      const abst = t.skip ?? 0, ung = t.ungraded ?? 0;
+      const lg = led.last_graded || {};
       ll.textContent =
-        `${led.settle_calls} settles · last ${led.last_settle_ago_s}s ago` +
-        ` (${led.last_settle?.tf || ""} ${led.last_settle?.result || ""})` +
-        ` · totals ${led.totals?.win ?? 0}W/${led.totals?.loss ?? 0}L/${led.totals?.skip ?? 0}skip` +
-        ` · rows ${led.rows_total ?? 0}`;
+        `${led.settle_calls} settles · newest settle ${led.last_settle_ago_s}s ago` +
+        ` (${(led.last_settle?.tf || "").toUpperCase()} ${led.last_settle?.result || ""})` +
+        (lg.tf ? ` · newest graded ${lg.ago_s}s ago (${lg.tf.toUpperCase()} ${lg.result})` : " · no graded row yet") +
+        ` · ${t.win ?? 0}W / ${t.loss ?? 0}L / ${abst + ung} skipped` +
+        ` (${abst} abstain + ${ung} ungraded) · rows ${led.rows_total ?? 0}`;
     } else {
       ll.textContent =
         "no window settled yet — each call expires at its stated deadline; unresolved expiry is a loss, later price moves do not change the grade (needs n≥20 to speak a rate)";
@@ -3790,12 +3799,12 @@ function renderHindsight() {
       <div class="kv"><span>graded (n≥${h.min_decided})</span><b>${enough.length}</b></div>
       <div class="kv"><span>not enough windows</span><b>${per.length - enough.length}</b></div>
       <div class="kv"><span>inverted (z≤−3, n≥16)</span><b>${inverted.length}</b></div>
-      <div class="kv"><span>cadence</span><b>${Object.entries(h.cadence || {}).map(([k, v]) => k.toUpperCase() + " " + v).join(" · ")}</b></div>
+      <div class="kv"><span>cadence</span><b>${Object.entries(h.cadence || {}).map(([k, v]) => k.toUpperCase() + " every " + v).join(" · ")}</b></div>
     </div>
     <table class="tbl" style="margin-top:6px">
-      <thead><tr><th>SUBJECT</th><th>n</th><th>HITS</th><th>MISSES</th><th>RATE</th><th>z</th><th>MULT</th><th>NOTE</th></tr></thead>
+      <thead><tr><th>SUBJECT</th><th>TF</th><th>n</th><th>HITS</th><th>MISSES</th><th>RATE</th><th>z</th><th>MULT</th><th>NOTE</th></tr></thead>
       <tbody>${damped.map(e => `<tr class="${e.inverted ? "acc-dn" : ""}">
-        <td>${esc(e.label)}</td><td>${e.n}</td><td class="acc-up">${e.hits}</td>
+        <td>${esc(e.label)}</td><td class="mono">${esc(String(e.tf || "—").toUpperCase())}</td><td>${e.n}</td><td class="acc-up">${e.hits}</td>
         <td class="acc-dn">${e.misses}</td><td>${Math.round(e.rate * 100)}%</td>
         <td>${e.z}</td><td><b>${e.multiplier}</b></td>
         <td class="dim">${esc(e.changes_note || "")}</td></tr>`).join("")}</tbody>
@@ -3815,8 +3824,8 @@ function renderMeta() {
   const bits = gauge && gauge.ready ? gauge.bits : null;
   el.innerHTML = `
     <div class="kv-row">
-      <div class="kv"><span>settled rows</span><b>${m.n}</b></div>
-      <div class="kv"><span>40-window record</span><b>${rec.rate != null ? Math.round(rec.rate * 100) + "%" : "—"}${rec.takeover ? " · ✓ TAKEOVER" : ""}</b></div>
+      <div class="kv"><span>settled rows <i class="dim">(raw, incl. skips)</i></span><b>${m.n}</b></div>
+      <div class="kv"><span>40-window record <i class="dim">(graded picks, n=${rec.n ?? 0} of 40${(rec.n ?? 0) < 40 ? " — under 40, no verdict yet" : ""})</i></span><b>${rec.rate != null ? Math.round(rec.rate * 100) + "%" : "—"}${rec.takeover ? " · ✓ TAKEOVER" : ""}</b></div>
       <div class="kv"><span>predictability</span><b title="${bits != null && bits < 0.001 ? "0.000 bit = no measurable signal in the window yet (H₂ at or above 1 bit); it rises when outcomes become predictable" : ""}">${bits != null ? bits.toFixed(3) + " bit" : (gauge?.note || "needs 40 windows")}</b></div>
       <div class="kv"><span>calib a · b</span><b>${ev.calib_a ?? "—"} · ${ev.b ?? "—"}</b></div>
     </div>
@@ -4792,27 +4801,30 @@ async function loadBrains() {
     try {
       const mut = bst?.mutation || {};
       const chip = $("#nn-chip");
-      if (chip && nn) {
-        chip.textContent = `gen ${mut.brain_generation ?? 0} · mut ${mut.mutations_applied ?? 0}`;
+      // the chip hydrates from the brain status alone (it used to wait on
+      // the NN status too, so a failed NN call left "loading…" forever)
+      if (chip && (bst || nn)) {
+        chip.textContent = `GEN ${mut.brain_generation ?? 0} · MUT ${mut.mutations_applied ?? 0}`;
         chip.style.color = "var(--green)";
         chip.style.border = "1px solid var(--green)";
       }
       const wrap = $("#nn-mut");
-      if (wrap && nn) {
-        const att = nn.feature_attributions || {};
+      if (wrap) {
+        const nnx = nn || {};   // NN status may fail alone; never hang on "loading…"
+        const att = nnx.feature_attributions || {};
         const top = Object.entries(att).slice(0, 6)
           .map(([k, v]) => `${esc(k)} ${v >= 0 ? "+" : ""}${v}`).join(" · ");
         wrap.innerHTML = `
-          <div class="kv"><span>nn_version</span><b>${esc(nn.nn_version || "—")}${nn.pretrained === false ? ' <span class="dim">(online-only)</span>' : ""}</b></div>
-          <div class="kv"><span>online_updates</span><b>${nn.online_updates ?? 0}</b></div>
-          <div class="kv"><span>rolling_nn_wr</span><b>${nn.rolling_nn_wr != null ? Math.round(nn.rolling_nn_wr * 100) + "%" : "—"} <span class="dim">n=${nn.rolling_n ?? 0}</span></b></div>
-          <div class="kv"><span>loss_ema</span><b>${nn.loss_ema ?? "—"}</b></div>
-          <div class="kv"><span>brain_generation</span><b>${mut.brain_generation ?? 0}</b></div>
-          <div class="kv"><span>mutations_applied</span><b>${mut.mutations_applied ?? 0}</b></div>
-          <div class="kv"><span>active_dominant_circuit</span><b>${esc(mut.active_dominant_circuit || "—")}</b></div>
-          <div class="kv"><span>brain_wr_delta</span><b>${mut.brain_wr_delta != null ? (mut.brain_wr_delta >= 0 ? "+" : "") + mut.brain_wr_delta : "—"}</b></div>
-          <div class="kv"><span>consolidated_wr</span><b>${mut.consolidated_wr != null ? Math.round(mut.consolidated_wr * 100) + "%" : "—"}</b></div>
-          <div class="kv"><span>mutation_rollback</span><b>${mut.mutation_rollback ?? 0}${(mut.mutation_rollback ?? 0) > 0 ? ' <span class="dim">· plastic reverted to last promoted checkpoint</span>' : ""}</b></div>
+          <div class="kv"><span>nn_version</span><b>${esc(nnx.nn_version || "—")}${nnx.pretrained === false ? ' <span class="dim">(online-only)</span>' : ""}</b></div>
+          <div class="kv"><span>online_updates</span><b>${nnx.online_updates ?? 0}</b></div>
+          <div class="kv"><span>rolling_nn_wr</span><b>${nnx.rolling_nn_wr != null ? Math.round(nnx.rolling_nn_wr * 100) + "%" : "—"} <span class="dim">n=${nnx.rolling_n ?? 0}</span></b></div>
+          <div class="kv"><span>loss_ema</span><b>${nnx.loss_ema ?? "—"}</b></div>
+          <div class="kv"><span>brain generation</span><b>${mut.brain_generation ?? 0}</b></div>
+          <div class="kv"><span>mutations applied</span><b>${mut.mutations_applied ?? 0}</b></div>
+          <div class="kv"><span>dominant circuit</span><b>${esc(mut.active_dominant_circuit || "—")}</b></div>
+          <div class="kv"><span>brain WR delta</span><b>${mut.brain_wr_delta != null ? (mut.brain_wr_delta >= 0 ? "+" : "") + mut.brain_wr_delta : "—"}</b></div>
+          <div class="kv"><span>consolidated WR</span><b>${mut.consolidated_wr != null ? Math.round(mut.consolidated_wr * 100) + "%" : "—"}</b></div>
+          <div class="kv"><span>mutation rollback</span><b>${mut.mutation_rollback ?? 0}${(mut.mutation_rollback ?? 0) > 0 ? ' <span class="dim">· plastic reverted to last promoted checkpoint</span>' : ""}</b></div>
           <div class="kv"><span>mutation mode</span><b>${esc(mut.mode || "parent")}${mut.shadow_active ? " · shadow trial" : ""}</b></div>`;
         const attrEl = $("#nn-attr");
         if (attrEl) {
@@ -4948,9 +4960,14 @@ async function loadBrains() {
           });
           const keep = dbMatrixKeep(cls.slice(0, 24).map(c => c[0]),
                                     bTotals, 10);
-          const ki = keep.map(c => bclasses.indexOf(c)).filter(x => x >= 0);
-          const matrix = bmatrix.filter((_, r) => ki.includes(r))
-            .map(row => ki.map(ci => row[ci]));
+          // Rows AND columns follow the same `keep` order as the headers.
+          // (Was: rows filtered in the block's original order while the
+          // labels used keep order, so "Kenyon_Cell" was printed beside
+          // another class's numbers — the Kenyon_C 0.00 mismatch.)
+          const keepNames = keep.filter(c => bclasses.indexOf(c) >= 0);
+          const ki = keepNames.map(c => bclasses.indexOf(c));
+          const matrix = ki.map(ri => ki.map(ci => bmatrix[ri]?.[ci]));
+          keep.length = 0; keepNames.forEach(c => keep.push(c));
           // NUMERIC, NEVER A PLACEHOLDER (report: "cell class still ---"):
           // a real measured 0 prints 0.00, a missing cell says n/a — the
           // table can no longer look half-empty when it is fully computed.
@@ -4981,8 +4998,8 @@ async function loadBrains() {
                 .map(([k, n]) => `<div class="kv"><span>side ${esc(k)}</span><b>${n.toLocaleString()}</b></div>`).join("")}
             </div>
             <div class="hint">cell_class × cell_class summed |W| (log colour) — top10 classes</div>
-            <div style="overflow-x:auto"><table class="blk-matrix"><tr><th></th>${keep.map(c => `<th title="${esc(c)}">${esc(c).slice(0, 8)}</th>`).join("")}</tr>
-              ${matrix.map((row, r) => `<tr><th title="${esc(keep[r])}">${esc(keep[r]).slice(0, 8)}</th>${row.map(cellv).join("")}</tr>`).join("")}
+            <div style="overflow-x:auto"><table class="blk-matrix"><tr><th></th>${keep.map(c => `<th class="cls-name" title="${esc(c)}">${esc(c)}</th>`).join("")}</tr>
+              ${matrix.map((row, r) => `<tr><th class="cls-name" title="${esc(keep[r])}">${esc(keep[r])}</th>${row.map(cellv).join("")}</tr>`).join("")}
             </table></div>
             ${an.top_cell_types && Object.keys(an.top_cell_types).length ? `<div class="hint">top cell types: ${Object.entries(an.top_cell_types).slice(0, 8).map(([t, n]) => `${esc(t)} (${n})`).join(" · ")}</div>` : ""}`;
         } else if (an.state === "computing") {
@@ -5071,9 +5088,12 @@ async function loadBrains() {
             ? ` ${vis.hidden} all-zero class column${vis.hidden > 1 ? "s" : ""} hidden (Σ|drive| = 0); showing top ${kx.length} of ${vis.nonzero}.`
             : ` showing top ${kx.length} of ${vis.nonzero}.`;
           cmEl.innerHTML = `<div style="overflow-x:auto"><table class="blk-matrix">
-            <tr><th>channel</th>${kx.map(ci => `<th title="${esc(cm.classes[ci])}">${esc(cm.classes[ci]).slice(0, 8)}</th>`).join("")}</tr>
-            ${cm.matrix.slice(0, 30).map((row, ci) =>
-              `<tr><th title="${esc(cmap[ci]?.name || ("ch" + (ci + 1)))}">${esc(cmap[ci]?.name || ("ch" + (ci + 1)))}</th>${kx.map(cki => cellv(row[cki])).join("")}</tr>`).join("")}
+            <tr><th>channel</th>${kx.map(ci => `<th class="cls-name" title="${esc(cm.classes[ci])}">${esc(cm.classes[ci])}</th>`).join("")}</tr>
+            ${cm.matrix.slice(0, 30).map((row, ci) => {
+              // one numbering everywhere: ch1…ch30 (1-based), name beside it
+              const lab = `ch${ci + 1}` + (cmap[ci]?.name ? ` · ${cmap[ci].name}` : "");
+              return `<tr><th class="cls-name" title="${esc(lab)}">${esc(lab)}</th>${kx.map(cki => cellv(row[cki])).join("")}</tr>`;
+            }).join("")}
           </table></div>
           <div class="hint">${esc(cm.note || "")} — green = net excitatory push, red = inhibitory.${zeroNote}</div>`;
         }
@@ -5092,7 +5112,7 @@ async function loadBrains() {
         const fo = fw.formulas || {};
         wx.innerHTML = `
           <div class="logic" style="line-height:1.7">
-            <b>1 · Projection (0–29)</b> — each formula's signed value is written onto its ON/OFF antennal-lobe channels (685 ALPNs, sorted groups). Dominant inputs now: <b>${esc(topIn)}</b><br/>
+            <b>1 · Projection (ch1–ch30)</b> — each formula's signed value is written onto its ON/OFF antennal-lobe channels (685 ALPNs, sorted groups). Dominant inputs now: <b>${esc(topIn)}</b><br/>
             <b>2 · Kenyon cells (≈5,177)</b> — sparse ReLU code, top 5 % survive every hop (APL). Active now: <b>${wo?.kc_active ?? "—"}</b><br/>
             <b>3 · Dopamine gates</b> — PAM up with +drg, PPL1 up with −drg; RPE learning only. Now: <b>drg ${fx(dop.drg, 3)} · E ${fx(dop.E, 3)} · α ${fx(dop.alpha, 3)}</b><br/>
             <b>4 · MBON outputs</b> — approach {ACh,GABA} vs avoid {Glu}: <b>${wo ? `${fx(wo.approach, 4)} vs ${fx(wo.avoid, 4)}` : "—"}</b><br/>
@@ -5849,6 +5869,16 @@ function _cmStreakClass(v) {
   if (v == null) return "cm-na";
   return v <= 4 ? "cm-hot" : v <= 7 ? "cm-warm" : "cm-cold";
 }
+// Average cell lookup. The pooled summaries name their fields wr / net_bp /
+// streak / wins / losses; the grid asks for wr1 / net1 / streak / wl. Map
+// the grid's names onto what the payload has, and never print a blank.
+function _cmAvgVal(av, key) {
+  if (!av) return null;
+  if (key === "wr1") return av.wr1 ?? av.wr ?? null;
+  if (key === "net1") return av.net1 ?? av.net_bp ?? null;
+  if (key === "wl") return av.wins != null ? `${av.wins}/${av.losses ?? 0}` : null;
+  return av[key] ?? null;
+}
 function _cmGridHtml(m, metric, fmt, clsFn, opts) {
   opts = opts || {};
   const assets = m.assets || [];
@@ -5868,16 +5898,15 @@ function _cmGridHtml(m, metric, fmt, clsFn, opts) {
         `title="${a} ${t.toUpperCase()} — slots ${r.slots ?? "?"} · abst ${r.abst ?? 0} · click to open this cell">${fmt(v)}</button></td>`;
     });
     const av = avgs ? avgs[a] : null;
-    const avgV = av ? av[opts.avgMetric || metric] : null;
-    h += `<td class="cm-avg">${fmt(avgV)}</td></tr>`;
+    h += `<td class="cm-avg">${fmt(_cmAvgVal(av, opts.avgMetric || metric))}</td></tr>`;
   });
   h += `</tbody><tfoot><tr><th class="cm-lbl">avg</th>`;
   const cavg = m.col_avgs || {};
   tfs.forEach(t => {
-    const cv = cavg[t] ? cavg[t][opts.avgMetric || metric] : null;
+    const cv = _cmAvgVal(cavg[t], opts.avgMetric || metric);
     h += `<td class="cm-avg">${fmt(cv)}</td>`;
   });
-  const all = (m.all25 || {})[opts.avgMetric || metric];
+  const all = _cmAvgVal(m.all25, opts.avgMetric || metric);
   h += `<td class="cm-avg cm-all">${fmt(all)}</td></tr></tfoot></table>`;
   return h;
 }
@@ -5906,7 +5935,9 @@ function _cmLiveHtml(m) {
   const pct = (w, n) => n ? (w / n * 100).toFixed(1) + "%" : "n/a";
   const bp = v => v == null ? "—" : (v > 0 ? "+" : "") + Number(v).toFixed(1);
   const axesTfs = live.tfs || m.tfs || [];
-  const axesAssets = live.assets || m.assets || [];
+  // same row order as the OOS grid (was live.assets: BTC,PAXG,ETH,BNB,SOL
+  // vs OOS BNB,BTC,ETH,PAXG,SOL) so the two matrices read top-to-bottom alike
+  const axesAssets = m.assets || live.assets || [];
   let h = `<div class="cm-block"><div class="panel-h">LIVE settled ` +
     `(sealed locks · abstention OFF · n = graded settles)</div>` +
     `<table class="cm-grid"><thead><tr><th class="cm-lbl"></th>` +
@@ -6759,6 +6790,23 @@ function paAnatomySvg(ev) {
       bull ? "BULL" : "BEAR"}</text>`);
 }
 
+// Readable form of sources.agreement — a map of source label to
+// {status, compared, max_bps, agree} (was printed as raw JSON).
+function paAgreementText(a) {
+  if (!a || typeof a !== "object") return "agreement: n/a";
+  const parts = Object.entries(a).map(([label, v]) => {
+    const name = String(label).replace(/_/g, " ");
+    if (!v || typeof v !== "object") return `${name}: ${v}`;
+    if (v.status === "unavailable") return `${name}: unavailable${v.why ? " (" + v.why + ")" : ""}`;
+    const bits = [];
+    if (v.compared != null) bits.push(`${v.compared} bars`);
+    if (v.max_bps != null) bits.push(`max gap ${Number(v.max_bps).toFixed(2)} bps`);
+    if (v.agree != null) bits.push(v.agree ? "agree" : "DISAGREE");
+    return `${name}: ${bits.join(", ") || v.status || "n/a"}`;
+  });
+  return parts.length ? `agreement — ${parts.join(" · ")}` : "agreement: n/a";
+}
+
 function renderPaTop7(r) {
   const box = document.getElementById("pa-top7");
   if (!box) return;
@@ -6777,7 +6825,18 @@ function renderPaTop7(r) {
   const forming = evs.filter(e => !verified.includes(e));
   const byProx = (a, b) => near(a) - near(b) ||
     (Number(b.bar_t || 0) - Number(a.bar_t || 0));
-  const top = [...verified.sort(byProx), ...forming.sort(byProx)].slice(0, 7);
+  // Dedupe: the same structure reported on several bars (or repeated on
+  // a stale candle) produced identical cards. Key on what the card shows.
+  const seen = new Set();
+  const uniq = [...verified.sort(byProx), ...forming.sort(byProx)].filter(e => {
+    const k = [e.pattern || e.type, e.direction,
+      Number(e.required_trigger_price || 0).toFixed(6),
+      Number(near(e)).toFixed(4)].join("|");
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  const top = uniq.slice(0, 7);
   if (!top.length) {
     box.innerHTML = `<span class="dim">no live formations — refresh the tape</span>`;
     return;
@@ -6887,13 +6946,23 @@ async function loadPriceAction() {
           : `<span class="badge s2 ${e.step2_ok ? "ok" : "bad"}">S2 ${e.step2_ok ? "PASS" : "FAIL"}</span>`;
         const trig = Number.isFinite(Number(e.required_trigger_price))
           ? fmt(Number(e.required_trigger_price)) : "—";
-        const ts = [e.created_utc, e.confirmed_ist].filter(Boolean)
-          .join(" · ") || e.created_ist || "—";
+        // UTC and IST side by side for the structure bar; confirmation
+        // stamps appended when the close has happened.
+        const utc = e.created_utc || "—";
+        const ist = e.created_ist || "—";
+        const cnf = e.confirmed_utc
+          ? `<div class="dim">confirmed ${esc(e.confirmed_utc)} · ${esc(e.confirmed_ist || "")}</div>` : "";
+        const ts = `<div>${esc(utc)}</div><div class="dim">${esc(ist)}</div>${cnf}`;
+        // Every rejected / S2-FAIL row says WHY (step2_reason); a row that
+        // never reached Step 2 says so instead of printing nothing.
+        const why = e.step2_ok === false || /REJECTED/.test(e.status || "")
+          ? `<div class="dim" style="font-size:10px;white-space:normal;max-width:220px">${
+              esc(e.step2_reason || "rejected at Step 1 — no Step-2 reason recorded")}</div>` : "";
         return `<tr><td>${e.type || ""}</td>` +
           `<td>${e.detail || e.pattern || "—"}</td><td>${lvl}</td><td>${dir}</td>` +
           `<td>${delta}</td><td>${b1}${b2}</td><td>${trig}</td>` +
           `<td style="font-size:10px;white-space:nowrap">${ts}</td>` +
-          `<td>${e.status || ""}</td></tr>`;
+          `<td>${e.status || ""}${why}</td></tr>`;
       }).join("");
     }
     const fc = r.forecast || {};
@@ -6920,7 +6989,7 @@ async function loadPriceAction() {
     const src = r.sources || {};
     $("#pa-src").textContent =
       `sources: ${src.a || ""} · ${src.b || ""}` +
-      (src.agreement ? ` · agreement ${JSON.stringify(src.agreement)}` : "");
+      (src.agreement ? ` · ${paAgreementText(src.agreement)}` : "");
     drawPaChart(r);
     drawPaStructChart(r, sym, tf);   // Part 6: OB/FVG/swings/sweep/trigger overlays
   } catch (e) {

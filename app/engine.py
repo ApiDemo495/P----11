@@ -4181,7 +4181,8 @@ class PredictionEngine:
 
     # cadence per advice §8.3: 4-hourly for 22/44 min, daily for 130/247
     _HINDSIGHT_CADENCE = {"tf1": 4 * 3600, "tf2": 4 * 3600,
-                          "tf3": 24 * 3600, "tf4": 24 * 3600}
+                          "tf3": 24 * 3600, "tf4": 24 * 3600,
+                          "tf5": 24 * 3600}   # 360-min horizon: daily, like 130/247
     HINDSIGHT_MIN_DECIDED = 8          # advice §8.3
     HINDSIGHT_INVERT_Z = -3.0          # invert only at z ≤ −3 …
     HINDSIGHT_INVERT_MIN_N = 16        # … with ≥ 16 decided windows
@@ -4244,6 +4245,7 @@ class PredictionEngine:
                             f"damped {label} ×{g['multiplier']}: "
                             f"{g['hits']}/{g['n']}"
                             + (" · INVERTED" if g["inverted"] else ""))
+                    entry["tf"] = tf          # F97/F98/brain repeat across TFs
                     k = f"{symbol}|{tf}|{label}"
                     prev = per.get(k)
                     if prev is None or entry.get("n", 0) >= prev.get("n", 0):

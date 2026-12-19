@@ -1024,3 +1024,11 @@ canvas { max-width: 100%; }
 
 /* Phase-4: long physics/emotion key names wrap at any character instead of clipping mid-word */
 .logic, .kv span { overflow-wrap: anywhere; }
+
+/* DB BRAIN kv labels wrap instead of clipping (BRAIN_GENERATIO…) */
+#nn-mut .kv span { white-space: normal; overflow-wrap: anywhere; }
+
+/* DB BRAIN matrices: full cell-class names wrap instead of being cut to
+   8 characters (Kenyon_Cell was shown as "Kenyon_C"). */
+.blk-matrix th.cls-name { white-space: normal; max-width: 9em; word-break: break-word;
+  font-size: 9px; line-height: 1.15; }

@@ -506,6 +506,27 @@ class PriceChart {
     const levelYs = levels.map(L => ({ L, y: (L.p >= lo && L.p <= hi) ? Y(L.p) : null }));
     const crowded = L => levelYs.some(o => o.L !== L && o.y != null &&
       Math.abs(o.y - Y(L.p)) < 14);
+    // Right-edge tags: spread vertically so no two tags overlap (TP2/TP2,
+    // TP/TF60m, ZONE ▲ on a phone canvas used to print on top of each
+    // other). Each tag keeps >= 12 px from the previous one; the sorted
+    // stack is pushed down, then pulled back inside the plot.
+    const inRange = levels.filter(L => L.p >= lo && L.p <= hi);
+    const tagY = new Map();
+    {
+      const ord = inRange.slice().sort((a, b) => Y(a.p) - Y(b.p));
+      let prev = -Infinity;
+      for (const L of ord) {
+        const y = Math.max(Y(L.p), prev + 12);
+        tagY.set(L, y); prev = y;
+      }
+      const over = prev - (padT + priceH - 4);
+      if (over > 0) for (const L of ord.slice().reverse()) {
+        const y = Math.min(tagY.get(L), (ord[ord.indexOf(L) + 1]
+          ? tagY.get(ord[ord.indexOf(L) + 1]) - 12 : padT + priceH - 4));
+        tagY.set(L, y);
+      }
+    }
+    const narrow = (W || 0) < 380;
     for (const L of levels) {
       if (L.p < lo || L.p > hi) { offScale.push(L); continue; }
       const y = Y(L.p);
@@ -514,11 +535,16 @@ class PriceChart {
       g.beginPath(); g.moveTo(padL, y); g.lineTo(padL + plotW, y); g.stroke();
       g.setLineDash([]); g.globalAlpha = 1;
       if (!spark && L.label) {
+        const ty = tagY.get(L) ?? y;
         g.font = "bold 9px ui-monospace,monospace";
-        g.fillRect(padL + plotW + 1, y - 8, padR - 3, 15);
+        g.fillStyle = L.color; g.globalAlpha = .9;
+        g.fillRect(padL + plotW + 1, ty - 8, padR - 3, 15);
+        g.globalAlpha = 1;
         g.fillStyle = "#0b0b14";
-        g.fillText(L.label, padL + plotW + 4, y + 3);
-        if (!compact && !crowded(L)) { g.fillStyle = L.color; g.fillText(`${L.label} ${pcFmt(L.p, dec)}`, padL + 4, y - 3); }
+        g.fillText(L.label, padL + plotW + 4, ty + 3);
+        // left-side "LABEL price" repeats the right tag; on phone-width
+        // canvases keep only the right tag so the two never collide
+        if (!compact && !narrow && !crowded(L)) { g.fillStyle = L.color; g.fillText(`${L.label} ${pcFmt(L.p, dec)}`, padL + 4, y - 3); }
         g.font = "11px ui-monospace,monospace";
       }
     }

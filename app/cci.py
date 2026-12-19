@@ -79,8 +79,8 @@ def _renorm_clamped(w: dict) -> None:
         total = sum(w.values())
         if total <= 0:
             return
-        for fid in w:
-            w[fid] = max(WEIGHT_MIN, min(WEIGHT_MAX, w[fid] / total))
+        for fid, val in list(w.items()):
+            w[fid] = max(WEIGHT_MIN, min(WEIGHT_MAX, val / total))
         if abs(sum(w.values()) - 1.0) < 1e-12:
             return
 

@@ -1251,6 +1251,9 @@ def verify_events(events: list[dict], bars_a: list[dict],
         if not src_ok:
             ev["status"] = "REJECTED (SOURCE MISMATCH)"
             ev["step2_ok"] = False
+            ev["step2_decided"] = True
+            ev["step2_reason"] = ("not evaluated: the two price sources "
+                                  "disagree beyond the 0.05% tolerance")
             continue
         direction = int(ev.get("direction") or 0)
         level = ev.get("level")
@@ -4193,7 +4196,7 @@ def _d_asc_triangle(ctx: _PaRegCtx) -> list[dict]:
     lo = min(ctx.ls[-seg:])
     flat_top = abs(sh) < 0.15 * ctx.atr and sl > 0
     if flat_top and hi > lo:
-        return [_pev(ctx, "PATTERN", 1, pattern="Ascending Triangle",
+        return [_pev(ctx, "PATTERN", 1, pattern="Ascending Triangle", level=hi,
                     detail=f"ascending triangle — flat top {hi:.6g}, "
                            "rising floor",
                     bar=ctx.last_i(), step1_kind="classical")]
@@ -4210,7 +4213,8 @@ def _d_desc_triangle(ctx: _PaRegCtx) -> list[dict]:
     lo = min(ctx.ls[-seg:])
     flat_bot = abs(sl) < 0.15 * ctx.atr and sh < 0
     if flat_bot and hi > lo:
-        return [_pev(ctx, "PATTERN", -1, pattern="Descending Triangle",
+        # breakdown trigger = the flat floor; LEVEL/ZONE must never be blank
+        return [_pev(ctx, "PATTERN", -1, pattern="Descending Triangle", level=lo,
                     detail=f"descending triangle — flat floor {lo:.6g}, "
                            "falling ceiling",
                     bar=ctx.last_i(), step1_kind="classical")]

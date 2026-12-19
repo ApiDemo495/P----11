@@ -98,6 +98,7 @@ class SettlementLedger:
             self.last_settle = {}
             self.totals = {"win": 0, "loss": 0, "skip": 0}
             last_row, last_key = {}, ""
+            last_g, last_g_key, last_g_ts = {}, "", 0.0
             for key, values in self.rows.items():
                 for row in values:
                     result = row.get("result", "skip")
@@ -107,6 +108,17 @@ class SettlementLedger:
                     if stamp >= self.last_settle_ts:
                         self.last_settle_ts = stamp
                         last_row, last_key = row, key
+                    # newest GRADED (win/loss) row — shown beside the newest
+                    # settle, which may be an ungraded/skip row
+                    if result in ("win", "loss") and stamp >= last_g_ts:
+                        last_g_ts = stamp
+                        last_g, last_g_key = row, key
+            self.last_graded = {}
+            if last_g:
+                gs_, gt_ = (last_g_key.split("|") + [""])[:2]
+                self.last_graded = {"symbol": gs_, "tf": gt_,
+                                    "result": last_g.get("result"),
+                                    "ago_s": round(time.time() - last_g_ts, 1)}
             if last_row:
                 symbol, tf = (last_key.split("|") + [""])[:2]
                 self.last_settle = {"symbol": symbol, "tf": tf,
@@ -432,6 +444,7 @@ class SettlementLedger:
                 "last_settle_ago_s": (round(time.time() - self.last_settle_ts, 1)
                                       if self.last_settle_ts else None),
                 "last_settle": self.last_settle,
+                "last_graded": getattr(self, "last_graded", {}),
                 "totals": dict(self.totals),
                 "rows_total": rows_total}
 
