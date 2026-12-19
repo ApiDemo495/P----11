@@ -4643,7 +4643,8 @@ async function loadNews() {
     }).join("") +
       `<div class="kv"><span>aggregate <span class="dim">h-weighted</span></span>` +
       `<b style="color:${aggImp >= 0 ? "var(--green)" : "var(--red)"}">${fmt(aggImp, 4)}</b></div>
-      <div class="kv"><span>polarity</span><b>${fmt(d.polarity, 3)}</b></div>
+      <div class="kv"><span>polarity <span class="dim">live${d.as_of ? " " + new Date(d.as_of * 1000).toLocaleTimeString() : ""}</span></span><b>${fmt(d.polarity, 4)}</b></div>
+      ${d.pass_snapshot ? `<div class="kv"><span>polarity <span class="dim">last analysis pass${d.pass_snapshot.as_of ? " " + new Date(d.pass_snapshot.as_of * 1000).toLocaleTimeString() : ""}</span></span><b>${fmt(d.pass_snapshot.polarity, 4)}</b></div>` : ""}
       <div class="kv"><span>NIV live <span class="dim">decayed</span></span>` +
       `<b>${fmt((d.live || {}).niv_live ?? d.niv, 4)}` +
       ` <span class="dim">base ${fmt((d.live || {}).niv_base ?? d.niv, 4)}</span></b></div>`;
@@ -6336,7 +6337,13 @@ function bindTrading() {
           max_order_usdt: Number($("#tr-max").value || 150), max_orders_day: Number($("#tr-cap").value || 4),
           testnet: $("#tr-testnet").checked, enabled: $("#tr-enabled").checked }) });
       toast("trading settings saved (keys masked, stored locally)", "ok");
-    } catch (e) { toast("trading: " + e.message, "err"); }
+    } catch (e) {
+    // Phase-6: a failed status call left "checking exchange minimums…" on
+    // screen forever. Replace the placeholder with the real state.
+    const fl = $("#tr-floors");
+    if (fl) fl.textContent = "exchange filters unavailable (status call failed) — using bundled defaults";
+    toast("trading: " + e.message, "err");
+  }
     loadTrading();
   });
   arm.addEventListener("click", async () => {

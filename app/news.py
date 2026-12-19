@@ -245,6 +245,18 @@ _SEED: list[tuple[str, str, float, int, tuple[str, ...]]] = [
 ]
 
 
+# Per-asset overrides where the same wording has the opposite sign. Gold is
+# the safe haven: "safe-haven demand" is bullish for PAXG and bearish for the
+# crypto majors. Keyed by (template, symbol); everything else uses _SIM_POLARITY.
+_SIM_POLARITY_ASSET: dict[tuple[str, str], float] = {
+    ("Election uncertainty lifts safe-haven {s} demand", "PAXG"): 0.3,
+    ("Election uncertainty lifts safe-haven {s} demand", "BTC"): -0.2,
+    ("Election uncertainty lifts safe-haven {s} demand", "ETH"): -0.2,
+    ("Election uncertainty lifts safe-haven {s} demand", "SOL"): -0.2,
+    ("Election uncertainty lifts safe-haven {s} demand", "BNB"): -0.2,
+}
+
+
 # Declared polarity of every synthetic template (−1 bearish … +1 bullish).
 # Keyed by the template text so the sign can never drift from the wording.
 _SIM_POLARITY: dict[str, float] = {
@@ -668,7 +680,8 @@ class NewsSystem:
         # Phase-4: a synthetic headline's sign is the sign of its WORDING.
         # The old code drew sentiment uniformly at random, so an "outage"
         # headline could score +0.08 and "caution" +0.39.
-        sent = round(_SIM_POLARITY.get(_tpl, 0.0) * self._rng.uniform(0.5, 1.0), 2)
+        pol = _SIM_POLARITY_ASSET.get((_tpl, sym), _SIM_POLARITY.get(_tpl, 0.0))
+        sent = round(pol * self._rng.uniform(0.5, 1.0), 2)
         self.source = "sim"
         self._append({
             "headline": headline,
@@ -863,6 +876,10 @@ class NewsSystem:
             "polarity": round(total, 4),
             "count": len(mine) - n_expired,
             "expired": n_expired,
+            # Phase-5: when this figure was computed. The analysis pass and the
+            # news panel call aggregate() at different times, so the timestamp
+            # is what makes two readings of the same asset comparable.
+            "as_of": round(now, 3),
             "impacts": {tf: round(max(-1.0, min(1.0, impacts[tf])), 4)
                         for tf in TF_ORDER},
             "source": self.source,

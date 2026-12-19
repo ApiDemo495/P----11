@@ -1190,7 +1190,15 @@ async def news_feed(symbol: str) -> JSONResponse:
         return JSONResponse({"ok": False, "error": "unknown symbol"},
                             status_code=400)
     await asyncio.to_thread(engine.news.refresh)   # top up the sim stream
-    return JSONResponse({"ok": True, **engine.news.aggregate(symbol)})
+    body = {"ok": True, **engine.news.aggregate(symbol)}
+    # Phase-5: the last analysis-pass reading for this asset, with its own
+    # timestamp, so the panel can show both numbers and say which is which.
+    snap = (getattr(engine, "_news_snap", None) or {}).get(symbol)
+    if snap:
+        body["pass_snapshot"] = {"polarity": snap.get("polarity"),
+                                 "value": snap.get("value"),
+                                 "as_of": snap.get("as_of")}
+    return JSONResponse(body)
 
 
 def _candle_history_revision(bars: list[dict], *, mode: str = "",

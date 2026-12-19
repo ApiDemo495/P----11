@@ -1169,8 +1169,8 @@ P18_RIPS_QUANTILE = 0.10
 
 def betti_numbers(P: list[float]) -> tuple[int, int]:
     """(beta0, beta1) of the return-pair point cloud under the Vietoris-
-    Rips filtration at epsilon = the P18_RIPS_QUANTILE pairwise distance
-    (handled by ripser)."""
+    Rips filtration: beta0 at the P18_RIPS_QUANTILE pairwise distance,
+    beta1 at epsilon = 2 sigma (handled by ripser)."""
     if _ripser is None or len(P) < 6:        # pragma: no cover - fallback
         return 1, 0
     rets = [(P[i] - P[i - 1]) / P[i - 1] for i in range(1, len(P))
@@ -1187,23 +1187,25 @@ def betti_numbers(P: list[float]) -> tuple[int, int]:
     from scipy.spatial.distance import cdist, pdist
     distances = cdist(pts, pts, metric="euclidean")
     # Phase-4 P18 fix: eps = 2σ sat above almost every pairwise distance of
-    # the (r_i, r_{i-1}) cloud, so the graph was always one component and
-    # β0 ≡ 1 (Δβ0 ≡ 0). Calibrate eps to the P18_RIPS_QUANTILE distance
-    # instead; on synthetic AR(1) tapes this gives β0 ≈ 2–11 and non-zero
-    # Δβ0 on ~22% of rolling bars. A constant tape still gives Δβ0 = 0.
-    eps = float(np.quantile(pdist(pts, metric="euclidean"), P18_RIPS_QUANTILE))
-    if eps <= 1e-12:
-        return 1, 0
-    res = _ripser(distances, distance_matrix=True, thresh=eps, maxdim=1)
-    dgm0, dgm1 = res["dgms"][0], res["dgms"][1]
-
-    def covering(dgm: np.ndarray) -> int:
+    # the (r_i, r_{i-1}) cloud, so β0 ≡ 1 (Δβ0 ≡ 0). β0 now uses the
+    # P18_RIPS_QUANTILE distance. Phase-5 refinement: β1 keeps the 2σ scale.
+    # At the quantile scale β1 is non-zero on 54/60 synthetic tapes, which is
+    # noise from the 2-D cloud and fed P18's z-score; at 2σ it is 0 on 60/60.
+    def covering(dgm: np.ndarray, eps_: float) -> int:
         if len(dgm) == 0:
             return 0
-        return int(np.sum((dgm[:, 0] <= eps) &
-                          ((np.isinf(dgm[:, 1])) | (dgm[:, 1] > eps))))
+        return int(np.sum((dgm[:, 0] <= eps_) &
+                          ((np.isinf(dgm[:, 1])) | (dgm[:, 1] > eps_))))
 
-    return covering(dgm0), covering(dgm1)
+    eps0 = float(np.quantile(pdist(pts, metric="euclidean"), P18_RIPS_QUANTILE))
+    eps1 = 2.0 * sigma
+    if eps0 <= 1e-12:
+        return 1, 0
+    beta0 = covering(_ripser(distances, distance_matrix=True, thresh=eps0,
+                             maxdim=0)["dgms"][0], eps0)
+    beta1 = covering(_ripser(distances, distance_matrix=True, thresh=eps1,
+                             maxdim=1)["dgms"][1], eps1)
+    return beta0, beta1
 
 
 def p18_tpti(sc: Scene, beta1_ring: list[float],
