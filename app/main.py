@@ -514,6 +514,11 @@ _BOOT_TS = time.time()
 _heal: dict[str, Any] = {"last": None}
 
 
+def _venues_snapshot() -> dict:
+    from app import venues as _venues
+    return _venues.snapshot()
+
+
 @app.get("/api/health")
 async def health() -> dict:
     import time as _t
@@ -524,6 +529,9 @@ async def health() -> dict:
         "commit": _COMMIT,
         "uptime_s": round(_t.time() - _BOOT_TS, 1),
         "loop_lag_s": _loop_lag["s"],
+        # Phase-0 venue ladder: exact HTTP status per public venue (cached,
+        # refreshed in the background, never blocks this endpoint)
+        "market_venues": _venues_snapshot(),
         # scheduler liveness: a dead/silent GRC clock is the difference
         # between "live board" and "frozen board that still answers HTTP"
         "clock": clock.status(),

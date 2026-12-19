@@ -1,0 +1,89 @@
+name: hydrate-cache
+
+# Manual one-click bridge for environments where market-data hosts are
+# blocked (the Codespace sandbox returns HTTP 000 for every venue).
+# A GitHub-hosted runner has open internet access, so it can:
+#   1. fetch real 1h klines (BTC/ETH/BNB/SOL/PAXG) through the mirror
+#      fetcher in scripts/fetch_binance_mirror.py (source: a GitHub mirror
+#      of data.binance.vision),
+#   2. verify test_audit_whitelist against the hydrated PAXG_1h.csv,
+#   3. run the offline backtests wr_noflat / wr_matrix / wr_continuous /
+#      tier_wf against the hydrated cache,
+#   4. upload the cache + receipts as a run artifact.
+# Nothing is committed back, and no file is faked: a fetch failure fails
+# the job with the real HTTP error in the log.
+
+on:
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: "Space-separated base symbols"
+        required: false
+        default: "BTC ETH BNB SOL PAXG"
+
+permissions:
+  contents: read
+
+jobs:
+  hydrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: install test deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-backtest.txt pytest
+      - name: fetch real 1h klines (archive mirror)
+        env:
+          SYMBOLS: ${{ inputs.symbols }}
+        run: |
+          set -euo pipefail
+          python3 scripts/fetch_binance_mirror.py --source vision --symbols $SYMBOLS | tee fetch.log
+      - name: convert cache to per-day layout for the backtest harness
+        run: |
+          python3 - <<'PY'
+          import csv, os, glob, collections, datetime as dt
+          root = "/tmp/crypto"
+          for path in glob.glob("backtest/cache/*_1h.csv"):
+              sym = os.path.basename(path).split("_")[0]
+              pair = sym + "USDT"
+              by = collections.defaultdict(list)
+              rows = list(csv.reader(open(path)))[1:]
+              for r in rows:
+                  ms = int(float(r[0])) * 1000
+                  day = dt.datetime.utcfromtimestamp(ms / 1000).strftime("%Y-%m-%d")
+                  by[day].append([ms] + r[1:6])
+              for day, rs in by.items():
+                  d = os.path.join(root, "marketData", "unzipped", pair, f"{pair}-1h-{day}")
+                  os.makedirs(d, exist_ok=True)
+                  with open(os.path.join(d, f"{pair}-1h-{day}.csv"), "w", newline="") as fh:
+                      w = csv.writer(fh)
+                      w.writerow(["open_time", "open", "high", "low", "close", "volume"])
+                      w.writerows(rs)
+              print(pair, len(rows), "rows", len(by), "days")
+          PY
+      - name: test_audit_whitelist against hydrated cache
+        run: python -m pytest -q tests/test_audit_whitelist.py
+      - name: offline backtests (receipts into out/)
+        env:
+          CRYPTO_DATA: /tmp/crypto
+        run: |
+          mkdir -p backtest/out/hydrated
+          python -m backtest.wr_noflat > backtest/out/hydrated/wr_noflat.log 2>&1 || echo "wr_noflat exit $?"
+          python -m backtest.wr_continuous > backtest/out/hydrated/wr_continuous.log 2>&1 || echo "wr_continuous exit $?"
+          python -m backtest.tier_wf > backtest/out/hydrated/tier_wf.log 2>&1 || echo "tier_wf exit $?"
+          python -m backtest.wr_matrix > backtest/out/hydrated/wr_matrix.log 2>&1 || echo "wr_matrix exit $?"
+      - name: upload cache + receipts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hydrated-cache-and-receipts
+          path: |
+            backtest/cache/
+            backtest/out/hydrated/
+            backtest/results/
+            fetch.log
+          retention-days: 14

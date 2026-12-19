@@ -417,7 +417,7 @@ def main() -> None:
     data_root = os.environ.get("CRYPTO_DATA") or "/tmp/crypto"
     all_trades: list[dict] = []
     t0 = time.time()
-    with ProcessPoolExecutor(max_workers=len(SYMS)) as ex:
+    with ProcessPoolExecutor(max_workers=int(os.environ.get("WR_WORKERS") or len(SYMS))) as ex:
         futs = {ex.submit(run_asset, sym, data_root): sym for sym in SYMS}
         for fut in as_completed(futs):
             all_trades.extend(fut.result())

@@ -876,7 +876,7 @@ def main() -> None:
     syms = [s.upper() for s in syms if s.upper() in SYMS] or list(SYMS)
     t0 = time.time()
     results: list[dict] = []
-    with ProcessPoolExecutor(max_workers=len(syms)) as ex:
+    with ProcessPoolExecutor(max_workers=int(os.environ.get("WR_WORKERS") or len(syms))) as ex:
         futs = {ex.submit(run_asset, s, data_root): s for s in syms}
         for fut in as_completed(futs):
             results.append(fut.result())

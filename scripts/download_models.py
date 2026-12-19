@@ -42,6 +42,50 @@ def ram_gb() -> float:
     return 4.0
 
 
+# Mirror ladder: huggingface.co first, then the hf-mirror.com endpoint
+# (HF_ENDPOINT convention), then ModelScope. Every rung records its exact
+# status so a failed run prints the real code for each host.
+MIRROR_TEMPLATES = (
+    ("huggingface.co", "https://huggingface.co/{repo}/resolve/main/{file}"),
+    ("hf-mirror.com", "https://hf-mirror.com/{repo}/resolve/main/{file}"),
+    ("modelscope.cn",
+     "https://www.modelscope.cn/models/{repo}/resolve/master/{file}"),
+)
+
+
+def _fetch_one(url: str, dest: str) -> tuple[bool, str]:
+    """Stream ``url`` to ``dest`` (via .part). Returns (ok, status text)."""
+    import httpx
+    tmp = dest + ".part"
+    try:
+        with httpx.stream("GET", url, follow_redirects=True,
+                          timeout=httpx.Timeout(15.0, read=60.0)) as r:
+            if r.status_code != 200:
+                return False, f"HTTP {r.status_code}"
+            with open(tmp, "wb") as fh:
+                for chunk in r.iter_bytes(1 << 20):
+                    fh.write(chunk)
+        os.replace(tmp, dest)
+        return True, "HTTP 200"
+    except httpx.HTTPError as exc:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        return False, type(exc).__name__
+
+
+def mirror_ladder(repo: str, fname: str, path: str) -> list[dict]:
+    """Try each mirror in order; stop at the first success."""
+    rows: list[dict] = []
+    for host, tpl in MIRROR_TEMPLATES:
+        url = tpl.format(repo=repo, file=fname)
+        ok, status = _fetch_one(url, path)
+        rows.append({"host": host, "ok": ok, "status": status})
+        print(f"[model] mirror {host}: {status}")
+        if ok:
+            break
+    return rows
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ram", type=float, default=None,
@@ -80,11 +124,19 @@ def main() -> int:
         print(f"[model] existing file is corrupt (not a GGUF) — re-fetching")
         os.remove(path)
 
+    os.makedirs(MODELS_DIR, exist_ok=True)
     try:
         from huggingface_hub import hf_hub_download, list_repo_files  # type: ignore
     except Exception as e:
-        print(f"[model] SKIPPED huggingface_hub unavailable ({e.__class__.__name__}); "
-              "run: pip install -r requirements-agents.txt")
+        print(f"[model] huggingface_hub unavailable ({e.__class__.__name__}); "
+              "using the HTTP mirror ladder")
+        rows = mirror_ladder(repo, fname, path)
+        if rows and rows[-1]["ok"]:
+            rec = write_model_sidecar(path)
+            print(f"[model] DONE -> {path} (sha256 {rec['sha256'][:12]}…)")
+            return 0
+        print("[model] SKIPPED every mirror failed: "
+              + ", ".join(f"{r['host']} {r['status']}" for r in rows))
         return 0
 
     os.makedirs(MODELS_DIR, exist_ok=True)
@@ -126,7 +178,15 @@ def main() -> int:
         return 0
     except Exception as e:
         reason = f"{e.__class__.__name__}: {str(e)[:160]}"
-        print(f"[model] SKIPPED download failed ({reason}) — huggingface.co "
+        print(f"[model] huggingface.co failed ({reason}); trying mirrors")
+        rows = mirror_ladder(repo, fname, path)
+        if rows and rows[-1]["ok"]:
+            rec = write_model_sidecar(path)
+            print(f"[model] DONE via mirror -> {path} (sha256 {rec['sha256'][:12]}…)")
+            return 0
+        print("[model] SKIPPED every mirror failed: "
+              + ", ".join(f"{r['host']} {r['status']}" for r in rows)
+              + " — huggingface.co "
               "or its CDN is unreachable from this host, or the repo/file "
               "name changed; the app stays fully usable and retries on the "
               "next attempt")
