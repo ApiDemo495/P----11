@@ -68,6 +68,11 @@ def uniform_prior() -> dict[int, float]:
     return w
 
 
+def renorm_clamped(w: dict) -> None:
+    """Public name: see _renorm_clamped."""
+    _renorm_clamped(w)
+
+
 def _renorm_clamped(w: dict) -> None:
     """Scale to sum 1 and clamp each weight to [WEIGHT_MIN, WEIGHT_MAX].
 

@@ -568,10 +568,9 @@ class LearningSystem:
                                 w[loser] * (1.0 - MACRO_CUT), WEIGHT_MIN, WEIGHT_MAX)
                 engine.cci.weights[(symbol, tf)] = w
                 # Section 14: renormalize the row to sum 1 after weight edits
-                _tot = sum(w.values())
-                if _tot > 0:
-                    for _fid in w:
-                        w[_fid] /= _tot
+                # clamp + renormalise together (a single divide can leave sum != 1)
+                from .cci import renorm_clamped as _rn
+                _rn(w)
                 engine.cci.save()
         # Step 5: Brain-4 biological loop — FSB receives the macro metrics
         metrics = {}
@@ -653,10 +652,9 @@ class LearningSystem:
                                         WEIGHT_MIN, WEIGHT_MAX)
                 engine.cci.weights[(symbol, tf)] = w
                 # Section 14: renormalize the row to sum 1 after weight edits
-                _tot = sum(w.values())
-                if _tot > 0:
-                    for _fid in w:
-                        w[_fid] /= _tot
+                # clamp + renormalise together (a single divide can leave sum != 1)
+                from .cci import renorm_clamped as _rn
+                _rn(w)
                 engine.cci.save()
             # brain affinity inhibitory input for the next 247 minutes
             engine.brains.diagnostic_inhibit(tf, bad, until)
@@ -835,8 +833,8 @@ class LearningSystem:
                 loaded = {int(k): float(v) for k, v in w.items()}
                 if set(loaded) != set(WEIGHT_IDS) or not loaded:
                     continue
-                for fid in loaded:
-                    loaded[fid] = _clamp(loaded[fid], WEIGHT_MIN, WEIGHT_MAX)
+                from .cci import renorm_clamped as _rn
+                _rn(loaded)
                 engine.cci.weights[(s, tf)] = loaded
             if self.bgn_anchor:
                 engine.bgn.force_anchor(self.bgn_anchor)
