@@ -126,6 +126,24 @@ class SettlementLedger:
                                     "side": last_row.get("side"),
                                     "entry": last_row.get("entry")}
 
+    def _newest_graded(self) -> dict:
+        """Newest win/loss row across every key, computed from the live rows
+        (live settles bump `totals` but never went through the load-time scan,
+        so the cached value stayed empty)."""
+        best, best_key, best_ts = None, "", -1.0
+        for key, values in self.rows.items():
+            for row in values:
+                if row.get("result") not in ("win", "loss"):
+                    continue
+                stamp = _finite(row.get("ts")) or 0.0
+                if stamp >= best_ts:
+                    best, best_key, best_ts = row, key, stamp
+        if best is None:
+            return {}
+        sym, tf = (best_key.split("|") + [""])[:2]
+        return {"symbol": sym, "tf": tf, "result": best.get("result"),
+                "ago_s": round(time.time() - best_ts, 1)}
+
     def save(self) -> bool:
         tmp = None
         with self._lock:
@@ -444,7 +462,7 @@ class SettlementLedger:
                 "last_settle_ago_s": (round(time.time() - self.last_settle_ts, 1)
                                       if self.last_settle_ts else None),
                 "last_settle": self.last_settle,
-                "last_graded": getattr(self, "last_graded", {}),
+                "last_graded": self._newest_graded(),
                 "totals": dict(self.totals),
                 "rows_total": rows_total}
 
