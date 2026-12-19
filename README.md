@@ -450,3 +450,12 @@ Code at `4b555b8` (plus the footer-format commit that follows it, which touched 
 **Blocked (offline sandbox, no cache):** `wr_noflat`, `wr_matrix --reuse-capture`, `wr_continuous`, `tier_wf` (`backtest/cache/` absent; Binance returns HTTP 000 from this sandbox). `FORMULA LAB tf2–tf5` is DONE on the verified code path (`TF_ORDER`) and remains data-gated.
 
 **P17 (BBIR):** BLOCKED on a reference temperature. The Planck exponent has no dimensionless reference on this tape (x_high about 125–150, t_market about 1000× below h·ν), so the ratio saturates near ±0.7616. The math is unchanged; the UI names this in the P17 description.
+
+### Ledger `last_graded` fix and final gate run — 2026-12-19 (fcb9820)
+
+- `app/ledger.py`: `last_graded` is now computed from the live rows when the payload is built (`_newest_graded`). It was only set at load time, so it stayed empty after live settles. Live check on `:8000` at `fcb9820`: `last_graded` = BTC tf1 win; totals 5W/4L/0 skip/14 ungraded = 23 rows.
+- Full offline pytest at `fcb9820`: 1660 passed, 6 skipped, 1 failed. The failure is `test_audit_whitelist`, which needs the missing `backtest/cache/PAXG_1h.csv` (environment, not a regression).
+- Ruff clean on `app/ledger.py`.
+- Live `:8000` reboot at `fcb9820`: `scripts/p5_live_verify.py` 11/14. Still failing: seed/backfill (`warmup.state = seeding`), learner fan-out empty, NN `loss_ema` missing (`updates=1`).
+- Live probes all 200: health, continuous-matrix, history/days, analyses, genesis/status, price-action, brain/status, ledger, news/BTC, agents/local/retry, analyse BTC tf2.
+- Open finding (BLOCKED): the WHY panels (`POST /api/explain`) still read the periodic display card, not the analyse lock. Newest lock `pl-50dd1099eab4` is SELL (entry 59453.28, SL 60277.13, TP 57805.58, ratio 2.0), but the panels show BUY (entry 59446.76, SL 59410.35, ratio 0.56). Fixing this means changing the explainer's data source, which is a separate change.
