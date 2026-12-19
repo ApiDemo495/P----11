@@ -1694,7 +1694,15 @@ function tierWaitHtml(w) {
     ? `Waiting for ${esc(a.tier_label || a.tier || "?")} (${Math.round(tgt * 100)}% WR)`
     : "calibration pending — raw confidence is never compared to a tier floor";
   const hiBy = f.high_certainty_by_utc || "";
-  const hiHm = hiBy.length >= 16 ? hiBy.slice(11, 16) + " UTC" : "—";
+  // Phase-5: IST sits beside UTC (doc D-2: TZ_OFF = UTC+5:30)
+  let hiIst = "";
+  if (hiBy.length >= 16) {
+    const _hm = hiBy.slice(11, 16).split(":").map(Number);
+    const _t = ((_hm[0] * 60 + (_hm[1] || 0) + 330) % 1440 + 1440) % 1440;
+    hiIst = `${String(Math.floor(_t / 60)).padStart(2, "0")}:${String(_t % 60).padStart(2, "0")}`;
+  }
+  const hiHm = hiBy.length >= 16
+    ? hiBy.slice(11, 16) + ` UTC · ${hiIst} IST` : "—";
   let trig = "";
   if (f.trigger_price != null) {
     const side = (w.label || "").includes("WAIT") && f.trigger_long_price != null
@@ -1839,6 +1847,10 @@ function renderHero() {
     // When they disagree the badge now prints BOTH facts in one sentence —
     // the certified side first (it is the call, and it is graded) and the
     // regime read second — instead of two numbers that fight.
+    // A CONTRADICTION AND A DELIBERATE FADE ARE NOT THE SAME THING
+    // (2026-11-29). A trend flip makes the impulse chip the chase the call
+    // fades on purpose (measured: fade wins 56.2% vs 46.0%); a real
+    // disagreement between two measured readings is still said as one.
     const _sideTxt = _standby
       ? `STANDBY — CLICK ▶ ANALYSE ${S.symbol}`
       // Phase-2B: neutral while the run is in flight — a card from the
@@ -1846,10 +1858,6 @@ function renderHero() {
       : S.analyseRunning
         ? `ANALYSING — ${S.symbol} · card binds when ▶ ANALYSE finishes`
       : dir > 0 ? "▲ BULLISH" : dir < 0 ? "▼ BEARISH" : "● NO CALL";
-    // A CONTRADICTION AND A DELIBERATE FADE ARE NOT THE SAME THING
-    // (2026-11-29). A trend flip makes the impulse chip the chase the call
-    // fades on purpose (measured: fade wins 56.2% vs 46.0%); a real
-    // disagreement between two measured readings is still said as one.
     const _flip = cyc?.trend_flip && cyc.trend_flip.applied ? cyc.trend_flip : null;
     const _clash = conflict
       ? (_flip
@@ -3217,7 +3225,9 @@ function onAnalyseDone(msg) {
         const mine = Object.entries(mc.statuses || {}).filter(([k]) => k.startsWith(sym + "|"));
         const w = Object.entries(mc.weights || {}).find(([k]) => k.startsWith(sym + "|"));
         const stTxt = mine.map(([k, v]) => `${k.split("|")[1].toUpperCase()} <b>${esc(String(v))}</b>`).join(" · ");
-        return `<div class="conf">🧠 online meta-cognition: ${nst} cells live${stTxt ? " · " + stTxt : ""}${w ? ` · exp3 w ${esc(JSON.stringify(w[1]).slice(0, 60))}` : ""}</div>`; })() : ""}
+        return `<div class="conf">🧠 online meta-cognition: ${nst} cells live${stTxt ? " · " + stTxt : ""}${w ? ` · exp3 w ${esc((Array.isArray(w[1])
+          ? w[1].map(x => (typeof x === "number" ? x.toFixed(3) : String(x))).join("·")
+          : String(w[1])))}` : ""}</div>`; })() : ""}
       </details>
       ${(r.signal === "BUY" || r.signal === "SELL") ? chopChip(msg.tf || S.focusTf, r.signal === "BUY" ? 1 : -1) : ""}
       <div class="conf">${r.contract_state === "locked" ? `LOCKED CONTRACT ${esc((r.contract_id || "").slice(0, 16))}` : "PREVIEW ONLY — NO LOCKED CONTRACT"} · ${r.execution_eligible ? "EXECUTION ELIGIBLE" : (r.recheck?.passed ? "PAPER ONLY — signal produced, orders not routed (tape: " + esc((r.tape_mode || (S.snap?.feed?.source) || "sim")) + ")" : "NOT EXECUTION-ELIGIBLE")}</div>
@@ -4453,8 +4463,10 @@ async function loadPhysics() {
     $("#ph-mult").innerHTML = `
       <div class="kv"><span>UFP (P22 aggregate)</span><b>${fmt(ph.ufp, 4)}</b></div>
       <div class="kv"><span>WFCP ×(0.5+0.5·x)</span><b>${fmt(ph.wfcp, 4)}</b></div>
-      <div class="kv"><span>DRPT ×(1−x)</span><b>${fmt(ph.drpt, 4)}</b></div>
-      <div class="kv"><span>GSPI ×(1−x)</span><b>${fmt(ph.gspi, 4)}</b></div>
+      <div class="kv"><span>DRPT raw</span><b>${fmt(ph.drpt, 4)}</b></div>
+      <div class="kv"><span>DRPT conf factor ×(1−DRPT)</span><b>${fmt(1 - Math.min(1, Math.max(0, ph.drpt || 0)), 4)}</b></div>
+      <div class="kv"><span>GSPI raw</span><b>${fmt(ph.gspi, 4)}</b></div>
+      <div class="kv"><span>GSPI conf factor ×(1−GSPI)</span><b>${fmt(1 - Math.min(1, Math.max(0, ph.gspi || 0)), 4)}</b></div>
       <div class="kv"><span>TME → CCI id 99</span><b>${fmt(ph.tme, 4)}</b></div>
       <div class="kv"><span>alpha mixing</span><b>${fmt(Object.values(ph.alpha || {})[0], 4)}</b></div>`;
     const bgn = (S.snap?.bgn || {})[S.symbol] || {};   // selected asset — no asset is hard-coded

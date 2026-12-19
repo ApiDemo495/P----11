@@ -785,6 +785,11 @@ class FlyWireBrain:
             self.load_state(pend)
 
     def n_channels(self) -> int:
+        # None-guard: before the ALPN table is built (or after a reset)
+        # the channel count is the floor, not a TypeError (flaky
+        # test_brain_display_refresh_and_provisional_sl under batches).
+        if self.alpn is None:
+            return 1
         return min(N_INPUTS, max(1, len(self.alpn) // 2))
 
     def _extract_kc_mbon(self) -> np.ndarray:
