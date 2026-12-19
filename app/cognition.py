@@ -181,6 +181,19 @@ def should_abstain(conf: float | None, comp: dict, floor: float = 0.21) -> dict:
                 "reason": (f"confidence {c:.3f} exceeds the measured hit-rate "
                            f"{hit:.3f} by more than {DANGLING_TOL:.2f} over "
                            f"{n} graded calls - the certainty is unearned")}
+    # Phase-2D: never claim "within measured competence" when nothing has
+    # been measured - the panel printed "0 graded outcomes" beside this
+    # exact sentence, which is a claim about a sample of zero.
+    if n == 0:
+        return {"abstain": False,
+                "reason": ("no graded outcomes yet - there is nothing to "
+                           "be within; the call proceeds on the issue "
+                           "floor only")}
+    if n < MIN_GRADED_CONFIDENT:
+        return {"abstain": False,
+                "reason": (f"only {n} graded outcomes - below the "
+                           f"{MIN_GRADED_CONFIDENT} needed to judge "
+                           "competence; proceeding on the floor alone")}
     return {"abstain": False,
             "reason": "confidence is within measured competence"}
 
@@ -216,11 +229,17 @@ def _working_memory(store: dict, res: dict) -> dict:
     present, withheld = [], []
     em = (store.get("emotions") or {}).get(res.get("_tf") or "") or \
         (res.get("emotion") or {})
+    _bchk = res.get("brain") or {}
     checks = {
         "formulas": bool(res.get("breakdown")
                          or res.get("cci_adjusted") is not None),
-        "brain": bool((res.get("brain") or {}).get("ready")
-                      or (res.get("brain") or {}).get("vote") is not None),
+        # Phase-2D ONE readiness flag: the panel withheld "brain" from
+        # 7/8 while Step 4 read the same payload's flywire.ready=True —
+        # both checks now look at the SAME object.
+        "brain": bool(_bchk.get("ready")
+                      or _bchk.get("vote") is not None
+                      or (_bchk.get("flywire") or {}).get("ready")
+                      or (_bchk.get("flywire") or {}).get("vote") is not None),
         "physics": bool((store.get("physics") or {}).get(res.get("_tf") or "")),
         "emotion": bool(em),
         "news": bool(store.get("news")),
@@ -241,7 +260,9 @@ def _working_memory(store: dict, res: dict) -> dict:
         nm = ((em.get("model") or {}).get("channels") or {}).get(str(i), {})
         withheld.append({"source": f"channel:{i}",
                          "label": nm.get("name") or f"channel {i}",
-                         "why": str(why)[:160]})
+                         # Phase-2D: the reason is the whole point of a
+                         # stated abstention — do not cut it at 160 chars
+                         "why": str(why)[:400]})
     n_declared = sum(1 for w in withheld
                      if not w["source"].startswith("channel:"))
     total = len(present) + n_declared
@@ -507,9 +528,36 @@ def self_check(payload: dict) -> dict:
     comp = payload.get("competence") or {}
     if comp.get("state") == "measured" and comp.get("hit_rate") is None:
         problems.append("competence claims to be measured with no hit-rate")
+    # Phase-2D: the abstain reason must not claim measured competence on
+    # a sample below the measurement floor (the "0 graded outcomes" vs
+    # "within measured competence" contradiction).
+    _reason = str((payload.get("abstain") or {}).get("reason") or "")
+    _n = int(comp.get("n") or 0)
+    if "within measured competence" in _reason and _n < MIN_GRADED_CONFIDENT:
+        problems.append(
+            f"abstain reason claims measured competence on {_n} graded "
+            f"outcomes (needs {MIN_GRADED_CONFIDENT})")
+    # Phase-2D: a live FlyWire vote cannot be 'ready' while the brain
+    # input was withheld from working memory — one readiness flag.
+    _fly: dict = {}
+    for _s in steps:
+        _d = _s.get("data") or {}
+        if isinstance(_d.get("flywire"), dict):
+            _fly = _d["flywire"]
+            break
+    _withheld_src = {str((w or {}).get("source") or "")
+                     for w in (payload.get("working_memory") or {})
+                     .get("withheld") or []}
+    if _fly.get("ready") and ("brain" in _withheld_src):
+        problems.append("FlyWire reported ready while the brain input "
+                        "was withheld from working memory")
+    warnings = sum(1 for s in steps
+                   if s.get("status") in ("warn", "partial", "conflict"))
     return {"ok": not problems, "problems": problems,
+            "warnings": warnings,
             "checked": ["order", "non-empty", "sources", "conflict",
-                        "abstain", "competence"]}
+                        "abstain", "competence", "sample-claim",
+                        "flywire-flag"]}
 
 
 def think(*, symbol: str, tf: str, res: dict, store: dict,

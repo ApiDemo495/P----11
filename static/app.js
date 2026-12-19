@@ -1831,7 +1831,7 @@ function renderHero() {
   const _standby = !S.autoPredict && !_la;
   const badge = $("#hero-badge");
   if (badge) {
-    badge.className = "hero-badge " + (_standby ? "flat"
+    badge.className = "hero-badge " + (_standby || S.analyseRunning ? "flat"
       : dir > 0 ? (weak ? "flat" : "up") : dir < 0 ? (weak ? "flat" : "down") : "flat");
     // A BADGE MAY NOT CONTRADICT ITS OWN CHIP (live defect 2026-11-27).
     // The headline read "▲ BULLISH*" while the chip beside it read
@@ -1841,6 +1841,10 @@ function renderHero() {
     // regime read second — instead of two numbers that fight.
     const _sideTxt = _standby
       ? `STANDBY — CLICK ▶ ANALYSE ${S.symbol}`
+      // Phase-2B: neutral while the run is in flight — a card from the
+      // previous analysis may not pose as the fresh answer.
+      : S.analyseRunning
+        ? `ANALYSING — ${S.symbol} · card binds when ▶ ANALYSE finishes`
       : dir > 0 ? "▲ BULLISH" : dir < 0 ? "▼ BEARISH" : "● NO CALL";
     // A CONTRADICTION AND A DELIBERATE FADE ARE NOT THE SAME THING
     // (2026-11-29). A trend flip makes the impulse chip the chase the call
@@ -1871,7 +1875,7 @@ function renderHero() {
         return `<div class="kv"><span>session</span><b>${esc(sess.session)} · fade ${Number(sess.fade).toFixed(2)} · breakout ${Number(sess.breakout).toFixed(2)}<span class="dim" style="font-size:11px"> · UTC ${sess.utc_hour ?? "?"}:00 window — published label; measured gates read settlement, not clock</span></b></div>`;
       })()}
       ${worthBoxHtml(res.worth)}
-      <div class="kv"><span>call</span><b class="${_standby ? "dim" : dir > 0 ? (weak ? "flat" : "up") : dir < 0 ? (weak ? "flat" : "down") : "flat"}">${_standby ? `standby — no verified call yet · click ▶ ANALYSE ${S.symbol}` : dir > 0 ? "▲ BULL" : dir < 0 ? "▼ BEAR" : "● FLAT"}${(!_standby && weak && dir) ? "*" : ""}${conflict ? ' <span class="acc-warn" style="font-size:11px">· ungraded-free: no order routed</span>' : ""}</b></div>
+      <div class="kv"><span>call</span><b class="${_standby || S.analyseRunning ? "dim" : dir > 0 ? (weak ? "flat" : "up") : dir < 0 ? (weak ? "flat" : "down") : "flat"}">${_standby ? `standby — no verified call yet · click ▶ ANALYSE ${S.symbol}` : S.analyseRunning ? "analysis running — no new call yet · results bind on completion" : dir > 0 ? "▲ BULL" : dir < 0 ? "▼ BEAR" : "● FLAT"}${(!_standby && !S.analyseRunning && weak && dir) ? "*" : ""}${conflict ? ' <span class="acc-warn" style="font-size:11px">· ungraded-free: no order routed</span>' : ""}</b></div>
       ${flatMarket ? `<div class="flat-market-notice" role="status"><b>FLAT / RANGE MARKET</b><span>Market may keep ranging. Avoid trading this ${dir > 0 ? "BUY" : dir < 0 ? "SELL" : "signal"}; direction is shown for tracking only.</span></div>` : ""}
       ${conflict ? `<div class="kv"><span>regime disagreement</span><b class="acc-warn">the 5-state chip reads ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) against this ${dir > 0 ? "BUY" : "SELL"} — the side stands and is graded, only routing is held</b></div>` : ""}
       <div class="kv"><span>confidence</span><b>${fx(res.confidence ?? 0, 3)} · ${verdict}${res.issue_note ? ` <span class="dim" style="font-size:11px">${esc(res.issue_note)}</span>` : ""}${res.cell_certainty != null ? ` <span class="dim" style="font-size:11px">· certainty ${fx(res.cell_certainty, 3)} (n=${res.cell_certainty_n ?? "?"})</span>` : ""}</b></div>
@@ -2633,6 +2637,7 @@ function bindChartSrc() {
 // running row. Never a silent background wait.
 function startAnalyseTicker() {
   stopAnalyseTicker();
+  S.analyseRunning = true;      // Phase-2B: neutral hero while ▶ ANALYSE runs
   S.analyseT0 = Date.now();
   const upd = () => {
     const rows = $$("#an-stages .an-row");
@@ -2662,6 +2667,7 @@ function startAnalyseTicker() {
 function stopAnalyseTicker() {
   if (S.analyseTicker) clearTimeout(S.analyseTicker);
   S.analyseTicker = null;
+  S.analyseRunning = false;
   const bar = $("#an-prog");
   if (bar) bar.style.width = "100%";
 }
@@ -3021,7 +3027,8 @@ async function _analysePollStep() {
     const job = st.job || {};
     if (job.status === "done" && job.result) {
       stopAnalysePoll();
-      onAnalyseDone({ symbol: job.symbol, tf: job.tf, result: job.result });
+      onAnalyseDone({ symbol: job.symbol, tf: job.tf, result: job.result,
+                      request_id: job.request_id });
     } else if (job.status === "error") {
       stopAnalysePoll();
       onAnalyseDone({ symbol: job.symbol, tf: job.tf, result: null,
@@ -3043,7 +3050,8 @@ async function resyncAnalyse() {
     if (job.status === "done" && job.result) {
       const panel = $("#analyse-panel");
       if (panel && panel.classList.contains("hidden")) return;  // not open
-      onAnalyseDone({ symbol: job.symbol, tf: job.tf, result: job.result });
+      onAnalyseDone({ symbol: job.symbol, tf: job.tf, result: job.result,
+                      request_id: job.request_id });
     } else if (job.status === "running") {
       const panel = $("#analyse-panel");
       if (panel) panel.classList.remove("hidden");
@@ -3262,10 +3270,14 @@ function onAnalyseDone(msg) {
           `<span class="${v > 0 ? "acc-up" : v < 0 ? "acc-dn" : "dim"}">${esc(k)} ${v > 0 ? "+1" : v < 0 ? "−1" : "0"}</span>`).join(" · ")}</b></div>` : ""}
         ${r.prediction ? `<div class="hint">${r.prediction.kind === "locked-contract" ? "locked contract" : "preview only"}: ${r.prediction.direction > 0 ? "BUY" : r.prediction.direction < 0 ? "SELL" : "FLAT"} · entry ${px(r.prediction.entry)} · TP ${px(r.prediction.tp)} · SL ${px(r.prediction.sl)} · TP:SL ${r.prediction.ratio != null ? Number(r.prediction.ratio).toFixed(2) + ":1" : "—"} · ${r.prediction.execution_eligible ? "execution eligible" : "paper only — signal stands, no order is routed on this tape"}</div>` : `<div class="hint">raw analysis read was ${esc(r.raw_signal || "—")} — not produced as a prediction (see failed checks above).</div>`}
       </div>` : ""}
-      <div class="an-period">calculation period: ${esc(period)} · total ${r.elapsed_ms} ms</div>
+      <div class="an-period">analysis #${esc(String(msg.request_id || r.contract_id || "?").slice(-8))} · calculation period: ${esc(period)} · total ${r.elapsed_ms} ms</div>
     </div></div>`;
-  // the freshest side for this cell — the hero follows it at once
+  // the freshest side for this cell — the hero follows it at once.
+  // Phase-2B: every card binds to THIS immutable snapshot id; each new
+  // analysis replaces it wholesale (a new identity, never a mutation).
   S.lastAnalyse = {
+    id: msg.request_id || r.contract_id ||
+        `${msg.symbol || S.symbol}|${msg.tf || S.focusTf}|${Date.now()}`,
     cell: `${msg.symbol || S.symbol}|${msg.tf || S.focusTf}`,
     at: Date.now(),
     tape: r.tape_regime || null,
@@ -3386,11 +3398,39 @@ function renderRail() {
 function BTC_MODE() { return S.symbol; }
 
 /* ═══════════ WHY panel ═══════════ */
+/* Phase-2B — ONE immutable latest-analysis snapshot for every card.
+   The hero, the WHY panel and the tab cards used to print three truths
+   (SELL 0.910 vs WHY ▲0.906 vs FORMULAS NO CALL) with no label saying
+   which instant each belonged to. Every panel now binds to the same
+   S.lastAnalyse id and names a disagreement instead of hiding it. */
+function analysisBindingHtml(cellKey) {
+  const la = S.lastAnalyse;
+  const fresh = la && la.cell === cellKey &&
+    Date.now() - (la.at || 0) < 30 * 60 * 1000;
+  if (!fresh) {
+    return `<span class="dim">no active analysis for this cell — values below are live preview, not a graded call</span>`;
+  }
+  const id = String(la.id || "?").slice(-8);
+  return `<b>analysis #${esc(id)}</b> @ ${new Date(la.at).toISOString().slice(11, 19)}Z <span class="acc-up">ACTIVE</span> · hero + lock cards bind to this snapshot; other cells' numbers are HISTORICAL until re-analysed`;
+}
+function cellConflictHtml(cellKey, liveDir) {
+  const la = S.lastAnalyse;
+  if (!la || la.cell !== cellKey ||
+      Date.now() - (la.at || 0) > 30 * 60 * 1000) return "";
+  const d = Number(liveDir || 0);
+  if (!d || !la.direction || d === la.direction) return "";
+  const side = (x) => x > 0 ? "▲ BUY" : x < 0 ? "▼ SELL" : "● FLAT";
+  const id = String(la.id || "?").slice(-8);
+  return `<div class="conf acc-warn">⚠ LIVE CELL ${side(d)} vs ACTIVE ANALYSIS ${side(la.direction)} #${esc(id)} — the graded call is the analysis; the live subsystem values below are a HISTORICAL preview until the next ▶ ANALYSE.</div>`;
+}
 function renderWhy() {
   const el = $("#why-panel"); if (!el) return;
   const tf = S.focusTf;
   const s = S.snap?.systems?.[`${S.symbol}|${tf}`];
   if (!s) { el.innerHTML = `<div class="dim pad">warming up…</div>`; return; }
+  // Phase-2B: bind the panel to the active analysis snapshot first.
+  const _cellKey = `${S.symbol}|${tf}`;
+  const bindHead = `<div class="kv-row"><div class="kv"><span>snapshot binding</span><b>${analysisBindingHtml(_cellKey)}</b></div></div>${cellConflictHtml(_cellKey, s.direction ?? 0)}`;
   const bd = s.breakdown || {}, m = bd.multipliers || {}, votes = bd.votes || {};
   // a regime conflict withholds the side here as well (see renderHero)
   const _cf = s.regime_conflict || null;
@@ -3489,9 +3529,10 @@ function renderWhy() {
     <div class="lock-block"><b>WHO DECIDED — share of |contribution|</b>
       <div class="votes" style="margin-top:4px">
         ${Object.entries(who).map(([k, v]) =>
-          `<span class="vote ${(v || 0) > 0.05 ? "pos" : ""}">${esc(k)} ${Math.round((v || 0) * 100)}%</span>`).join("")}
+          `<span class="vote ${(v || 0) > 0.05 ? "pos" : ""}">${esc(k)} ${((Number(v) || 0) * 100).toFixed(1)}%</span>`).join("")}
+        <span class="vote" title="shares are of the summed |contribution| — they must add to 100%">Σ ${(whoTotal * 100).toFixed(1)}%</span>
       </div>
-      <div class="dim">the money-weight share each subsystem had in the fused score this window (subsystem votes still only modulate — never set — the direction).</div>
+      <div class="dim">the money-weight share each subsystem had in the fused score this window (one decimal, Σ shown so a share is never read against an unstated total; subsystem votes still only modulate — never set — the direction).</div>
     </div>` : "";
   // CONVICTION — edge vs noise floor + size advice (old-app inspiration)
   const _score = Number(lad?.score ?? bd.sum_contributions ?? 0);
@@ -3511,7 +3552,7 @@ function renderWhy() {
       confidence <b>${fx(_conf)}</b>
       <div class="dim">${_size} · fused score ${fx(_score)} · window ${esc(String(s.ladder?.source || "—").slice(0, 60))}</div>
     </div>`;
-  el.innerHTML = lockBlock + priceBlock + ladderBlock + sparkHtml + ticksBlock + whoBlock + convBlock + exBlock + `
+  el.innerHTML = bindHead + lockBlock + priceBlock + ladderBlock + sparkHtml + ticksBlock + whoBlock + convBlock + exBlock + `
     <div class="why-head">
       <div class="why-dir ${dir > 0 ? "up" : dir < 0 ? "down" : "flat"}">
         ${dir > 0 ? "▲ BULLISH" : dir < 0 ? "▼ BEARISH" : "● NO CALL"}<span class="sym">${S.symbol} · ${tf.toUpperCase()} · ${TF_META[tf].mins}m</span>${_cf ? ` <span class="acc-warn" title="${esc(_cf.state)} (conf ${num(_cf.regime_conf)}) opposes this side — the call stands and is graded, no order is routed">· ${esc(_cf.state)} opposes · no routing</span>` : ""}</div>
@@ -3537,7 +3578,7 @@ function renderWhy() {
             <span class="val">${c.contribution >= 0 ? "+" : ""}${fmt(c.contribution, 4)}</span>
             <span class="wv">ω${fmt(c.weight, 3)} × ${c.value >= 0 ? "+" : ""}${fmt(c.value, 2)}</span>
           </div>`).join("")}
-        <div class="hint">Σ contributions = <b>${fmt(bd.sum_contributions, 4)}</b> = CCI. ω weights relearn every GRC (reward = sign agreement with the move).</div>
+        <div class="hint">Σ raw contributions = <b>${fmt(bd.sum_contributions, 4)}</b> (the score BEFORE the bounded multipliers) · CCI_ADJ published = <b>${fmt(s.cci_adjusted, 4)}</b>. They differ by exactly the multiplier chain below — never one number printed as the other. ω weights relearn every GRC (reward = sign agreement with the move).</div>
       </div>
       <div>
         ${(() => {
@@ -3613,14 +3654,26 @@ function renderWhy() {
           const _stale = cg.reason_code === "chain_not_regenerated";
           return `<div class="kv"><span class="${_stale ? "acc-warn" : "dim"}" title="${esc(cg.why || "")}">${_stale ? "⚠ NO FRESH CHAIN — the one below is from an earlier pass" : "⚠ chain total"} ${fmt(cg.chain, 3)} vs published ${fmt(cg.published, 3)}</span><b class="dim">${esc(cg.why || "")}</b></div>`;
         })()}
-        <div class="kv"><span>1 · |CCI_adj| × min(1, DRHE ${fmt(m.drhe, 2)})</span><b>${fx(bd.base_confidence, 4)}</b></div>
-        <div class="kv"><span>2 · × (0.7 + 0.3 × EQ ${fmt(m.eq, 2)})</span><b>brain B2</b></div>
-        <div class="kv"><span>3 · state "${m.dominant || "—"}" ${m.state_aligned ? "aligned → +" + fmt(0.1 * (m.p_dominant || 0), 3) : "not aligned"}</span><b>${m.state_aligned ? "aligned" : "—"}</b></div>
-        <div class="kv"><span>4 · RTP ${fmt(m.rtp, 2)}${m.rtp > 0.6 ? " ⚠" : ""} · PCV ${fx(m.pcv, 3)}${m.pcv < 0 ? " ⚠" : ""} ${(s.breakdown || {}).penalty_capped ? `<span class="acc-warn" title="penalties exceeded the available confidence — residue kept, never an exact 0">capped</span>` : ""}</span><b>penalties</b></div>
-        <div class="kv"><span>5-7 · ×(0.5+0.5·WFCP ${fmt(m.wfcp, 2)}) ×(1−DRPT ${fmt(m.drpt, 2)}) ×(1−GSPI ${fmt(m.gspi, 2)})</span><b>${fx(bd.final_confidence, 4)}</b></div>
+        ${(() => {
+          // Phase-2C: render the ENGINE's own chain steps (the `steps`
+          // list calibrate_confidence returns — "exactly what the CHAIN
+          // panel renders, no second formula"). The hardcoded ladder
+          // that used to sit here shipped WRONG constants (0.7+0.3·EQ
+          // vs the real 0.90+0.10·EQ), an empty step 3, and a
+          // "penalties" row with no multiplier number.
+          const ch = s.confidence_chain;
+          if (!Array.isArray(ch) || !ch.length) return "";
+          const capped = !!(s.breakdown || {}).penalty_capped;
+          return ch.map((x) => {
+            const lbl = String(x.label || ("step " + x.step));
+            const capTag = capped && /RTP/.test(lbl)
+              ? ` <span class="acc-warn" title="penalties exceeded the available confidence — residue kept, never an exact 0">capped</span>` : "";
+            return `<div class="kv"><span>${esc(lbl)}</span><b>${x.value != null ? fmt(x.value, 5) : "—"}${capTag}</b> <span class="dim">${esc(x.detail || "")}</span></div>`;
+          }).join("");
+        })()}
         <h5 style="margin-top:12px">SUBSYSTEM VOTES</h5>
         <div class="votes">${Object.entries(votes).map(([k, v]) =>
-          `<span class="vote ${v > 0 ? "pos" : v < 0 ? "neg" : ""}">${k} ${v > 0 ? "▲" : v < 0 ? "▼" : "·"}</span>`).join("")}</div>
+          `<span class="vote ${v > 0 ? "pos" : v < 0 ? "neg" : ""}" title="${k === "brain" ? "consensus across the four brains — the FlyWire line below shows ITS own vote, which may differ" : "subsystem vote this window"}">${k === "brain" ? "brain(4)" : k} ${v > 0 ? "▲" : v < 0 ? "▼" : "·"}</span>`).join("")}</div>
         ${(() => {
           const f = s.brain?.flywire;
           if (!f) return "";
@@ -3639,7 +3692,7 @@ function renderWhy() {
           <div class="kv-row">
             <div class="kv"><span>advanced vote (blended in)</span><b class="${a.vote > 0 ? "up" : a.vote < 0 ? "down" : ""}">${a.vote > 0 ? "+" : ""}${fmt(a.vote, 3)}</b></div>
             <div class="kv"><span>soft gate × (entropy·OU·BOCPD)</span><b>${fmt(a.soft_gate, 2)}</b></div>
-            <div class="kv"><span>RQA confidence × <span class="dim" title="Raw RQA determinism is ~0.44 even on pure noise (small-sample diagonal bias), so the multiplier is measured AGAINST that null: only determinism above it counts. A multiplier pinned at a bound would be a constant, not a signal.">det ${fmt(a.rqa_det ?? s.advanced?.rqa_det, 2)} vs null ${fmt(a.rqa_null ?? s.advanced?.rqa_null, 2)}</span></span><b>${fmt(a.rqa_mult, 3)}</b></div>
+            <div class="kv"><span>RQA confidence × <span class="dim" title="Raw RQA determinism is ~0.44 even on pure noise (small-sample diagonal bias), so the multiplier is measured AGAINST that null: only determinism above it counts. A multiplier pinned at a bound would be a constant, not a signal.">det ${fmt(a.rqa_det ?? s.advanced?.rqa_det, 2)} vs null ${fmt(a.rqa_null ?? s.advanced?.rqa_null, 2)}</span></span><b>${fmt(a.rqa_mult, 3)} <span class="dim" title="neutral is 1.00; measured structure above the null may BOOST up to the documented band (1.15), ordinary noise cuts no confidence — a value just above 1.0 is a measured boost, not an error">(neutral 1.00 · boost allowed with structure)</span></b></div>
             <div class="kv"><span>size × (HAR·EVT·RMT)</span><b>${fmt(a.size_mult, 2)}</b></div>
             ${a.rmt_mode_share != null ? `<div class="kv"><span>market-mode share</span><b>${fmt(a.rmt_mode_share, 2)}</b></div>` : ""}
             ${a.evt?.q99_bps ? `<div class="kv"><span>EVT 1-in-100 move</span><b>${fmt(a.evt.q99_bps, 0)} bps</b></div>` : ""}
@@ -5455,13 +5508,15 @@ function renderMind(t) {
     spine.innerHTML = `
       <div class="mind-chain">${st.map((s, i) => `
         <span class="mind-node ${esc(s.status)}" title="${esc(s.title)} — ${esc(s.status)}">
-          <i>${i + 1}</i><b>${esc((s.step || "").slice(0, 4).toUpperCase())}</b>
+          <i>${i + 1}</i><b>${esc(String(s.step || "").toUpperCase())}</b>
         </span>${i < st.length - 1 ? '<span class="mind-link"></span>' : ""}`).join("")}
       </div>
       <div class="dim" style="font-size:11px;margin-top:6px">
         ${doneN}/${st.length} steps settled${badN ? ` · <span class="acc-warn">${badN} caveat${badN > 1 ? "s" : ""}</span>` : " · no caveats"}
         ${t.consistency ? (t.consistency.ok
-            ? ' · <span class="acc-up">self-consistent</span>'
+            ? ((t.consistency.warnings || 0) > 0
+              ? ` · <span class="acc-warn">holds · ${t.consistency.warnings} warning step(s)</span>`
+              : ' · <span class="acc-up">self-consistent</span>')
             : ' · <span class="acc-dn">CONTRADICTION</span>') : ""}
       </div>`;
   }
@@ -5537,11 +5592,19 @@ function renderMind(t) {
   // ── self-check
   const chk = $("#mind-check");
   if (chk && t.consistency) {
-    chk.innerHTML = t.consistency.ok
-      ? `<div class="kv"><span>internal consistency</span><b class="acc-up">holds</b></div>
-         <div class="kv"><span>checked</span><b class="dim">${(t.consistency.checked || []).join(" · ")}</b></div>`
-      : `<div class="kv"><span>internal consistency</span><b class="acc-dn">CONTRADICTION</b></div>`
-        + (t.consistency.problems || []).map(p => `<div class="hint acc-dn">${esc(p)}</div>`).join("");
+    // Phase-2D: SELF-CHECK must be able to move — a green "holds" while
+    // warning steps are on screen was an unconditional verdict. It now
+    // shows three states: contradiction (fail), holds-with-warnings,
+    // and only then plain holds.
+    const _wn = t.consistency.warnings || 0;
+    chk.innerHTML = !t.consistency.ok
+      ? `<div class="kv"><span>internal consistency</span><b class="acc-dn">CONTRADICTION</b></div>`
+        + (t.consistency.problems || []).map(p => `<div class="hint acc-dn">${esc(p)}</div>`).join("")
+      : _wn > 0
+        ? `<div class="kv"><span>internal consistency</span><b class="acc-warn">holds · ${_wn} warning step(s)</b></div>
+           <div class="kv"><span>checked</span><b class="dim">${(t.consistency.checked || []).join(" · ")}</b></div>`
+        : `<div class="kv"><span>internal consistency</span><b class="acc-up">holds</b></div>
+           <div class="kv"><span>checked</span><b class="dim">${(t.consistency.checked || []).join(" · ")}</b></div>`;
   }
 }
 
@@ -5550,7 +5613,23 @@ function renderMindHistory(h) {
   if (!box) return;
   const recs = (h.records || []).slice().reverse();
   const st = h.thought_stats || {};
-  box.innerHTML = `
+  // Phase-2D: the ledger records what WAS thought — bind it to the
+  // active analysis so a stale "SELL 0.910" row can never read as the
+  // live call under a BUY 0.909 card.
+  const _cell = `${S.symbol}|${S.focusTf}`;
+  const _la = S.lastAnalyse;
+  const _laFresh = _la && _la.cell === _cell &&
+    Date.now() - (_la.at || 0) < 30 * 60 * 1000;
+  const _top = recs[0];
+  const _topStale = _laFresh && _top && _la.direction &&
+    ((_la.direction > 0 && _top.signal === "SELL") ||
+     (_la.direction < 0 && _top.signal === "BUY"));
+  const _bind = `
+    <div class="kv"><span>ledger scope</span><b>${_laFresh
+      ? `active analysis #${esc(String(_la.id || "?").slice(-8))} @ ${new Date(_la.at).toISOString().slice(5, 16).replace("T", " ")} · ${_la.direction > 0 ? "BUY" : "SELL"}`
+      : "no active analysis"} <span class="dim">— rows below are HISTORICAL thoughts, not the live call</span></b></div>
+    ${_topStale ? `<div class="conf acc-warn">⚠ newest record (${esc(_top.signal)} conf ${fmt(_top.confidence, 3)} @ ${new Date(_top.ts * 1000).toISOString().slice(5, 16).replace("T", " ")}) predates the active analysis — press ▶ ANALYSE to record a fresh trace</div>` : ""}`;
+  box.innerHTML = _bind + `
     <div class="kv-row">
       <div class="kv"><span>traces recorded</span><b>${h.n ?? 0}</b></div>
       <div class="kv"><span>graded by settlement</span><b>${h.graded ?? 0}${h.graded ? ` · ${h.wins} won` : ""}</b></div>

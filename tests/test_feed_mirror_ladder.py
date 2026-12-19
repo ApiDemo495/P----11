@@ -261,3 +261,61 @@ def test_sim_route_never_fetches_a_real_quote_for_the_delta():
     i_branch = src.index('if family == "sim":')
     i_fetch = src.index("_feed_mod.secondary_basis, symbol")
     assert i_branch < i_fetch
+
+
+# ── Phase-2A: WHY TP/SL MATH from the active call's own tuple ────────────
+def test_tp_sl_block_buy_invariant_prints_actual_ratio():
+    from app.explainer import _tp_sl_block
+
+    block = _tp_sl_block({
+        "direction": 1, "entry": 100.0, "price": 100.0, "atr": 2.0,
+        "confidence": 0.5,
+        "tps": [{"k": 1, "minutes": 5, "level": 110.0}],
+        "sl": 95.0, "ratio": 2.0,
+    })
+    # (110-100)/(100-95) = 2.00 — computed, not the claimed 2.0
+    assert "ACTUAL ratio TP:SL = 2.00" in block
+    assert "claimed number" in block
+
+
+def test_tp_sl_block_sell_invariant():
+    from app.explainer import _tp_sl_block
+
+    block = _tp_sl_block({
+        "direction": -1, "entry": 100.0, "price": 100.0, "atr": 2.0,
+        "confidence": 0.5,
+        "tps": [{"k": 1, "minutes": 5, "level": 90.0}],
+        "sl": 105.0,
+    })
+    assert "ACTUAL ratio TP:SL = 2.00" in block   # 10 / 5
+
+
+def test_tp_sl_block_refuses_a_pair_that_does_not_bracket_entry():
+    """The screenshot bug: SL 284272.32 on side long + claimed ratio 2.0."""
+    from app.explainer import _tp_sl_block
+
+    block = _tp_sl_block({
+        "direction": 1, "entry": 68_000.0, "price": 68_000.0, "atr": 500.0,
+        "confidence": 0.6,
+        "tps": [{"k": 1, "minutes": 5, "level": 68_400.0}],
+        "sl": 284_272.32,
+    })
+    assert "no ratio printed" in block
+    assert "do not bracket entry" in block
+    assert "ACTUAL ratio" not in block
+
+
+def test_explain_ctx_uses_one_tuple_from_the_active_call():
+    from tests.test_engine import make_engine
+
+    engine, _feed, _e = make_engine()
+    engine.last_result[("BTC", "tf1")] = {
+        "direction": 1, "entry": 100.0, "sl": 95.0, "tp": 110.0,
+        "atr": 2.0, "confidence": 0.5,
+        "tps": [{"k": 1, "minutes": 5, "level": 110.0}],
+    }
+    ctx = engine.explain_ctx("dashboard", "BTC", "tf1")
+    assert ctx["entry"] == 100.0
+    assert ctx["sl"] == 95.0                      # the call's own SL
+    assert ctx["tps"][0]["level"] == 110.0        # the call's own ladder
+    assert "ratio" not in ctx                     # no claimed ratio key

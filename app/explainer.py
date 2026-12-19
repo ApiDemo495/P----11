@@ -120,29 +120,60 @@ def _fmt(v: Any, d: int = 4) -> str:
 
 
 def _tp_sl_block(ctx: dict) -> str:
+    """TP/SL math strictly from THIS call's own (side, entry, tp, sl).
+
+    Phase-2: the block used to pair a live price with a cycle's stale SL
+    and print the cycle's claimed ratio — "SL 284272.32 on side long",
+    "ratio 2.0" over an actual ≈0.10. Now the numbers come from one
+    tuple, the side invariant is asserted (SL < entry < TP for BUY,
+    TP < entry < SL for SELL), and only the ACTUAL ratio is printed —
+    an inconsistent pair prints no ratio at all rather than a fiction.
+    """
     atr = ctx.get("atr")
-    price = ctx.get("price")
+    entry = ctx.get("entry") or ctx.get("price")
     conf = ctx.get("confidence")
     direction = ctx.get("direction", 0)
     tps = ctx.get("tps") or []
+    sl = ctx.get("sl")
     lines = []
-    if atr and price and tps:
+    if atr and entry and tps:
         side = "long (buy)" if direction > 0 else (
             "short (sell)" if direction < 0 else "flat")
         lines.append(
             f"TP/SL MATH — side {side}: every sub-target is "
             f"TP_k = entry + dir × |conf| × ATR × √minutes_k × 0.5 "
-            f"(TARGET_SCALE=0.5). With entry {_fmt(price, 2)}, "
+            f"(TARGET_SCALE=0.5). With entry {_fmt(entry, 2)}, "
             f"conf {_fmt(conf, 3)}, ATR {_fmt(atr, 4)}:")
         for t in tps[:4]:
             lines.append(f"  TP{t.get('k')} · {t.get('minutes')}m → "
                          f"{_fmt(t.get('level'), 2)}")
-        sl = ctx.get("sl")
         if sl:
-            lines.append(
-                f"  SL → {_fmt(sl, 2)}  (1 × ATR from entry, tightened by "
-                f"dynamic level placement when a fractal boundary sits "
-                f"closer; ratio TP:SL = {ctx.get('ratio', '—')})")
+            try:
+                sl_f = float(sl)
+                entry_f = float(entry)
+                tp_f = float(tps[0].get("level") or ctx.get("tp") or 0.0)
+            except (TypeError, ValueError):
+                sl_f = entry_f = tp_f = 0.0
+            ordered = (sl_f < entry_f < tp_f if direction > 0
+                       else tp_f < entry_f < sl_f if direction < 0
+                       else None)
+            if ordered:
+                actual = (abs(tp_f - entry_f)
+                          / max(abs(entry_f - sl_f), 1e-12))
+                lines.append(
+                    f"  SL → {_fmt(sl_f, 2)}  (1 × ATR from entry, "
+                    f"tightened by dynamic level placement when a "
+                    f"fractal boundary sits closer) — ACTUAL ratio "
+                    f"TP:SL = {actual:.2f} from this call's own "
+                    f"entry/TP/SL (not a claimed number)")
+            else:
+                lines.append(
+                    f"  ⚠ levels do not bracket entry for side {side} "
+                    f"(entry {_fmt(entry, 2)}, TP {_fmt(tp_f, 2)}, "
+                    f"SL {_fmt(sl_f, 2)}) — no ratio printed; the pair "
+                    f"is inconsistent with the active call")
+        else:
+            lines.append("  SL → not set for this call")
     return "\n".join(lines)
 
 

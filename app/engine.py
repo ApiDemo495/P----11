@@ -2383,6 +2383,9 @@ class PredictionEngine:
                             float(_fcal_f["confidence"])
                             * (1.0 + (_bfac_f - 1.0) * 0.5))
                     fin["published_chain"] = _fcal_f["steps"]
+                    # Phase-2C: this field must carry the SHIPPED number —
+                    # it used to hold the pre-post-stage chain confidence
+                    # (0.932) beside a card printing 0.906.
                     fin["published_chain_conf"] = round(
                         float(_fcal_f["confidence"]), 4)
                     fin["published_chain_snr"] = _fcal_f["snr"]
@@ -2411,6 +2414,49 @@ class PredictionEngine:
                     if math.isfinite(_new_f):
                         fin["confidence"] = round(
                             max(0.02, min(0.98, _new_f)), 4)
+                        # Phase-2C: THE CHAIN MUST END AT THE PUBLISHED
+                        # NUMBER. The steps above stop at the calibration;
+                        # the post-stages (emotion/micro/calibration/
+                        # advanced) then move it — the panel showed a
+                        # chain 0.932 beside a card printing 0.906 with
+                        # no row explaining the move. Append the publish
+                        # step so chain-end == published by construction
+                        # (chain_gap can then only fire for a genuinely
+                        # stale, un-regenerated chain).
+                        try:
+                            _chain_end_f = float(
+                                (fin["published_chain"] or [{}])[-1]
+                                .get("value")
+                                or _fcal_f["confidence"])
+                            fin["published_chain"] = list(
+                                fin["published_chain"]) + [{
+                                "step": 9,
+                                "label": ("× post-stages (emotion · micro ·"
+                                          " calibration · advanced) → clip"
+                                          " [0.02, 0.98]"),
+                                "value": round(float(fin["confidence"]), 5),
+                                "detail": (f"chain {_chain_end_f:.4f} ×"
+                                           f" behaviour {_bfac_f:.4f} ×"
+                                           f" post {_post_f:.4f} ="
+                                           f" {_new_f:.4f} → published"
+                                           f" {float(fin['confidence']):.4f}"),
+                            }]
+                            fin["published_chain_conf"] = round(
+                                float(fin["confidence"]), 4)
+                            _ct_pub = fin.get("conf_trace")
+                            if isinstance(_ct_pub, list):
+                                _ct_pub.append({
+                                    "stage": "published × post-stages",
+                                    "before": round(_chain_end_f, 4),
+                                    "after": round(
+                                        float(fin["confidence"]), 4),
+                                    "why": (f"emotion/micro/calibration/"
+                                            f"advanced ×{_post_f:.4f} →"
+                                            f" clip [0.02, 0.98]"),
+                                })
+                        except Exception:  # noqa: BLE001, S110 — the
+                            # chain must never take the publish down
+                            pass
                         try:
                             _thr_f = self.rl.issue_threshold(
                                 self._rl_state.get((symbol, tf), {})
@@ -2437,7 +2483,13 @@ class PredictionEngine:
                             # reading; a calibration outage must not
                             # take the trade down with it
                             pass
-                    _gap = (float(_fcal_f["confidence"])
+                    # Phase-2C: audit the chain END (last step — the
+                    # publish step above) against the shipped number; a
+                    # healthy chain is 0 by construction, so the warning
+                    # row only survives a genuinely stale chain.
+                    _gap = (float((fin.get("published_chain") or [{}])[-1]
+                                 .get("value")
+                                 or _fcal_f["confidence"])
                             - float(fin.get("confidence") or 0.0))
                     if abs(_gap) > 0.02:
                         # ── A GAP MUST NAME THE STAGE THAT OPENED IT ───
@@ -5413,9 +5465,14 @@ class PredictionEngine:
         price = self.feed.prices().get(symbol, 0.0)
         atr = float(res.get("atr") or 0.0)
         bd = res.get("breakdown") or {}
+        # Phase-2: ONE tuple per call — entry/tp/sl come from the ACTIVE
+        # analysis result, never from the cycle (an older call whose SL
+        # sat on the wrong side of today's direction: "SL 284272.32 on
+        # side long" printed under a BUY with a claimed ratio 2.0).
+        entry = float(res.get("entry") or 0.0) or price
         ctx: dict = {
             "phase": "live" if self.phase == "live" else self.phase,
-            "price": price, "atr": atr,
+            "price": price, "entry": entry, "atr": atr,
             "direction": int(res.get("direction") or 0),
             "direction_label": ("BUY" if (res.get("direction") or 0) > 0
                                 else "SELL" if (res.get("direction") or 0) < 0
@@ -5432,16 +5489,20 @@ class PredictionEngine:
             "penalty_capped": bd.get("penalty_capped"),
             "penalty": bd.get("penalty"),
             "top": (bd.get("components") or [])[:6],
-            "ratio": getattr(cyc, "ratio", None),
-            "sl": getattr(cyc, "sl", None),
+            # the ACTIVE call's own canonical pair; the claimed cyc
+            # ratio is gone — the explainer prints the ACTUAL ratio
+            "tp": (float(res.get("tp") or 0.0) or None),
+            "sl": (float(res.get("sl") or 0.0) or None),
         }
-        # provisional TP/SL the same way the lock builds them
-        tps = []
-        direction = ctx["direction"] or (1 if cyc is None else
-                                         int(getattr(cyc, "direction", 0) or 0))
+        # the call's own ladder first; project only when there is none
+        # (preview), and then project BOTH tp and sl from the same side
+        # so the pair can never disagree with itself.
+        tps = [dict(t) for t in (res.get("tps") or [])]
+        direction = ctx["direction"] or (
+            int(getattr(cyc, "direction", 0) or 0) if cyc is not None else 0)
         conf = abs(float(ctx["confidence"] or 0.0))
         minutes = TIMEFRAMES[tf]["targets"]
-        if price and atr:
+        if not tps and price and atr:
             for k, mins in enumerate(minutes, start=1):
                 tps.append({
                     "k": k, "minutes": mins,
