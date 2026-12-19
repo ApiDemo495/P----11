@@ -5470,6 +5470,29 @@ class PredictionEngine:
         self._pred_audit_cache = (now, rep)
         return rep
 
+    def _explain_lock_overlay(self, symbol: str, tf: str) -> dict:
+        """Levels for the WHY panels: the newest OPEN analyse lock for
+        (symbol, tf) when one exists, else a periodic-preview label."""
+        locks = self.predlocks.open_for(symbol, tf)
+        if not locks:
+            return {"source": "periodic preview — no lock"}
+        lock = max(locks, key=lambda r: float(r.get("created_at") or 0.0))
+        direction = int(lock.get("direction") or 0)
+        entry = float(lock.get("entry") or 0.0)
+        tp = float(lock.get("tp") or 0.0) or None
+        sl = float(lock.get("sl") or 0.0) or None
+        label = ("BUY" if direction > 0 else "SELL" if direction < 0
+                 else "FLAT")
+        return {
+            "source": "active analyse lock",
+            "lock_id": lock.get("id"),
+            "direction": direction, "direction_label": label,
+            "signal": label, "entry": entry or None,
+            "tp": tp, "sl": sl,
+            "tps": ([{"k": 1, "minutes": int(lock.get("minutes") or 0),
+                      "level": tp}] if tp else []),
+        }
+
     def explain_ctx(self, view: str, symbol: str, tf: str) -> dict:
         """Everything the tab explainer needs, built from live state.
         No computation of its own — it only READS the engine."""
@@ -5525,6 +5548,11 @@ class PredictionEngine:
         ctx["tps"] = tps
         if not ctx.get("sl") and price and direction:
             ctx["sl"] = round(price - direction * atr, 6)
+        # The WHY panels must show the SAME levels the user sees as the
+        # active ANALYSE lock (user 2026-12: lock SELL vs panel BUY).  The
+        # open lock for (asset, tf) wins; the periodic card is a preview
+        # and is labelled as one when no lock exists.
+        ctx.update(self._explain_lock_overlay(symbol, tf))
         view = (view or "dashboard").lower()
         if view == "formulas":
             ctx["zero_reasons"] = (res.get("formula_zero_reasons")

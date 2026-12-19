@@ -138,6 +138,10 @@ def _tp_sl_block(ctx: dict) -> str:
     tuple, the side invariant is asserted (SL < entry < TP for BUY,
     TP < entry < SL for SELL), and only the ACTUAL ratio is printed —
     an inconsistent pair prints no ratio at all rather than a fiction.
+
+    Source (2026-12): when an OPEN analyse lock exists for the asset/tf,
+    ctx carries the lock's sealed levels (source == "active analyse lock")
+    and the block states that; otherwise it is the periodic preview.
     """
     atr = ctx.get("atr")
     entry = ctx.get("entry") or ctx.get("price")
@@ -145,10 +149,17 @@ def _tp_sl_block(ctx: dict) -> str:
     direction = ctx.get("direction", 0)
     tps = ctx.get("tps") or []
     sl = ctx.get("sl")
+    from_lock = ctx.get("source") == "active analyse lock"
+    side = "long (buy)" if direction > 0 else (
+        "short (sell)" if direction < 0 else "flat")
     lines = []
-    if atr and entry and tps:
-        side = "long (buy)" if direction > 0 else (
-            "short (sell)" if direction < 0 else "flat")
+    if from_lock and entry and (ctx.get("tp") or tps):
+        lines.append(
+            f"TP/SL MATH — active analyse lock {ctx.get('lock_id')}: "
+            f"side {side}, sealed entry {_fmt(entry, 2)}, "
+            f"TP {_fmt(ctx.get('tp'), 2)}, SL {_fmt(sl, 2)} "
+            f"(levels as sealed; ratio below is the actual TP:SL)")
+    elif atr and entry and tps:
         lines.append(
             f"TP/SL MATH — side {side}: every sub-target is "
             f"TP_k = entry + dir × |conf| × ATR × √minutes_k × 0.5 "
@@ -157,6 +168,7 @@ def _tp_sl_block(ctx: dict) -> str:
         for t in tps[:4]:
             lines.append(f"  TP{t.get('k')} · {t.get('minutes')}m → "
                          f"{_fmt(t.get('level'), 2)}")
+    if (from_lock or (atr and entry and tps)) and direction and entry:
         if sl:
             try:
                 sl_f = float(sl)
@@ -170,12 +182,13 @@ def _tp_sl_block(ctx: dict) -> str:
             if ordered:
                 actual = (abs(tp_f - entry_f)
                           / max(abs(entry_f - sl_f), 1e-12))
+                tail = ("from the active lock's sealed levels" if from_lock
+                        else "from this call's own entry/TP/SL")
                 lines.append(
                     f"  SL → {_fmt(sl_f, 2)}  (1 × ATR from entry, "
                     f"tightened by dynamic level placement when a "
                     f"fractal boundary sits closer) — ACTUAL ratio "
-                    f"TP:SL = {actual:.2f} from this call's own "
-                    f"entry/TP/SL (not a claimed number)")
+                    f"TP:SL = {actual:.2f} {tail} (not a claimed number)")
             else:
                 lines.append(
                     f"  ⚠ levels do not bracket entry for side {side} "
@@ -191,6 +204,8 @@ def fallback(view: str, symbol: str, tf: str, ctx: dict) -> str:
     """Deterministic readout — every sentence built from ctx numbers."""
     v = view or "dashboard"
     head = f"{symbol} · {tf.upper()} · {ctx.get('phase', 'live')} — "
+    if ctx.get("source") == "periodic preview — no lock":
+        head = f"{symbol} · {tf.upper()} · periodic preview — no lock — "
     if v == "formulas":
         top = (ctx.get("top") or [])[:5]
         zeros = (ctx.get("zero_reasons") or {})
