@@ -6794,6 +6794,15 @@ function paAnatomySvg(ev) {
 // {status, compared, max_bps, agree} (was printed as raw JSON).
 function paAgreementText(a) {
   if (!a || typeof a !== "object") return "agreement: n/a";
+  // live shape today is ONE flat record {compared,max_bps,agree,tolerance_bps}
+  if ("compared" in a || "agree" in a || "max_bps" in a) {
+    const bits = [];
+    if (a.compared != null) bits.push(`${a.compared} bars compared`);
+    if (a.max_bps != null) bits.push(`max gap ${Number(a.max_bps).toFixed(2)} bps`);
+    if (a.tolerance_bps != null) bits.push(`tolerance ${Number(a.tolerance_bps).toFixed(1)} bps`);
+    if (a.agree != null) bits.push(a.agree ? "sources AGREE" : "sources DISAGREE");
+    return `agreement — ${bits.join(" · ") || "n/a"}`;
+  }
   const parts = Object.entries(a).map(([label, v]) => {
     const name = String(label).replace(/_/g, " ");
     if (!v || typeof v !== "object") return `${name}: ${v}`;
