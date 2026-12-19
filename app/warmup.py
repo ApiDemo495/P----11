@@ -193,39 +193,69 @@ def _contiguous(times: list[int], lo: int, hi: int) -> bool:
     return all(times[i] - times[i - 1] == 60 for i in range(lo + 1, hi + 1))
 
 
+def _peer_prep(tapes: dict[str, dict]) -> dict[str, tuple[list, list]]:
+    """Per-asset simple-return series, built ONCE per replay.
+
+    ``_market_slice`` used to rebuild every asset's full return series on
+    each call (O(tape) Python per call, six calls per window, ~1100 windows)
+    and that — not the formulas — was the warm-up stall: the seed sat at
+    ``seeding`` for 30+ minutes. Each entry is ``(idx, rets)`` where
+    ``rets[m]`` is the return ending at bar ``idx[m]``; a prefix ending
+    before bar ``lo`` is exactly ``rets[:bisect_left(idx, lo)]``.
+    """
+    out: dict[str, tuple[list, list]] = {}
+    for sym, t in tapes.items():
+        c = t["closes"]
+        idx: list[int] = []
+        rets: list[float] = []
+        for i in range(1, len(c)):
+            if c[i - 1]:
+                idx.append(i)
+                rets.append((c[i] - c[i - 1]) / c[i - 1])
+        out[sym] = (idx, rets)
+    return out
+
+
 def _market_slice(tapes: dict[str, dict], symbol: str, upto: int,
-                  at: int) -> dict:
+                  at: int, prep: dict | None = None) -> dict:
     """The market bundle the emotion/physics layers read, as-of ``at``.
 
     Only bars with ``ts <= at`` are exposed (cross-asset and BTC references
-    included), so no subsystem can see the window's own future.
+    included), so no subsystem can see the window's own future. Same values
+    as the original full-tape version; the work is now bounded by the
+    600-bar tail (see ``_peer_prep``). Pass ``prep`` built once per replay.
     """
-    def upto_series(tape: dict) -> list[float]:
-        lo, hi = 0, len(tape["times"])
-        while lo < hi:
-            mid = (lo + hi) // 2
-            if tape["times"][mid] <= at:
-                lo = mid + 1
-            else:
-                hi = mid
-        return tape["closes"][:lo]
+    from bisect import bisect_left, bisect_right
 
-    closes = upto_series(tapes[symbol])[-600:]
-    vols = tapes[symbol]["volumes"][:len(upto_series(tapes[symbol]))][-600:]
-    highs = tapes[symbol]["highs"][:len(upto_series(tapes[symbol]))][-600:]
-    lows = tapes[symbol]["lows"][:len(upto_series(tapes[symbol]))][-600:]
-    btc = upto_series(tapes["BTC"]) if "BTC" in tapes else closes
-    peer_series = {s: [((c[i] - c[i - 1]) / c[i - 1])
-                       for i in range(1, len(c)) if c[i - 1]]
-                   for s, c in ((s, upto_series(t)) for s, t in tapes.items())}
-    k = min(len(v) for v in peer_series.values()) if peer_series else 0
-    peer_returns = ([[peer_series[s][k - 10 + j] for s in SYMBOL_ORDER]
+    if prep is None:
+        prep = _peer_prep(tapes)
+
+    def cut(tape: dict) -> int:
+        return bisect_right(tape["times"], at)
+
+    own = tapes[symbol]
+    lo = cut(own)
+    a = max(0, lo - 600)
+    closes = own["closes"][a:lo]
+    vols = own["volumes"][a:lo]
+    highs = own["highs"][a:lo]
+    lows = own["lows"][a:lo]
+    if "BTC" in tapes:
+        bt = tapes["BTC"]
+        lb = cut(bt)
+        btc = bt["closes"][max(0, lb - 600):lb]
+    else:
+        btc = closes
+    k = 0
+    if tapes:
+        k = min(bisect_left(prep[s][0], cut(t)) for s, t in tapes.items())
+    peer_returns = ([[prep[s][1][k - 10 + j] for s in SYMBOL_ORDER]
                      for j in range(10)] if k >= 10 else [])
     live = closes[-1] if closes else 0.0
     return {
         "closes": closes,
         "volumes": vols,
-        "times": tapes[symbol]["times"][:len(closes)],
+        "times": own["times"][:len(closes)],
         "ohlc": {"highs": highs, "lows": lows, "closes": closes},
         "live": live,
         "session_open": closes[-1440] if len(closes) > 1440 else
@@ -302,6 +332,7 @@ def warm_history(engine, *, hours: int = 2160,
     status["resample"] = {"filled_minutes": filled_total,
                           "max_fill_gap_min": MAX_FILL_GAP}
 
+    _prep = _peer_prep(tapes)
     local_hist = HistoryStore()
     ledger = engine.ledger
     forward = engine.forward
@@ -501,7 +532,8 @@ def warm_history(engine, *, hours: int = 2160,
                     continue
 
                 # ── subsystems, all computed from data ≤ window start ──
-                market = _market_slice(tapes, symbol, start_i, start_ts)
+                market = _market_slice(tapes, symbol, start_i, start_ts,
+                                           prep=_prep)
                 subs: dict[str, int] = {}
                 brain_sigs: list[float] = []
                 window_closes = closes[cslice]
@@ -555,7 +587,7 @@ def warm_history(engine, *, hours: int = 2160,
                 # physics P1..P22
                 try:
                     long_closes = {s: _market_slice(
-                        tapes, s, start_i, start_ts)["closes"]
+                        tapes, s, start_i, start_ts, prep=_prep)["closes"]
                         for s in SYMBOL_ORDER}
                     ph = engine.physics.evaluate(
                         symbol, tf, ctx,
