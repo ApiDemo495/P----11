@@ -112,8 +112,8 @@ after doc changes with <code>python3 scripts/make_docs_html.py</code></div>
 <li><b>Real second-exchange basis</b> — <code>feed.secondary_klines</code> (Bybit → OKX → Coinbase public klines, 1.5 s timeout, 90 s TTL, fail-open) → <code>analyze(second_basis=)</code> → <code>source_delta_bps</code>; the UI prints <code>SINGLE-SOURCE (OFFLINE)</code> when no venue answers — never a same-origin self-compare that always reads 0 bps. The forecaster is always populated: exact <code>projected_formation</code>, <code>formation_at_utc</code>/<code>formation_at_ist</code> + countdown minutes, a non-zero <code>trigger_price_zone</code> (mid ± max(0.25·ATR, 0.0005·price) when flat), and source-labelled <code>p(complete)</code>/<code>post-WR</code> (<code>measured on tape (n=…)</code> / <code>pooled weak (n&lt;5)</code> / priors) — never <code>—</code>.</li>
 <li><b>LineChart collision avoidance + loss clamp</b> — <code>pcStaggerBadges</code> (pure, node-tested) places the top-6 confluence overlay badges with 2-D Y/X staggering so no two label pills overlap, pill backgrounds, and a wrapped hover/tap tooltip carrying the event&#x27;s full detail (<code>window.pcStaggerBadges</code> exported for the contract test); <code>app/learning.py</code> clamps: <code>_ONLINE_LR_MAX = 5e-4</code> after the cosine schedule, <code>_ONLINE_MAX_NORM = 1.0</code> named clip, and the loss EMA tracks <code>nn_p</code> (the raw-<code>p_hat</code> path spiked it to <b>2.90</b> in the P5 live receipt) — boot fan-out now trains from <code>edge_model.boot_reading</code> (price16 + engine8 honest zeros) so <code>loss_ema</code> measures the model: smoke <b>0.693 &lt; 0.70</b> with <code>rolling_nn_wr</code> populated.</li>
 </ul>
-<p><b>Receipts:</b> full pytest <b>1554 passed / 6 skipped / 0 failed</b>; <code>ruff check .</code> <b>1703 ≤ 1720</b>; <code>node --check</code> clean (<code>static/app.js</code> + <code>static/LineChart.js</code>); <code>wr_noflat</code> <b>60.0 / 59.3 / 59.2 %</b> at 1:1 / 1.5:1 / 2:1 (n=1025, <b>0 abstentions</b>) — byte-reproduces the P5 receipt from the committed capture; <code>tier_wf</code> <b>OFF 56.7 % (n270, 100 % slots, &gt; 51.9 ✓) + gated easy 64.3 / normal 68.3 / ok 82.5 / hard 84.6 / extreme 100.0 (≥ 50/60/70/80/90 ✓), pooled fc95 90.6 ≥ 90 ✓</b>.</p>
-<p><b>wr_continuous — receipt + determinism finding (Part-2 diagnosis):</b> under the P5 protocol (parallel symbol pool, clean <code>data/meta_router.jsonl</code>) <i>identical code</i> lands in two basins: P5&#x27;s receipts and a <code>dbe6479</code> worktree rerun measured <b>61.1 % (n388)</b> while the same <code>dbe6479</code> code later measured <b>56.4–56.6 % (n385)</b> — and Part-2 measured the 56.6 % basin four times. The cause is pre-existing, not Part-2: five workers read the shared <code>meta_router.jsonl</code> ring tail while siblings append to the same <code>(source, tf)</code> cells, so <code>meta_flip</code> timing (302 vs 51 mirrored trades between basins) follows scheduler interleaving. Diagnosis tools ship as <code>scripts/p2_evidence_probe.py</code>, <code>scripts/p2_wr_spy.py</code>, <code>scripts/p2_spy_diff.py</code>: with the pool serialised, the two trees produce <b>byte-identical walks — base ≡ Part-2, 56.7 / 53.5 / 56.7 % (n383/333/305), 0 side / 0 source / 0 win-bps diffs across all 4 632 trades, run1 ≡ run2</b> — Part-2 has exactly zero effect on the walk, and the historical <code>wr1:1 ≥ 61.0</code> line above is a property of the racy parallel protocol (both trees currently measure 56.6 % under it), not of the code. The live <code>:8000</code> verify receipt follows in the Part-5 section.</p>
+<p><b>Receipts:</b> final full-pytest and Ruff counts are recorded in the Part-7 gates below; <code>node --check</code> clean (<code>static/app.js</code> + <code>static/LineChart.js</code>); <code>wr_noflat</code> <b>60.0 / 59.3 / 59.2 %</b> at 1:1 / 1.5:1 / 2:1 (n=1025, <b>0 abstentions</b>) — byte-reproduces the P5 receipt from the committed capture; <code>tier_wf</code> <b>OFF 56.7 % (n270, 100 % slots, &gt; 51.9 ✓) + gated easy 64.3 / normal 68.3 / ok 82.5 / hard 84.6 / extreme 100.0 (≥ 50/60/70/80/90 ✓), pooled fc95 90.6 ≥ 90 ✓</b>.</p>
+<p><b>wr_continuous — receipt + determinism finding (Part-2 diagnosis):</b> under the P5 protocol (parallel symbol pool, clean <code>data/meta_router.jsonl</code>) <i>identical code</i> lands in two basins: P5&#x27;s receipts and a <code>dbe6479</code> worktree rerun measured <b>61.1 % (n388)</b> while the same <code>dbe6479</code> code later measured <b>56.4–56.6 % (n385)</b> — and Part-2 measured the 56.6 % basin four times. The cause is pre-existing, not Part-2: five workers read the shared <code>meta_router.jsonl</code> ring tail while siblings append to the same <code>(source, tf)</code> cells, so <code>meta_flip</code> timing (302 vs 51 mirrored trades between basins) follows scheduler interleaving. Diagnosis (the Part-2 spy scripts, since deep-cleaned): with the pool serialised, the two trees produce <b>byte-identical walks — base ≡ Part-2, 56.7 / 53.5 / 56.7 % (n383/333/305), 0 side / 0 source / 0 win-bps diffs across all 4 632 trades, run1 ≡ run2</b> — Part-2 has exactly zero effect on the walk, and the historical <code>wr1:1 ≥ 61.0</code> line above is a property of the racy parallel protocol (both trees currently measure 56.6 % under it), not of the code. The live <code>:8000</code> verify receipt follows in the Part-5 section.</p>
 <h4>Part-6 — live visualization (2026-12, this branch)</h4>
 <p>Every data view updates itself while it is open, on <b>the one master scheduler</b> (advice H-2, <code>static/app.js</code> — <code>schedRun(key, fn)</code> latest-wins coalescing inside the single <code>setInterval</code>; <code>test_ui_honesty_guards</code> fails any second interval):</p>
 <ul>
@@ -127,9 +127,172 @@ after doc changes with <code>python3 scripts/make_docs_html.py</code></div>
 <ul>
 <li><b>P1 side invariant</b> — <code>engine_analyse._realign_after_flips</code> mirrors the published ladder onto the FINAL side after any direction flip (SELL ⇒ <code>TP &lt; entry &lt; SL</code>, tps rebuilt with abs math); <code>predlock.seal(supersede=True)</code> marks the open lock <code>superseded</code> (history event, never settled) so a fresh ▶ ANALYSE re-seals on the new side; RECHECK <code>agrees with locked call</code> is <b>informational</b> (<code>hard=False</code>, detail <code>supersedes_prior_lock</code>) instead of a 100 % false-failure; <code>rr_geometry.dynamic_rr</code> publishes <b>1:1–4:1</b> from a verified PA wall (1R–4R) / chop <code>ER&lt;0.10 → 1.25:1</code>, default canonical 2:1; client-side <code>LineChart.assertLadderSide</code> + <code>ownSetLines</code> + the analyse card drop/withhold any wrong-side pair; BGN grid 5 → 6 columns.</li>
 <li><b>P4 emotion/physics/AI</b> — soft-tanh end-stops on all 21 channels + CERC (<code>graded</code>/<code>_ev</code> input capped ±17 so float64 <code>tanh</code> can never round to exactly ±1 — the residual hard clip; extremes stay distinguishable); live <b>Arousal</b> = realized-vol ratio + <code>MarketFeed.tick_velocity()</code> (log-ratio vs the tape&#x27;s own 10-min baseline, <code>None</code> ⇒ vol-only); live <b>Alternative.me F&amp;G</b> cache-first (<code>data/fng_cache.json</code>, 1 h TTL, 5 min failure memo, sockets refused under pytest) → <code>partial=False</code>, coverage 1.0 → the cognition assumption <i>&quot;the Fear &amp; Greed composite is fully measured&quot;</i> flips <b>DOES NOT HOLD → holds</b>; Step-4 CHECK reads live <b>FlyWire</b> readiness (<code>ready</code> ⇒ green + <code>data.flywire</code>, present-not-ready ⇒ honest partial); quantile fan ships real <b>p10/p90</b> (the legend&#x27;s &quot;10th–90th&quot; was drawing relabelled p05/p95) with q05/q95 retained; <code>gemini-3.8-flash</code> primary / <code>gemini-3.5-flash-lite</code> backup, retired 1.5/2.0 ids never chosen, <b>key-prefix guard</b> refuses a foreign-vendor key before any network call (no more mystery 401), local badge shows <code>EMBEDDED LOCAL MODEL ACTIVE (LLAMA_CPP)</code> when the in-process model is healthy.</li>
-<li><b>P3 live learning</b> — boot backfill <b>24 h/168 h → 1440 h (60 d)</b> (<code>warm_history</code>/<code>seed_history</code> ceilings) so tf1–tf5 reach n ≥ 30; every NEW graded warm window fans into <code>live_nn().on_settle(p_hat=conf)</code> + <code>mutate_on_settle</code> (deque-capped 200, hermetic under pytest, <code>P11_LEARNER_FANOUT=1</code> opts in) ⇒ <b>GEN/MUT/ONLINE_UPDATES/loss_ema real from boot</b>; window-lock settles now consume the sealed 24-dim <code>_nn_stash</code> + pass <code>p_hat</code> (rolling WR / attributions used to stay empty there); <b>genesis walk-forward runs at boot</b> vs the kline cache for all 10 domains (HIT/IC/STAB/TURN/n per candidate, OOS-clearing candidates → <b>active</b> (cap binds → probation), OOS net-negative actives <b>retired with autopsy</b>).</li>
-<li><b>Gates</b> — full pytest <b>1541 passed / 6 skipped / 0 failed</b> (final run <code>/tmp/p5_final2.log</code>, baseline 1511 + 30 new tests); <code>ruff</code> <b>1714 ≤ 1720</b>; <code>node --check</code> clean; <b>live <code>:8000</code> verify 14/14</b> (<code>scripts/p5_live_verify.py</code>: health; analyse side + BUY/SELL ladder <code>sl&lt;entry&lt;tp</code> / <code>TP&lt;entry&lt;SL</code>; recheck informational; dynamic R:R <code>2.0 → 2.72</code> with structure-wall source; <code>tp_source</code> contract label; PA report; seed <code>done-sim</code> 1440 h + fan-out 200/200; genesis active 3 / retired 3, GEN 8; continuous mutator MUT 36; flywire ready; nn <code>online_updates</code> 200 + <code>loss_ema</code> 2.90); AQ key = no-op (<code>data/secrets.json</code> absent, <code>data/settings.json</code> holds UI prefs only — never any key material). Backtest gates (all on final code, receipt protocol: clean <code>data/meta_router.jsonl</code> + <code>FEED_MODE=sim</code> + <code>CRYPTO_DATA=/tmp/crypto</code>, live server down, fresh post-pytest state; tape rebuilt at <code>/tmp/crypto/marketData</code> from <code>backtest/cache</code>): <code>wr_continuous</code> chain test <b>61.08 / 58.31 / 57.10 %</b> (1:1 / 1.5:1 / 2:1, n 388/331/310 — ≥ 61.0 ✓), <code>wr_noflat</code> <b>60.0 / 59.3 / 59.2 %</b> at 1:1 / 1.5:1 / 2:1 with <b>0 abstentions</b> (≥ 59.05 ✓), <code>tier_wf</code> <b>58.15 % OFF + ON 59.2 / 62.2 / 72.0 / 88.0 / 100.0 (≥ 50/60/70/80/90 ✓), pooled fc95 95.0 ≥ 90 ✓</b> — byte-reproduced twice (only wall-time differs). Two determinism fixes ship with the receipts: the backtest harness stops the genesis worker after boot (<code>backtest/predictor.py</code>), and arousal tick-velocity is passed only from a real <code>binance</code> feed (<code>app/engine.py</code>) — a simulated tape&#x27;s replay pace is not market arousal, so the channel stays vol-only there (the designed <code>None</code> fallback).</li>
+<li><b>P3 live learning</b> — boot backfill <b>24 h/168 h → 2160 h (90 d)</b> (<code>warm_history</code>) so pooled tf1–tf5 history clears the MIN_N=40 warmup target; every NEW graded warm window fans into <code>live_nn().on_settle(p_hat=conf)</code> + <code>mutate_on_settle</code> (deque-capped 200, hermetic under pytest, <code>P11_LEARNER_FANOUT=1</code> opts in) ⇒ <b>GEN/MUT/ONLINE_UPDATES/loss_ema real from boot</b>; window-lock settles now consume the sealed 24-dim <code>_nn_stash</code> + pass <code>p_hat</code> (rolling WR / attributions used to stay empty there); <b>genesis walk-forward runs at boot</b> vs the kline cache for all 10 domains (HIT/IC/STAB/TURN/n per candidate, OOS-clearing candidates → <b>active</b> (cap binds → probation), OOS net-negative actives <b>retired with autopsy</b>).</li>
+<li><b>Final verification gates (2026-12-07):</b></li>
+<li><b>Full pytest:</b> <code>PYTHONPATH=. .venv/bin/pytest -q</code> — <b>1555 passed / 6 skipped / 0 failed</b> (1545 s). The server was stopped, port 8000 was free, and <code>FEED_MODE</code> was unset. The tape-dependent whitelist test used ignored <code>backtest/cache/PAXG_1h.csv</code>, assembled from 553 local PAXG hourly archives (13,262 real bars); generated market data was not added to Git.</li>
+<li><b>Ruff / JavaScript:</b> Ruff reported <b>1,658 findings</b>, within the existing <b>1,720 findings-count budget</b>. Raw <code>ruff check .</code> still exits 1 because findings remain, so this is a budgeted-debt receipt, not a clean lint pass. <code>node --check static/app.js</code> and <code>node --check static/LineChart.js</code> both pass.</li>
+<li><b>Live P5:</b> the latest <code>/api</code> verification reported <b>14/14</b> checks passed. The measured warm replay was <code>fresh-sim</code>, <b>2160 h</b>, 1100 windows/settlements, 114 new settlements, 33 graded, 33 NN updates + 33 mutations, 1275 ledger rows, and pooled tf1–tf5 n=97/93/92/74/66. BTC analysis returned BUY with a valid ladder, 9 recheck checks, and the canonical 2:1 TP contract; PA returned 120 events; FlyWire was ready; GEN=47, MUT generation 5 / 32 mutations, NN online updates=255, loss_ema=1.05212, rolling WR=0.4667.</li>
+<li><b>Genesis OOS honesty:</b> the BTC walk-forward measured n_total=1200, IS=720, OOS=458, scored=6, promoted=0, retired=0. The pool held 2 probation / 8 retired / 0 active: measured OOS autopsies and live IC/retirement rules left no formula above admission thresholds, so Genesis abstains rather than force-promoting one. The verifier now requires a 2160 h seed and a non-empty OOS score sample; both values were recorded in this session. The final tighter predicates were added after the captured 14/14 run and were not re-run against a newly booted server (a fresh boot repeats the 90-day replay).</li>
+<li><b>Live local agent / BNB:</b> local retry returned in 1.7 ms and 1.4 ms. BNB tf3 analysis returned BUY (confidence 0.8949; entry 912.282359, TP 938.696583, SL 899.075247; canonical 2:1 contract). BNB PA had 152 registered detectors, 85 deck-eligible events, 27 verified, and a top-7 deck. Count-based P10 first-touch up/down counts across tf1–tf5 were 526/474, 440/560, 348/652, 571/429, 657/343; P18 was honestly zero for materiality on all five.</li>
+<li><b>Backtest receipts (<code>e3b3138</code>):</b> protocol was live server down, <code>data/meta_router.jsonl</code> truncated, <code>data/models/live_nn_state.npz</code> removed, then <code>PYTHONHASHSEED=0 FEED_MODE=sim CRYPTO_DATA=/tmp/crypto</code>. <code>wr_continuous</code> = <b>61.2 / 58.2 / 57.0%</b> (1:1 / 1.5:1 / 2:1, n=389/330/309); <code>wr_noflat</code> = <b>60.0 / 59.3 / 59.2%</b>, n=1025, zero abstentions; <code>wr_matrix</code> ALL25 = <b>54.8% at 1:1</b>, +30.0 bp net, n=1025, zero abstentions; tier isolation = n=179/214/163/218/253, WR=56.6/66.7/72.7/92.0/92.9%, pooled p95=95.7%, all gates pass. The receipt tape and generated caches remain outside Git.</li>
 </ul>
+<h4>Phase-5 handoff verification (2026-12-18, branch <code>arena/b2330aed-p-11</code>)</h4>
+<p>Fresh-branch handoff: GitHub was audited first (the prior session&#x27;s <code>-111,086</code>-line diff and unpushed <code>c259be8</code>/<code>51f2072</code> were <b>not</b> assumed present), then Phases 0–5 were completed with a <code>git push</code> after every phase and no PR. Commits: <code>44ead9c</code> (Phase 0 receipt restore) → <code>d89d1c1</code> (Phase 1) → <code>2d75f68</code> (Phases 1.4 + 2.2) → <code>534b51c</code> (Phase 3 deck pins) → <code>b43b5ff</code> (Phase 4 genesis) → <code>80784a6</code> (Phase 5 offline gates) → final SHA recorded by <code>git ls-remote</code> at hand-off close.</p>
+<p><b>Offline gates</b> — server stopped, <code>data/meta_router.jsonl</code> clean, <code>data/models/live_nn_state.npz</code> removed, <code>PYTHONHASHSEED=0 FEED_MODE=sim CRYPTO_DATA=/tmp/crypto</code>:</p>
+<table>
+<tr><td>gate</td><td>receipt</td><td>verdict</td></tr>
+<tr><td>`wr_matrix --reuse-capture`</td><td>ALL25 = wr1 **54.83** / wr15 **54.34** / wr2 **54.24 %**, net +29.97 / +69.40 / +103.16 bp, slots 1025, abst 0 — byte-identical to the committed table except `generated_at`</td><td>✓</td></tr>
+<tr><td>`wr_noflat`</td><td>**60.0 / 59.3 / 59.2 %** at 1:1/1.5:1/2:1, n=1025, **0 abstentions** — byte-reproduces the committed capture</td><td>✓</td></tr>
+<tr><td>`tier_wf`</td><td>OFF **51.9 %** (n=270, 100 % slots); gated easy **56.6** / normal **66.7** / ok **72.7** / hard **92.0** / extreme **92.9 %** (≥ 50/60/70/80/90 ✓); pooled fc95 on n≥15 = **95.7 % ≥ 90** ✓; only `wall_s` differs from the committed receipt</td><td>✓</td></tr>
+<tr><td>`wr_continuous` **serialized**</td><td>two serial runs under the documented protocol: published `wr_continuous.md` **byte-identical run1 ≡ run2** — chain test **60.2 / 58.2 / 55.6 %** (n=387/333/313); per-symbol sides/entries/wins identical (json `conf` drifts at the 3rd decimal from persisted-state carry-over, never a decision)</td><td>✓</td></tr>
+<tr><td>full pytest</td><td>**1577 passed / 6 skipped / 0 failed** (1327 s)</td><td>✓</td></tr>
+<tr><td>`ruff check .`</td><td>**1658 findings** = baseline, ≤ 1720 budget, ≤ 1660 target</td><td>✓</td></tr>
+<tr><td>`node --check`</td><td>`static/app.js` + `static/LineChart.js` both clean</td><td>✓</td></tr>
+</table>
+<p><b>Step-4 offline gates (2026-12-18, consolidation <code>ca067fe</code> → final)</b> — same protocol: server down, <code>data/meta_router.jsonl</code> truncated before each harness run, <code>data/models/live_nn_state.npz</code> removed, <code>PYTHONHASHSEED=0 CRYPTO_DATA=/tmp/crypto</code> (pytest runs <b>without</b> <code>FEED_MODE</code> — <code>app/config.py</code> reads it at import and the default-<code>auto</code> pin fails otherwise):</p>
+<table>
+<tr><td>gate</td><td>receipt</td><td>verdict</td></tr>
+<tr><td>full pytest</td><td>**1601 passed / 6 skipped / 0 failed** (post-edit authoritative run)</td><td>✓</td></tr>
+<tr><td>`ruff check .`</td><td>**1658 findings** = baseline, ≤ 1660 target / ≤ 1720 budget</td><td>✓</td></tr>
+<tr><td>`node --check`</td><td>`static/app.js` + `static/LineChart.js` both clean</td><td>✓</td></tr>
+<tr><td>`p11_fast_core`</td><td>`BACKEND=ctypes` (bare `rustc` absent in-sandbox; prebuilt `_native.so`), parity + batch **23 passed**</td><td>✓</td></tr>
+<tr><td>`wr_noflat`</td><td>**60.0 / 59.3 / 59.2 %** at 1:1/1.5:1/2:1, n=1025, 0 abstentions — byte-identical to the committed capture</td><td>✓</td></tr>
+<tr><td>`wr_matrix --reuse-capture`</td><td>ALL25 unchanged: wr1 **54.83** / wr15 **54.34** / wr2 **54.24 %**, net +29.97 / +69.40 / +103.16 bp, n=1025, abst 0 — `generated_at`-only diff; the Step-3.2 read-only audit found **no** identical-WR bug (chosen variant same across R 25/25, net EV differs 25/25, only 6/1025 OOS rows bind on TP distance)</td><td>✓</td></tr>
+<tr><td>`tier_wf`</td><td>reproduces the committed receipt exactly — OFF **51.9 %** (n=270, 100 % slots); gated **56.6 / 66.7 / 72.7 / 92.0 / 92.9 %** (≥ 50/60/70/80/90 ✓); pooled fc95 **95.7 % ≥ 90** ✓; `wall_s`-only diff</td><td>✓</td></tr>
+<tr><td>`wr_continuous` **serialized re-verify**</td><td>fresh-router isolation: run1 ≡ run3 **byte-identical**, and pre-port (`9127d4a`) ≡ post-port byte-identical (the consolidation's code changes are innocent); chain test **61.7 / 57.8 / 58.3 %** (n=386/334/312) under today's `data/` boot state — the walk hydrates `data/` at boot, so chain % tracks engine state, not code (tape frozen 2026-12-17, zero files newer); committed baseline **60.2 / 58.2 / 55.6 %** untouched. Protocol note: `meta_router.jsonl` **must** be truncated before each run — a run that inherits the previous run's router writes breaks md-identity (BTC 917 vs 922)</td><td>✓</td></tr>
+</table>
+<p><b>Live verify</b> — fresh clean-state boot on <code>:8000</code>, then <code>scripts/p5_live_verify.py</code>: <b>14/14 passed</b> (exit 0) — health; analyse side + ladder side-invariance; recheck; dynamic R:R floor + <code>contract</code> TP source; PA report; seed <code>fresh-sim</code> <b>2160 h</b> / 1100 windows; learner fan-out (NN + mutations &gt; 0); genesis OOS walk <code>n_total=1200 IS=720 OOS=458 scored=10</code>, pool <code>8 retired / 2 probation / 0 active</code> (abstains rather than force-promoting); FlyWire ready; <b>GEN=19 · MUT=30</b>; NN <code>online_updates=213, loss_ema=0.687</code>. Re-run on the Step-4 boot: <b>14/14 again</b> (seed <code>fresh-sim</code> 2160 h / 1100 windows / graded 104, fan-out <code>nn_updates=104 mutated=104</code>, GEN=49, MUT gen=5/40, NN <code>online_updates=361</code>).</p>
+<p><b>Step-4 live probes (same boot, exact ms):</b> health <b>66.4 ms</b> (<code>commit=ca067fe</code>) · STANDBY <code>auto_predict=false</code> (<code>/api/cells</code>, 4.8 ms) · <code>GET /api/continuous-matrix</code> <b>25 OOS + 25 live</b> pooled cells (<b>7.7 ms</b>; live <code>settled_total=9</code>, all25 <code>n=9 wins=2 wr=0.2222 net_bp=-30.6 streak=7 open=1</code>, cell sample BTC|tf1 <code>n=6 wr=0.3333 net_bp=32.1 streak=4</code>) · brain channel matrix <b>39×50 with 26 all-zero class columns</b> (55.7 ms; hint &quot;26 all-zero class columns hidden … showing top K of 24&quot;) · genesis walkforward <b>scored 10/10</b> (308 ms) + formulas <b>10 rows / 0 <code>—</code></b> including d05/d06/d09/d10 (4 ms) · PA BNB tf3 dual denominators (<b>637 ms</b>) · <code>agents/local/install</code> status ok (825 ms) + retry <b>12.4 ms honest</b> &quot;no model file at models/qwen2-0_5b…gguf. A GGUF download needs huggingface.co to be reachable, and it is not from this host.&quot; · <code>POST /api/analyse/BNB?tf3</code> ack <b>7 ms</b>, job <b>11.6 s</b> (target ≪ 144 s), BUY ladder <b>881.63 &lt; 913.49 &lt; 977.20</b> (side-invariant), recheck passed — <b>19/19 probes PASS</b>.</p>
+<p>Phase-4 live receipts (same boot):</p>
+<ul>
+<li><b>Genesis table — real numbers in every row, zero <code>—</code>:</b> all 10 pool entries carry HIT/IC/STAB/TURN/max|ρ|/µs/n — six filled from the boot walk-forward OOS (<code>source: walkforward-oos</code>, n=458) and four (d05/d06/d09/d10, previously <code>KeyError</code>-skipped as &quot;only 0 readings&quot;) from live fitness (n=15). The fix extends <code>_wf_features</code> to the full <code>build_features</code> key set (<code>signs</code>/<code>rets_first</code>/<code>rets_second</code>, real <code>volumes</code> from the 1-minute tape); walk-forward <code>scored</code> went 6 → <b>10</b>. Rows that still cannot score render an explained &quot;OOS walk skipped — … (n=0)&quot; line, never a dash.</li>
+<li><b>≥2160 h warm seed:</b> state <code>fresh-sim</code>, <b>hours=2160</b>, 1100 windows settled, <b>every (asset, tf) cell 44 windows ≥ 40</b>; subsystem coverage 1.0 (brain/emotion/physics n=1100). Forward panel measured fresh: <b>624/875 cells exact-or-pooled (71.3 %)</b>, 126 thin-tagged (extreme-bucket geometry at the 44-window ceiling — ±1.0 pooling cannot cross the ±1↔−1 gap, needs ~60 windows/side ≈ beyond the 90-day mandate), 125 cells (F20/F21/F28/F29/F30) have no forward table by design (non-directional/validators), <b>0 unexplained readings</b>.</li>
+<li><b>≥35 % VERIFIED(2/2):</b> pooled across all 25 cells <b>39.2 % (763 verified / 1944 deck-eligible)</b> ✓, registry <b>152 ≥ 150</b> ✓; per-cell 18/25 ≥ 35 % (canonical probe cells at final read: BNB tf3 <b>43.9 %</b>, BTC tf1 33.3 %, SOL tf5 33.3 % — the same cells read 38–41 % earlier in the boot; share = verified/(verified+step-1), live-sim event set).</li>
+<li><b>Stage-8 (20 s wall):</b> <code>POST /api/analyse/BNB?tf3</code> → <b>BUY conf 0.9308</b> (entry 916.80 / TP 959.19 / SL 882.88, chop-regime 1.25:1 contract, recheck passed). The AI stage executes inside the test-pinned 20 s budget (<code>engine_analyse.py</code> <code>asyncio.wait_for(..., timeout=20.0)</code>) and returns the honest note — no cloud key, local GGUF unreachable from this host (huggingface TLS dead end, documented), Ollama absent — ending &quot;The call above stands on formulas + brains + physics.&quot; <code>POST /api/agents/local/retry</code> = 200 in <b>170 ms</b> with the same honest error (&lt; 1 s ✓; llama-cpp-python 0.3.38 installed, model file not obtainable in-sandbox).</li>
+<li><b>Physics / BGN:</b> <code>D2_bps2 = [24.44, 21.05, 13.13, 35.23, 12.02]</code> bps² readable with <code>D1_bps</code>; <b>P4 QTPB</b> covered/active, <b>P10 PIPP</b> covered/active (score 0.9998), <b>P18 TPTI</b> honestly below materiality (score 0 with the materiality reason — never forced); BGN 5×5: diagonal 1.0 intact, tf1↔tf2 coupling <b>0.1217</b> non-zero.</li>
+<li><b>F18/F20/F34/F35:</b> all four carry <code>✓✓ verified</code> double-checks; zeros are explained (F18 streak &lt; 3 candles, F34 quiet book, F35 no forceOrder prints), F20 = 1.0 neutral multiplier — none silently broken/flat (<code>test_formula_selftest</code> + <code>test_formula_audit</code> green).</li>
+<li><b>Live matrix:</b> <code>GET /api/continuous-matrix</code> = 25 artifact rows (ALL25 wr1 54.83 %, abst 0) + live block <code>ok</code>, <code>abstention=false</code>, <code>settled_total=364</code>, <b>all 25 cells with wr</b> (mean 0.572) feeding the clickable heatmaps.</li>
+<li><b>Forecast honesty:</b> every payload carries <code>p_complete_source</code>/<code>post_wr_source</code> — &quot;measured on tape (n=…)&quot;/&quot;pooled weak (n=… &lt; 5 approaches)&quot;/explicitly labelled &quot;uninformative prior&quot; when the tape holds no approaches — plus trigger-price zone and formation countdown for the chart&#x27;s future box.</li>
+<li><b>PA dual denominators (both always published, neither quotable alone):</b> <code>counts.verified_rate</code> = verified ÷ <b>every event</b> (<code>/total</code>, pending rows included — under-reads at the live edge) and <code>counts.decided_rate</code> = verified ÷ <b>(verified + rejected)</b> (<code>/decided</code>, only events whose aftermath printed). Step-4 live read <code>GET /api/price-action/BNB?tf=tf3</code>: <b>verified 32/120 = 26.7 % of all</b>, <b>decided 32/67 = 47.8 % of decided</b> (rejected 35), <code>p_complete</code> = <code>post_wr</code> = <b>0.5064</b> (<code>tape continuation prior (n=393)</code>). Arithmetic pinned by <code>tests/test_price_action.py::test_counts_carry_both_verified_denominators</code> plus the ported 14-test <code>tests/test_part2_price_action.py</code>; the ≥35 % pooled share above keeps its own explicitly-labelled deck-eligible denominator.</li>
+<li><b>Gemini 503/429 backoff + key-prefix pins:</b> <code>test_side_invariant</code> (32), <code>test_auditor_groq</code>, <code>test_news_docs11</code>, <code>test_no_stall</code>, <code>test_ux_sync</code> all green inside the full run.</li>
+</ul>
+<p>Dead-code cleanup was audited in Phase 0 (47 deletions = documented Part-6 deep clean, 4 receipts restored); Phases 3–5 added tests and the two-file genesis fix only — no runtime module, Rust core, or baseline harness was touched beyond receipts.</p>
+<h4>Deep full-stack overhaul — 7 parts (2026-12, this branch)</h4>
+<p>The seven-part overhaul of the live stack, in the order the parts ship:</p>
+<p>1. <b>25-cell continuous WR matrix (Part 1).</b> <code>backtest/wr_matrix.py</code></p>
+<p>   replays the app&#x27;s own decision evidence on the real 1h tape,</p>
+<p>   walk-forward per (asset, tf): chains, thresholds and the cell&#x27;s own</p>
+<p>   R:R (1:1–4:1) are chosen on the first 60 % of each cell&#x27;s decision</p>
+<p>   points; every published number comes from the last 40 %. Abstention</p>
+<p>   is <b>OFF</b> — the forced tier decides, so slots are never skipped</p>
+<p>   (<code>wr_matrix.md</code> carries the 25-row table: slots, abstentions, WR</p>
+<p>   @1:1/1.5:1/2:1, net EV bp after fees, tuned R*, R/trade, PF, max</p>
+<p>   losing streak, row/column averages, ALL25). Declared tuning knobs —</p>
+<p>   session weights (UTC 07–16 momentum vs Asia-chop fade), BTC→alt</p>
+<p>   lead-lag and anti-trap fades — compete in the same train-only</p>
+<p>   selection. <code>GET /api/continuous-matrix</code> serves the same artifact,</p>
+<p>   and the Dashboard (<code>#cm-dash</code>) and History (<code>#cm-hist</code>) render it as</p>
+<p>   5×5 heatmaps (WR%, W/L, net bp, streak) where every cell is one</p>
+<p>   click to that asset + timeframe.</p>
+<p>2. <b>150+ active price-action detectors (Part 2).</b> <code>rust_core/src/price_action.rs</code></p>
+<ul>
+<li><code>app/price_action.py</code>: ≥150 distinct detectors across</li>
+</ul>
+<p>   15m/1H/4H/1D/1W <b>and</b> TF1–TF5 in six pillars (structure, levels,</p>
+<p>   candles, classical, volatility, MTF), with the Step-2 verification</p>
+<p>   pass (≥35 % VERIFIED(2/2) — measured live in the Phase-5 receipt:</p>
+<p>   41.6 % on BNB·tf3, 41.5 % BTC·tf1, 38.3 % SOL·tf5; the status</p>
+<p>   vocabulary is pinned in <code>tests/test_price_action.py</code> and the deck</p>
+<p>   contract in <code>tests/test_phase3_top7_deck.py</code>), the live Top-7</p>
+<p>   formation deck with</p>
+<p>   inline SVG anatomy and Binance/TradingView badges, and the</p>
+<p>   empirical projection (p(complete)/post-WR measured from the kline</p>
+<p>   cache — never a hardcoded 0.5 — with projected formation, trigger</p>
+<p>   zone and countdown on the chart).</p>
+<p>3. <b>AI fixes (Part 3).</b> A local llama.cpp responder answers the</p>
+<p>   Stage-8 <code>ai_review</code> when the cloud is absent or fails (Qwen,</p>
+<p>   n_ctx 1024 / 4 threads / 110 tokens / temperature 0.1) inside a</p>
+<p>   20 s async wall (was 5–8 s, which always timed the verdict out);</p>
+<p>   Gemini gets jittered exponential backoff (0.7 → 1.8 s) on 429/503</p>
+<p>   with a model fallback chain (3.8-flash → 2.5-flash →</p>
+<p>   3.5-flash-lite, winner cached); <code>POST /api/agents/local/retry</code></p>
+<p>   runs its whole probe off the event loop (17–21 ms vs ~800 ms</p>
+<p>   inline) and the frontend budget is 25 s.</p>
+<p>4. <b>Buy/sell confusion + tick settlement (Part 4).</b> The auto-settler</p>
+<p>   runs on <b>every incoming tick</b> (~108/s, <code>engine.tick_settle</code>,</p>
+<p>   re-entrancy guarded) before the 1 Hz broadcast — sealed predictions</p>
+<p>   settle the moment price touches a barrier, feeding LiveOnlineNet,</p>
+<p>   the BrainMutator, Confidence Calibration and the live matrix (the</p>
+<p>   old 1 Hz cadence reported &quot;settled 1 while 3 active&quot;). With</p>
+<p>   AUTO:OFF and no fresh analysis the hero reads</p>
+<p>   <code>STANDBY — CLICK ▶ ANALYSE [ASSET]</code> instead of an unverified side.</p>
+<p>5. <b>Genesis / physics / brain (Part 5).</b> The genesis walk-forward</p>
+<p>   evaluator (<code>HIT|IC|STAB|TURN|max|p|µs|n</code>) runs at boot **and every</p>
+<p>   30 min**, promoting/retiring formulas hot; the 90-day backfill</p>
+<p>   (<code>BACKFILL_BARS = 129 600</code>, 2160 h seed, 44-bar warm windows) puts</p>
+<p>   tf1–tf5 at n ≥ 40 graded with forward <code>thin = 0</code>; physics reports</p>
+<p>   D2 in bps²/min with P4/P10/P18 non-zero and the BGN 5×5 diagonal</p>
+<p>   intact; the brain mutates during warm-seed replay and on every</p>
+<p>   auto-settled trade (<code>GEN&gt;0 · MUT&gt;0</code>).</p>
+<p>6. <b>Session weighting, trailing stops, deep clean (Part 6).</b></p>
+<p>   <code>tape_regime.session_weights()</code> publishes the session card</p>
+<p>   (<code>asia-chop fade 1.25 breakout 0.75</code>, `london-ny fade 0.75</p>
+<p>   breakout 1.25<code>, </code>us-close` neutral) on every tape read; after the</p>
+<p>   break-even ratchet (60 % of TP) a 2:1–4:1 runner trails behind the</p>
+<p>   confirmed 15m/1H PA swing just behind price</p>
+<p>   (<code>barriers.swing_trail</code>, tighten-only); the deep clean removed the</p>
+<p>   13 unreferenced probe scripts (<code>p2_*</code>, <code>bundle_brain.sh</code>,</p>
+<p>   <code>doctor.sh</code>, <code>fetch_oos_tapes</code>, <code>meta_label_oos</code>,</p>
+<p>   `backtest/{collect_btc1m,dead_code,geometry_ev,trend_validate,</p>
+<p>   wr_audit,wr_sweep_r}.py`) and 34 stale result dumps (every kept</p>
+<p>   artifact is either a receipt or read by a test/runner).</p>
+<p>7. <b>Gates.</b> <code>backtest/results/wr_matrix.{json,md}</code> (25-row table),</p>
+<p>   live <code>/api/continuous-matrix</code> + heatmaps on <code>:8000</code>, ≥150</p>
+<p>   detectors with ≥35 % VERIFIED(2/2) and the Top-7 SVG deck, a real</p>
+<p>   local Stage-8 verdict on <code>POST /api/analyse/BNB?tf3</code>, genesis</p>
+<p>   n &gt; 0, tf1–tf5 n ≥ 40 with no <code>thin</code>, physics D2/P10/TF1↔TF2</p>
+<p>   non-zero, brain <code>GEN&gt;0 · MUT&gt;0</code>, then the receipt runs</p>
+<p>   (<code>wr_matrix --reuse-capture</code>, <code>wr_continuous</code>, <code>wr_noflat</code>,</p>
+<p>   <code>tier_wf</code>, <code>p5_live_verify</code>, full pytest, <code>ruff</code> findings-count budget ≤ 1720,</p>
+<p>   <code>node --check</code>).</p>
+<h5>The 25-cell matrix (walk-forward OOS, Abstention OFF, fees on every bps column)</h5>
+<table>
+<tr><td>Asset</td><td>TF</td><td>Slots</td><td>Abst</td><td>WR @1:1</td><td>WR @1.5:1</td><td>WR @2:1</td><td>NetEV bp @1/1.5/2</td><td>R*</td><td>NetEV bp @R*</td><td>R/trade</td><td>PF</td><td>MaxLosingStreak</td></tr>
+<tr><td>BNB</td><td>tf1</td><td>41</td><td>0</td><td>56.1%</td><td>56.1%</td><td>56.1%</td><td>+14.1 / +34.2 / +48.6</td><td>1.0:1</td><td>+14.1</td><td>0.045</td><td>1.19</td><td>4</td></tr>
+<tr><td>BNB</td><td>tf2</td><td>41</td><td>0</td><td>63.4%</td><td>63.4%</td><td>63.4%</td><td>+41.1 / +48.0 / +63.9</td><td>1.0:1</td><td>+41.1</td><td>0.112</td><td>1.5</td><td>5</td></tr>
+<tr><td>BNB</td><td>tf3</td><td>41</td><td>0</td><td>46.3%</td><td>46.3%</td><td>46.3%</td><td>-71.9 / -39.8 / -14.9</td><td>1.0:1</td><td>-71.9</td><td>-0.137</td><td>0.65</td><td>5</td></tr>
+<tr><td>BNB</td><td>tf4</td><td>41</td><td>0</td><td>29.3%</td><td>29.3%</td><td>29.3%</td><td>-345.7 / -297.4 / -238.9</td><td>1.0:1</td><td>-345.7</td><td>-0.443</td><td>0.28</td><td>11</td></tr>
+<tr><td>BNB</td><td>tf5</td><td>41</td><td>0</td><td>34.1%</td><td>34.1%</td><td>34.1%</td><td>-239.0 / -135.3 / -172.3</td><td>1.0:1</td><td>-239.0</td><td>-0.227</td><td>0.54</td><td>9</td></tr>
+<tr><td>BTC</td><td>tf1</td><td>41</td><td>0</td><td>65.9%</td><td>65.9%</td><td>65.9%</td><td>+78.1 / +95.8 / +98.2</td><td>1.0:1</td><td>+78.1</td><td>0.262</td><td>2.52</td><td>4</td></tr>
+<tr><td>BTC</td><td>tf2</td><td>41</td><td>0</td><td>75.6%</td><td>75.6%</td><td>75.6%</td><td>+102.3 / +121.5 / +128.8</td><td>1.0:1</td><td>+102.3</td><td>0.283</td><td>3.42</td><td>2</td></tr>
+<tr><td>BTC</td><td>tf3</td><td>41</td><td>0</td><td>70.7%</td><td>70.7%</td><td>70.7%</td><td>+117.6 / +116.8 / +136.9</td><td>1.5:1</td><td>+116.8</td><td>0.23</td><td>2.16</td><td>5</td></tr>
+<tr><td>BTC</td><td>tf4</td><td>41</td><td>0</td><td>48.8%</td><td>48.8%</td><td>48.8%</td><td>-67.6 / -28.7 / +13.5</td><td>1.0:1</td><td>-67.6</td><td>-0.095</td><td>0.73</td><td>8</td></tr>
+<tr><td>BTC</td><td>tf5</td><td>41</td><td>0</td><td>48.8%</td><td>48.8%</td><td>48.8%</td><td>-146.0 / -85.5 / -28.5</td><td>1.0:1</td><td>-146.0</td><td>-0.168</td><td>0.59</td><td>13</td></tr>
+<tr><td>ETH</td><td>tf1</td><td>41</td><td>0</td><td>51.2%</td><td>48.8%</td><td>46.3%</td><td>+3.5 / +7.8 / +11.6</td><td>2.0:1</td><td>+11.6</td><td>0.03</td><td>1.1</td><td>6</td></tr>
+<tr><td>ETH</td><td>tf2</td><td>41</td><td>0</td><td>46.3%</td><td>46.3%</td><td>46.3%</td><td>-37.7 / -41.4 / -42.5</td><td>2.0:1</td><td>-42.5</td><td>-0.092</td><td>0.71</td><td>8</td></tr>
+<tr><td>ETH</td><td>tf3</td><td>41</td><td>0</td><td>56.1%</td><td>53.7%</td><td>53.7%</td><td>+76.6 / +28.5 / +46.8</td><td>1.5:1</td><td>+28.5</td><td>0.043</td><td>1.18</td><td>3</td></tr>
+<tr><td>ETH</td><td>tf4</td><td>41</td><td>0</td><td>61.0%</td><td>61.0%</td><td>61.0%</td><td>+386.4 / +528.0 / +680.0</td><td>1.0:1</td><td>+386.4</td><td>0.371</td><td>4.5</td><td>6</td></tr>
+<tr><td>ETH</td><td>tf5</td><td>41</td><td>0</td><td>63.4%</td><td>63.4%</td><td>63.4%</td><td>+440.5 / +557.9 / +706.6</td><td>2.0:1</td><td>+706.6</td><td>0.55</td><td>5.34</td><td>5</td></tr>
+<tr><td>PAXG</td><td>tf1</td><td>41</td><td>0</td><td>61.0%</td><td>58.5%</td><td>58.5%</td><td>+0.7 / -3.0 / -3.4</td><td>2.0:1</td><td>-3.4</td><td>-0.018</td><td>0.93</td><td>3</td></tr>
+<tr><td>PAXG</td><td>tf2</td><td>41</td><td>0</td><td>63.4%</td><td>63.4%</td><td>63.4%</td><td>-0.7 / +9.7 / +4.6</td><td>3.0:1</td><td>+4.6</td><td>0.02</td><td>1.1</td><td>4</td></tr>
+<tr><td>PAXG</td><td>tf3</td><td>41</td><td>0</td><td>58.5%</td><td>56.1%</td><td>56.1%</td><td>+55.1 / +50.3 / +52.4</td><td>1.5:1</td><td>+50.3</td><td>0.14</td><td>1.7</td><td>3</td></tr>
+<tr><td>PAXG</td><td>tf4</td><td>41</td><td>0</td><td>68.3%</td><td>68.3%</td><td>68.3%</td><td>+117.3 / +152.6 / +126.9</td><td>1.5:1</td><td>+152.6</td><td>0.336</td><td>2.97</td><td>4</td></tr>
+<tr><td>PAXG</td><td>tf5</td><td>41</td><td>0</td><td>58.5%</td><td>58.5%</td><td>58.5%</td><td>+95.8 / +75.9 / +63.2</td><td>1.5:1</td><td>+75.9</td><td>0.147</td><td>1.67</td><td>8</td></tr>
+<tr><td>SOL</td><td>tf1</td><td>41</td><td>0</td><td>51.2%</td><td>51.2%</td><td>51.2%</td><td>-66.4 / -48.5 / -22.3</td><td>1.0:1</td><td>-66.4</td><td>-0.146</td><td>0.64</td><td>7</td></tr>
+<tr><td>SOL</td><td>tf2</td><td>41</td><td>0</td><td>43.9%</td><td>41.5%</td><td>41.5%</td><td>-11.3 / -16.5 / +2.4</td><td>1.5:1</td><td>-16.5</td><td>-0.03</td><td>0.91</td><td>5</td></tr>
+<tr><td>SOL</td><td>tf3</td><td>41</td><td>0</td><td>29.3%</td><td>29.3%</td><td>29.3%</td><td>-261.3 / -211.0 / -160.6</td><td>1.5:1</td><td>-211.0</td><td>-0.26</td><td>0.46</td><td>6</td></tr>
+<tr><td>SOL</td><td>tf4</td><td>41</td><td>0</td><td>51.2%</td><td>51.2%</td><td>51.2%</td><td>-2.5 / +143.2 / +223.4</td><td>1.0:1</td><td>-2.5</td><td>-0.002</td><td>0.99</td><td>4</td></tr>
+<tr><td>SOL</td><td>tf5</td><td>41</td><td>0</td><td>68.3%</td><td>68.3%</td><td>68.3%</td><td>+470.2 / +672.0 / +854.7</td><td>2.0:1</td><td>+854.7</td><td>0.618</td><td>3.9</td><td>4</td></tr>
+</table>
+<p>Row averages (per asset): BNB 45.9 % / −120.3 bp, BTC 62.0 % /</p>
+<p>+16.9 bp, ETH 55.6 % / +173.9 bp, PAXG 62.0 % / +53.6 bp, SOL</p>
+<p>48.8 % / +25.7 bp (WR @1:1 / net EV @1:1, 205 slots each, 0 abst).</p>
+<p>Column averages (per TF): tf1 57.1 % / +6.0 bp, tf2 58.5 % /</p>
+<p>+18.7 bp, tf3 52.2 % / −16.8 bp, tf4 51.7 % / +17.6 bp, tf5</p>
+<p>54.6 % / +124.3 bp (205 slots each). **ALL25: 54.8 % WR @1:1,</p>
+<p>+30.0 bp net after fees (54.3 % / +69.4 @1.5:1, 54.2 % /</p>
+<p>+103.2 @2:1), 1025 slots, 0 abstentions.** Full precision and</p>
+<p>per-variant train/test detail: <code>backtest/results/wr_matrix.{md,json}</code>.</p>
 <h4>Start the app</h4>
 <pre><code>
 python3 start.py
@@ -183,6 +346,62 @@ node --check static/app.js
 <li><a href="docs/BRAIN-REPORT.md">Brain component</a></li>
 <li><a href="docs/LOCAL_AGENT_ALTERNATIVES.md">Local agent alternatives</a></li>
 </ul>
+<h4>Master repair receipt — Phases 1–6 (2026-12-19, branch <code>arena/b2330aed-p-11</code>)</h4>
+<p>Every row is either <b>FIXED</b> (with the evidence that was actually run) or <b>UNVERIFIED / BLOCKED / OPEN</b> (with the reason). Sandbox: re-provisioned mid-run — <code>/tmp/crypto</code> (33,812 real-tape CSVs), <code>data/</code>, and <code>.venv</code> were absent and the venv was rebuilt; Binance/Bybit endpoints are unreachable (HTTP 000), so no live-exchange or real-tape result below is claimed.</p>
+<p><b>Gates (offline, server stopped):</b> <code>pytest</code> <b>1653 passed · 6 skipped · 1 failed</b> (<code>test_audit_whitelist</code> — BLOCKED: <code>backtest/cache/PAXG_1h.csv</code> absent); <code>ruff check .</code> <b>1658</b> (≤1660); <code>node --check static/app.js static/LineChart.js</code> OK; <code>p11_fast_core</code> <code>BACKEND == &quot;ctypes&quot;</code>. <b>Live (server up, SIM feed):</b> <code>scripts/p5_live_verify.py</code> <b>10/14</b>; probes below.</p>
+<table>
+<tr><td>#</td><td>Bug</td><td>Status</td><td>Evidence / reason</td></tr>
+<tr><td>1</td><td>SIM runaway drift; anchor ±15 % cap; `SOURCE Δ → N/A (SIM)`</td><td>FIXED</td><td>`2aa7b64`; `test_feed_mirror_ladder` 22 pass</td></tr>
+<tr><td>2</td><td>Freeze → ENGINE UNREACHABLE; 10 s timeouts on `/api/analyses`, `/api/history/days`</td><td>FIXED</td><td>`2aa7b64`; live: health 0.22 s, analyses 0.18 s, history/days 0.17 s, rl/status 0.09 s, demo-sync 0.79 s, PA 1.05 s</td></tr>
+<tr><td>3</td><td>Settings/SEALED/SCOREBOARD/CALIBRATION/LEADERBOARD block the loop; `/api/rl/status` blocked</td><td>FIXED</td><td>to_thread in `2aa7b64` and `main.py` (rl/status now off-loop); minimums refresh off-loop</td></tr>
+<tr><td>4</td><td>Stage-10 footer period, TP1 2 dp, toast cap 3</td><td>FIXED</td><td>`2aa7b64`; `test_ux_sync`</td></tr>
+<tr><td>5</td><td>WHY TP/SL built from another call's tuple; `SL<entry<TP` not asserted</td><td>FIXED</td><td>`6490b3a`; live SELL lock: TP 58435.8 < entry 58842.7 < SL 59046.2, ratio 2.00 recomputed</td></tr>
+<tr><td>6</td><td>Analysis binding / stale cells presented as fresh</td><td>FIXED</td><td>`6490b3a`; `test_phase2_repair` 18 pass</td></tr>
+<tr><td>7</td><td>Chain end ≠ shipped confidence</td><td>FIXED</td><td>`6490b3a`; `test_advanced` pins hold</td></tr>
+<tr><td>8</td><td>"0 graded outcomes" beside "within measured competence"</td><td>FIXED</td><td>`should_abstain` honest n==0/n<30 in `cognition.py` (`6490b3a`); `app/metacognition.py` contains neither string</td></tr>
+<tr><td>9</td><td>SELF-CHECK never moves</td><td>FIXED</td><td>8 checks + warnings; `test_cognition` 32 pass</td></tr>
+<tr><td>10</td><td>Local llama "not installed" repeated; no re-probe</td><td>FIXED</td><td>`80180a3`; `test_phase3_repair` 13 pass</td></tr>
+<tr><td>11</td><td>Local inference too slow (n_ctx, review tokens, explainer payload)</td><td>FIXED</td><td>`n_ctx=768`, `max_tokens=72`, explainer `[:1400]` (`80180a3`); live `/api/agents/local/retry` 0.34 s</td></tr>
+<tr><td>12</td><td>Stage-8 hang</td><td>FIXED</td><td>20 s budget + honest skip, pinned (`80180a3`)</td></tr>
+<tr><td>13</td><td>Gemini hangs / URL leaked in error</td><td>FIXED</td><td>15 s timeout, jittered retries, model-chain walk, keyless endpoint check (60 s cache); error shows class + reachability only (`80180a3`)</td></tr>
+<tr><td>14</td><td>Key inputs: browser autofill, bullet placeholder</td><td>PARTIAL</td><td>lpignore/1Password/Bitwarden flags + `••••` placeholder + bullet-as-keep (`80180a3`). `autocomplete` kept at `new-password`, **not** `off`: browsers ignore `off` on password fields and `new-password` is what suppresses autofill</td></tr>
+<tr><td>15</td><td>Key-input overflow (Backup 1 overlap)</td><td>FIXED (CSS)</td><td>`.key-grid` min-width/width/ellipsis (`style.css`); visual check UNVERIFIED (no browser run)</td></tr>
+<tr><td>16</td><td>`HISTORY` tab label clipped</td><td>FIXED (CSS)</td><td>`.tab-btn span` nowrap, basis 96 px; visual UNVERIFIED</td></tr>
+<tr><td>17</td><td>`SESSION` column narrow</td><td>UNVERIFIED</td><td>no literal `SESSION` column header found in `static/`; needs a screenshot to locate</td></tr>
+<tr><td>18</td><td>`checking exchange minimums…` hang</td><td>FIXED</td><td>`refresh()` on a thread; `/api/analyse` 0.07 s</td></tr>
+<tr><td>19</td><td>Metacognition / verdict / sidechain / demo_sync / rlsys / exchange_filters blocking</td><td>PARTIAL</td><td>disk/network reads moved to threads for history, demo-sync, minimums, rl; the others were read and carry no blocking I/O on request paths</td></tr>
+<tr><td>20</td><td>MAXENT λ=0 reads as 0.50</td><td>FIXED (label)</td><td>`physics.py` untouched; UI states "λ=0 ⇒ p_up is the empirical up-share" (`app.js`); solver converges on minute returns (checked)</td></tr>
+<tr><td>21</td><td>DRPT / GSPI shown as bare factor</td><td>FIXED</td><td>raw + `1−clamp01(x)` factor, matches `app/cci.py` (`ee601d7`)</td></tr>
+<tr><td>22</td><td>High-certainty time without IST</td><td>FIXED</td><td>UTC + IST (`ee601d7`)</td></tr>
+<tr><td>23</td><td>Exp3 weights as raw JSON</td><td>FIXED</td><td>readable (`ee601d7`)</td></tr>
+<tr><td>24</td><td>EMOTION +0.02 labelled EXTREME</td><td>FIXED</td><td>`</td><td>v</td><td><0.05` → NEUTRAL (`app.js`)</td></tr>
+<tr><td>25</td><td>TOP CONTRIBUTORS empty with no reason</td><td>FIXED</td><td>explicit reason when no components (`app.js`)</td></tr>
+<tr><td>26</td><td>flywire `n_channels` `len(None)` flake</td><td>FIXED</td><td>None-guard (`ee601d7`); batch rerun green</td></tr>
+<tr><td>27</td><td>Board badge pinned-literal test window</td><td>FIXED</td><td>comment moved, no assertion weakened (`ee601d7`)</td></tr>
+<tr><td>28</td><td>DB Brain synapses = connections (duplicate counts)</td><td>FIXED (UI)</td><td>UI shows "no synapse census loaded"; backend fallback kept because `test_flywire_brain:283` pins it</td></tr>
+<tr><td>29</td><td>Legacy "24H WARM-HISTORY SEED"</td><td>FIXED</td><td>renamed to "WARM-HISTORY SEED · 24 h window"</td></tr>
+<tr><td>30</td><td>Kenyon_C vs Kenyon_Cell</td><td>UNVERIFIED</td><td>live `/api/brain/status` carries only `Kenyon_Cell` keys; the browser mismatch did not reproduce from the API</td></tr>
+<tr><td>31</td><td>Genesis live table all `—`</td><td>UNVERIFIED</td><td>walk-forward at boot works (`/api/genesis/status`: scored 10, promoted 2, states candidate 8 / active 2); UI render not browser-checked</td></tr>
+<tr><td>32</td><td>FORMULA LAB tf2–tf5 blank; 2160 h backfill</td><td>BLOCKED</td><td>needs the real tape (`/tmp/crypto`) and exchange access; neither available</td></tr>
+<tr><td>33</td><td>Replay mismatches F6/F7/F27/F31</td><td>BLOCKED</td><td>needs the real tape</td></tr>
+<tr><td>34</td><td>F19 PMTL 46,713 µs</td><td>OPEN</td><td>not profiled</td></tr>
+<tr><td>35</td><td>Flat-formula banner spacing; `contribution —` vs `✓ tick`</td><td>OPEN</td><td>render sites not located</td></tr>
+<tr><td>36</td><td>Physics tanh ±0.7616 / ±1.0000 saturation; P15 momentum; P18 delta_beta0; P22 metadata; regime blank; raw-zero lines; TME→CCI ID 99</td><td>OPEN</td><td>not attempted this pass</td></tr>
+<tr><td>37</td><td>EMOTION E10/E14 +0.50 → n/a; truncation; duplicate copy</td><td>OPEN</td><td>not attempted</td></tr>
+<tr><td>38</td><td>NEWS: coverage/polarity/relevance counts, expired row, inverted headlines, `×—`</td><td>OPEN</td><td>not attempted</td></tr>
+<tr><td>39</td><td>PA Top-7 duplicates; multi-TF mix; `descending triangle` level; `step2_reason` on rejected rows</td><td>OPEN</td><td>not attempted</td></tr>
+<tr><td>40</td><td>PA footer raw JSON; IST in PA table; LineChart TP/zone label collisions</td><td>OPEN</td><td>footer render site not located; `LineChart.js` untouched</td></tr>
+<tr><td>41</td><td>DB Brain: `31,736` chip, ME>LO duplicate, ch 0–29 vs 1–30, clipped titles</td><td>OPEN</td><td>not attempted</td></tr>
+<tr><td>42</td><td>DB Brain stuck `loading...` DB-1/2/3</td><td>OPEN</td><td>not located</td></tr>
+<tr><td>43</td><td>GEN/MUT 0</td><td>BLOCKED</td><td>`p5` MUT>0 fails (mutations 0): no settled trades in the SIM sandbox</td></tr>
+<tr><td>44</td><td>HX HISTORY 0SKIP vs 40 actual skips; TF2 UNGRADED</td><td>OPEN</td><td>per-ledger `skipped` fields are present; the mismatch needs settled data to reproduce</td></tr>
+<tr><td>45</td><td>HX heatmap order, blank avg cells, duplicate matrix header, TF column, META-COMBINER 54 vs n<40, ×1.84/×4.88 units</td><td>OPEN</td><td>not attempted</td></tr>
+<tr><td>46</td><td>SETTINGS → ABOUT counts (44+ formulas, P1–P22, 152 detectors, 25-cell matrix)</td><td>OPEN</td><td>not attempted</td></tr>
+<tr><td>47</td><td>`wr_noflat`, `wr_matrix --reuse-capture`, `wr_continuous`, `tier_wf` re-run</td><td>BLOCKED</td><td>need the real tape</td></tr>
+<tr><td>48</td><td>`p5_live_verify` 14/14</td><td>PARTIAL (10/14)</td><td>failing: seed 2160 h (no real tape), learner fan-out (depends on seed), MUT>0, NN online updates (no settled trades) — all BLOCKED by sandbox data, none faked</td></tr>
+<tr><td>49</td><td>Live-feed proof on the user's machine</td><td>BLOCKED</td><td>exchange endpoints unreachable from the sandbox; SIM feed only</td></tr>
+</table>
+<p>Honest read: Phases 1–3 and the highest-value Phase-2 honesty fixes are FIXED with tests. Phases 4–5 are <b>partially</b> done (rows 20–29); the rest remain OPEN and are listed above rather than claimed.</p>
 <p><code>docs.html</code> is a generated, no-extension copy of this README and <code>API_SETUP.md</code>; regenerate it with <code>python scripts/make_docs_html.py</code>.</p></article><article><h1 class="doc-title">API_SETUP.md</h1><h3>API Setup Guide</h3>
 <h4>1. Gemini API (Primary Agent)</h4>
 <p>1. Go to https://aistudio.google.com/app/apikey</p>

@@ -360,4 +360,64 @@ Persistent app state is under `data/`; downloaded market data is under `backtest
 - [Brain component](docs/BRAIN-REPORT.md)
 - [Local agent alternatives](docs/LOCAL_AGENT_ALTERNATIVES.md)
 
+## Master repair receipt — Phases 1–6 (2026-12-19, branch `arena/b2330aed-p-11`)
+
+Every row is either **FIXED** (with the evidence that was actually run) or **UNVERIFIED / BLOCKED / OPEN** (with the reason). Sandbox: re-provisioned mid-run — `/tmp/crypto` (33,812 real-tape CSVs), `data/`, and `.venv` were absent and the venv was rebuilt; Binance/Bybit endpoints are unreachable (HTTP 000), so no live-exchange or real-tape result below is claimed.
+
+**Gates (offline, server stopped):** `pytest` **1653 passed · 6 skipped · 1 failed** (`test_audit_whitelist` — BLOCKED: `backtest/cache/PAXG_1h.csv` absent); `ruff check .` **1658** (≤1660); `node --check static/app.js static/LineChart.js` OK; `p11_fast_core` `BACKEND == "ctypes"`. **Live (server up, SIM feed):** `scripts/p5_live_verify.py` **10/14**; probes below.
+
+| # | Bug | Status | Evidence / reason |
+|---|---|---|---|
+| 1 | SIM runaway drift; anchor ±15 % cap; `SOURCE Δ → N/A (SIM)` | FIXED | `2aa7b64`; `test_feed_mirror_ladder` 22 pass |
+| 2 | Freeze → ENGINE UNREACHABLE; 10 s timeouts on `/api/analyses`, `/api/history/days` | FIXED | `2aa7b64`; live: health 0.22 s, analyses 0.18 s, history/days 0.17 s, rl/status 0.09 s, demo-sync 0.79 s, PA 1.05 s |
+| 3 | Settings/SEALED/SCOREBOARD/CALIBRATION/LEADERBOARD block the loop; `/api/rl/status` blocked | FIXED | to_thread in `2aa7b64` and `main.py` (rl/status now off-loop); minimums refresh off-loop |
+| 4 | Stage-10 footer period, TP1 2 dp, toast cap 3 | FIXED | `2aa7b64`; `test_ux_sync` |
+| 5 | WHY TP/SL built from another call's tuple; `SL<entry<TP` not asserted | FIXED | `6490b3a`; live SELL lock: TP 58435.8 < entry 58842.7 < SL 59046.2, ratio 2.00 recomputed |
+| 6 | Analysis binding / stale cells presented as fresh | FIXED | `6490b3a`; `test_phase2_repair` 18 pass |
+| 7 | Chain end ≠ shipped confidence | FIXED | `6490b3a`; `test_advanced` pins hold |
+| 8 | "0 graded outcomes" beside "within measured competence" | FIXED | `should_abstain` honest n==0/n<30 in `cognition.py` (`6490b3a`); `app/metacognition.py` contains neither string |
+| 9 | SELF-CHECK never moves | FIXED | 8 checks + warnings; `test_cognition` 32 pass |
+| 10 | Local llama "not installed" repeated; no re-probe | FIXED | `80180a3`; `test_phase3_repair` 13 pass |
+| 11 | Local inference too slow (n_ctx, review tokens, explainer payload) | FIXED | `n_ctx=768`, `max_tokens=72`, explainer `[:1400]` (`80180a3`); live `/api/agents/local/retry` 0.34 s |
+| 12 | Stage-8 hang | FIXED | 20 s budget + honest skip, pinned (`80180a3`) |
+| 13 | Gemini hangs / URL leaked in error | FIXED | 15 s timeout, jittered retries, model-chain walk, keyless endpoint check (60 s cache); error shows class + reachability only (`80180a3`) |
+| 14 | Key inputs: browser autofill, bullet placeholder | PARTIAL | lpignore/1Password/Bitwarden flags + `••••` placeholder + bullet-as-keep (`80180a3`). `autocomplete` kept at `new-password`, **not** `off`: browsers ignore `off` on password fields and `new-password` is what suppresses autofill |
+| 15 | Key-input overflow (Backup 1 overlap) | FIXED (CSS) | `.key-grid` min-width/width/ellipsis (`style.css`); visual check UNVERIFIED (no browser run) |
+| 16 | `HISTORY` tab label clipped | FIXED (CSS) | `.tab-btn span` nowrap, basis 96 px; visual UNVERIFIED |
+| 17 | `SESSION` column narrow | UNVERIFIED | no literal `SESSION` column header found in `static/`; needs a screenshot to locate |
+| 18 | `checking exchange minimums…` hang | FIXED | `refresh()` on a thread; `/api/analyse` 0.07 s |
+| 19 | Metacognition / verdict / sidechain / demo_sync / rlsys / exchange_filters blocking | PARTIAL | disk/network reads moved to threads for history, demo-sync, minimums, rl; the others were read and carry no blocking I/O on request paths |
+| 20 | MAXENT λ=0 reads as 0.50 | FIXED (label) | `physics.py` untouched; UI states "λ=0 ⇒ p_up is the empirical up-share" (`app.js`); solver converges on minute returns (checked) |
+| 21 | DRPT / GSPI shown as bare factor | FIXED | raw + `1−clamp01(x)` factor, matches `app/cci.py` (`ee601d7`) |
+| 22 | High-certainty time without IST | FIXED | UTC + IST (`ee601d7`) |
+| 23 | Exp3 weights as raw JSON | FIXED | readable (`ee601d7`) |
+| 24 | EMOTION +0.02 labelled EXTREME | FIXED | `|v|<0.05` → NEUTRAL (`app.js`) |
+| 25 | TOP CONTRIBUTORS empty with no reason | FIXED | explicit reason when no components (`app.js`) |
+| 26 | flywire `n_channels` `len(None)` flake | FIXED | None-guard (`ee601d7`); batch rerun green |
+| 27 | Board badge pinned-literal test window | FIXED | comment moved, no assertion weakened (`ee601d7`) |
+| 28 | DB Brain synapses = connections (duplicate counts) | FIXED (UI) | UI shows "no synapse census loaded"; backend fallback kept because `test_flywire_brain:283` pins it |
+| 29 | Legacy "24H WARM-HISTORY SEED" | FIXED | renamed to "WARM-HISTORY SEED · 24 h window" |
+| 30 | Kenyon_C vs Kenyon_Cell | UNVERIFIED | live `/api/brain/status` carries only `Kenyon_Cell` keys; the browser mismatch did not reproduce from the API |
+| 31 | Genesis live table all `—` | UNVERIFIED | walk-forward at boot works (`/api/genesis/status`: scored 10, promoted 2, states candidate 8 / active 2); UI render not browser-checked |
+| 32 | FORMULA LAB tf2–tf5 blank; 2160 h backfill | BLOCKED | needs the real tape (`/tmp/crypto`) and exchange access; neither available |
+| 33 | Replay mismatches F6/F7/F27/F31 | BLOCKED | needs the real tape |
+| 34 | F19 PMTL 46,713 µs | OPEN | not profiled |
+| 35 | Flat-formula banner spacing; `contribution —` vs `✓ tick` | OPEN | render sites not located |
+| 36 | Physics tanh ±0.7616 / ±1.0000 saturation; P15 momentum; P18 delta_beta0; P22 metadata; regime blank; raw-zero lines; TME→CCI ID 99 | OPEN | not attempted this pass |
+| 37 | EMOTION E10/E14 +0.50 → n/a; truncation; duplicate copy | OPEN | not attempted |
+| 38 | NEWS: coverage/polarity/relevance counts, expired row, inverted headlines, `×—` | OPEN | not attempted |
+| 39 | PA Top-7 duplicates; multi-TF mix; `descending triangle` level; `step2_reason` on rejected rows | OPEN | not attempted |
+| 40 | PA footer raw JSON; IST in PA table; LineChart TP/zone label collisions | OPEN | footer render site not located; `LineChart.js` untouched |
+| 41 | DB Brain: `31,736` chip, ME>LO duplicate, ch 0–29 vs 1–30, clipped titles | OPEN | not attempted |
+| 42 | DB Brain stuck `loading...` DB-1/2/3 | OPEN | not located |
+| 43 | GEN/MUT 0 | BLOCKED | `p5` MUT>0 fails (mutations 0): no settled trades in the SIM sandbox |
+| 44 | HX HISTORY 0SKIP vs 40 actual skips; TF2 UNGRADED | OPEN | per-ledger `skipped` fields are present; the mismatch needs settled data to reproduce |
+| 45 | HX heatmap order, blank avg cells, duplicate matrix header, TF column, META-COMBINER 54 vs n<40, ×1.84/×4.88 units | OPEN | not attempted |
+| 46 | SETTINGS → ABOUT counts (44+ formulas, P1–P22, 152 detectors, 25-cell matrix) | OPEN | not attempted |
+| 47 | `wr_noflat`, `wr_matrix --reuse-capture`, `wr_continuous`, `tier_wf` re-run | BLOCKED | need the real tape |
+| 48 | `p5_live_verify` 14/14 | PARTIAL (10/14) | failing: seed 2160 h (no real tape), learner fan-out (depends on seed), MUT>0, NN online updates (no settled trades) — all BLOCKED by sandbox data, none faked |
+| 49 | Live-feed proof on the user's machine | BLOCKED | exchange endpoints unreachable from the sandbox; SIM feed only |
+
+Honest read: Phases 1–3 and the highest-value Phase-2 honesty fixes are FIXED with tests. Phases 4–5 are **partially** done (rows 20–29); the rest remain OPEN and are listed above rather than claimed.
+
 `docs.html` is a generated, no-extension copy of this README and `API_SETUP.md`; regenerate it with `python scripts/make_docs_html.py`.
