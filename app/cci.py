@@ -68,6 +68,23 @@ def uniform_prior() -> dict[int, float]:
     return w
 
 
+def _renorm_clamped(w: dict) -> None:
+    """Scale to sum 1 and clamp each weight to [WEIGHT_MIN, WEIGHT_MAX].
+
+    Clamping moves mass, so one divide can leave sum != 1 (observed
+    0.999996). Iterate: each pass re-scales the unclamped mass; stop once
+    the sum is 1 within 1e-12 or the clamp bounds are already satisfied.
+    """
+    for _ in range(50):
+        total = sum(w.values())
+        if total <= 0:
+            return
+        for fid in w:
+            w[fid] = max(WEIGHT_MIN, min(WEIGHT_MAX, w[fid] / total))
+        if abs(sum(w.values()) - 1.0) < 1e-12:
+            return
+
+
 class CCIEngine:
     def __init__(self) -> None:
         # weights[(symbol, tf)][component_id] -> omega
@@ -123,10 +140,7 @@ class CCIEngine:
             reward = 1.0 if signal_sign == move_sign else -1.0
             w[fid] = w[fid] * (1.0 + rate * reward)
             w[fid] = max(WEIGHT_MIN, min(WEIGHT_MAX, w[fid]))
-        total = sum(w.values())
-        if total > 0:
-            for fid in w:
-                w[fid] /= total
+        _renorm_clamped(w)
 
     def store_signals(self, symbol: str, tf: str, adjusted: dict[int, float]) -> None:
         self.prev_signals[self._key(symbol, tf)] = dict(adjusted)
@@ -319,12 +333,7 @@ class CCIEngine:
                         # entry: restart this series at the spec prior
                         loaded = uniform_prior()
                     # defensive clamp + renormalize on load
-                    for fid in loaded:
-                        loaded[fid] = max(WEIGHT_MIN, min(WEIGHT_MAX, loaded[fid]))
-                    total = sum(loaded.values())
-                    if total > 0:
-                        for fid in loaded:
-                            loaded[fid] /= total
+                    _renorm_clamped(loaded)
                     self.weights[(symbol, tf)] = loaded
         except (OSError, ValueError, KeyError):
             pass

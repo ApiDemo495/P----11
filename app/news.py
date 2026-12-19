@@ -797,6 +797,12 @@ class NewsSystem:
         # per-horizon layer already says "not scored"). Scoring them here made
         # AGGREGATE IMPACT disagree with PER-HORIZON.
         live = [it for it in self._live_items() if not it.get("synthetic")]
+        # Display-only: simulated headlines are listed (flagged synthetic,
+        # impact 0) so the table is not empty in simulator mode. They never
+        # enter `total`, bull/bear, wsum, impacts, or NIV.
+        sim_rows = [it for it in self._live_items()
+                    if it.get("synthetic")
+                    and symbol in (it.get("symbols") or ())]
         # relevance gate (C-4): candidates carry this symbol; score == 0
         # candidates are DROPPED AND COUNTED. Macro-scored items (≥0.6)
         # reach EVERY asset even when the tag list omits it — that is what
@@ -866,6 +872,17 @@ class NewsSystem:
         total = max(-1.0, min(1.0, total))
         # newest FIRST — the table used to render oldest-on-top so fresh
         # headlines appeared at the bottom (user: 'tilt it')
+        for it in sim_rows:
+            rows.append({
+                "ts": it["ts"], "headline": it["headline"],
+                "category": it["category"],
+                "sentiment": round(float(it.get("sentiment") or 0.0), 3),
+                "impact": 0.0, "duration": it.get("duration"),
+                "age_min": round((now - it["ts"]) / 60.0, 1),
+                "source": it.get("source"),
+                "reliability": it.get("reliability"),
+                "synthetic": True,
+            })
         rows.sort(key=lambda r: float(r.get("ts") or 0.0), reverse=True)
         agg = {
             # signed Section-7 aggregate (component 100 / override / brains)

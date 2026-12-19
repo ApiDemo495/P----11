@@ -2299,7 +2299,7 @@ class PredictionEngine:
             ) + (
                 # Phase-5 dedupe: the net-emotion, breadth and CERC figures are
                 # printed in the KV rows under this narrative; keep only the verdict.
-                "Net emotion reads as: " + (
+                "CERC composite (net emotion) reads as: " + (
                     "bulls in control." if em.get("net_emotion", 0.0) > 0.15 else
                     "bears in control." if em.get("net_emotion", 0.0) < -0.15 else
                     "balanced tug-of-war (conflict keeps confidence low)."
