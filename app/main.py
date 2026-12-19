@@ -754,9 +754,9 @@ async def rl_status() -> JSONResponse:
     target tracker (real number + gap — never a faked90%)."""
     from .rlsys import get_rl
     rl = get_rl()
-    payload = rl.status()
+    payload = await asyncio.to_thread(rl.status)
     try:
-        payload["target"] = rl.target_status(engine.ledger)
+        payload["target"] = await asyncio.to_thread(rl.target_status, engine.ledger)
     except Exception:
         payload["target"] = {"target": 0.90, "current": None, "n": 0,
                              "status": "ledger unavailable"}

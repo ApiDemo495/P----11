@@ -3580,6 +3580,7 @@ function renderWhy() {
     <div class="why-grid">
       <div>
         <h5>TOP CONTRIBUTORS — ω × F(adj) · ${bd.n_components || "?"} components total</h5>
+        ${comps.length ? "" : `<div class="dim">no component contributions recorded for this window — the score had no formula ticks to attribute</div>`}
         ${comps.map(c => `
           <div class="contrib">
             <span class="cname" title="${c.name}">${c.name}</span>
@@ -4438,7 +4439,8 @@ async function loadEmotion() {
         (v === 0 ? "0.00" : fx(v, 2));   //0.004 must print0.004, not 0.00
       const tag = $(".em-tag", cell);
       let label = "NEUTRAL";
-      if (dev > 0.35) label = "EXTREME"; else if (dev > 0.15) label = "ELEVATED";
+      if (Math.abs(v) < 0.05) label = "NEUTRAL";   // Phase-4: |v|<0.05 is never EXTREME/ELEVATED
+      else if (dev > 0.35) label = "EXTREME"; else if (dev > 0.15) label = "ELEVATED";
       tag.textContent = label; tag.className = "em-tag " + label;
       // live weight + predictive accuracy (accuracy-driven auto-learning)
       const wv = (em.weights || [])[i - 1];
@@ -4497,8 +4499,10 @@ async function loadPhysics() {
         const nums = Object.entries(e).filter(([kk, vv]) => kk !== "derivation")
           .map(([kk, vv]) => `${kk} ${Array.isArray(vv) ? vv.map(x => x == null ? "—" : fmt(x, 5)).join(",") : (vv == null ? "—" : fmt(vv, 5))}`)
           .join(" · ");
+        const _lam0 = k === "maxent" && e.lambda1 === 0 && e.lambda2 === 0;
         return `<div class="logic"><b>${k.replace("_", " ").toUpperCase()}</b> — ${nums}
-          <div class="dim">${esc(e.derivation || "")}</div></div>`;
+          <div class="dim">${esc(e.derivation || "")}</div>${_lam0
+            ? `<div class="dim" title="At λ=0 the maxent weights are uniform over the sample, so P(up) is the sample's observed up-share">λ=0 ⇒ p_up is the empirical up-share of the sample (not a 0.50 prior)</div>` : ""}</div>`;
       }).join("");
       estEl.innerHTML = blocks || `<div class="dim">${esc(est.note || "estimators not ready")}</div>`;
     }
@@ -4805,7 +4809,7 @@ async function loadBrains() {
       <div class="kv"><span>dataset</span><b>${geo.connectome_dataset || "synthetic"}</b></div>
       <div class="kv"><span>neurons (traced)</span><b>${cs.neurons != null ? Number(cs.neurons).toLocaleString() : "—"}</b></div>
       <div class="kv"><span>connections</span><b>${cs.edges != null ? Number(cs.edges).toLocaleString() : "—"}</b></div>
-      <div class="kv"><span>synapses</span><b>${cs.synapses != null ? Number(cs.synapses).toLocaleString() : "—"}</b></div>
+      <div class="kv"><span>synapses</span><b>${cs.synapses != null && cs.synapses !== cs.edges ? Number(cs.synapses).toLocaleString() : `— <span class="dim">no synapse census loaded (the connection count is not a synapse total)</span>`}</b></div>
       <div class="kv"><span>reciprocity</span><b>${cs.reciprocity ?? "—"}</b></div>
       <div class="kv"><span>graph units (this app)</span><b>${geo.units || "—"} · ${geo.edges || "—"} edges</b></div>
     </div>
@@ -6030,19 +6034,19 @@ async function loadHistory() {
       const el = $("#seed-banner");
       if (el) {
         if (s.state === "done") {
-          el.innerHTML = `<div class="pad"><b>🌱 24H WARM-HISTORY SEED</b> — replayed the real backfilled 1m tape through the app's own formulas: ` +
+          el.innerHTML = `<div class="pad"><b>🌱 WARM-HISTORY SEED · 24 h window</b> — replayed the real backfilled 1m tape through the app's own formulas: ` +
             `<b>${s.settled ?? 0} windows settled</b> · <b>${s.graded ?? 0} graded</b> into the ledger, formula leaderboard, calibration rings and confidence pools ` +
             `<span class="dim">(formulas-only replay — brains / book-physics / news need live state and are never faked; seeded ledger rows are flagged)</span></div>`;
         } else if (s.state === "seeding" || s.state === "pending") {
-          el.innerHTML = `<div class="pad"><b>🌱 24H WARM-HISTORY SEED</b> — <span class="dim">replaying the last 24h of tape in the background… reload in a moment</span></div>`;
+          el.innerHTML = `<div class="pad"><b>🌱 WARM-HISTORY SEED · 24 h window</b> — <span class="dim">replaying the last 24h of tape in the background… reload in a moment</span></div>`;
         } else if (s.state === "skipped-sim") {
-          el.innerHTML = `<div class="pad"><b>🌱 24H WARM-HISTORY SEED</b> — <span class="acc-warn">skipped: feed is simulated — sim history dressed as a backtest would be a lie. Connect Binance for the real seed.</span></div>`;
+          el.innerHTML = `<div class="pad"><b>🌱 WARM-HISTORY SEED · 24 h window</b> — <span class="acc-warn">skipped: feed is simulated — sim history dressed as a backtest would be a lie. Connect Binance for the real seed.</span></div>`;
         } else if (["partial-history", "insufficient-history", "persistence-failed", "unavailable"].includes(s.state)) {
           const coverage = Object.values(s.coverage || {});
           const bars = coverage.reduce((n, item) => n + (item.requested_bars || 0), 0);
           const expected = coverage.reduce((n, item) => n + (item.expected_requested_bars || 0), 0);
           const reason = s.why || "verified history is not sufficient for a complete replay";
-          el.innerHTML = `<div class="pad"><b>🌱 24H WARM-HISTORY SEED</b> — <span class="acc-warn">${esc(reason)}</span>` +
+          el.innerHTML = `<div class="pad"><b>🌱 WARM-HISTORY SEED · 24 h window</b> — <span class="acc-warn">${esc(reason)}</span>` +
             `${expected ? ` <span class="dim">verified minute coverage: ${bars}/${expected} requested across assets; missing bars were not filled.</span>` : ""}</div>`;
         } else if (s.state === "done-sim" || s.state === "fresh-sim" || s.state === "done") {
           const subs = Object.entries(s.subsystems || {})
@@ -6053,9 +6057,9 @@ async function loadHistory() {
             `${s.duplicates ? ` · ${s.duplicates} already present (idempotent)` : ""}` +
             `<div class="dim" style="margin-top:4px">${esc(s.why || "")}${subs ? ` · subsystem hit-rates: ${subs}` : ""} · seeded rows are flagged “warm-v2” and can be excluded from any export.</div></div>`;
         } else if (s.state === "fresh") {
-          el.innerHTML = `<div class="pad"><b>🌱 24H WARM-HISTORY SEED</b> — <span class="dim">already seeded in the last 24h (${s.rows ?? sd.ledger_rows ?? 0} ledger rows) — history below includes the replayed tape, flagged per row.</span></div>`;
+          el.innerHTML = `<div class="pad"><b>🌱 WARM-HISTORY SEED · 24 h window</b> — <span class="dim">already seeded in the last 24h (${s.rows ?? sd.ledger_rows ?? 0} ledger rows) — history below includes the replayed tape, flagged per row.</span></div>`;
         } else if (s.state === "failed") {
-          el.innerHTML = `<div class="pad"><b>🌱 24H WARM-HISTORY SEED</b> — <span class="acc-warn">seed failed this boot — history fills from live windows only; check server log.</span></div>`;
+          el.innerHTML = `<div class="pad"><b>🌱 WARM-HISTORY SEED · 24 h window</b> — <span class="acc-warn">seed failed this boot — history fills from live windows only; check server log.</span></div>`;
         }
       }
     } catch { /* banner optional */ }
