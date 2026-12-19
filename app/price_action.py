@@ -1821,6 +1821,12 @@ def analyze(symbol: str, tf: str, *, bars_1m: list[dict],
                    if sec_close is not None else
                    "SINGLE-SOURCE (OFFLINE) — independent venue "
                    "unreachable; never a self-compare")
+    if isinstance(second_basis, dict) and second_basis.get("sim"):
+        # Phase-1: the SIM tape has no second exchange — say so instead
+        # of printing a fake cross-venue delta (the 8318.14 bps on
+        # screen compared a simulated price to a real quote).
+        second_kind = ("N/A (SIM) — simulated tape; no real venue quote "
+                       "is compared against a fake price")
     daily = daily if daily is not None else _cache_csv(symbol, "1d")
     # Swing Matrix must be populated everywhere: merge the local tape's
     # daily bars UNDER the Vision CSV (Vision wins per-day when present)

@@ -1637,11 +1637,17 @@ async def price_action_report(symbol: str, request: Request) -> JSONResponse:
         # Part 2: independent second-exchange basis (Bybit/OKX public
         # klines) — fail-open to None → honest SINGLE-SOURCE (OFFLINE)
         import asyncio as _aio
-        try:
-            from . import feed as _feed_mod
-            basis = await _aio.to_thread(_feed_mod.secondary_basis, symbol)
-        except Exception:  # noqa: BLE001 — offline box stays honest
-            basis = None
+        if family == "sim":
+            # Phase-1: never compare a simulated price against a real
+            # venue quote — that ratio (8318 bps on screen) is
+            # arithmetic theatre, not information.
+            basis = {"ok": False, "sim": True}
+        else:
+            try:
+                from . import feed as _feed_mod
+                basis = await _aio.to_thread(_feed_mod.secondary_basis, symbol)
+            except Exception:  # noqa: BLE001 — offline box stays honest
+                basis = None
         rep = pa_mod.analyze(
             symbol, tf, bars_1m=bars_1m, price=price,
             tf_minutes=tf_minutes,
@@ -1659,7 +1665,13 @@ async def price_action_report(symbol: str, request: Request) -> JSONResponse:
 
 @app.get("/api/history/days")
 async def history_days() -> JSONResponse:
-    return JSONResponse({"ok": True, "days": engine.historydb.days()})
+    # Phase-1 freeze: historydb.days() walks EVERY history_*.json plus
+    # the weekly summaries — seconds of disk I/O on the event loop made
+    # /api/history/days (and every other route behind it) hit the
+    # client's 10 s timeout. Run it in the thread pool; the payload is
+    # small so a TTL cache would only hide staleness.
+    days = await asyncio.to_thread(engine.historydb.days)
+    return JSONResponse({"ok": True, "days": days})
 
 
 @app.get("/api/history")
@@ -1979,7 +1991,12 @@ async def trading_status() -> JSONResponse:
     from .trading import DEFAULTS
     body = {"ok": True, **engine.trader.status()}
     try:
-        table = refresh()
+        # Phase-1 freeze: refresh() pulls exchangeInfo over urlopen with
+        # an 8 s timeout — on the loop it painted Settings stuck at
+        # "checking exchange minimums…" and starved every other route
+        # into the 10 s "engine busy" timeout. Thread pool + the
+        # module's own TTL cache; first call never blocks the loop.
+        table = await asyncio.to_thread(refresh)
         floors = {sym: min_order_usdt(sym) for sym in SYMBOL_ORDER}
         budget = float((body.get("config") or {}).get("max_order_usdt")
                        or DEFAULTS["max_order_usdt"])
@@ -2309,18 +2326,25 @@ async def analyses_journal(limit: int = 100) -> JSONResponse:
     import json as _json
     path = __import__("os").environ.get(
         "ANALYSE_JOURNAL_PATH", "data/analyses.jsonl")
-    rows: list = []
-    try:
-        with open(path, encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if line:
-                    try:
-                        rows.append(_json.loads(line))
-                    except ValueError:
-                        continue
-    except OSError:
-        pass
+
+    def _read_journal() -> list:
+        out: list = []
+        try:
+            with open(path, encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if line:
+                        try:
+                            out.append(_json.loads(line))
+                        except ValueError:
+                            continue
+        except OSError:
+            pass
+        return out
+
+    # Phase-1 freeze: the journal grows with every run — parse it off
+    # the event loop so a heavy read can never stall the other routes.
+    rows: list = await asyncio.to_thread(_read_journal)
     n = max(1, min(500, int(limit)))
     return JSONResponse({"ok": True, "records": rows[-n:],
                          "total": len(rows),

@@ -144,7 +144,11 @@ const px = v => v >= 1000 ? Number(v).toLocaleString("en-US", { maximumFractionD
 function toast(msg, kind = "") {
   const t = document.createElement("div");
   t.className = "toast " + kind; t.textContent = msg;
-  $("#toast-wrap").appendChild(t);
+  const wrap = $("#toast-wrap");
+  wrap.appendChild(t);
+  // Phase-1.3: cap the stack at 3 — an ISSUED flood used to bury the
+  // whole screen in toasts (oldest falls off the top of the stack).
+  while (wrap.children.length > 3) wrap.removeChild(wrap.firstElementChild);
   setTimeout(() => t.remove(), 4200);
 }
 async function api(path, opts) {
@@ -6853,8 +6857,12 @@ function renderBoot(snap) {
   const rem = an.remaining_s ?? 0;
   $("#boot-clock").textContent = `${Math.floor(rem / 60)}:${String(Math.floor(rem % 60)).padStart(2, "0")}`;
   const ready = an.readiness || {};
-  if (chip && snap.phase === "analysis" && S.bootDismissed)
+  if (chip && snap.phase === "analysis" && S.bootDismissed) {
+    // Phase-1.3: a fresh snapshot re-shows the pill (the 15 s watchdog
+    // hides it only while snapshots are stale — frozen engine case).
+    chip.classList.remove("hidden");
     chip.textContent = `⏳ analysis ${Math.floor((an.remaining_s ?? 0) / 60)}:${String(Math.floor((an.remaining_s ?? 0) % 60)).padStart(2, "0")} — details`;
+  }
   let _bok = 0;
   $$("#boot-checks li").forEach(li => {
     const k = li.dataset.k;
@@ -6917,6 +6925,15 @@ setInterval(() => {
     const rem = Math.max(0, (bootDeadline - Date.now()) / 1000);
     const bc = $("#boot-clock");
     if (bc) bc.textContent = `${Math.floor(rem / 60)}:${String(Math.floor(rem % 60)).padStart(2, "0")}`;
+  }
+  // 1a) Phase-1.3 pill watchdog: renderBoot could only hide #boot-chip
+  //     on the NEXT good snapshot — a frozen engine delivered none, so
+  //     "⏳ analysis 3:07 — details" sat on screen forever. 15 s without
+  //     a snapshot = the engine cannot honestly claim to be analysing;
+  //     hide the pill (renderBoot re-shows it the moment snapshots flow
+  //     again, so a slow-but-healthy boot keeps its indicator).
+  if (S._lastSnapAt && Date.now() - S._lastSnapAt > 15000) {
+    $("#boot-chip")?.classList.add("hidden");
   }
   // 1b) LIVE heartbeat strip (Part 1.3) — 1 Hz from state we already
   //     hold: last tick/REST time, active-trade count, settled counter.
@@ -7215,7 +7232,14 @@ function checkIssuedAlerts(snap) {
       const isNow = verdictOf(c, null) === "ISSUED";
       S._issuedSeen[k] = isNow;
       if (isNow && was === false) {
-        toast(`⚡ ISSUED ${sym} ${tf.toUpperCase()} ${c.direction > 0 ? "▲ BULL" : "▼ BEAR"} · entry ${px(c.entry)} · TP ${px(c.tp)} · SL ${px(c.sl)}`, "ok");
+        // Phase-1.3: only print levels that exist — an uncomputed 0 TP/SL
+        // ("TP 0.0000 · SL 0.0000") is not information, it's noise.
+        const lvl = [
+          Number(c.entry) > 0 ? `entry ${px(c.entry)}` : null,
+          Number(c.tp) > 0 ? `TP ${px(c.tp)}` : null,
+          Number(c.sl) > 0 ? `SL ${px(c.sl)}` : null,
+        ].filter(Boolean).join(" · ");
+        toast(`⚡ ISSUED ${sym} ${tf.toUpperCase()} ${c.direction > 0 ? "▲ BULL" : "▼ BEAR"}${lvl ? " · " + lvl : ""}`, "ok");
       }
     }
   }
@@ -7236,6 +7260,7 @@ function applySnapshot(snap) {
   renderAlert(snap);
   try { renderQuads(); renderWhy(); renderRail(); } catch (e) { console.error("render", e); }
   S.lastHttpAt = Date.now();   // REST proof of life (banner + feed chip)
+  S._lastSnapAt = Date.now();  // Phase-1.3: boot-pill snapshot watchdog
   try { renderBranches(); } catch (e) { console.error("branches", e); }
   try { drawMainChart(); } catch (e) { console.error("main chart", e); }
   try { const p2 = S.prices?.[S.symbol];

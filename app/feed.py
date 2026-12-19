@@ -15,6 +15,7 @@ The feed maintains, per asset:
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import logging
 import math
@@ -22,8 +23,6 @@ import random
 import time
 from collections import deque
 from functools import lru_cache
-
-import itertools
 
 import httpx
 
@@ -42,6 +41,20 @@ log = logging.getLogger("feed")
 # mirrors (same API shape) are the documented rotation target.
 BINANCE_REST_VISION = "https://data-stream.binance.vision"
 BINANCE_WS_VISION = "wss://data-stream.binance.vision"
+# ── Phase-1 real-feed ladder (2026-12-19) ───────────────────────────────
+# Codespaces/Azure ranges are refused by api.binance.com in some regions;
+# the same Binance API shape is mirrored on data-stream/data-api .vision,
+# and when the whole Binance family is blocked the public Bybit / OKX /
+# Coinbase REST venues below take over (klines + ticker adapters at the
+# bottom of this file). SIM is the LAST fallback, never the first.
+BINANCE_REST_LADDER: tuple[str, ...] = (
+    BINANCE_REST_VISION, BINANCE_REST, "https://data-api.binance.vision")
+FALLBACK_PROVIDERS: tuple[str, ...] = ("bybit", "okx", "coinbase")
+# SIM anchoring: the simulator may wander, but never more than ±15 % from
+# the last-known real spot (a real delivery, else the tape's last close,
+# else the historical base). A gentle pull keeps it from riding the cap.
+SIM_ANCHOR_BAND = 0.15
+SIM_ANCHOR_PULL = 0.0005        # per-tick share of the deviation returned
 # §0.1: a real feed gets a grace period before the simulator may start
 # (advice: 2–3 min at 22–247 min horizons), and the simulator is cancelled
 # the instant a real feed is healthy again (D-1).
@@ -84,6 +97,14 @@ def _family(source: str) -> str:
     """
     name = str(source or "").lower()
     if name in {"binance", "binance-rest", "binance-ws"}:
+        return "binance"
+    # Phase-1 (2026-12-19): the single-writer rule separates REAL market
+    # data from the simulator, not one real venue from another. Bybit /
+    # OKX / Coinbase fallback writers share the real family (legacy name
+    # "binance"); `stats()["provider"]` carries which venue is truthful.
+    if name in {"bybit", "bybit-rest", "bybit-ws",
+                "okx", "okx-rest", "okx-ws",
+                "coinbase", "coinbase-rest", "coinbase-ws"}:
         return "binance"
     if name == "sim":
         return "sim"
@@ -313,6 +334,11 @@ class MarketFeed:
         # simulator internal price memory for continuity across minute bars
         self._sim_price = dict(SIM_BASE_PRICES)
         self._sim_regime: dict[str, dict] = {}   # live drift regimes (sim)
+        # Phase-1: last-known REAL spot per symbol (updated on every real
+        # delivery) — the sim tape is capped ±SIM_ANCHOR_BAND around it.
+        self._sim_anchor: dict[str, float] = {}
+        self.provider = ""        # active real venue: binance|bybit|okx|coinbase
+        self._poll_task: asyncio.Task | None = None
         # exchange-server physics telemetry (Chrono-Sieve-inspired gauges)
         from .book import DepthBook
         from .micro import MicroPhysics
@@ -477,6 +503,10 @@ class MarketFeed:
             "switches": self.switches,
             "rejected": self.rejected,
             "quote_prints": self.quote_prints,
+            # Phase-1: which real venue owns the tape, and where the sim
+            # band is anchored (last-known real spot per symbol).
+            "provider": self.provider or None,
+            "sim_anchor": dict(self._sim_anchor),
             "real_age_s": (round(now - self.last_real_delivery, 1)
                            if self.last_real_delivery else None),
             "bars": sum(len(st.times) for st in self.states.values()),
@@ -564,6 +594,15 @@ class MarketFeed:
             await asyncio.sleep(10.0)
             now = time.time()
             if FEED_MODE == "sim":
+                # Phase-1: keep the sim anchor honest while locked in
+                # SIM — a fresh cross-venue quote (cached 300 s) recentres
+                # the ±15 % band on the real market level.
+                if now - getattr(self, "_anchor_at", 0.0) > 300.0:
+                    self._anchor_at = now
+                    try:
+                        await self._refresh_sim_anchors()
+                    except Exception:  # noqa: BLE001, S110 — fail-open
+                        pass
                 continue
             delivering = (self.last_real_delivery > 0
                           and now - self.last_real_delivery < 30.0)
@@ -572,7 +611,10 @@ class MarketFeed:
                 for t in list(self._sim_tasks):
                     t.cancel()
                 self._sim_tasks.clear()
-                self._switch_tape("binance", "binance-ws")
+                self._switch_tape(
+                    "binance",
+                    "binance-ws" if self.provider in ("", "binance")
+                    else f"{self.provider}-rest")
             elif self.mode == "binance" and FEED_MODE == "auto" \
                     and now - self.last_real_delivery > REAL_STALE_S:
                 log.warning("feed: real feed silent %.0fs -> simulator",
@@ -581,6 +623,9 @@ class MarketFeed:
                     for sym, st in self.states.items():
                         if st.live_price:
                             self._sim_price[sym] = st.live_price
+                            # Phase-1: the real print is the freshest
+                            # anchor — the sim band re-centres on it.
+                            self._sim_anchor[sym] = float(st.live_price)
                     await self._start_sim()
                 self._switch_tape("sim", "sim")
             # backfill retry: adopted but klines came up short (or the
@@ -600,27 +645,118 @@ class MarketFeed:
                               for k, v in self.states.items()})
                 except Exception as exc:
                     log.info("feed: backfill retry failed (%s)", exc)
-            # revive: while in sim under auto, keep probing Binance
+            # revive: while in sim under auto, keep probing the Phase-1
+            # ladder (Binance mirrors → Bybit → OKX → Coinbase)
             if (self.mode == "sim" and FEED_MODE == "auto"
                     and now >= self._next_revive and not self._probing):
                 self._next_revive = now + 30.0
                 self._probing = True
                 try:
-                    async with httpx.AsyncClient(base_url=BINANCE_REST,
-                                                 timeout=5.0) as c:
-                        r = await c.get("/api/v3/ping")
-                        r.raise_for_status()
-                    await self._start_binance()   # backfill + ws task
+                    if not await self._probe_real():
+                        raise RuntimeError(
+                            "no real venue answers (binance mirrors, "
+                            "bybit, okx, coinbase)")
+                    await self._start_binance()   # ladder backfill + ws/poll
                     self.last_real_delivery = time.time()
                     for t in list(self._sim_tasks):
                         t.cancel()
                     self._sim_tasks.clear()
-                    self._switch_tape("binance", "binance-rest")
+                    self._switch_tape(
+                        "binance",
+                        "binance-rest" if self.provider in ("", "binance")
+                        else f"{self.provider}-rest")
                 except Exception as exc:
                     self._real_error = f"{type(exc).__name__}: {str(exc)[:120]}"
                     self._real_attempts += 1
                 finally:
                     self._probing = False
+
+    async def _probe_real(self) -> bool:
+        """Phase-1 ladder ping: ANY reachable real venue answers.
+
+        Replaces the old single ``api.binance.com/api/v3/ping`` revive —
+        with Binance geo-blocked the simulator could never come back even
+        while Bybit/OKX/Coinbase were perfectly healthy.
+        """
+        urls = [f"{base}/api/v3/ping" for base in BINANCE_REST_LADDER] + [
+            "https://api.bybit.com/v5/market/time",
+            "https://www.okx.com/api/v5/public/time",
+            "https://api.exchange.coinbase.com/time",
+        ]
+        for url in urls:
+            try:
+                async with httpx.AsyncClient(timeout=4.0) as c:
+                    r = await c.get(url)
+                    if r.status_code < 500:
+                        return True
+            except Exception:  # noqa: BLE001, S112 — next rung
+                continue
+        return False
+
+    async def _provider_poll_loop(self, provider: str) -> None:
+        """Phase-1 live delivery for REST-only venues (Bybit/OKX/Coinbase).
+
+        ~2 s public-ticker polls carry the live quote; the minute roll
+        pushes a closed 1m bar stamped ``{provider}-rest`` (family
+        "binance"), so the tape, warm seed and every single-writer rule
+        behave exactly as with Binance. The venue ticker has no
+        per-minute volume, so rolled bars carry 0 volume honestly rather
+        than a fabricated number.
+        """
+        last_minute = int(time.time()) // 60
+        ticker_open: dict[str, float] = {s: 0.0 for s in SYMBOL_ORDER}
+        source = f"{provider}-rest"
+        while not self._stop.is_set():
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=2.0)
+                break
+            except TimeoutError:
+                pass
+            if self.mode != "binance" or self.provider != provider:
+                break
+            now = time.time()
+            minute = int(now) // 60
+            if minute != last_minute:
+                for sym in SYMBOL_ORDER:
+                    st = self.states[sym]
+                    if st.live_price and st.live_open:
+                        st.push_bar(last_minute * 60, st.live_price,
+                                    0.0, st.live_open,
+                                    st.live_high or st.live_price,
+                                    st.live_low or st.live_price,
+                                    source=source)
+                        if ticker_open.get(sym):
+                            st.day_open = ticker_open[sym]
+                        elif len(st.closes) >= 1440:
+                            st.day_open = st.closes[-1440]
+                last_minute = minute
+            try:
+                async with httpx.AsyncClient(timeout=6.0) as client:
+                    for sym, ex in SYMBOLS.items():
+                        if self._stop.is_set() or self.mode != "binance":
+                            break
+                        r = await client.get(_provider_ticker_url(provider, ex))
+                        r.raise_for_status()
+                        parsed = _PROVIDER_TICKER[provider](r.json())
+                        last_px = float(parsed.get("last") or 0.0)
+                        op = float(parsed.get("open") or 0.0)
+                        if not (last_px > 0 and math.isfinite(last_px)):
+                            continue
+                        if op > 0 and math.isfinite(op):
+                            ticker_open[sym] = op
+                            self.states[sym].day_open = op
+                        st = self.states[sym]
+                        st.live_price = last_px
+                        st.live_volume = 0.0
+                        st.live_high = max(st.live_high or last_px, last_px)
+                        st.live_low = min(st.live_low or last_px, last_px)
+                        st.last_tick = now
+                        self.last_real_delivery = now
+            except Exception as exc:  # noqa: BLE001 — next tick retries
+                self._real_error = (
+                    f"{provider}: {type(exc).__name__}: {str(exc)[:80]}")
+                self._real_attempts += 1
+                await asyncio.sleep(2.0)
 
     async def start(self) -> None:
         mode = FEED_MODE
@@ -717,9 +853,10 @@ class MarketFeed:
             log.info("feed: on-demand real feed failed (%s)", exc)
             return {"ok": False, "mode": self.mode,
                     "error": self._real_error,
-                    "detail": ("the exchange is unreachable from this host — "
-                               "the simulator keeps the tape and the app stays "
-                               "fully usable")}
+                    "detail": ("no real venue answers from this host "
+                               "(tried Binance mirrors, Bybit, OKX, "
+                               "Coinbase) — the simulator keeps the tape "
+                               "and the app stays fully usable")}
         finally:
             self._probing = False
 
@@ -786,74 +923,163 @@ class MarketFeed:
         return [accepted[ts] for ts in sorted(accepted)][-wanted:]
 
     async def _fetch_backfill(self) -> int:
-        """Paginated real 1m history — public data-stream.binance.vision
-        first (Part-4 mandate: quotes/candles sync cleanly with the
-        vision mirror when online), the main REST host as fallback, and
-        a raised error (→ local/sim continuation) when both are down."""
-        bases = [BINANCE_REST_VISION, BINANCE_REST]
-        rows_by_sym: dict[str, list[tuple]] | None = None
-        used_base = bases[0]
+        """Paginated real 1m history — Phase-1 provider ladder.
+
+        1) the Binance family in mirror order (data-stream.vision → main
+        REST → data-api.vision), 2) the public Bybit / OKX / Coinbase
+        fallbacks when the whole family is refused (Codespaces/Azure
+        ranges). The first provider that returns tape wins and is
+        recorded in ``self.provider``; every provider down raises, and
+        the simulator keeps the tape — honestly labelled.
+        """
         last_exc: Exception | None = None
+        for base in BINANCE_REST_LADDER:
+            try:
+                pushed = await self._fetch_backfill_binance(base)
+                self.provider = "binance"
+                return pushed
+            except Exception as exc:  # noqa: BLE001 — next rung
+                last_exc = exc
+        for provider in FALLBACK_PROVIDERS:
+            try:
+                pushed = await self._fetch_backfill_provider(provider)
+                self.provider = provider
+                return pushed
+            except Exception as exc:  # noqa: BLE001 — next rung
+                last_exc = exc
+        if last_exc is not None:
+            raise last_exc
+        return 0
+
+    async def _fetch_backfill_binance(self, base: str) -> int:
+        """One Binance-family base: paginated 1m klines + ticker day_open."""
+        rows_by_sym: dict[str, list[tuple]] | None = None
         end_ms = int(time.time() // 60) * 60_000 - 1
         async with httpx.AsyncClient(timeout=15.0) as client:
-            for base in bases:
-                try:
-                    candidate = {}
-                    for sym, ex_symbol in SYMBOLS.items():
-                        candidate[sym] = await self._fetch_symbol_klines(
-                            client, base, ex_symbol, end_ms=end_ms,
-                            count=BACKFILL_BARS)
-                    rows_by_sym = candidate
-                    used_base = base
-                    last_exc = None
-                    break
-                except Exception as exc:
-                    last_exc = exc
-            if rows_by_sym is None:
-                if last_exc is not None:
-                    raise last_exc
-                return 0
-            pushed = 0
-            for sym, rest_bars in rows_by_sym.items():
-                st = self.states[sym]
-                pushed += len(rest_bars)
-                rest_latest = max((bar[0] for bar in rest_bars), default=None)
-                by_time = {bar[0]: bar for bar in rest_bars}
-                # Retain verified WS candles newer than the REST snapshot,
-                # and let a WS update own the overlapping final minute.
-                for i, ts in enumerate(st.times[:len(st.sources)]):
-                    src = st.sources[i]
-                    if (_family(src) == "binance" and
-                            (rest_latest is None or ts > rest_latest or
-                             (ts == rest_latest and src == "binance-ws"))):
-                        row = (ts, st.opens[i], st.highs[i], st.lows[i],
-                               st.closes[i], st.volumes[i], src)
-                        if _valid_ohlcv(ts, *row[1:6]):
-                            by_time[ts] = row
-                st.replace_history(list(by_time.values()))
-                if st.closes:
-                    st.live_price = st.closes[-1]
-                    st.live_volume = st.volumes[-1]
-                    st.live_open, st.live_high, st.live_low = (
-                        st.opens[-1], st.highs[-1], st.lows[-1])
-                    st.day_open = (st.closes[-1440] if len(st.closes) >= 1440
-                                   else st.closes[0])
-                else:
-                    st.live_price = st.live_volume = st.day_open = 0.0
-                    st.live_open = st.live_high = st.live_low = 0.0
+            candidate = {}
+            for sym, ex_symbol in SYMBOLS.items():
+                candidate[sym] = await self._fetch_symbol_klines(
+                    client, base, ex_symbol, end_ms=end_ms,
+                    count=BACKFILL_BARS)
+            rows_by_sym = candidate
+            pushed = self._apply_backfill_rows(rows_by_sym)
             # Binance's ticker is the authoritative daily anchor when available.
             try:
                 async with httpx.AsyncClient(timeout=10.0) as ticker_client:
                     for sym, ex_symbol in SYMBOLS.items():
                         response = await ticker_client.get(
-                            f"{used_base}/api/v3/ticker/24hr",
+                            f"{base}/api/v3/ticker/24hr",
                             params={"symbol": ex_symbol})
                         response.raise_for_status()
                         open_price = float(response.json().get("openPrice") or 0)
                         if math.isfinite(open_price) and open_price > 0:
                             self.states[sym].day_open = open_price
             except Exception:
-                pass                         # measured bar fallback remains
+                pass                     # measured bar fallback remains
+        return pushed
+
+    def _apply_backfill_rows(self, rows_by_sym: dict[str, list[tuple]]) -> int:
+        """Write fetched rows into the states (WS-newer merge + live fields)."""
+        pushed = 0
+        for sym, rest_bars in rows_by_sym.items():
+            st = self.states[sym]
+            pushed += len(rest_bars)
+            rest_latest = max((bar[0] for bar in rest_bars), default=None)
+            by_time = {bar[0]: bar for bar in rest_bars}
+            # Retain verified WS candles newer than the REST snapshot,
+            # and let a WS update own the overlapping final minute.
+            for i, ts in enumerate(st.times[:len(st.sources)]):
+                src = st.sources[i]
+                if (_family(src) == "binance" and
+                        (rest_latest is None or ts > rest_latest or
+                         (ts == rest_latest and src == "binance-ws"))):
+                    row = (ts, st.opens[i], st.highs[i], st.lows[i],
+                           st.closes[i], st.volumes[i], src)
+                    if _valid_ohlcv(ts, *row[1:6]):
+                        by_time[ts] = row
+            st.replace_history(list(by_time.values()))
+            if st.closes:
+                st.live_price = st.closes[-1]
+                st.live_volume = st.volumes[-1]
+                st.live_open, st.live_high, st.live_low = (
+                    st.opens[-1], st.highs[-1], st.lows[-1])
+                st.day_open = (st.closes[-1440] if len(st.closes) >= 1440
+                               else st.closes[0])
+            else:
+                st.live_price = st.live_volume = st.day_open = 0.0
+                st.live_open = st.live_high = st.live_low = 0.0
+        return pushed
+
+    async def _fetch_backfill_provider(self, provider: str) -> int:
+        """Phase-1: a full 1m tape from a public fallback venue.
+
+        The venue's per-request window is fetched concurrently (bounded
+        by a semaphore, one retry per window), parsed by the venue's
+        pure adapter (bottom of this file), and stamped with the venue's
+        real source so the single-writer family rules apply unchanged.
+        Absent provider minutes stay absent — never synthesised.
+        """
+        path_fmt, parser, window_min = _PROVIDER_KLINE[provider]
+        end_ms = int(time.time() // 60) * 60_000 - 1
+        start_ms = end_ms - (BACKFILL_BARS - 1) * 60_000
+        windows: list[tuple[int, int]] = []
+        w_end = end_ms + 1                      # half-open [w0, w1)
+        while w_end > start_ms:
+            w0 = max(start_ms, w_end - window_min * 60_000)
+            windows.append((w0, w_end))
+            w_end = w0
+        sem = asyncio.Semaphore(6)
+        accepted: dict[str, dict[int, tuple]] = {s: {} for s in SYMBOL_ORDER}
+        source = f"{provider}-rest"
+
+        async with httpx.AsyncClient(timeout=20.0) as client:
+
+            async def one(sym: str, ex: str, w0: int, w1: int) -> None:
+                url = _provider_kline_url(provider, path_fmt, ex, w0, w1)
+                last: Exception | None = None
+                for attempt in (0, 1):
+                    try:
+                        async with sem:
+                            r = await client.get(url)
+                        r.raise_for_status()
+                        rows = parser(r.json())
+                        last = None
+                        break
+                    except Exception as exc:  # noqa: BLE001 — venue/429
+                        last = exc
+                        await asyncio.sleep(0.6 * (attempt + 1))
+                if last is not None:
+                    raise last
+                for stamp, o, h, l, c, v in rows:
+                    ms = stamp * 60_000
+                    if (w0 <= ms < w1 and stamp not in accepted[sym]
+                            and _valid_ohlcv(stamp, o, h, l, c, v)):
+                        accepted[sym][stamp] = (stamp, o, h, l, c, v, source)
+
+            results = await asyncio.gather(*(
+                one(sym, ex, w0, w1)
+                for w0, w1 in windows
+                for sym, ex in SYMBOLS.items()), return_exceptions=True)
+        hard = [r for r in results if isinstance(r, Exception)]
+        if hard and not any(accepted.values()):
+            raise hard[0]
+        rows_by_sym = {s: [d[t] for t in sorted(d)]
+                       for s, d in accepted.items()}
+        if not any(rows_by_sym.values()):
+            raise RuntimeError(f"{provider}: no klines parsed")
+        pushed = self._apply_backfill_rows(rows_by_sym)
+        # venue ticker → authoritative 24h open (day_open), fail-open
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as tc:
+                for sym, ex in SYMBOLS.items():
+                    r = await tc.get(_provider_ticker_url(provider, ex))
+                    r.raise_for_status()
+                    op = float(_PROVIDER_TICKER[provider](r.json())
+                               .get("open") or 0.0)
+                    if op and math.isfinite(op) and op > 0:
+                        self.states[sym].day_open = op
+        except Exception:  # noqa: BLE001, S110 — fail-open
+            pass
         return pushed
 
     async def _start_binance(self) -> None:
@@ -864,6 +1090,15 @@ class MarketFeed:
         if all(len(self.states[s].closes) >= 30 for s in SYMBOL_ORDER):
             self.ready.set()
 
+        if self.provider and self.provider != "binance":
+            # Phase-1: REST-only fallback venue — poll its public ticker
+            # for live prints (source "{provider}-rest", family "binance")
+            # instead of the Binance WS / fapi telemetry.
+            if self._poll_task is None or self._poll_task.done():
+                self._poll_task = asyncio.create_task(
+                    self._provider_poll_loop(self.provider))
+                self._tasks.append(self._poll_task)
+            return
         self._tasks.append(asyncio.create_task(self._binance_ws_loop()))
         if self._fo_task is None or self._fo_task.done():
             self._fo_task = asyncio.create_task(self._forceorder_loop())
@@ -1157,6 +1392,56 @@ class MarketFeed:
                     self._fapi_seeded.add(eng)
 
     # ---------------------------------------------------------- Simulator
+    async def _refresh_sim_anchors(self) -> None:
+        """Resolve each symbol's last-known REAL spot (Phase-1 anchor).
+
+        Priority: the fresh public cross-venue quote (Bybit/OKX/Coinbase
+        ``secondary_klines`` — reachable even when Binance is geo-blocked)
+        → a real price this process already delivered → the tape's last
+        real close → the historical base. Fail-open on every venue being
+        down: the previous/base anchor stands, never a crash.
+        """
+        import asyncio as _aio
+        quotes: dict[str, float] = {}
+        try:
+            results = await _aio.gather(*(
+                _aio.to_thread(secondary_klines, sym, ttl=300.0)
+                for sym in SYMBOL_ORDER), return_exceptions=True)
+            for sym, res in zip(SYMBOL_ORDER, results):
+                if isinstance(res, dict) and res.get("ok"):
+                    try:
+                        q = float(res.get("close") or 0.0)
+                    except (TypeError, ValueError):
+                        q = 0.0
+                    if q > 0 and math.isfinite(q):
+                        quotes[sym] = q
+        except Exception:  # noqa: BLE001, S110 — fail-open, base/previous stands
+            pass
+        for sym in SYMBOL_ORDER:
+            st = self.states[sym]
+            tape_close = (float(st.closes[-1])
+                          if st.closes and _family(st.sources[-1]) == "binance"
+                          else 0.0)
+            delivered = (float(st.live_price or 0.0)
+                        if _family(self.source) == "binance" else 0.0)
+            anchor = (quotes.get(sym) or delivered
+                      or self._sim_anchor.get(sym) or tape_close
+                      or SIM_BASE_PRICES[sym])
+            self._sim_anchor[sym] = anchor
+
+    def _sim_clamp(self, sym: str, price: float) -> float:
+        """Hard ±15 % cap vs the anchor plus a gentle pull back inside it."""
+        anchor = self._sim_anchor.get(sym)
+        if not anchor or not math.isfinite(price) or price <= 0:
+            return price
+        lo = anchor * (1.0 - SIM_ANCHOR_BAND)
+        hi = anchor * (1.0 + SIM_ANCHOR_BAND)
+        if price < lo:
+            price = lo
+        elif price > hi:
+            price = hi
+        return price + (anchor - price) * SIM_ANCHOR_PULL
+
     async def _start_sim(self) -> None:
         rng = self._sim_rng
         # Align synthetic bars to the same epoch-minute buckets as Binance.
@@ -1164,11 +1449,18 @@ class MarketFeed:
         # was rejected as out-of-order during handover.
         now_minute = int(time.time() // 60) * 60
         start_ts = now_minute - (BACKFILL_BARS + 5) * 60
+        # Phase-1 (2026-12-19): the pre-history walk used to start at
+        # SIM_BASE and drift without limit — 90 days of persistent regimes
+        # carried BTC to +311 % (278k on a screen where real is ~47k).
+        # Resolve the real-spot anchor FIRST, then every walk (bootstrap,
+        # gap-repair, 1 Hz ticks) stays inside ±SIM_ANCHOR_BAND of it.
+        await self._refresh_sim_anchors()
 
         # regime-switching pre-history so baselines/regimes start populated
         for sym in SYMBOL_ORDER:
             st = self.states[sym]
-            price = SIM_BASE_PRICES[sym] * (1.0 + rng.gauss(0, 0.01))
+            anchor = self._sim_anchor.get(sym) or SIM_BASE_PRICES[sym]
+            price = anchor * (1.0 + rng.gauss(0, 0.01))
             base_vol = SIM_BASE_VOL_MIN[sym]
             drift = 0.0
             regime_left = 0
@@ -1190,6 +1482,7 @@ class MarketFeed:
                 if sym == "SOL":
                     ret = ret + 0.03 * math.tanh(ret * 40.0)
                 price *= math.exp(ret)
+                price = self._sim_clamp(sym, price)   # ±15 % vs real spot
                 volume = SIM_PER_MIN_VOL[sym] * rng.lognormvariate(0, 0.5) * vol_mult
                 # candle OHLC: open at previous close, wick proportional to vol
                 wick = abs(rng.gauss(0, 1.0)) * base_vol * (0.6 + 0.5 * vol_mult)
@@ -1206,8 +1499,11 @@ class MarketFeed:
             st.live_high = st.highs[-1]
             st.live_low = st.lows[-1]
             self._sim_price[sym] = price
-            # day_open for percent display: bar from ~24h ago if available
-            st.day_open = st.closes[0] if st.closes else price
+            # day_open for percent display: bar from ~24h ago if available.
+            # Phase-1 fix: closes[0] is the OLDEST bootstrap bar (90 days
+            # back), which printed +311 % "today" moves on screen.
+            st.day_open = (st.closes[-1440] if len(st.closes) >= 1440
+                           else (st.closes[0] if st.closes else price))
             # live-regime seed: the tick loop CONTINUES these regimes (the old
             # driftless loop flattened every trend right after backfill, which
             # collapsed CCI/confidence to ~0 forever)
@@ -1266,7 +1562,8 @@ class MarketFeed:
                     reg["vol_mult"] = rng.choice([0.7, 1.0, 1.6, 2.4])
                 price = self._sim_price[sym]
                 swing = SIM_BASE_VOL_MIN[sym] * reg["vol_mult"]
-                close = price * math.exp(rng.gauss(reg["drift"], swing))
+                close = self._sim_clamp(
+                    sym, price * math.exp(rng.gauss(reg["drift"], swing)))
                 wick = abs(close - price) * 0.5 + price * swing * 0.8
                 high = max(price, close) + wick * abs(rng.gauss(0.0, 1.0)) * 0.5
                 low = min(price, close) - wick * abs(rng.gauss(0.0, 1.0)) * 0.5
@@ -1329,7 +1626,9 @@ class MarketFeed:
                     reg["vol_mult"] = rng.choice([0.7, 1.0, 1.6, 2.4])
                 price *= math.exp(rng.gauss(reg["drift"] / 60.0,
                                             sigma_1s * reg["vol_mult"]))
-                # (no peg pull: PAXG was the only pegged asset)
+                # (no peg pull: PAXG was the only pegged asset — Phase-1
+                # instead caps every tick ±15 % around the real-spot anchor)
+                price = self._sim_clamp(sym, price)
                 self._sim_price[sym] = price
                 st.live_price = price
                 st.last_tick = time.time()
@@ -1343,6 +1642,9 @@ class MarketFeed:
                         min(st.live_low or price, price),
                         source="sim",
                     )
+                    # roll the display baseline with the tape (24h ago)
+                    if len(st.closes) >= 1440:
+                        st.day_open = st.closes[-1440]
                     st.live_volume = 0.0
                     st.live_open = price
                     st.live_high = price
@@ -1456,3 +1758,148 @@ def secondary_basis(symbol: str, *, opener=None,
                     ttl: float = SECONDARY_TTL_S) -> dict | None:
     """Cross-exchange price basis for SOURCE Δ (Part 2 mandate)."""
     return secondary_klines(symbol, opener=opener, ttl=ttl)
+
+
+# ═══════ Phase-1 fallback venues (2026-12-19) ═══════════════════════════
+# Public REST adapters for the non-Binance ladder rungs. Parsers are
+# pure (documented payload shapes, no I/O) so tests can pin them without
+# a network; URLs build each venue's documented public endpoints.
+
+def _okx_symbol(ex: str) -> str:          # BTCUSDT -> BTC-USDT
+    return f"{ex[:-4]}-{ex[-4:]}" if len(ex) > 4 else ex
+
+
+def _coinbase_symbol(ex: str) -> str:     # BTCUSDT -> BTC-USD
+    return f"{ex[:-4]}-USD" if len(ex) > 4 else ex
+
+
+def _iso_utc(ms: int) -> str:             # epoch ms -> ISO8601 UTC
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ms / 1000.0))
+
+
+def parse_bybit_klines(doc) -> list[tuple]:
+    """Bybit v5 kline rows: newest-first [ts_ms, o, h, l, c, vol, turnover]."""
+    out: list[tuple] = []
+    for row in ((doc or {}).get("result") or {}).get("list") or []:
+        try:
+            stamp = int(row[0]) // 60000 * 60
+            o, h, l, c, v = (float(row[1]), float(row[2]), float(row[3]),
+                             float(row[4]), float(row[5]))
+        except (IndexError, TypeError, ValueError):
+            continue
+        out.append((stamp, o, h, l, c, v))
+    return out
+
+
+def parse_okx_klines(doc) -> list[tuple]:
+    """OKX candles: newest-first [ts_ms, o, h, l, c, vol, ...]."""
+    out: list[tuple] = []
+    for row in (doc or {}).get("data") or []:
+        try:
+            stamp = int(row[0]) // 60000 * 60
+            o, h, l, c, v = (float(row[1]), float(row[2]), float(row[3]),
+                             float(row[4]), float(row[5]))
+        except (IndexError, TypeError, ValueError):
+            continue
+        out.append((stamp, o, h, l, c, v))
+    return out
+
+
+def parse_coinbase_klines(doc) -> list[tuple]:
+    """Exchange candles: [time_s, low, high, open, close, volume]."""
+    out: list[tuple] = []
+    for row in doc if isinstance(doc, list) else []:
+        try:
+            stamp = int(row[0]) // 60 * 60
+            low, high, op, close, vol = (float(row[1]), float(row[2]),
+                                         float(row[3]), float(row[4]),
+                                         float(row[5]))
+        except (IndexError, TypeError, ValueError):
+            continue
+        out.append((stamp, op, high, low, close, vol))
+    return out
+
+
+def parse_bybit_ticker(doc) -> dict:
+    rows = ((doc or {}).get("result") or {}).get("list") or []
+    row = rows[0] if rows else {}
+    try:
+        last = float(row.get("lastPrice") or 0)
+    except (TypeError, ValueError):
+        last = 0.0
+    try:
+        op = float(row.get("openPrice24h") or 0)
+    except (TypeError, ValueError):
+        op = 0.0
+    if op <= 0 and last > 0:               # derive from the percent field
+        try:
+            op = last / (1.0 + float(row.get("price24hPcnt") or 0.0))
+        except (TypeError, ValueError, ZeroDivisionError):
+            op = 0.0
+    return {"last": last, "open": op}
+
+
+def parse_okx_ticker(doc) -> dict:
+    rows = (doc or {}).get("data") or []
+    row = rows[0] if rows else {}
+    try:
+        last = float(row.get("last") or 0)
+    except (TypeError, ValueError):
+        last = 0.0
+    try:
+        op = float(row.get("open24h") or 0)
+    except (TypeError, ValueError):
+        op = 0.0
+    return {"last": last, "open": op}
+
+
+def parse_coinbase_stats(doc) -> dict:
+    doc = doc or {}
+    try:
+        last = float(doc.get("last") or 0)
+    except (TypeError, ValueError):
+        last = 0.0
+    try:
+        op = float(doc.get("open") or 0)
+    except (TypeError, ValueError):
+        op = 0.0
+    return {"last": last, "open": op}
+
+
+# provider -> (url template, parser, window minutes per single request)
+_PROVIDER_KLINE: dict[str, tuple] = {
+    "bybit": (("https://api.bybit.com/v5/market/kline?category=linear"
+               "&symbol={ex}&interval=1&limit=1000&end={w1}"),
+              parse_bybit_klines, 1000),
+    "okx": (("https://www.okx.com/api/v5/market/candles?instId={ex}"
+             "&bar=1m&limit=300&after={w1}"),
+            parse_okx_klines, 300),
+    "coinbase": (("https://api.exchange.coinbase.com/products/{ex}/candles"
+                  "?granularity=60&start={w0iso}&end={w1iso}"),
+                 parse_coinbase_klines, 300),
+}
+
+_PROVIDER_TICKER = {"bybit": parse_bybit_ticker,
+                    "okx": parse_okx_ticker,
+                    "coinbase": parse_coinbase_stats}
+
+
+def _provider_kline_url(provider: str, path_fmt: str, ex: str,
+                        w0_ms: int, w1_ms: int) -> str:
+    venue_ex = ex
+    if provider == "okx":
+        venue_ex = _okx_symbol(ex)
+    elif provider == "coinbase":
+        venue_ex = _coinbase_symbol(ex)
+    return path_fmt.format(ex=venue_ex, w0=w0_ms, w1=w1_ms,
+                           w0iso=_iso_utc(w0_ms), w1iso=_iso_utc(w1_ms))
+
+
+def _provider_ticker_url(provider: str, ex: str) -> str:
+    if provider == "bybit":
+        return ("https://api.bybit.com/v5/market/tickers"
+                f"?category=linear&symbol={ex}")
+    if provider == "okx":
+        return f"https://www.okx.com/api/v5/market/ticker?instId={_okx_symbol(ex)}"
+    return (f"https://api.exchange.coinbase.com/products/"
+            f"{_coinbase_symbol(ex)}/stats")

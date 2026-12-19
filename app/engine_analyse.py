@@ -1803,15 +1803,31 @@ async def _analyse_body(self, job: dict) -> None:
         # "analysis is not happening" while the engine had in fact
         # finished and discarded the result. A summary line must never be
         # able to destroy a result, so it degrades instead.
-        _tp1 = (f"TP1 {tps[0]['level']}" if tps else
+        _tp1 = (f"TP1 {float(tps[0]['level']):.2f}" if tps else
                 "TP1 — (no levels: flat call)")
-        _sl = (f"SL {final['sl']}" if final.get("sl") is not None
+        _sl = (f"SL {float(final['sl']):.2f}" if final.get("sl") is not None
                else "SL —")
         await self._emit_stage(
             job, "final", "done", t0, time.time(),
             f"{final['signal']} · conf {final['confidence']:.3f} · "
             f"{_tp1} · {_sl} · "
             f"total {final['elapsed_ms']:.0f} ms", final)
+        # Phase-1: the calculation_period snapshot was taken BEFORE this
+        # "final" stage was emitted, so the footer/row-heal never saw
+        # Stage 10 (27 s of the run on screen). Rebuild it now that every
+        # stage is on the job — the analyse_done payload carries the
+        # complete, honest period.
+        _fin_at = time.time()
+        final["calculation_period"] = {
+            "started_at": job["started_at"],
+            "finished_at": _fin_at,
+            "stages": [{"stage": e["stage"],
+                        "at": e["t_start_ms"],
+                        "ms": e["duration_ms"]}
+                       for e in job["stages"]],
+        }
+        final["elapsed_ms"] = round(
+            (_fin_at - float(job.get("started_at") or _fin_at)) * 1000, 1)
         await self.emit({"type": "analyse_done", "symbol": symbol,
                          "asset": symbol, "tf": tf, "timeframe": tf,
                          "request_id": job.get("request_id"),
