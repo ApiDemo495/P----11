@@ -755,6 +755,18 @@ async def formula_history(symbol: str = "BTC", tf: str = "tf1") -> JSONResponse:
                          **engine.formula_history(symbol, tf)})
 
 
+def _finite_json(obj):
+    """Replace NaN/±inf (not valid JSON) with None, recursively."""
+    import math as _m
+    if isinstance(obj, float):
+        return obj if _m.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _finite_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_finite_json(v) for v in obj]
+    return obj
+
+
 @app.get("/api/rl/status")
 async def rl_status() -> JSONResponse:
     """Reinforcement-learning console: error-finder actions, active
@@ -773,7 +785,7 @@ async def rl_status() -> JSONResponse:
                                       (engine.ledger.rows or {}).values())
     except Exception:
         payload["settled_rows"] = 0
-    return JSONResponse({"ok": True, **payload})
+    return JSONResponse(_finite_json({"ok": True, **payload}))
 
 
 @app.post("/api/explain")

@@ -125,3 +125,40 @@ a tab is never blank. Model/env overrides: `OLLAMA_URL` (default
 | `NEUPRINT_URL` / `NEUPRINT_TOKEN` | optional extra brain queries (memory only) |
 | `GEMINI_API_KEY` | primary agent |
 | `NEWSAPI_KEY` | live news (falls back to seeded stream) |
+
+## 7. Market-data bridges, mirrors and the hydrate workflow (optional)
+
+**Venue status.** `/api/health` → `market_venues` lists every public venue
+the app can use (`binance-vision`, `binance`, `binance-futures`, `kraken`,
+`coinbase`, `okx`, `bybit`, `kucoin`, `coingecko`) with the exact HTTP
+status (or transport error) of the last probe. The probe is cached for 60 s
+and never blocks the endpoint. No key is needed for any of them.
+
+**Your own relay (opt-in).** If every exchange is blocked from your cloud IP,
+run a relay you own (for example a Cloudflare Worker that forwards GET
+requests) and set:
+
+```bash
+export P11_MARKET_PROXY_URL="https://your-relay.example.workers.dev/fetch"
+```
+
+Probes are then sent as `{P11_MARKET_PROXY_URL}?u=<url-encoded target>`.
+The relay must return the upstream body unchanged. Standard
+`HTTPS_PROXY` / `HTTP_PROXY` are honoured as well. No third-party public
+proxy is ever used.
+
+**Model downloads.** `scripts/download_models.py` tries `huggingface.co`,
+then `hf-mirror.com`, then ModelScope, and prints the exact status of each.
+Set `HF_ENDPOINT` to force a specific Hugging Face endpoint.
+
+**Groq and OpenRouter (free tier).** Both are already OpenAI-compatible
+provider slots in the agent settings (`https://api.groq.com/openai/v1`,
+`https://openrouter.ai/api/v1`). Paste a free key; no card is needed.
+
+**Archive hydration (GitHub-hosted runner).** `.github/workflows/hydrate_cache.yml`
+is a manual `workflow_dispatch` job. It fetches 1h klines for
+BTC/ETH/BNB/SOL/PAXG from the archive mirror, verifies
+`test_audit_whitelist`, runs the offline backtests, and uploads the cache and
+receipts as an artifact. GitHub only registers `workflow_dispatch` from the
+default branch, so the workflow must be merged to the default branch before
+it appears under *Actions → Run workflow*.
