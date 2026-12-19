@@ -5163,7 +5163,17 @@ async function loadBrains() {
       <div class="kv"><span>hedge combined</span><b>${fmt(hf.combined, 4)}</b></div>
       <div class="kv"><span>double-check</span><b>${s.double_check ? s.double_check.label + (s.double_check.agree ? " ✓" : " ✗") : "—"}</b></div>
       <div class="hint">Seams update every GRC; corel edges accumulate over the 50-GRC window.</div>`;
-  } catch (e) { toast("brains: " + e.message, "err"); }
+  } catch (e) {
+    toast("brains: " + e.message, "err");
+    // a failed load must not leave the placeholders reading "loading…"
+    // above the DB-1/2/3 cards for ever: name the failure instead
+    for (const id of ["br-real", "br-verify", "br-instances"]) {
+      const el = document.getElementById(id);
+      if (el && /loading…/.test(el.textContent || "")) {
+        el.innerHTML = `<div class="dim">brain data did not load (${esc(e.message)}) — retrying on the next refresh</div>`;
+      }
+    }
+  }
 }
 /* Phase 2 (P-11): explicit all-zero-column filter for the DB BRAIN
    channel heatmap. A class column whose |drive| sums to 0 across every
@@ -5886,9 +5896,16 @@ function _cmGridHtml(m, metric, fmt, clsFn, opts) {
   const byKey = {};
   (m.rows || []).forEach(r => { byKey[r.asset + "|" + r.tf] = r; });
   const avgs = opts.avgMetric ? (m.row_avgs || {}) : null;
+  // Fill or drop (2026-12): an avg column whose every cell is blank is
+  // dropped, not printed as a column of "—". (W/L passes no avgMetric;
+  // a streak grid with no averages yet is the same case.)
+  const avgKey = opts.avgMetric || metric;
+  const showAvg = !!avgs && (assets.some(a => _cmAvgVal(avgs[a], avgKey) != null)
+    || _cmAvgVal((m.all25 || null), avgKey) != null);
   let h = `<table class="cm-grid"><thead><tr><th class="cm-lbl"></th>`;
   tfs.forEach(t => { h += `<th>${t.toUpperCase()}</th>`; });
-  h += `<th class="cm-avg">avg</th></tr></thead><tbody>`;
+  if (showAvg) h += `<th class="cm-avg">avg</th>`;
+  h += `</tr></thead><tbody>`;
   assets.forEach(a => {
     h += `<tr><th class="cm-lbl">${a}</th>`;
     tfs.forEach(t => {
@@ -5897,16 +5914,20 @@ function _cmGridHtml(m, metric, fmt, clsFn, opts) {
       h += `<td><button class="cm-cell ${clsFn(v, r)}" data-cm-sym="${a}" data-cm-tf="${t}" ` +
         `title="${a} ${t.toUpperCase()} — slots ${r.slots ?? "?"} · abst ${r.abst ?? 0} · click to open this cell">${fmt(v)}</button></td>`;
     });
-    const av = avgs ? avgs[a] : null;
-    h += `<td class="cm-avg">${fmt(_cmAvgVal(av, opts.avgMetric || metric))}</td></tr>`;
+    if (showAvg) {
+      const av = avgs ? avgs[a] : null;
+      h += `<td class="cm-avg">${fmt(_cmAvgVal(av, avgKey))}</td>`;
+    }
+    h += `</tr>`;
   });
+  if (!showAvg) return h + `</tbody></table>`;
   h += `</tbody><tfoot><tr><th class="cm-lbl">avg</th>`;
   const cavg = m.col_avgs || {};
   tfs.forEach(t => {
-    const cv = _cmAvgVal(cavg[t], opts.avgMetric || metric);
+    const cv = _cmAvgVal(cavg[t], avgKey);
     h += `<td class="cm-avg">${fmt(cv)}</td>`;
   });
-  const all = _cmAvgVal(m.all25, opts.avgMetric || metric);
+  const all = _cmAvgVal(m.all25, avgKey);
   h += `<td class="cm-avg cm-all">${fmt(all)}</td></tr></tfoot></table>`;
   return h;
 }
@@ -6845,6 +6866,13 @@ function renderPaTop7(r) {
     seen.add(k);
     return true;
   });
+  // Align with the tape's own read: cards that AGREE with pa_direction
+  // come first (stable sort, so proximity order is kept inside each
+  // group). Opposing cards stay visible — they are evidence too.
+  const paSign = Math.sign(Number(r.pa_direction || 0));
+  const agreeRank = (e) => (paSign !== 0 &&
+    Math.sign(Number(e.direction || 0)) === paSign) ? 0 : 1;
+  uniq.sort((a, b) => agreeRank(a) - agreeRank(b));
   const top = uniq.slice(0, 7);
   if (!top.length) {
     box.innerHTML = `<span class="dim">no live formations — refresh the tape</span>`;
