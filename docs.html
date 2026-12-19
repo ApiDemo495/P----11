@@ -440,6 +440,17 @@ node --check static/app.js
 <li>FIXED (<code>5b46e19</code>, <code>2adcadc</code>): no <code>/v1/models</code> 404 polling in the live log; <code>POST /api/agents/local/retry</code> returns 200.</li>
 <li>UNVERIFIED (no browser): LineChart label collisions at 360–412 px; DB BRAIN <code>31,736</code> chip, <code>ME&gt;LO</code> duplicate, and clipped labels (not reproduced in source).</li>
 <li>BLOCKED: <code>backtest/cache/</code> offline backtests (<code>wr_noflat</code>, <code>wr_matrix</code>, <code>wr_continuous</code>, <code>tier_wf</code>), <code>test_audit_whitelist</code> (<code>PAXG_1h.csv</code> missing), live Binance (HTTP 000), FORMULA LAB tf2–tf5 (no settled offline windows).</li>
+</ul>
+<h5>Bridges and verification status (commit <code>ad74792</code>)</h5>
+<ul>
+<li>FIXED: <code>/api/rl/status</code> returned 500 when the payload held NaN/inf; non-finite values now serialise as <code>null</code> (<code>app/main.py</code> <code>_finite_json</code>; <code>tests/test_rl_status_json.py</code>). Live: 200.</li>
+<li>FIXED: <code>backtest/cache/</code> hydrated from the GitHub mirror of Binance Vision (1h, 2026-01-01 → 2026-09-30, BTC/ETH/BNB/SOL/PAXG). <code>tests/test_audit_whitelist.py</code> passes 2/2 on this data. Mirror label: <code>ARCHIVE · github-mirror of data.binance.vision</code>.</li>
+<li>BRIDGED: offline backtests ran on that cache with <code>WR_WORKERS=2</code> (4 GB host). Outputs live in <code>backtest/out/hydrated/</code> (git-ignored). Committed <code>backtest/results/</code> files are unchanged, because the hydrated window differs from the original.</li>
+<li>BRIDGED: <code>app/venues.py</code> probes nine public venues (exact HTTP status) and feeds <code>/api/health</code> → <code>market_venues</code>. Optional relay: <code>P11_MARKET_PROXY_URL</code>. In this sandbox every venue returns <code>000 ConnectError</code>.</li>
+<li>BRIDGED: model download ladder (huggingface.co → hf-mirror.com → ModelScope). Here all three return <code>ConnectError</code>.</li>
+<li>BRIDGED (pending merge): <code>.github/workflows/hydrate_cache.yml</code>. GitHub registers <code>workflow_dispatch</code> only from the default branch, so it cannot be dispatched from this branch yet.</li>
+<li>Groq and OpenRouter free-tier slots were already present in <code>app/agents.py</code>; they are documented in <code>API_SETUP.md</code> section 7.</li>
+<li>UNVERIFIED: the browser check at 390×844 shows the INITIAL ANALYSIS overlay and horizontal clipping of the header cards; this is not fixed.</li>
 </ul></article><article><h1 class="doc-title">API_SETUP.md</h1><h3>API Setup Guide</h3>
 <h4>1. Gemini API (Primary Agent)</h4>
 <p>1. Go to https://aistudio.google.com/app/apikey</p>
@@ -550,4 +561,33 @@ bash scripts/setup_local_llm.sh --status # check daemon + model
 <tr><td>`NEUPRINT_URL` / `NEUPRINT_TOKEN`</td><td>optional extra brain queries (memory only)</td></tr>
 <tr><td>`GEMINI_API_KEY`</td><td>primary agent</td></tr>
 <tr><td>`NEWSAPI_KEY`</td><td>live news (falls back to seeded stream)</td></tr>
-</table></article></body></html>
+</table>
+<h4>7. Market-data bridges, mirrors and the hydrate workflow (optional)</h4>
+<p><b>Venue status.</b> <code>/api/health</code> → <code>market_venues</code> lists every public venue</p>
+<p>the app can use (<code>binance-vision</code>, <code>binance</code>, <code>binance-futures</code>, <code>kraken</code>,</p>
+<p><code>coinbase</code>, <code>okx</code>, <code>bybit</code>, <code>kucoin</code>, <code>coingecko</code>) with the exact HTTP</p>
+<p>status (or transport error) of the last probe. The probe is cached for 60 s</p>
+<p>and never blocks the endpoint. No key is needed for any of them.</p>
+<p><b>Your own relay (opt-in).</b> If every exchange is blocked from your cloud IP,</p>
+<p>run a relay you own (for example a Cloudflare Worker that forwards GET</p>
+<p>requests) and set:</p>
+<pre><code>
+export P11_MARKET_PROXY_URL=&quot;https://your-relay.example.workers.dev/fetch&quot;
+</code></pre>
+<p>Probes are then sent as <code>{P11_MARKET_PROXY_URL}?u=&lt;url-encoded target&gt;</code>.</p>
+<p>The relay must return the upstream body unchanged. Standard</p>
+<p><code>HTTPS_PROXY</code> / <code>HTTP_PROXY</code> are honoured as well. No third-party public</p>
+<p>proxy is ever used.</p>
+<p><b>Model downloads.</b> <code>scripts/download_models.py</code> tries <code>huggingface.co</code>,</p>
+<p>then <code>hf-mirror.com</code>, then ModelScope, and prints the exact status of each.</p>
+<p>Set <code>HF_ENDPOINT</code> to force a specific Hugging Face endpoint.</p>
+<p><b>Groq and OpenRouter (free tier).</b> Both are already OpenAI-compatible</p>
+<p>provider slots in the agent settings (<code>https://api.groq.com/openai/v1</code>,</p>
+<p><code>https://openrouter.ai/api/v1</code>). Paste a free key; no card is needed.</p>
+<p><b>Archive hydration (GitHub-hosted runner).</b> <code>.github/workflows/hydrate_cache.yml</code></p>
+<p>is a manual <code>workflow_dispatch</code> job. It fetches 1h klines for</p>
+<p>BTC/ETH/BNB/SOL/PAXG from the archive mirror, verifies</p>
+<p><code>test_audit_whitelist</code>, runs the offline backtests, and uploads the cache and</p>
+<p>receipts as an artifact. GitHub only registers <code>workflow_dispatch</code> from the</p>
+<p>default branch, so the workflow must be merged to the default branch before</p>
+<p>it appears under <i>Actions → Run workflow</i>.</p></article></body></html>

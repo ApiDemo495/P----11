@@ -466,3 +466,13 @@ Code at `4b555b8` (plus the footer-format commit that follows it, which touched 
 - FIXED (`5b46e19`, `2adcadc`): no `/v1/models` 404 polling in the live log; `POST /api/agents/local/retry` returns 200.
 - UNVERIFIED (no browser): LineChart label collisions at 360–412 px; DB BRAIN `31,736` chip, `ME>LO` duplicate, and clipped labels (not reproduced in source).
 - BLOCKED: `backtest/cache/` offline backtests (`wr_noflat`, `wr_matrix`, `wr_continuous`, `tier_wf`), `test_audit_whitelist` (`PAXG_1h.csv` missing), live Binance (HTTP 000), FORMULA LAB tf2–tf5 (no settled offline windows).
+
+### Bridges and verification status (commit `ad74792`)
+- FIXED: `/api/rl/status` returned 500 when the payload held NaN/inf; non-finite values now serialise as `null` (`app/main.py` `_finite_json`; `tests/test_rl_status_json.py`). Live: 200.
+- FIXED: `backtest/cache/` hydrated from the GitHub mirror of Binance Vision (1h, 2026-01-01 → 2026-09-30, BTC/ETH/BNB/SOL/PAXG). `tests/test_audit_whitelist.py` passes 2/2 on this data. Mirror label: `ARCHIVE · github-mirror of data.binance.vision`.
+- BRIDGED: offline backtests ran on that cache with `WR_WORKERS=2` (4 GB host). Outputs live in `backtest/out/hydrated/` (git-ignored). Committed `backtest/results/` files are unchanged, because the hydrated window differs from the original.
+- BRIDGED: `app/venues.py` probes nine public venues (exact HTTP status) and feeds `/api/health` → `market_venues`. Optional relay: `P11_MARKET_PROXY_URL`. In this sandbox every venue returns `000 ConnectError`.
+- BRIDGED: model download ladder (huggingface.co → hf-mirror.com → ModelScope). Here all three return `ConnectError`.
+- BRIDGED (pending merge): `.github/workflows/hydrate_cache.yml`. GitHub registers `workflow_dispatch` only from the default branch, so it cannot be dispatched from this branch yet.
+- Groq and OpenRouter free-tier slots were already present in `app/agents.py`; they are documented in `API_SETUP.md` section 7.
+- UNVERIFIED: the browser check at 390×844 shows the INITIAL ANALYSIS overlay and horizontal clipping of the header cards; this is not fixed.
