@@ -104,6 +104,16 @@ def _maybe_start_pull() -> None:
 
 
 # ------------------------------------------------------------- fallbacks
+def _clip(text: Any, n: int) -> str:
+    """Phase-4: cut at a word boundary (never mid-word) and strip trailing
+    punctuation so a joined list never prints '..'."""
+    s = " ".join(str(text).split()).rstrip(" .;,")
+    if len(s) <= n:
+        return s
+    cut = s[:n].rsplit(" ", 1)[0] or s[:n]
+    return cut.rstrip(" .;,") + "…"
+
+
 def _fmt(v: Any, d: int = 4) -> str:
     try:
         f = float(v)
@@ -201,7 +211,7 @@ def fallback(view: str, symbol: str, tf: str, ctx: dict) -> str:
         if zeros:
             parts.append(
                 "HONEST ZEROS (not bugs): " +
-                "; ".join(f"F{k}: {str(val)[:70]}" for k, val in
+                "; ".join(f"F{k}: {_clip(val, 120)}" for k, val in
                           list(zeros.items())[:4]))
         parts.append(_tp_sl_block(ctx))
         return "\n".join(parts)
@@ -213,7 +223,7 @@ def fallback(view: str, symbol: str, tf: str, ctx: dict) -> str:
             "greed/fomo side in control, negative = fear side. It "
             "modulates confidence ±15% and NEVER sets the direction.",
             "HONEST ZEROS: " + ("; ".join(
-                f"E{k}: {str(val)[:60]}" for k, val in
+                f"E{k}: {_clip(val, 160)}" for k, val in
                 list((ctx.get('zero_reasons') or {}).items())[:4])
                 or "none — every channel has a reading"),
             _tp_sl_block(ctx),

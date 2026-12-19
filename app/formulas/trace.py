@@ -212,7 +212,8 @@ def run_double_check(fid: int, value: float, replay_value: float) -> dict[str, A
     if finite and not in_range:
         problems.append(f"value {value} outside [-1,1]")
     if finite and not replay_ok:
-        problems.append(f"replay mismatch {replay_value} != {value}")
+        # 6 dp: a 17-digit float is noise, not evidence
+        problems.append(f"replay mismatch {replay_value:.6f} != {value:.6f}")
     return {
         "identity": identity,
         "range_ok": in_range,
@@ -228,13 +229,15 @@ def traced_compute(ctx, record: bool = False,
     double check). Values dict is identical to compute_all's."""
     from . import compute_all
     w_eff = ctx.W_eff
+    # Phase-4 (replay mismatch F6/F7/F27/F31): the determinism replay must
+    # read the SAME pre-state as the first pass. compute_all(record=True)
+    # appends to the F6/F7/F31 baseline rings and commits the F27 vol cluster
+    # AFTER its formulas run, so a replay taken afterwards read different
+    # rings and reported a false "replay mismatch". Replay first, pure.
+    replay = compute_all(ctx, record=False, anomalies=None)
     t0 = time.perf_counter_ns()
     out = compute_all(ctx, record=record, anomalies=anomalies)
     first_pass_us = (time.perf_counter_ns() - t0) / 1000.0
-
-    # replay for determinism check (same snapshot, record=False so rings do
-    # not double-append — determinism is about the pure reading)
-    replay = compute_all(ctx, record=False, anomalies=None)
 
     traces: dict[int, dict] = {}
     anoms = {fid for fid, _k, _e in (anomalies or [])}

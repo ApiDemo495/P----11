@@ -391,17 +391,28 @@ def f19_pmtl(ctx) -> float:
 
     num_total = 0.0
     w_total = 0.0
+    from bisect import bisect_right as _bisect_right
     for sym, (times, prices) in ctx.others.items():
         # forward-fill `other` prices onto the target's minute grid
         other_map: dict[int, float] = dict(zip(times, prices))
+        # Phase-4 perf: the backward search rescanned every `times` entry
+        # for each leading target minute the other asset had not reached
+        # yet (O(|T|·|times|) — 46.7 ms on the live tape). With sorted times
+        # bisect gives the same element (last time ≤ ts) in O(log n).
+        _sorted_times = all(times[i] <= times[i + 1]
+                            for i in range(len(times) - 1))
         series: list[float] = []
         last_val = None
         for ts in T:
             if ts in other_map:
                 last_val = other_map[ts]
             if last_val is None:             # try backwards for the first point
-                prior = [other_map[t] for t in times if t <= ts]
-                last_val = prior[-1] if prior else None
+                if _sorted_times:
+                    _k = _bisect_right(times, ts)
+                    last_val = other_map[times[_k - 1]] if _k else None
+                else:
+                    prior = [other_map[t] for t in times if t <= ts]
+                    last_val = prior[-1] if prior else None
             if last_val is None:
                 break
             series.append(last_val)

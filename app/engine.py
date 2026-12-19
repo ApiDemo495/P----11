@@ -3240,7 +3240,10 @@ class PredictionEngine:
                     "win_ratio": round(self.hist.win_ratio.get(symbol, 0.0), 3),
                     # WHY-panel payload: components, chain, reasoning
                     "breakdown": {
-                        "components": _comps[:14],
+                        # Phase-4: all 35 components (sorted by |contribution|).
+                        # The old [:14] cut left every formula outside the top 14
+                        # with contribution "—" and no ✓ tick.
+                        "components": _comps,
                         "n_components": len(_comps),
                         "sum_contributions": round(
                             sum(c["contribution"] for c in _comps), 5),

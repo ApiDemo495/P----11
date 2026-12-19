@@ -245,6 +245,33 @@ _SEED: list[tuple[str, str, float, int, tuple[str, ...]]] = [
 ]
 
 
+# Declared polarity of every synthetic template (−1 bearish … +1 bullish).
+# Keyed by the template text so the sign can never drift from the wording.
+_SIM_POLARITY: dict[str, float] = {
+    "SEC issues guidance on {s} custody rulemaking": 0.0,
+    "Lawmakers propose new tax treatment for {s} staking": -0.3,
+    "Central bank reiterates caution on {s} adoption": -0.4,
+    "Fund manager discloses larger {s} spot position": 0.5,
+    "Bank announces {s} custody service rollout": 0.4,
+    "ETF provider files amended {s} registration": 0.0,
+    "{s} mainnet upgrade activates performance patch": 0.4,
+    "Developers patch vulnerability in {s} contract": 0.2,
+    "{s} network congestion eases after fee spike": 0.3,
+    "CPI print lands hot; {s} reacts to rate path shift": -0.5,
+    "Fed minutes point to extended hold; {s} consolidates": -0.2,
+    "GDP beat lifts risk appetite across {s} pairs": 0.4,
+    "Exchange reports partial outage in {s} order book": -0.6,
+    "Liquidation cluster cleared in {s} perpetuals": -0.5,
+    "Stablecoin depeg fears pressure {s} liquidity": -0.7,
+    "Social chatter on {s} spikes to weekly high": 0.3,
+    "Influencer thread on {s} goes viral overnight": 0.3,
+    "Search interest in {s} trends upward": 0.2,
+    "New sanctions package complicates {s} flows": -0.4,
+    "Election uncertainty lifts safe-haven {s} demand": -0.2,
+    "Trade tensions resurface; {s} volatility bid": -0.3,
+}
+
+
 def classify_category(headline: str) -> str:
     """Keyword classifier for the seven spec categories (documented default:
     'sentiment' when nothing matches)."""
@@ -625,7 +652,6 @@ class NewsSystem:
         if not force and self._rng.random() > 0.12:
             return
         cat = self._rng.choice(list(NEWS_CATEGORIES))
-        sent = round(self._rng.uniform(-1.0, 1.0), 2)
         tier = self._rng.random()
         rel = (NEWS_RELIABILITY_TOP if tier > 0.75 else
                NEWS_RELIABILITY_MID if tier > 0.35 else
@@ -635,9 +661,14 @@ class NewsSystem:
              "Bloomberg", "The Block"]
         )
         sym = symbol if symbol in SYMBOL_ORDER else self._rng.choice(SYMBOL_ORDER)
-        headline = _SIM_TEMPLATES[cat][self._rng.randrange(
+        _tpl = _SIM_TEMPLATES[cat][self._rng.randrange(
             len(_SIM_TEMPLATES[cat])
-        )].format(s=sym)
+        )]
+        headline = _tpl.format(s=sym)
+        # Phase-4: a synthetic headline's sign is the sign of its WORDING.
+        # The old code drew sentiment uniformly at random, so an "outage"
+        # headline could score +0.08 and "caution" +0.39.
+        sent = round(_SIM_POLARITY.get(_tpl, 0.0) * self._rng.uniform(0.5, 1.0), 2)
         self.source = "sim"
         self._append({
             "headline": headline,

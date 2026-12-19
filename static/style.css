@@ -1021,3 +1021,6 @@ canvas { max-width: 100%; }
 .cm-cell.cm-na { background: #1e293b; color: #64748b; cursor: default; }
 .cm-block { margin-bottom: 14px; }
 .cm-block .panel-h { margin-bottom: 6px; }
+
+/* Phase-4: long physics/emotion key names wrap at any character instead of clipping mid-word */
+.logic, .kv span { overflow-wrap: anywhere; }

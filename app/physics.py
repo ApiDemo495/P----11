@@ -1071,8 +1071,12 @@ def p15_dsms(sc: Scene, atr: float) -> tuple[float, dict]:
         return 0.0, {"blueshift": False}
     back = max(1, sc.ctx.W // 4)
     p_back = sc.P[-(back + 1)] if len(sc.P) > back else sc.P[0]
-    momentum_raw = ((sc.price - p_back) /
-                    (max(back, 1) * max(sc.sigma_r, EPS)))
+    # Phase-4 units fix: the numerator was a PRICE difference divided by a
+    # RETURN-scale σ, so momentum_raw grew with the price level (−269307 on
+    # BTC) and tanh pinned it at ±1.0000. Use the return over `back` bars,
+    # standardised by its random-walk scale σ·√back (dimensionless).
+    _r_back = (sc.price - p_back) / max(abs(p_back), EPS)
+    momentum_raw = _r_back / (max(sc.sigma_r, EPS) * math.sqrt(max(back, 1)))
     c_market = sc.c_market(C_MARKET_LEAD_WINDOW)
     leader = _pmtl_lead_scores(sc.long_closes, C_MARKET_LEAD_WINDOW)
 

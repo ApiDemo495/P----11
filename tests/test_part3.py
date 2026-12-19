@@ -430,9 +430,10 @@ def test_p15_doppler_amplifies_blueshift():
     value, det = p15_dsms(sc, atr=0.5)
     assert -1.0 <= value <= 1.0
     assert det["doppler"] > 0
-    # exact spec reconstruction
+    # spec reconstruction. det fields are rounded to 4 dp, so the rebuilt tanh
+    # can differ by up to ~6e-8 near saturation; 1e-6 still catches real drift.
     assert value == pytest.approx(
-        math.tanh(det["momentum_raw"] * det["doppler"]), abs=1e-9
+        math.tanh(det["momentum_raw"] * det["doppler"]), abs=1e-6
     )
 
 

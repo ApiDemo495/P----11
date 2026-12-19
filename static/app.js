@@ -4107,7 +4107,7 @@ async function loadFormulas() {
       if (flatEl) {
         flatEl.innerHTML = flat.length
           ? flat.map(r => `<span class="chip chip-warn" title="${esc(r.zero_reason || "flat reading")}"
-              >F${r.fid} ${Math.round(r.share * 100)}% flat · n=${r.n}${r.zero_reason ? " · " + esc(r.zero_reason) : ""}</span>`).join("")
+              >F${r.fid} ${Math.round(r.share * 100)}% flat · n=${r.n}${r.zero_reason ? " · " + esc(r.zero_reason) : ""}</span>`).join(" ")
           : `<span class="dim">no formula stuck flat in the last 50 locks</span>`;
       }
       const fwEl = $("#fl-forward");
@@ -4427,6 +4427,7 @@ async function loadEmotion() {
         if (!ew) { ew = document.createElement("div"); ew.className = "em-why"; cell.appendChild(ew); }
         ew.textContent = (ecause ? (ZCAUSE[ecause] || ecause) + " · " : "") +
           (zr || "computed — exactly 0.0 this window");
+        ew.textContent = ew.textContent.replace(/\.\.+/g, ".");
       } else if (ew) ew.remove();
       const alias = $(".em-alias", cell);
       if (alias) alias.textContent = meta?.name || EMO[i - 1] || "";
@@ -4435,12 +4436,14 @@ async function loadEmotion() {
         (meta ? `${meta.name}${meta.cite ? " (" + meta.cite + ")" : ""} · neutral ${fmt(neutral, 2)}` : "");
       const ring = $(".em-ring", cell);
       ring.style.setProperty("--p", `${clamp(dev * 100, 0, 100)}%`);
-      $("i", ring).textContent = (v >= 0 ? "+" : "") +
+      const _unm = (em.unmeasured || []).map(String).includes(String(i));
+      $("i", ring).textContent = _unm ? "n/a" : (v >= 0 ? "+" : "") +
         (v === 0 ? "0.00" : fx(v, 2));   //0.004 must print0.004, not 0.00
       const tag = $(".em-tag", cell);
       let label = "NEUTRAL";
       if (Math.abs(v) < 0.05) label = "NEUTRAL";   // Phase-4: |v|<0.05 is never EXTREME/ELEVATED
       else if (dev > 0.35) label = "EXTREME"; else if (dev > 0.15) label = "ELEVATED";
+      if (_unm) label = "n/a";
       tag.textContent = label; tag.className = "em-tag " + label;
       // live weight + predictive accuracy (accuracy-driven auto-learning)
       const wv = (em.weights || [])[i - 1];
@@ -4469,7 +4472,7 @@ async function loadPhysics() {
       <div class="kv"><span>DRPT conf factor ×(1−DRPT)</span><b>${fmt(1 - Math.min(1, Math.max(0, ph.drpt || 0)), 4)}</b></div>
       <div class="kv"><span>GSPI raw</span><b>${fmt(ph.gspi, 4)}</b></div>
       <div class="kv"><span>GSPI conf factor ×(1−GSPI)</span><b>${fmt(1 - Math.min(1, Math.max(0, ph.gspi || 0)), 4)}</b></div>
-      <div class="kv"><span>TME → CCI id 99</span><b>${fmt(ph.tme, 4)}</b></div>
+      <div class="kv"><span>TME (P9) → CCI id 99</span><b>${fmt(ph.tme, 4)}</b></div>
       <div class="kv"><span>alpha mixing</span><b>${fmt(Object.values(ph.alpha || {})[0], 4)}</b></div>`;
     const bgn = (S.snap?.bgn || {})[S.symbol] || {};   // selected asset — no asset is hard-coded
     $("#ph-bgn").innerHTML = `<div class="cell h">β</div>` +
@@ -4496,7 +4499,7 @@ async function loadPhysics() {
     if (estEl && est.ready) {
       const blocks = ["kramers_moyal", "ising", "fdt", "maxent"].filter(k => est[k]).map(k => {
         const e = est[k];
-        const nums = Object.entries(e).filter(([kk, vv]) => kk !== "derivation")
+        const nums = Object.entries(e).filter(([kk, vv]) => kk !== "derivation" && !(["D2", "d1_slope", "kyle_lambda"].includes(kk) && Object.keys(e).some(x => x.endsWith("_bps"))))
           .map(([kk, vv]) => `${kk} ${Array.isArray(vv) ? vv.map(x => x == null ? "—" : fmt(x, 5)).join(",") : (vv == null ? "—" : fmt(vv, 5))}`)
           .join(" · ");
         const _lam0 = k === "maxent" && e.lambda1 === 0 && e.lambda2 === 0;

@@ -963,6 +963,7 @@ class EmotionSystem:
         zero_reasons: dict[str, str] = {}
         emos: dict[int, float] = {}
         dirs: dict[int, int] = {}
+        unmeasured: set[str] = set()       # Phase-4: placeholder, not a reading
 
         # drift t-stat of the window: the single most defensible "how strong
         # is the current move" measure (return / its own standard error)
@@ -1144,6 +1145,7 @@ class EmotionSystem:
         else:
             emos[10] = CHANNELS[10][3]
             dirs[10] = 0
+            unmeasured.add("10")
             zero_reasons["10"] = ("no per-trade size ring on this tape — "
                                   "whale skew cannot be measured")
 
@@ -1266,6 +1268,7 @@ class EmotionSystem:
         else:
             emos[14] = CHANNELS[14][3]
             dirs[14] = 0
+            unmeasured.add("14")
             zero_reasons["14"] = ("no scored headlines this window — "
                                   "news-price confirmation abstains")
 
@@ -1662,6 +1665,7 @@ class EmotionSystem:
             "emotions": emos,
             "zero_reasons": zero_reasons,
             "zero_causes": _causes(zero_reasons),
+            "unmeasured": sorted(unmeasured),
             "directions": dirs,
             "cerc": round(_clamp(cerc, -1.0, 1.0), 5),
             "net_emotion": round(_clamp(net_emotion, -1.0, 1.0), 5),
