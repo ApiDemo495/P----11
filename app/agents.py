@@ -772,6 +772,16 @@ def discover_local_endpoints(*, max_age: float = _PROBE_TTL_LOCAL_S,
             return {**hit[1], "cached": True, "age_s": round(now - hit[0], 1)}
     tried: list[dict] = []
     deadline = now + ENDPOINT_SWEEP_BUDGET_S
+    # name the default port that was NOT probed (this app's own listener),
+    # so the panel's list still covers every default port
+    if (os.environ.get(LOCAL_AUTODETECT_ENV) or "1").strip() not in (
+            "0", "false", "no"):
+        own = own_app_port()
+        for label, host, port in LOCAL_ENDPOINTS:
+            if port == own and host in ("127.0.0.1", "localhost"):
+                tried.append({"base": f"http://{host}:{port}", "label": label,
+                              "ok": False, "ms": None,
+                              "detail": "this app's own port — not probed"})
     for ep in configured_endpoints():
         # A sweep of 9 ports must not cost 9 x timeout on a boot path: a
         # refused local port answers in microseconds, but a FILTERED one
