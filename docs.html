@@ -432,6 +432,14 @@ node --check static/app.js
 <li>Live <code>:8000</code> reboot at <code>fcb9820</code>: <code>scripts/p5_live_verify.py</code> 11/14. Still failing: seed/backfill (<code>warmup.state = seeding</code>), learner fan-out empty, NN <code>loss_ema</code> missing (<code>updates=1</code>).</li>
 <li>Live probes all 200: health, continuous-matrix, history/days, analyses, genesis/status, price-action, brain/status, ledger, news/BTC, agents/local/retry, analyse BTC tf2.</li>
 <li>Open finding (BLOCKED): the WHY panels (<code>POST /api/explain</code>) still read the periodic display card, not the analyse lock. Newest lock <code>pl-50dd1099eab4</code> is SELL (entry 59453.28, SL 60277.13, TP 57805.58, ratio 2.0), but the panels show BUY (entry 59446.76, SL 59410.35, ratio 0.56). Fixing this means changing the explainer&#x27;s data source, which is a separate change.</li>
+</ul>
+<h5>Status update (Step 4, final commit)</h5>
+<ul>
+<li>FIXED (<code>a61b41a</code>): WHY panels now read the newest analyse lock for (asset, tf) whatever its status; the status is shown in the header. Live: all four panels (formulas/emotion/news/physics) show lock <code>pl-d3746ab9ca97</code> (lost), SELL, entry 59449.75, matching the analyse result. The earlier &quot;Open finding&quot; line above is resolved.</li>
+<li>FIXED (<code>7db366c</code>, <code>8967e47</code>): warm replay completes; learner fan-out runs from boot (<code>nn_updates 200</code>), NN <code>loss_ema</code> = 0.418 on the live server; <code>scripts/p5_live_verify.py</code> 14/14.</li>
+<li>FIXED (<code>5b46e19</code>, <code>2adcadc</code>): no <code>/v1/models</code> 404 polling in the live log; <code>POST /api/agents/local/retry</code> returns 200.</li>
+<li>UNVERIFIED (no browser): LineChart label collisions at 360–412 px; DB BRAIN <code>31,736</code> chip, <code>ME&gt;LO</code> duplicate, and clipped labels (not reproduced in source).</li>
+<li>BLOCKED: <code>backtest/cache/</code> offline backtests (<code>wr_noflat</code>, <code>wr_matrix</code>, <code>wr_continuous</code>, <code>tier_wf</code>), <code>test_audit_whitelist</code> (<code>PAXG_1h.csv</code> missing), live Binance (HTTP 000), FORMULA LAB tf2–tf5 (no settled offline windows).</li>
 </ul></article><article><h1 class="doc-title">API_SETUP.md</h1><h3>API Setup Guide</h3>
 <h4>1. Gemini API (Primary Agent)</h4>
 <p>1. Go to https://aistudio.google.com/app/apikey</p>

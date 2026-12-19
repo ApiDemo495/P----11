@@ -5053,7 +5053,7 @@ async function loadBrains() {
         const pwEl = $("#br-pathways");
         if (pwEl) {
           pwEl.innerHTML = pw.length ? `<div class="logic" style="display:grid;grid-template-columns:1fr auto auto;gap:4px 12px">` +
-            pw.map(x => `<span>${esc(x.frm)} → ${esc(x.to)}</span>` +
+            pw.map(x => `<span>${esc(x.frm || "unlabeled")} → ${esc(x.to || "unlabeled")}</span>` +
               `<span style="color:${x.drive >= 0 ? "var(--green)" : "var(--red)"};text-align:right">${x.drive >= 0 ? "+" : ""}${fx(x.drive, 3)}</span>` +
               `<span class="dim">${x.sign}</span>`).join("") + `</div>`
             : `<div class="dim pad">no signed pathways yet</div>`;

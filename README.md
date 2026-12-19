@@ -459,3 +459,10 @@ Code at `4b555b8` (plus the footer-format commit that follows it, which touched 
 - Live `:8000` reboot at `fcb9820`: `scripts/p5_live_verify.py` 11/14. Still failing: seed/backfill (`warmup.state = seeding`), learner fan-out empty, NN `loss_ema` missing (`updates=1`).
 - Live probes all 200: health, continuous-matrix, history/days, analyses, genesis/status, price-action, brain/status, ledger, news/BTC, agents/local/retry, analyse BTC tf2.
 - Open finding (BLOCKED): the WHY panels (`POST /api/explain`) still read the periodic display card, not the analyse lock. Newest lock `pl-50dd1099eab4` is SELL (entry 59453.28, SL 60277.13, TP 57805.58, ratio 2.0), but the panels show BUY (entry 59446.76, SL 59410.35, ratio 0.56). Fixing this means changing the explainer's data source, which is a separate change.
+
+### Status update (Step 4, final commit)
+- FIXED (`a61b41a`): WHY panels now read the newest analyse lock for (asset, tf) whatever its status; the status is shown in the header. Live: all four panels (formulas/emotion/news/physics) show lock `pl-d3746ab9ca97` (lost), SELL, entry 59449.75, matching the analyse result. The earlier "Open finding" line above is resolved.
+- FIXED (`7db366c`, `8967e47`): warm replay completes; learner fan-out runs from boot (`nn_updates 200`), NN `loss_ema` = 0.418 on the live server; `scripts/p5_live_verify.py` 14/14.
+- FIXED (`5b46e19`, `2adcadc`): no `/v1/models` 404 polling in the live log; `POST /api/agents/local/retry` returns 200.
+- UNVERIFIED (no browser): LineChart label collisions at 360–412 px; DB BRAIN `31,736` chip, `ME>LO` duplicate, and clipped labels (not reproduced in source).
+- BLOCKED: `backtest/cache/` offline backtests (`wr_noflat`, `wr_matrix`, `wr_continuous`, `tier_wf`), `test_audit_whitelist` (`PAXG_1h.csv` missing), live Binance (HTTP 000), FORMULA LAB tf2–tf5 (no settled offline windows).
