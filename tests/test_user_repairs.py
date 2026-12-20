@@ -179,11 +179,13 @@ def test_local_review_has_hard_wall(monkeypatch):
 
 def test_ai_review_stage_budget_is_pinned():
     src = _engine_src()
-    i = src.index("OFFLINE/SLOW-AGENT BUDGET")
-    body = src[i:i + 1500]
-    assert "timeout=20.0" in body
-    assert "exceeded the 20 s budget" in body
-    assert "slow/offline backend skipped" in body
+    # Phase-2b: the cloud review has a 15 s wall; the local leg is deferred
+    i = src.index("async def _analyse_ai_review")
+    body = src[i:i + 2600]
+    assert "timeout=15.0" in body
+    assert "include_local=False" in body
+    assert "exceeded the 15 s budget" in body
+    assert "deterministic pipeline only" in body
 
 
 # ── 3. cancel/close alert must name the trade ───────────────────────

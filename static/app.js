@@ -5541,7 +5541,7 @@ async function loadAgents() {
       // itself (never the key, never the literal mask as a value that a
       // later save could store into another slot).
       el.placeholder = sset[k]
-        ? "•••••• stored — paste to replace"
+        ? "•••••• stored — paste a new key to replace"
         : "paste API key";
     }
     $$(".test-slot").forEach(b => b.addEventListener("click", async () => {

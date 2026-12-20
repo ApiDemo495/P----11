@@ -184,3 +184,12 @@ it appears under *Actions → Run workflow*.
 - **Kraken** returns at most the 720 most recent one-minute bars, so backfill from Kraken is capped at 720 bars regardless of `BACKFILL_BARS`.
 - **`P11_BACKFILL_TIMEOUT_S`** sets the client timeout for historical backfill requests. Default `8` seconds; values are clamped to 2–60 s. Raise it only on slow proxies.
 - Proxy and ladder variables are unchanged: `HTTPS_PROXY`, `HTTP_PROXY`, `P11_MARKET_PROXY_URL`.
+
+## AI review (Stage 8) and the local model (Phase 2b)
+
+- **Cloud keys** (Gemini / Groq / OpenRouter) are called synchronously with a 15 s wall. A slot reports its exact reason: `no key configured`, `http 429`, `http 503`, `ReadTimeout`, or the provider's error text. Keys are never echoed into status text or logs.
+- **Local model** (embedded `llama_cpp` GGUF, or Ollama if running) runs **after** Stage 10 publishes. The Stage 8 card reads `pending (Ns)` every 2 s, then `done` with the backend name, or `error` with the reason (for example `local review timed out (150 s)`). The verdict never waits for it.
+- Embedded `llama_cpp` defaults: `n_ctx=512`, `n_threads=os.cpu_count()`, `max_tokens=72`, `temperature=0.1`.
+- While the embedded model is serving, the Ollama `:11434` row and the C/C++ compiler row are hidden from the Agents panel.
+- The `local model` chip reads `loading model...` until the first load attempt finishes, then `local ON` or `local error`.
+- `/api/think` is served from a 15 s cache with `X-Think-Stale` / `X-Think-Age-S` headers; a rebuild runs on the engine pool, never on the event loop.

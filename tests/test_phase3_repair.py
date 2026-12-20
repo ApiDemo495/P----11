@@ -39,8 +39,10 @@ def test_local_readiness_reprobes_instead_of_latching():
 
 def test_llama_context_sits_inside_the_512_768_band():
     src = _read("app/agents.py")
-    assert "n_ctx=768" in src
-    assert "n_ctx=1024" not in src
+    # Phase-2b: n_ctx 768 -> 512 (inside the band, the Stage-8 prompt fits)
+    assert "n_ctx=512" in src
+    assert "n_ctx=768" not in src
+    assert "n_threads=max(1, os.cpu_count() or 1)" in src
 
 
 def test_stage8_local_tokens_in_the_64_80_band():
@@ -116,10 +118,15 @@ def test_stage8_wall_is_async_and_reports_timeout_past_20s():
     # async wall: the review runs under wait_for, never inline
     i = src.index("async def _analyse_ai_review")
     body = src[i:i + 3200]
+    # Phase-2b: the CLOUD leg is the synchronous one (15 s wall, local deferred)
     assert "await asyncio.wait_for(" in body
-    assert "timeout=20.0)" in body
+    assert "timeout=15.0)" in body
+    assert "include_local=False" in body
     assert "except TimeoutError:" in body
-    assert "exceeded the 20 s budget" in body
-    assert "slow/offline backend skipped" in body
-    # the skip is emitted as a stage — never a silent hang or fake done
-    assert '"ai_review", "skipped"' in body
+    assert "exceeded the 15 s budget" in body
+    assert "deterministic pipeline only" in body
+    # the local leg is queued and runs AFTER Stage 10 publishes
+    assert "_stage8_local_bg" in src
+    assert "_st8 = job.pop(\"_stage8_local\", None)" in src
+    # the skip/error is emitted as a stage — never a silent hang or fake done
+    assert '"skipped"' in src and '"error" if reviews else "skipped"' in src

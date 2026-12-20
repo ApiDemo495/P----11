@@ -498,3 +498,5 @@ Code at `4b555b8` (plus the footer-format commit that follows it, which touched 
 - `P11_BACKFILL_TIMEOUT_S` (default 8 s, clamp 2–60 s) controls backfill client timeouts.
 - Kraken serves at most 720 one-minute bars per OHLC call.
 - `/api/snapshot` serves the last completed snapshot immediately and rebuilds in the background; staleness is reported in the `X-Snapshot-Stale` and `X-Snapshot-Age-S` headers.
+- Stage 8 AI: cloud keys are synchronous (15 s, exact reasons); the local model is queued after Stage 10 and its card shows `pending (Ns)` then `done`/`error`.
+- `/api/think` no longer blocks the event loop (cached, engine pool).
