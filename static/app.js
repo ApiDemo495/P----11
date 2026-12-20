@@ -600,9 +600,9 @@ function ownSetLines(inst, d) {
       ladOk = a.ok;
       if (!a.ok) console.error("[p11] wrong-side ladder dropped:", a.why);
     }
-    if (Number.isFinite(d.entry)) want.entry = { price: d.entry, color: "#c9d1d9", title: "ENTRY", style: 1, contract: true };
-    if (ladOk && Number.isFinite(d.tp)) want.tp = { price: d.tp, color: "#26a69a", title: "TP", style: 2, contract: true };
-    if (ladOk && Number.isFinite(d.sl)) want.sl = { price: d.sl, color: "#ef5350", title: "SL", style: 2, contract: true };
+    if (!isStandbyNow() && Number.isFinite(d.entry)) want.entry = { price: d.entry, color: "#c9d1d9", title: "ENTRY", style: 1, contract: true };
+    if (!isStandbyNow() && ladOk && Number.isFinite(d.tp)) want.tp = { price: d.tp, color: "#26a69a", title: "TP", style: 2, contract: true };
+    if (!isStandbyNow() && ladOk && Number.isFinite(d.sl)) want.sl = { price: d.sl, color: "#ef5350", title: "SL", style: 2, contract: true };
   }
   const key = JSON.stringify(want);
   inst.levelValues.splice(0, inst.levelValues.length,
@@ -794,7 +794,7 @@ function drawOwnChart() {
   // markers: LOCK at the window boundary + settled hits (server-settled)
   const bucket = (S.focusTf === "tf3" || S.focusTf === "tf4" || S.focusTf === "tf5") ? 300 : 60;
   const markers = [];
-  if (d.cycle_start) markers.push({ time: lt(Math.floor(d.cycle_start / bucket) * bucket),
+  if (d.cycle_start && !isStandbyNow()) markers.push({ time: lt(Math.floor(d.cycle_start / bucket) * bucket),
     position: (d.direction || 0) < 0 ? "aboveBar" : "belowBar",
     shape: (d.direction || 0) < 0 ? "arrowDown" : "arrowUp",
     color: "#e6b93d", text: "LOCK" });
@@ -1108,9 +1108,9 @@ function renderBranches() {
     zones: zones.concat(_paX.zones),
     overlays: _paX.overlays,
     levels: [
-      ...(b.tp ? [{ p: b.tp, label: "TP", color: "#26a69a", dash: true, contract: true }] : []),
-      ...(b.entry ? [{ p: b.entry, label: "ENTRY", color: "#e6b93d", contract: true }] : []),
-      ...(b.sl ? [{ p: b.sl, label: "SL", color: "#f0385a", dash: true, contract: true }] : []),
+      ...(b.tp && !isStandbyNow() ? [{ p: b.tp, label: "TP", color: "#26a69a", dash: true, contract: true }] : []),
+      ...(b.entry && !isStandbyNow() ? [{ p: b.entry, label: "ENTRY", color: "#e6b93d", contract: true }] : []),
+      ...(b.sl && !isStandbyNow() ? [{ p: b.sl, label: "SL", color: "#f0385a", dash: true, contract: true }] : []),
     ],
     fan: (b.fan && b.fan.length > 2 && hist.length)
       ? { originT: tN, originP: lastP,
@@ -1563,7 +1563,10 @@ function _trendGateRow(cyc) {
       ? `fading ${fx((me.opposes_wr ?? 0) * 100, 1)}% (n=${me.opposes_n ?? "?"})`
       : "—";
   const state = fl
-    ? `FLIPPED ${fl.from > 0 ? "BUY" : "SELL"}→${fl.to > 0 ? "BUY" : "SELL"}`
+    ? (S.lastAnalyse && S.lastAnalyse.direction && (S.lastAnalyse.direction > 0) !== (fl.to > 0)
+        // Phase-4 §3: a superseded pre-gate draft, never a rival of the lock
+        ? `pre-gate draft ${fl.to > 0 ? "BUY" : "SELL"} — superseded by the LOCKED ${S.lastAnalyse.direction > 0 ? "BUY" : "SELL"}`
+        : `FLIPPED ${fl.from > 0 ? "BUY" : "SELL"}→${fl.to > 0 ? "BUY" : "SELL"}`)
     : g.blocked ? "WITHHELD" : "stands";
   const cls = fl ? "acc-up" : g.blocked ? "acc-dn" : "dim";
   // the evidence block: policy win-rate, its CI, every fold (the losing one
@@ -2279,7 +2282,7 @@ function renderHero() {
       dash: t.status !== "locked" && !frozen,
     });
   });
-  S.charts.hero?.setLines(S.showLines === false ? [] : lines);
+  S.charts.hero?.setLines(S.showLines === false || isStandbyNow() ? [] : lines);
   bnDrawLines(lines);
 }
 
@@ -2287,6 +2290,7 @@ function renderHero() {
    take external lines; OWN + Binance-line can) */
 function bnDrawLines(lines) {
   const inst = Bn.main; if (!inst) return;
+  if (isStandbyNow()) lines = [];          // Phase-4 §1: no levels in standby
   if (!lines) {   // rebuild from the focus cycle
     const cyc = S.snap?.assets?.[S.symbol]?.tfs?.[S.focusTf];
     lines = [];
@@ -2541,7 +2545,7 @@ function renderQuads(opts = {}) {
       price: _hz.level, color: "#c9a227",
       title: `TF${_hz.minutes}m rung`, dash: false,
     });
-    if (heavy) S.charts[tf]?.setLines(lines);
+    if (heavy) S.charts[tf]?.setLines(isStandbyNow() ? [] : lines);
   });
   if (!heavy) return;
   renderRail();
@@ -3351,7 +3355,7 @@ function onAnalyseDone(msg) {
         const src = r.ladder?.source || r.direction_source || "—";
         if (!flip) return `<div class="an-cell" style="grid-column:1/-1"><div class="k">SIDE CHAIN — one decision</div><div class="v" style="font-size:11.5px;font-weight:400">${esc(src)}</div></div>`;
         const via = flip.rule ? `mandate rule ${esc(String(flip.rule))}` : "the measured fade of the chase (the fade wins 56.2% vs 46.0% for the chase)";
-        return `<div class="an-cell" style="grid-column:1/-1"><div class="k">SIDE CHAIN → FINAL CALL — one decision, explained</div><div class="v" style="font-size:11.5px;font-weight:400">the chain read <b>${flip.from > 0 ? "UP" : "DOWN"}</b> (${esc(src)}) — ${via} moved the published call to <b>${flip.to > 0 ? "BUY" : "SELL"}</b>. The chain's raw read stays visible as <i>direction_raw</i>; the card, chart and lock all show the final side — one call, one story.</div></div>`; })()}
+        return `<div class="an-cell" style="grid-column:1/-1"><div class="k">Side-chain vote (raw, non-vetoing) — the final call differs, one decision, explained</div><div class="v" style="font-size:11.5px;font-weight:400">the chain read <b>${flip.from > 0 ? "UP" : "DOWN"}</b> (${esc(src)}) — ${via} moved the published call to <b>${flip.to > 0 ? "BUY" : "SELL"}</b>. The chain's raw read stays visible as <i>direction_raw</i>; the card, chart and lock all show the final side — one call, one story.</div></div>`; })()}
       ${(() => { const v = (r.recheck && r.recheck.voters) || {}; const ks = Object.keys(v); if (!ks.length) return "";
         const dirS = r.signal === "BUY" ? 1 : r.signal === "SELL" ? -1 : 0;
         const agree = ks.filter(k => v[k] && dirS && (v[k] > 0) === (dirS > 0));
@@ -3521,7 +3525,7 @@ function cellConflictHtml(cellKey, liveDir) {
   if (!d || !la.direction || d === la.direction) return "";
   const side = (x) => x > 0 ? "▲ BUY" : x < 0 ? "▼ SELL" : "● FLAT";
   const id = String(la.id || "?").slice(-8);
-  return `<div class="conf acc-warn">⚠ LIVE CELL ${side(d)} vs ACTIVE ANALYSIS ${side(la.direction)} #${esc(id)} — the graded call is the analysis; the live subsystem values below are a HISTORICAL preview until the next ▶ ANALYSE.</div>`;
+  return `<div class="conf acc-warn">LIVE preview (uncommitted) ${side(d)} vs LOCKED #${esc(id)} ${side(la.direction)} — the locked analysis is the call; the live subsystem values below are a HISTORICAL preview until the next ▶ ANALYSE.</div>`;
 }
 function renderWhy() {
   const el = $("#why-panel"); if (!el) return;
@@ -3913,6 +3917,30 @@ function renderMeta() {
     <div class="hint">${esc(m.rule || "")}</div>`;
 }
 
+// Phase-4 §1: TRUE standby = AUTO off AND no manual ▶ ANALYSE in this session.
+// Chart lines, LOCK badges and the calls table draw nothing trade-shaped then.
+function isStandbyNow() {
+  return !S.autoPredict && !S.lastAnalyse && !S.analyseRunning;
+}
+// Phase-4 §2: R-multiple beside a TP rung, from the locked entry and stop;
+// live-spot R is added only when the spot has drifted off the locked entry.
+function rungRLabel(level, entry, sl, dir, spot, kind) {
+  const L = Number(level), E = Number(entry), St = Number(sl);
+  const sg = dir > 0 ? 1 : dir < 0 ? -1 : 0;
+  if (!sg || ![L, E, St].every(Number.isFinite)) return "";
+  const risk = Math.abs(E - St);
+  if (!(risk > 0) || !(sg * (L - E) > 0)) return "";      // wrong side: no R
+  let out = `${(Math.abs(L - E) / risk).toFixed(2)}R ${kind} locked`;
+  const sp = Number(spot);
+  if (Number.isFinite(sp) && sp > 0 && Math.abs(sp - E) / E > 0.0005) {
+    const liveRisk = sg * (sp - St);
+    out += (liveRisk > 0 && sg * (L - sp) > 0)
+      ? ` · ${(sg * (L - sp) / liveRisk).toFixed(2)}R live`
+      : " · live —";
+  }
+  return out;
+}
+
 /* ═══════════ CALLS & TARGETS — TP/SL for every timeframe ═══════════ */
 function renderCalls() {
   const el = $("#calls-panel"); if (!el) return;
@@ -3945,7 +3973,14 @@ function renderCalls() {
         : t.status === "locked" ? '<i class="st lock">LOCK</i>' : '<i class="st open">open</i>';
       const isTf = i === _tg.length - 1;
       const lbl = isTf ? `TF ${m.mins}m` : `TP${i + 1} · ${m.tps[i]}m`;
-      return `<td class="tp-cell">${t.level ? px(t.level) : "—"}<br/><span class="tp-min${isTf ? " tp-horizon" : ""}">${lbl}</span> ${st}</td>`;
+      const _sb = isStandbyNow();
+      // Phase-4 §1: standby shows no LOCK badge; §2: R beside every rung
+      const st2 = _sb ? '<i class="st open">standby</i>' : st;
+      const _ent = res?.lock_snapshot?.entry ?? cyc?.entry;
+      const _slv = res?.lock_snapshot?.sl ?? cyc?.sl;
+      const rr = (!_sb && t.level)
+        ? rungRLabel(t.level, _ent, _slv, dir, a.price, isTf ? "full" : "interim") : "";
+      return `<td class="tp-cell">${t.level ? px(t.level) : "—"}<br/><span class="tp-min${isTf ? " tp-horizon" : ""}">${lbl}</span> ${st2}${rr ? `<br/><span class="dim" style="font-size:10px" title="R = reward ÷ locked stop distance">${esc(rr)}</span>` : ""}</td>`;
     }).join("");
     const sl = cyc?.sl ? `${px(cyc.sl)}${cyc.sl_provisional ? ' <span class="dim" style="font-size:11px">prov</span>' : ""}` : "—";
     return `<tr class="${tf === S.focusTf ? "focus-row" : ""}">
