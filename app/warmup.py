@@ -648,7 +648,8 @@ def warm_history(engine, *, hours: int = 2160,
                         cci_ref=float(pack.get("cci_adjusted") or 0.0),
                         long_closes=long_closes, news_minutes={},
                         weights=engine.cci.get_weights(symbol, tf),
-                        recompute=lambda g: compute_all(g, record=False),
+                        recompute=lambda g, only=None: compute_all(
+                            g, record=False, only=only),
                         hist=local_hist, record=False, move=0.0)
                     _u = ph.get("ufp") or {}
                     ufp = float(_u.get("value") or 0.0) if isinstance(

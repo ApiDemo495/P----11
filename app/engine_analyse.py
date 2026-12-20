@@ -516,8 +516,8 @@ async def _analyse_body(self, job: dict) -> None:
                 cci_ref = sum(w.get(fid, 0.0) * v
                               for fid, v in comp_core.items()) / wsum
 
-                def _recompute(c):
-                    return compute_all(c, record=False)
+                def _recompute(c, only=None):
+                    return compute_all(c, record=False, only=only)
                 ph = self.physics.evaluate(
                     symbol, t, ctx, atr=self._atr(ctx), raws=raws[t],
                     cci_ref=cci_ref, long_closes=long_closes,

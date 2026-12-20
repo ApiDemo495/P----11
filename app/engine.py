@@ -1357,10 +1357,12 @@ class PredictionEngine:
         tracer_raw: dict[str, float] = {}
         tracer_detail: dict = {}
 
-        def _recompute(g: FormulaContext) -> dict[int, float]:
+        def _recompute(g: FormulaContext, only: set | None = None) -> dict[int, float]:
             # P19 gauge recomputes: full formula pass on transformed prices,
-            # record=False so the GRC-cadence rings stay untouched
-            return compute_all(g, record=False)
+            # record=False so the GRC-cadence rings stay untouched.
+            # `only` lets P19 evaluate just its top-5 weighted ids (the
+            # measured compute_asset hotspot: 3 gauges × 44 formulas).
+            return compute_all(g, record=False, only=only)
 
         _mandate_comps: dict = {}
         _mandate_dc: dict = {}

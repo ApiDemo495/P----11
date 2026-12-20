@@ -706,3 +706,38 @@ def test_brain_receives_news_value_input():
         assert br["consensus"] is not None
     finally:
         run(engine.stop())
+
+
+# ================================================== P19 top-5 recompute path
+def test_p19_only_top5_filter_is_equivalent_to_full_recompute():
+    """compute_asset hotspot audit (2026-12-20): P19 recomputed ALL
+    formulas for each of its 3 gauge transforms while simplified_cci
+    reads only the top-5 weighted ids — 3.4 s of the pass. The `only=`
+    shortcut must return the IDENTICAL value per requested id."""
+    from app.formulas import compute_all
+    ctx = _trend_ctx()
+    full = compute_all(ctx, record=False)
+    top5 = sorted(full, key=lambda fid: -abs(full[fid]))[:5]
+    only = compute_all(ctx, record=False, only=set(top5))
+    assert set(only) == set(top5)
+    for fid in top5:
+        assert only[fid] == full[fid], fid
+
+
+def test_p19_gspi_value_unchanged_under_only_shortcut():
+    """Same gspi number whether the gauge recompute runs every formula or
+    just the top-5 ids the estimator reads (legacy 1-arg doubles still
+    work through the TypeError fallback)."""
+    from app.formulas import compute_all
+    sc = _scene()
+    raws = {f: 0.2 for f in range(1, 32)}
+    weights = {f: 0.1 * (32 - f) for f in WEIGHT_IDS if f <= 31}
+    v_full, _ = p19_gspi(
+        sc, raws, weights,
+        recompute=lambda g: compute_all(g, record=False))
+    v_fast, _ = p19_gspi(
+        sc, raws, weights,
+        recompute=lambda g, only=None: compute_all(g, record=False,
+                                                   only=only))
+    assert v_fast == pytest.approx(v_full, abs=1e-12)
+    assert 0.0 <= v_fast <= 1.0

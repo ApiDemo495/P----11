@@ -1292,7 +1292,7 @@ def gauge_transform(ctx: FormulaContext, mode: str,
 
 def p19_gspi(sc: Scene, raws: dict[int, float],
              weights: dict[int, float],
-             recompute: Callable[[FormulaContext], dict[int, float]]) -> tuple[float, dict]:
+             recompute: Callable[..., dict[int, float]]) -> tuple[float, dict]:
     top5 = sorted(weights, key=lambda f: -weights[f])[:5]
     original = simplified_cci(raws, weights, top5)
     # numeraire series: BTC -> ETH, everyone else -> BTC
@@ -1308,7 +1308,14 @@ def p19_gspi(sc: Scene, raws: dict[int, float],
             diffs.append(0.0)
             continue
         try:
-            graw = recompute(gctx)
+            # only=top5: simplified_cci reads the top-5 weighted ids and
+            # nothing else, so evaluating the other 39 formulas per gauge
+            # (3 passes) bought nothing but the measured 3.4 s hotspot.
+            # Same numbers — the gauge value depends only on these ids.
+            try:
+                graw = recompute(gctx, only=set(top5))
+            except TypeError:
+                graw = recompute(gctx)     # legacy one-arg doubles
         except Exception:
             graw = {f: 0.0 for f in raws}
         gauge = simplified_cci(graw, weights, top5)

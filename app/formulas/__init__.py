@@ -132,7 +132,8 @@ _INTERMEDIATE_RINGS: dict[str, tuple[str, int]] = {
 
 
 def compute_all(ctx: FormulaContext, record: bool = False,
-                anomalies: list | None = None) -> dict[int, float]:
+                anomalies: list | None = None,
+                only: set | None = None) -> dict[int, float]:
     """Run all registered signal formulas for one (asset, timeframe).
 
     `record=True` appends GRC-cadence history entries (used only at GRCs);
@@ -141,10 +142,18 @@ def compute_all(ctx: FormulaContext, record: bool = False,
     `anomalies` (optional collector) receives (fid, kind, err) for every
     swallowed exception / NaN — feeds the Ollama formula auditor instead
     of failing silently.
+
+    `only` (optional id set) evaluates JUST those formulas — P19's gauge
+    passes need the top-5 weighted ids and nothing else, and the old
+    full 44-formula recompute × 3 gauges was the measured 3.4 s hotspot
+    inside compute_asset. Same math, same dict contract for the keys
+    requested: unsignalled ids are simply absent from the output.
     """
     out: dict[int, float] = {}
     from .. import loadgov as _gov
     for fid, fn in FORMULA_FUNCTIONS.items():
+        if only is not None and fid not in only:
+            continue
         # issue: one compute_all used to run ~1 s of pure Python as a SINGLE
         # loadgov unit — the event loop starved behind it (ENGINE BUSY 3.5 s).
         # Yield between formulas: ~0 ms when the loop is healthy.
