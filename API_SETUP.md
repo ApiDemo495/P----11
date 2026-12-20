@@ -177,3 +177,10 @@ BTC/ETH/BNB/SOL/PAXG from the archive mirror, verifies
 receipts as an artifact. GitHub only registers `workflow_dispatch` from the
 default branch, so the workflow must be merged to the default branch before
 it appears under *Actions → Run workflow*.
+
+## Market feed: fallback rungs and tuning (Phase 2)
+
+- **Coinbase Advanced Trade (`coinbase-adv`)** is the rung right after the classic Coinbase exchange rung. It reads public candles from `api.coinbase.com/api/v3/brokerage/market/products/{BASE-QUOTE}/candles` (no key). Responses are capped at 350 bars per request, newest first; the parser reads fields by name and returns ascending bars.
+- **Kraken** returns at most the 720 most recent one-minute bars, so backfill from Kraken is capped at 720 bars regardless of `BACKFILL_BARS`.
+- **`P11_BACKFILL_TIMEOUT_S`** sets the client timeout for historical backfill requests. Default `8` seconds; values are clamped to 2–60 s. Raise it only on slow proxies.
+- Proxy and ladder variables are unchanged: `HTTPS_PROXY`, `HTTP_PROXY`, `P11_MARKET_PROXY_URL`.

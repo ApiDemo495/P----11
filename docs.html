@@ -467,6 +467,13 @@ node --check static/app.js
 <li>Ruff: repo total 1657 (target ≤1658; <code>de5a675</code> was 1661). The touched files carry no new findings.</li>
 <li>Browser 390×844 (<code>scripts/browser_check.mjs</code>, all 11 tabs): zero page or console errors. The dashboard reports 86 clipped elements, mostly the header strip running past the right edge (the BNB card). The baseline could not be compared fairly, because its screenshot was taken under the boot overlay. Treat it as the pre-existing header-clipping issue, which is not fixed.</li>
 <li>ENV-BLOCKED: <code>hydrate_cache.yml</code> cannot be dispatched until this branch is merged to the default branch. Not merged, per instructions.</li>
+</ul>
+<h5>Phase 2 notes</h5>
+<ul>
+<li>Market ladder includes <code>coinbase-adv</code> (Advanced Trade public candles) after <code>coinbase</code>.</li>
+<li><code>P11_BACKFILL_TIMEOUT_S</code> (default 8 s, clamp 2–60 s) controls backfill client timeouts.</li>
+<li>Kraken serves at most 720 one-minute bars per OHLC call.</li>
+<li><code>/api/snapshot</code> serves the last completed snapshot immediately and rebuilds in the background; staleness is reported in the <code>X-Snapshot-Stale</code> and <code>X-Snapshot-Age-S</code> headers.</li>
 </ul></article><article><h1 class="doc-title">API_SETUP.md</h1><h3>API Setup Guide</h3>
 <h4>1. Gemini API (Primary Agent)</h4>
 <p>1. Go to https://aistudio.google.com/app/apikey</p>
@@ -619,4 +626,11 @@ export P11_MARKET_PROXY_URL=&quot;https://your-relay.example.workers.dev/fetch&q
 <p><code>test_audit_whitelist</code>, runs the offline backtests, and uploads the cache and</p>
 <p>receipts as an artifact. GitHub only registers <code>workflow_dispatch</code> from the</p>
 <p>default branch, so the workflow must be merged to the default branch before</p>
-<p>it appears under <i>Actions → Run workflow</i>.</p></article></body></html>
+<p>it appears under <i>Actions → Run workflow</i>.</p>
+<h4>Market feed: fallback rungs and tuning (Phase 2)</h4>
+<ul>
+<li><b>Coinbase Advanced Trade (<code>coinbase-adv</code>)</b> is the rung right after the classic Coinbase exchange rung. It reads public candles from <code>api.coinbase.com/api/v3/brokerage/market/products/{BASE-QUOTE}/candles</code> (no key). Responses are capped at 350 bars per request, newest first; the parser reads fields by name and returns ascending bars.</li>
+<li><b>Kraken</b> returns at most the 720 most recent one-minute bars, so backfill from Kraken is capped at 720 bars regardless of <code>BACKFILL_BARS</code>.</li>
+<li><b><code>P11_BACKFILL_TIMEOUT_S</code></b> sets the client timeout for historical backfill requests. Default <code>8</code> seconds; values are clamped to 2–60 s. Raise it only on slow proxies.</li>
+<li>Proxy and ladder variables are unchanged: <code>HTTPS_PROXY</code>, <code>HTTP_PROXY</code>, <code>P11_MARKET_PROXY_URL</code>.</li>
+</ul></article></body></html>

@@ -1082,3 +1082,10 @@ canvas { max-width: 100%; }
   .hcell .hc-tier { white-space: normal; }
   .q-drift { overflow-wrap: anywhere; }
 }
+
+/* Phase-2: History/panel headers wrap instead of running past a 390 px screen */
+@media (max-width: 480px) {
+  .panel-h { flex-wrap: wrap; row-gap: 4px; overflow-wrap: anywhere; }
+  .panel-h > span, .panel-h > .dim { white-space: normal; overflow-wrap: anywhere; }
+  .panel-row > .panel { min-width: 0; max-width: 100%; overflow-x: auto; }
+}

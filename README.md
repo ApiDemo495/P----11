@@ -491,3 +491,10 @@ Code at `4b555b8` (plus the footer-format commit that follows it, which touched 
 - Ruff: repo total 1657 (target ≤1658; `de5a675` was 1661). The touched files carry no new findings.
 - Browser 390×844 (`scripts/browser_check.mjs`, all 11 tabs): zero page or console errors. The dashboard reports 86 clipped elements, mostly the header strip running past the right edge (the BNB card). The baseline could not be compared fairly, because its screenshot was taken under the boot overlay. Treat it as the pre-existing header-clipping issue, which is not fixed.
 - ENV-BLOCKED: `hydrate_cache.yml` cannot be dispatched until this branch is merged to the default branch. Not merged, per instructions.
+
+### Phase 2 notes
+
+- Market ladder includes `coinbase-adv` (Advanced Trade public candles) after `coinbase`.
+- `P11_BACKFILL_TIMEOUT_S` (default 8 s, clamp 2–60 s) controls backfill client timeouts.
+- Kraken serves at most 720 one-minute bars per OHLC call.
+- `/api/snapshot` serves the last completed snapshot immediately and rebuilds in the background; staleness is reported in the `X-Snapshot-Stale` and `X-Snapshot-Age-S` headers.
