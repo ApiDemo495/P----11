@@ -76,8 +76,9 @@ for (const tab of TABS) {
     window.scrollTo(0, 0);
     document.querySelector("main")?.scrollTo?.(0, 0);
     const v = document.querySelector(".view.active");
+    // The view starts below an always-visible ~680 px top block; scroll the
+    // view itself to the top of the screen (do NOT reset to 0 afterwards).
     v?.scrollIntoView({ block: "start" });
-    window.scrollTo(0, 0);
     return v ? v.id : "";
   }, tab);
   await new Promise((r) => setTimeout(r, 400));

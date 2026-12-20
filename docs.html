@@ -474,6 +474,8 @@ node --check static/app.js
 <li><code>P11_BACKFILL_TIMEOUT_S</code> (default 8 s, clamp 2–60 s) controls backfill client timeouts.</li>
 <li>Kraken serves at most 720 one-minute bars per OHLC call.</li>
 <li><code>/api/snapshot</code> serves the last completed snapshot immediately and rebuilds in the background; staleness is reported in the <code>X-Snapshot-Stale</code> and <code>X-Snapshot-Age-S</code> headers.</li>
+<li>Stage 8 AI: cloud keys are synchronous (15 s, exact reasons); the local model is queued after Stage 10 and its card shows <code>pending (Ns)</code> then <code>done</code>/<code>error</code>.</li>
+<li><code>/api/think</code> no longer blocks the event loop (cached, engine pool).</li>
 </ul></article><article><h1 class="doc-title">API_SETUP.md</h1><h3>API Setup Guide</h3>
 <h4>1. Gemini API (Primary Agent)</h4>
 <p>1. Go to https://aistudio.google.com/app/apikey</p>
@@ -633,4 +635,13 @@ export P11_MARKET_PROXY_URL=&quot;https://your-relay.example.workers.dev/fetch&q
 <li><b>Kraken</b> returns at most the 720 most recent one-minute bars, so backfill from Kraken is capped at 720 bars regardless of <code>BACKFILL_BARS</code>.</li>
 <li><b><code>P11_BACKFILL_TIMEOUT_S</code></b> sets the client timeout for historical backfill requests. Default <code>8</code> seconds; values are clamped to 2–60 s. Raise it only on slow proxies.</li>
 <li>Proxy and ladder variables are unchanged: <code>HTTPS_PROXY</code>, <code>HTTP_PROXY</code>, <code>P11_MARKET_PROXY_URL</code>.</li>
+</ul>
+<h4>AI review (Stage 8) and the local model (Phase 2b)</h4>
+<ul>
+<li><b>Cloud keys</b> (Gemini / Groq / OpenRouter) are called synchronously with a 15 s wall. A slot reports its exact reason: <code>no key configured</code>, <code>http 429</code>, <code>http 503</code>, <code>ReadTimeout</code>, or the provider&#x27;s error text. Keys are never echoed into status text or logs.</li>
+<li><b>Local model</b> (embedded <code>llama_cpp</code> GGUF, or Ollama if running) runs <b>after</b> Stage 10 publishes. The Stage 8 card reads <code>pending (Ns)</code> every 2 s, then <code>done</code> with the backend name, or <code>error</code> with the reason (for example <code>local review timed out (150 s)</code>). The verdict never waits for it.</li>
+<li>Embedded <code>llama_cpp</code> defaults: <code>n_ctx=512</code>, <code>n_threads=os.cpu_count()</code>, <code>max_tokens=72</code>, <code>temperature=0.1</code>.</li>
+<li>While the embedded model is serving, the Ollama <code>:11434</code> row and the C/C++ compiler row are hidden from the Agents panel.</li>
+<li>The <code>local model</code> chip reads <code>loading model...</code> until the first load attempt finishes, then <code>local ON</code> or <code>local error</code>.</li>
+<li><code>/api/think</code> is served from a 15 s cache with <code>X-Think-Stale</code> / <code>X-Think-Age-S</code> headers; a rebuild runs on the engine pool, never on the event loop.</li>
 </ul></article></body></html>
