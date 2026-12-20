@@ -5694,8 +5694,15 @@ class PredictionEngine:
                 hit_name = ("TP" if tp_touched else "SL" if sl_touched else None)
                 # ANY ladder target counts as the graded "target" touch
                 # (the settle audit reads target_hit events for every k)
-                _any_hit = any(str(t.get("status") or "") == "hit"
-                               for t in targets)
+                # Only a rung AT the active target (tp1) counts. A stale
+                # rung that was hit behind price (e.g. k=1 locked below
+                # entry) used to mark the window "target already touched"
+                # while the forecast target was still untouched.
+                _any_hit = any(
+                    str(t.get("status") or "") == "hit"
+                    and t.get("level") and tp1 > 0
+                    and abs(float(t.get("level")) - tp1) / tp1 < 1e-6
+                    for t in targets)
                 if (d.get("contract_tp_hit") or d.get("sl_observed")
                         or tp_touched or sl_touched or _any_hit):
                     tpf = bool(d.get("contract_tp_hit") or tp_touched

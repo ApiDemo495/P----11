@@ -1001,11 +1001,19 @@ function renderBranches() {
   if (!b || !a) {
     cvHost._pc = null;
     stats.innerHTML = "";
-    cvHost.innerHTML = `<div class="dim pad" style="font-size:11px">waiting for a direction + TP/SL on ${S.focusTf.toUpperCase()}…</div>`;
+    const _sEmpty = $("#branch-simple");
+    if (_sEmpty) _sEmpty.innerHTML = "";
+    const _dirTf = Number(d?.direction || 0);
+    const _why = !d ? `no ${S.focusTf.toUpperCase()} data yet`
+      : !_dirTf ? `abstained — no direction on ${S.focusTf.toUpperCase()} (flat / below threshold)`
+      : `direction ${_dirTf > 0 ? "LONG" : "SHORT"} set — run ANALYSE to compute the branches`;
+    cvHost.innerHTML = `<div class="dim pad" style="font-size:11px">${_why}</div>`;
     $("#branch-note").textContent =
       "bands appear once the window has a direction and a seeded stop";
     return;
   }
+  const _lkB = S.snap?.systems?.[`${S.symbol}|${S.focusTf}`]?.lock_snapshot;
+  const _tpB = (_lkB && Number(_lkB.tp) > 0) ? _lkB.tp : b.tp;
   const _pct = p => !Number.isFinite(p) ? "—" : p > 0 && p < 0.01 ? "<1%" : `${Math.round(p * 100)}%`;
   // Round a single first-touch distribution consistently across cards and bar.
   const probs = [b.p_target, b.p_between, b.p_stop];
@@ -1030,10 +1038,36 @@ function renderBranches() {
     <div class="kv"><span>P(close down)</span><b>${Math.round(b.p_close_down * 100)}%</b></div>
     <div class="kv"><span>σ (remaining)</span><b>${px(b.sigma)}</b></div>
     <div class="kv"><span>expectancy (barrier pair)</span><b class="${(b.ev_bps ?? 0) >= 0 ? "acc-up" : "acc-dn"}">${b.ev_bps != null ? `${b.ev_bps >= 0 ? "+" : ""}${fmt(b.ev_bps, 1)} bp` : "—"}</b></div>
-    <div class="kv"><span>P(target) 95% interval</span><b>${b.ci_target ? `${Math.round(b.ci_target[0] * 100)}–${Math.round(b.ci_target[1] * 100)}%` : "—"}</b></div>
+    <div class="kv"><span>P(target) 95% interval</span><b>${b.resolved ? "decided — barrier already observed" : b.ci_target ? `${Math.round(b.ci_target[0] * 100)}–${Math.round(b.ci_target[1] * 100)}%` : "—"}</b></div>
     <div class="kv"><span>forecast audit (all windows)</span><b>${(() => { const pa = S.snap?.prob_audit; const pf = pa?.post_fix; if (!pa?.n && !pf?.n) return "grading after settled windows"; const s = pf?.n ? pf : pa; const tag = pf?.n ? `post-fix n=${pf.n}` : `n=${pa.n}`; return `${tag} · pred ${Math.round((s.mean_predicted || 0) * 100)}% vs realised ${Math.round((s.realised_tp_first || 0) * 100)}% · ${esc(s.verdict || "")}`; })()}</b></div>
     <div class="kv"><span>basis</span><b>${b.method === "empirical-first-touch" ? `measured · n=${b.n} windows` : "approx · thin tape"}</b></div>
     <div class="kv"><span>time left</span><b>${Math.round(b.rem_s / 60)}m ${Math.round(b.rem_s % 60)}s</b></div>`;
+  // ── Phase-5 A: 3-line Simple Read + collapsed secondary tiles ──
+  const _cells = [...stats.children];
+  const _secRe = /calibration|fan basis|σ \(remaining\)|forecast audit|^basis|time left|P\(close down\)|P\(neither/i;
+  const _more = document.createElement("details");
+  _more.className = "branch-more";
+  _more.innerHTML = "<summary>more: calibration, fan basis, σ, forecast audit</summary>";
+  for (const k of _cells) {
+    const lab = (k.querySelector("span")?.textContent || "");
+    if (_secRe.test(lab)) _more.appendChild(k);
+  }
+  if (_more.children.length > 1) stats.appendChild(_more);
+  const _simple = $("#branch-simple");
+  if (_simple) {
+    const _cyc = S.snap?.assets?.[S.symbol]?.tfs?.[S.focusTf];
+    const _tgs = _cyc?.targets || [];
+    const _tfLvl = _tgs.length ? _tgs[_tgs.length - 1].level : null;
+    const _isTF = _tpB && _tfLvl && Math.abs(_tpB - _tfLvl) / _tpB < 1e-6;
+    const _ev = b.ev_bps;
+    const _evTxt = (_ev == null) ? "replay EV not measured yet"
+      : (_ev < 0 ? `<b class="acc-warn">⚠ NEGATIVE REPLAY EV (${fmt(_ev, 1)} bp) — theoretical 2:1 only</b>`
+        : `replay EV <b class="acc-up">+${fmt(_ev, 1)} bp</b> per window (n=${b.n ?? "?"})`);
+    _simple.innerHTML = `<div class="simple-read-h">Simple Read</div>`
+      + `<div>1 · Locked entry <b>${_tpB || _lkB?.entry ? px(b.entry || _lkB?.entry) : "—"}</b> · target <b>${_isTF ? "TF-TP" : "TP1"}</b> ${_tpB ? px(_tpB) : "—"} · stop ${b.sl ? px(b.sl) : "—"}</div>`
+      + `<div>2 · Out of 100 similar windows: <b class="acc-up">${percentages ? percentages[0] : "—"}</b> hit the target first, <b>${percentages ? percentages[1] : "—"}</b> neither, <b class="acc-dn">${percentages ? percentages[2] : "—"}</b> stop first</div>`
+      + `<div>3 · ${_evTxt}</div>`;
+  }
   $("#branch-note").textContent = b.n
     ? `measured: first-touch outcomes replayed over ${b.n} historical windows on this asset's own tape (both-barrier bars count as stop-first, ${b.ambig} ambiguous) · bands = empirical return quantiles (${b.fan_basis || "all windows"}) · realised path in white${b.resolved ? ` · ${b.resolved.barrier} → window decided` : ""}`
     : "thin tape — driftless approximation until 20+ windows can be replayed · realised path in white";
@@ -1053,9 +1087,12 @@ function renderBranches() {
   }
   // ---- probability chart: history + measured fan, drawn by the
   // shared PriceChart engine (static/LineChart.js) ----
-  const t0 = d.cycle_start || (Date.now() / 1000 - 60);
-  const t1 = d.cycle_end || (Date.now() / 1000 + b.rem_s);
+  // Phase-5 A: the window splits ~38% recent history / ~62% forecast cone.
+  // History width = 0.6 × cone width  ⇒  t0 = tN − 0.6 × (t1 − tN).
   const tN = b.now || (Date.now() / 1000);
+  const t1 = d.cycle_end || (Date.now() / 1000 + b.rem_s);
+  const t0 = (t1 > tN) ? tN - 0.6 * (t1 - tN)
+    : (d.cycle_start || (Date.now() / 1000 - 60));
   const hist = realisedSeries(t0 - 1, Date.now() / 1000);
   const lastP = hist.length ? hist[hist.length - 1].p : (b.entry || a.price || 0);
   // ── plain-English takeaway: the panel must answer "so what?" ──
@@ -1088,8 +1125,9 @@ function renderBranches() {
   if (lg) {
     lg.innerHTML = `<span class="lg"><i style="background:#f2f2fa"></i>realised price</span>`
       + `<span class="lg"><i style="background:#7fd8cf"></i>median (50th)</span>`
-      + `<span class="lg"><i style="background:rgba(95,200,160,.6)"></i>bullish band 75th–90th</span>`
-      + `<span class="lg"><i style="background:rgba(240,90,110,.6)"></i>bearish band 10th–25th</span>`
+      + `<span class="lg"><i style="background:rgba(95,200,160,.6)"></i>upper band 75th–90th</span>`
+      + `<span class="lg"><i style="background:rgba(240,90,110,.6)"></i>lower band 10th–25th</span>`
+      + `<span class="lg"><i style="background:rgba(127,216,207,.25)"></i>middle half 25th–75th</span>`
       + `<span class="lg"><i style="background:#26a69a"></i>TP</span>`
       + `<span class="lg"><i style="background:#f0385a"></i>SL</span>`
       + `<span class="lg"><i style="background:#c9a227"></i>NOW</span>`;
@@ -1098,17 +1136,14 @@ function renderBranches() {
   // Part-3: keep the PA report fresh (≤1/min) so the main chart can
   // draw S/R, FVG/OB zones, trendlines, sweeps and named patterns.
   if (Date.now() - (S.paFetchAt || 0) > 60000) loadPriceAction();
-  const _paX = (S.paOn === false)
-    ? { zones: [], overlays: [] }
-    : paMainChartExtras(
-        { t: tN, p: lastP },
-        ({ tf1: 40, tf2: 60, tf3: 130, tf4: 247, tf5: 360 }[S.focusTf]) || 40);
+  // Phase-5 A: the chart draws ONLY the price, the measured fan and the
+  // locked triplet — PA pattern badges belong in the PA panel, not the cone.
   cvHost._pc.setModel({
     series: [{ pts: hist, color: "#f2f2fa" }],
-    zones: zones.concat(_paX.zones),
-    overlays: _paX.overlays,
+    zones,
+    overlays: [],
     levels: [
-      ...(b.tp && !isStandbyNow() ? [{ p: b.tp, label: "TP", color: "#26a69a", dash: true, contract: true }] : []),
+      ...(_tpB && !isStandbyNow() ? [{ p: _tpB, label: "TP", color: "#26a69a", dash: true, contract: true }] : []),
       ...(b.entry && !isStandbyNow() ? [{ p: b.entry, label: "ENTRY", color: "#e6b93d", contract: true }] : []),
       ...(b.sl && !isStandbyNow() ? [{ p: b.sl, label: "SL", color: "#f0385a", dash: true, contract: true }] : []),
     ],
@@ -2282,7 +2317,7 @@ function renderHero() {
       dash: t.status !== "locked" && !frozen,
     });
   });
-  S.charts.hero?.setLines(S.showLines === false || isStandbyNow() ? [] : lines);
+  S.charts.hero?.setLines(S.showLines === false || isStandbyNow() ? [] : dedupeLevelLines(lines));
   bnDrawLines(lines);
 }
 
@@ -2291,6 +2326,7 @@ function renderHero() {
 function bnDrawLines(lines) {
   const inst = Bn.main; if (!inst) return;
   if (isStandbyNow()) lines = [];          // Phase-4 §1: no levels in standby
+  lines = dedupeLevelLines(lines);         // Phase-5 A: one pill per price
   if (!lines) {   // rebuild from the focus cycle
     const cyc = S.snap?.assets?.[S.symbol]?.tfs?.[S.focusTf];
     lines = [];
@@ -3917,6 +3953,18 @@ function renderMeta() {
     <div class="hint">${esc(m.rule || "")}</div>`;
 }
 
+// Phase-5 A: a price already labelled (e.g. TP = TP1 = TF-TP) gets ONE pill —
+// the first (contract) label wins; no "TP1/TP1" right-axis duplicates.
+function dedupeLevelLines(lines) {
+  const seen = [];
+  return (lines || []).filter(l => {
+    const p = Number(l && l.price);
+    if (!Number.isFinite(p)) return true;
+    if (seen.some(q => Math.abs(q - p) <= Math.abs(p) * 1e-7)) return false;
+    seen.push(p);
+    return true;
+  });
+}
 // Phase-4 §1: TRUE standby = AUTO off AND no manual ▶ ANALYSE in this session.
 // Chart lines, LOCK badges and the calls table draw nothing trade-shaped then.
 function isStandbyNow() {

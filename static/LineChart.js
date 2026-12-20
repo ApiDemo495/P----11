@@ -472,16 +472,24 @@ class PriceChart {
         const last = f[f.length - 1];
         g.font = "bold 9px ui-monospace,monospace";
         g.textAlign = "right";
+        // Phase-5 A: the five percentile lines are named by their own
+        // percentile; a label that would sit within 11 px of one already
+        // drawn is skipped (de-collide), never printed on top of another.
+        const placed = [];
         const put = (val, label, color, yIf) => {
           if (!Number.isFinite(val)) return;
           const y = Number.isFinite(yIf) ? yIf : Y(val);
           if (y < padT + 6 || y > padT + priceH - 2) return;
+          if (placed.some(py => Math.abs(py - y) < 11)) return;
+          placed.push(y);
           g.fillStyle = color;
           g.fillText(label, padL + plotW - 3, y - 2);
         };
-        put(last.mid, "MEDIAN 50th", "#7fd8cf");
-        put(last.hi2 ?? last.hi, "BULLISH 75–90th", "rgba(95,200,160,.95)");
-        put(last.lo2 ?? last.lo, "BEARISH 10–25th", "rgba(240,90,110,.95)");
+        put(last.hi, "90th", "rgba(95,200,160,.95)");
+        put(last.hi2 ?? last.hi, "75th", "rgba(95,200,160,.95)");
+        put(last.mid, "50th", "#7fd8cf");
+        put(last.lo2 ?? last.lo, "25th", "rgba(240,90,110,.95)");
+        put(last.lo, "10th", "rgba(240,90,110,.95)");
         g.textAlign = "left";
         g.font = "11px ui-monospace,monospace";
       }
