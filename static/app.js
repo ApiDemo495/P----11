@@ -1246,16 +1246,27 @@ function syncAnalyseButton() {
   if (sa) sa.style.display = onDash ? "" : "none";
   if (st) st.style.display = onDash ? "" : "none";
 }
+// Phase-2c: non-dashboard tabs get a slim top block on phones (≤600 px).
+function markViewClass(v) {
+  document.body.classList.toggle("not-dash", v !== "dashboard");
+}
 function setView(v) {
   S.view = v; S.lastViewFetch = 0;
+  markViewClass(v);
   $$(".tab-btn").forEach(x => x.classList.toggle("active", x.dataset.view === v));
   $$(".view").forEach(x => x.classList.toggle("active", x.id === "view-" + v));
   syncAnalyseButton();
   refreshActiveView(true);
 }
 function buildTabs() {
+  const back = document.getElementById("m-back");
+  if (back) back.addEventListener("click", () => {
+    const d = document.querySelector('.tab-btn[data-view="dashboard"]');
+    if (d) d.click();
+  });
   $$(".tab-btn").forEach(b => b.addEventListener("click", () => {
     S.view = b.dataset.view;
+    markViewClass(S.view);
     $$(".tab-btn").forEach(x => x.classList.toggle("active", x === b));
     $$(".view").forEach(v => v.classList.toggle("active", v.id === "view-" + S.view));
     syncAnalyseButton();

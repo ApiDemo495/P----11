@@ -1096,3 +1096,28 @@ input[type="password"] { text-overflow: ellipsis; }
 input[type="password"]::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .an-row.pending .an-sum { color: #f5b544; }
 .an-row.pending .an-name::after { content: " ⏳"; }
+
+/* Phase-2c (≤ 600 px): on non-dashboard tabs the top block was ~680 px
+   (rail + 3-row toolbar + banners). Dashboard keeps its full header; other
+   tabs get one slim sticky row: asset/TF strip + ANALYSE + LIVE status + back. */
+#m-back { display: none; }
+@media (max-width: 600px) {
+  body.not-dash #rail { display: none !important; }
+  body.not-dash #toolbar { position: sticky; top: 0; gap: 4px; padding: 4px 6px;
+    margin-bottom: 6px; border-radius: 8px; }
+  body.not-dash #toolbar .toolbar-selectors { gap: 4px; }
+  body.not-dash #toolbar .toolbar-selectors .seg-lbl { display: none; }
+  body.not-dash #toolbar .seg-btn { min-width: 40px; min-height: 28px; padding: 4px 6px; }
+  body.not-dash #toolbar .toolbar-actions { flex-wrap: nowrap; gap: 4px; }
+  body.not-dash #toolbar .btn-analyse { padding: 5px 8px; font-size: 11px; }
+  body.not-dash #toolbar .toolbar-mid,
+  body.not-dash #toolbar .toolbar-tierbar,
+  body.not-dash #toolbar #live-feed-badge,
+  body.not-dash #toolbar #btn-binance,
+  body.not-dash #toolbar .toolbar-status > :not(#live-chip) { display: none !important; }
+  body.not-dash #toolbar .toolbar-status { gap: 4px; }
+  body.not-dash #toolbar #live-chip { font-size: 10px; padding: 2px 6px; }
+  body.not-dash #toolbar #m-back { display: inline-flex; align-items: center;
+    min-height: 28px; padding: 4px 8px; font-size: 11px; border-radius: 6px;
+    border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
+}
