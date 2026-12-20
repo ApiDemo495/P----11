@@ -7286,9 +7286,15 @@ function renderBoot(snap) {
   if (snap.phase !== "analysis") {
     ov.classList.add("gone"); chip?.classList.add("hidden"); return;
   }
+  // Finished (countdown at 0) or no longer analysing: the pill must clear
+  // at once instead of showing "⏳ analysis 0:00" until the next phase flip.
+  const _remDone = Number(snap.analysis?.remaining_s ?? 0) <= 0;
   if (S.bootDismissed) {          // user chose the dashboard; never re-block
     ov.classList.add("gone");
-    if (chip) { chip.classList.remove("hidden"); chip.textContent = `⏳ analysis ${$("#boot-clock")?.textContent || ""} — details`; }
+    if (chip) {
+      if (_remDone) chip.classList.add("hidden");
+      else { chip.classList.remove("hidden"); chip.textContent = `⏳ analysis ${$("#boot-clock")?.textContent || ""} — details`; }
+    }
     return;
   }
   ov.classList.remove("gone");
@@ -7297,7 +7303,7 @@ function renderBoot(snap) {
   const rem = an.remaining_s ?? 0;
   $("#boot-clock").textContent = `${Math.floor(rem / 60)}:${String(Math.floor(rem % 60)).padStart(2, "0")}`;
   const ready = an.readiness || {};
-  if (chip && snap.phase === "analysis" && S.bootDismissed) {
+  if (chip && snap.phase === "analysis" && S.bootDismissed && !_remDone) {
     // Phase-1.3: a fresh snapshot re-shows the pill (the 15 s watchdog
     // hides it only while snapshots are stale — frozen engine case).
     chip.classList.remove("hidden");
