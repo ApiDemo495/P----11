@@ -15,6 +15,20 @@ from app.cci import CCIEngine, calibrate_confidence, finalize_confidence
 from app.ledger import SettlementLedger
 
 
+@pytest.fixture(autouse=True)
+def _fresh_rl_damp(monkeypatch):
+    """These audits pin the CCI disagreement-penalty MATH itself.
+
+    damp_all() applies the RL error-finder's learned per-component damp
+    factors from shared process state (data/rl.json + an in-memory
+    singleton that earlier tests in the same session train). With a
+    non-identity damp the same votes fuse to a different cci and the
+    hand-computed audit numbers below stop being the audit numbers —
+    seen as an order-dependent sign change in the full suite run.
+    """
+    monkeypatch.setattr("app.rlsys.damp_all", lambda w: dict(w))
+
+
 # ── 1. the disagreement penalty must never invert the signal ─────────
 def _fuse(vals, symbol="AUDIT"):
     eng = CCIEngine()
@@ -33,7 +47,12 @@ def test_disagreement_penalty_never_flips_the_sign():
         r = _fuse(vals)
         if abs(r["cci"]) < 1e-9:
             continue
-        assert (r["cci"] > 0) == (r["cci_adjusted"] > 0), \
+        # The documented contract (app/cci.py): the penalty "may only ever
+        # REDUCE the magnitude, and must never cross zero … shrinks the
+        # call toward no-call (factor 0)". So collapsing to exactly 0.0 is
+        # the intended heavy-disagreement behaviour — what must never
+        # happen is a sign INVERSION (the 2026-11-26 bug).
+        assert r["cci_adjusted"] == 0.0 or (r["cci"] > 0) == (r["cci_adjusted"] > 0), \
             f"penalty inverted the sign for {vals}: {r['cci']} -> {r['cci_adjusted']}"
         assert r["direction"] == (1 if r["cci_adjusted"] > 0 else -1 if r["cci_adjusted"] < 0 else 0)
 
