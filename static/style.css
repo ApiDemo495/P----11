@@ -1089,3 +1089,10 @@ canvas { max-width: 100%; }
   .panel-h > span, .panel-h > .dim { white-space: normal; overflow-wrap: anywhere; }
   .panel-row > .panel { min-width: 0; max-width: 100%; overflow-x: auto; }
 }
+
+/* Phase-2b: masked-key ellipsis fits its field (placeholder never wraps or
+   runs past the input); a pending Stage-8 row is visibly live (amber). */
+input[type="password"] { text-overflow: ellipsis; }
+input[type="password"]::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.an-row.pending .an-sum { color: #f5b544; }
+.an-row.pending .an-name::after { content: " ⏳"; }

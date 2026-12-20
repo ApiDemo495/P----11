@@ -829,9 +829,46 @@ async def explain_tab(body: dict) -> JSONResponse:
     return JSONResponse(out)
 
 
+# Phase-2b: /api/think used to call engine.cognitive() DIRECTLY inside an
+# async route — the whole trace ran on the event loop (measured 81.6 s for
+# one BTC/tf1 call, freezing every other request). Now the build runs on
+# the engine pool and the last result is served from a cache with a stale
+# flag (same stale-while-revalidate contract as /api/snapshot).
+_think_cache: dict[tuple[str, str], dict] = {}
+_think_busy: set[tuple[str, str]] = set()
+THINK_TTL_S = 15.0
+
+
+def _think_build(symbol: str, tf: str) -> bytes:
+    body = engine.cognitive(symbol, tf)
+    raw = json.dumps(body, ensure_ascii=False, allow_nan=False,
+                     separators=(",", ":")).encode("utf-8")
+    with _snap_lock:
+        _think_cache[(symbol, tf)] = {"at": time.time(), "bytes": raw}
+    return raw
+
+
+def _think_refresh(symbol: str, tf: str) -> None:
+    key = (symbol, tf)
+    with _snap_lock:
+        if key in _think_busy:
+            return
+        _think_busy.add(key)
+
+    def _run() -> None:
+        try:
+            _think_build(symbol, tf)
+        except Exception:
+            log.exception("think refresh failed for %s|%s", symbol, tf)
+        finally:
+            with _snap_lock:
+                _think_busy.discard(key)
+    threading.Thread(target=_run, name="think-refresh", daemon=True).start()
+
+
 @app.get("/api/think")
 async def think_trace(symbol: str = "BTC", tf: str = "tf1",
-                      narrate: bool = False) -> JSONResponse:
+                      narrate: bool = False) -> Response:
     """The app's thought process for a window: six steps, its assumptions, the
     outcome it rejected, its falsifier, and what it thinks of its own
     competence. `narrate=1` adds a language-model retelling - the model may
@@ -840,10 +877,23 @@ async def think_trace(symbol: str = "BTC", tf: str = "tf1",
     if symbol not in SYMBOLS:
         return JSONResponse({"ok": False, "error": "unknown symbol"},
                             status_code=400)
-    out = engine.cognitive(symbol, tf)
     if narrate:
+        out = await run_pass(engine.cognitive, symbol, tf)
         out["narration"] = await _narrate(out)
-    return JSONResponse(out)
+        return JSONResponse(out)
+    key = (symbol, tf)
+    with _snap_lock:
+        ent = _think_cache.get(key)
+    if ent is not None:
+        age = time.time() - ent["at"]
+        if age >= THINK_TTL_S:
+            _think_refresh(symbol, tf)
+        return Response(content=ent["bytes"], media_type="application/json",
+                        headers={"X-Think-Age-S": f"{age:.2f}",
+                                 "X-Think-Stale": "1" if age >= THINK_TTL_S else "0"})
+    raw = await run_pass(_think_build, symbol, tf)
+    return Response(content=raw, media_type="application/json",
+                    headers={"X-Think-Age-S": "0.00", "X-Think-Stale": "0"})
 
 
 async def _narrate(payload: dict) -> dict:

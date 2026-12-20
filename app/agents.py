@@ -1258,7 +1258,12 @@ class LocalModel:
             # Phase-3: n_ctx 1024 → 768 (top of the 512–768 band) — the
             # Stage-8 prompt is a compact <=1600-char JSON, so a smaller
             # context lowers prefill time on CPU without clipping it.
-            self.llm = Llama(model_path=path, n_ctx=768, n_threads=4,
+            # Phase-2b: n_ctx 768 → 512 (the Stage-8 prompt is <=1600 chars,
+            # ~400 tokens, + 72 generated); threads = every core the host has
+            # (was a fixed 4, which idled on a 2-core box and oversubscribed a
+            # 1-core one).
+            self.llm = Llama(model_path=path, n_ctx=512,
+                             n_threads=max(1, os.cpu_count() or 1),
                              verbose=False)
             self.path = path
             self.available = True
@@ -2358,7 +2363,7 @@ class AgentManager:
     # ---------------- HTTP providers ----------------
     async def _call_provider(self, slot: str, key: str, prompt: str) -> dict:
         if not key:
-            return {"ok": False, "reason": "no key"}
+            return {"ok": False, "reason": "no key configured"}
         # PREFIX GUARD: refuse a foreign-vendor key before any request
         _mm = key_prefix_mismatch(slot, key)
         if _mm:
@@ -2521,7 +2526,8 @@ class AgentManager:
 
     # ---------------- local provider (llama.cpp or Ollama) --------------
     async def _call_local(self, prompt: str, max_tokens: int = 200,
-                          temperature: float = 0.2) -> dict:
+                          temperature: float = 0.2,
+                          timeout: float = 20.0) -> dict:
         """Ask the local agent without blocking the event loop."""
         if not self.settings.get("local_enabled", True):
             return {"ok": False, "reason": "local agent disabled in settings"}
@@ -2553,10 +2559,10 @@ class AgentManager:
             # and silently killed the Stage-8 responder.
             res = await asyncio.wait_for(
                 _to_thread(self.local.ask, prompt, max_tokens, temperature),
-                timeout=20.0)
+                timeout=timeout)
         except (asyncio.TimeoutError, TimeoutError):
             res = {"ok": False, "backend": self.local.backend or "local",
-                   "reason": "local review timed out (20 s) — backend too "
+                   "reason": f"local review timed out ({timeout:g} s) — backend too "
                              "slow or offline"}
         self.last_replies["local"] = {k: v for k, v in res.items()
                                       if k != "text"}
@@ -2743,7 +2749,8 @@ class AgentManager:
                 "model": res.get("model", "")}
 
     async def review(self, symbol: str, tf: str, store: dict,
-                     result: dict | None = None) -> dict:
+                     result: dict | None = None,
+                     include_local: bool = True) -> dict:
         """The `ai_review` stage of ▶ ANALYSE.
 
         Returns a payload that is always renderable:
@@ -2764,9 +2771,15 @@ class AgentManager:
         # JSON (temperature=0.1) inside the 20 s wall. Phase-3 tightened
         # the token budget to 72 (the 64–80 band): the answer contract is
         # 4 small fields, and110 tokens was ~35 % of every generation.
-        local_res = await self._call_local(prompt, max_tokens=72,
-                                           temperature=0.1)
-        if local_res.get("ok"):
+        # Phase-2b: include_local=False skips this leg — the caller runs it
+        # AFTER Stage 10 publishes (the 80–110 s CPU Qwen answer must not sit
+        # in front of the verdict).
+        local_res = (await self._call_local(prompt, max_tokens=72,
+                                            temperature=0.1)
+                     if include_local else {"ok": False, "reason": "deferred"})
+        if not include_local:
+            pass
+        elif local_res.get("ok"):
             reviews["local"] = {"ok": True,
                                 "reason": local_res.get("insight", ""),
                                 "errors": local_res.get("errors") or [],

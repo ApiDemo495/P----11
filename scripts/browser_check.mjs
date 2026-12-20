@@ -5,6 +5,7 @@
 import chromium from "@sparticuz/chromium";
 import puppeteer from "puppeteer-core";
 import fs from "node:fs";
+import crypto from "node:crypto";
 
 const url = process.argv[2] || "http://127.0.0.1:8000/";
 const outDir = process.argv[3] || "/tmp/p11_shots";
@@ -68,9 +69,22 @@ for (const tab of TABS) {
     }
     return { clipped: clipped.length, clippedSample: clipped.slice(0, 6), stuckLoading: stuck.length, stuckSample: stuck.slice(0, 6) };
   });
+  // Phase-2b: capture the tab's OWN view from its top (not whatever scroll
+  // position the previous tab left), and record which view is active so a
+  // duplicate capture is detectable.
+  const activeView = await page.evaluate((t) => {
+    window.scrollTo(0, 0);
+    document.querySelector("main")?.scrollTo?.(0, 0);
+    const v = document.querySelector(".view.active");
+    v?.scrollIntoView({ block: "start" });
+    window.scrollTo(0, 0);
+    return v ? v.id : "";
+  }, tab);
+  await new Promise((r) => setTimeout(r, 400));
   const file = `${outDir}/${tab}_390x844.png`;
   await page.screenshot({ path: file, fullPage: false });
-  results.push({ tab, clicked, ...rep, png: file });
+  const md5 = crypto.createHash("md5").update(fs.readFileSync(file)).digest("hex");
+  results.push({ tab, clicked, activeView, md5, ...rep, png: file });
 }
 console.log(JSON.stringify({ url, viewport: "390x844", tabs: results, errors: errors.slice(0, 20) }, null, 2));
 await browser.close();

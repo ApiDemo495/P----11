@@ -75,6 +75,8 @@ WINDOWS: dict[str, int] = {"tf1": 44, "tf2": 44, "tf3": 44,
 # cooperative yield between windows: sleeping releases the GIL so /api/health
 # and the websocket keep answering during the replay
 YIELD_S = 0.012
+# Phase-2b: per-window GIL yield (seconds). 1 ms x 1100 windows = ~1 s total.
+YIELD_WINDOW_S = 0.001
 MIN_CONTEXT = 60            # bars of context before a window may be replayed
 FAMILY = {"sim": "sim", "binance": "binance"}
 
@@ -426,6 +428,9 @@ def warm_history(engine, *, hours: int = 2160,
             row["available"] = len(starts)
 
             for _n, start_i in enumerate(starts):
+                # Phase-2b: release the GIL every window so the event loop
+                # (HTTP reads) is never starved by a long CPU run.
+                time.sleep(YIELD_WINDOW_S)
                 # COOPERATIVE YIELD, scaled to the MEASURED loop lag. This
                 # replay is ~2 minutes of pure-Python numeric work
                 # (584 windows x 6 assets) on a worker thread, but CPython

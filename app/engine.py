@@ -7232,6 +7232,9 @@ class PredictionEngine:
         self.readiness["emotions"] = self.emotions.ready
         self.readiness["news"] = self.news.ready
         self.readiness["physics"] = self.physics.ready
+        # Phase-2b: "agents" = the agent layer is constructed (answers honestly
+        # even with no key/model). It was never set, so the chip stayed grey.
+        self.readiness["agents"] = getattr(self, "agents", None) is not None
         if enough_any and not self.readiness["formulas"]:
             # Dry-run the whole pipeline ONCE to let every subsystem report
             # readiness. It must not repeat every GRC: this dry-run costs the
@@ -9088,8 +9091,11 @@ class PredictionEngine:
             "chips": {
                 "feed": "simulated" if self.feed.stats().get("simulated")
                         else "live",
-                "local_model": "on" if getattr(self.agents.local, "available", False)
-                               else "off",
+                # Phase-2b: three honest states, not on/off. "off" was shown
+                # during boot before the lazy load even ran (the race).
+                "local_model": ("on" if getattr(self.agents.local, "available", False)
+                                else "error" if getattr(self.agents.local, "error", "")
+                                else "loading"),
                 "agents": (self.agents.status().get("mode")
                            if hasattr(self.agents, "status") else "unknown"),
                 "news": "live" if getattr(self.news, "source", "") not in ("", "seed")
@@ -9216,7 +9222,8 @@ _ENGINE_MIRROR = {k: v for k, v in globals().items()
                   if not k.startswith("__")}
 _EA_METHODS = ("_start_queued_analyse", "_emit_stage", "_run_analyse",
                "_journal_analyse", "_analyse_body", "_analyse_ai_review",
-               "_parse_ai_review", "start_analyse")
+               "_parse_ai_review", "start_analyse",
+               "_stage8_compose", "_stage8_local_bg")
 _EF_METHODS = ("build_ctx", "_attach_flow", "_atr", "_build_market",
                "_thing2", "_spillover_for", "_apply_brain4")
 _ET_METHODS = ("_tier_for", "_direction_ladder", "_mass_for_against",

@@ -680,8 +680,13 @@ async def _analyse_body(self, job: dict) -> None:
         await self._analyse_ai_review(job, store, tf)
         # 7 ── final: authoritative fusion + box ------------------------
         t0 = time.time()
+        # Phase-2b: Stage-10 sub-timers (ms) — reported in the final stage data.
+        _ft: dict[str, float] = {}
+        _pp = time.perf_counter()
         res_pack = await run_pass(
             self.compute_asset, symbol, record=False, display=True)
+        _ft["compute"] = round((time.perf_counter() - _pp) * 1000, 1)
+        _pp = time.perf_counter()
         # FRESH-FIRST (user order 2026-11-29: "it calculates everything
         # after I click analysis" — the box used to serve the PREPARED
         # `last_result` and only fill gaps from this run, so the numbers
@@ -1672,6 +1677,8 @@ async def _analyse_body(self, job: dict) -> None:
         # BEFORE the seal and stored in the lock's evidence dict
         _cog = None
         try:
+            _ft["middle"] = round((time.perf_counter() - _pp) * 1000, 1)
+            _pp = time.perf_counter()
             _cog = self.cognitive(symbol, tf)
         except Exception:
             log.exception("cognition pre-compute failed for %s|%s",
@@ -1756,6 +1763,8 @@ async def _analyse_body(self, job: dict) -> None:
             final["prediction_lock"] = {
                 "locked": False, "status": "refused",
                 "why": ["the lock writer raised — see server log"]}
+        _ft["cognition_and_lock"] = round((time.perf_counter() - _pp) * 1000, 1)
+        _pp = time.perf_counter()
         # publish the same verdict + lock on the CYCLE CARD, so the hero
         # and the timeframe cards read one answer (not "ISSUED" + a lock
         # that says NO CALL)
@@ -1787,6 +1796,8 @@ async def _analyse_body(self, job: dict) -> None:
                 # routing held on the next tick; the tier, the side and
                 # the sealed contract are untouched (see the note above)
                 cyc.execution_eligible = False
+        _ft["verdict"] = round((time.perf_counter() - _pp) * 1000, 1)
+        _pp = time.perf_counter()
         # COGNITION: produce and record the thinking trace for the call
         # that was just made (signature + metacognitive snapshot). Failure
         # here must never cost the user their analysis.
@@ -1794,6 +1805,8 @@ async def _analyse_body(self, job: dict) -> None:
             self._think_and_record(symbol, tf, final, _cog)
         except Exception:
             log.exception("cognition record failed for %s|%s", symbol, tf)
+        _ft["think_record"] = round((time.perf_counter() - _pp) * 1000, 1)
+        _pp = time.perf_counter()
         job["result"] = final
         job["status"] = "done"
         # A FLAT call has no rungs by construction (`tps` stays empty
@@ -1807,11 +1820,22 @@ async def _analyse_body(self, job: dict) -> None:
                 "TP1 — (no levels: flat call)")
         _sl = (f"SL {float(final['sl']):.2f}" if final.get("sl") is not None
                else "SL —")
+        _ft["publish_prep"] = round((time.perf_counter() - _pp) * 1000, 1)
+        _pp = time.perf_counter()
+        final["stage10_timing_ms"] = dict(_ft)
         await self._emit_stage(
             job, "final", "done", t0, time.time(),
             f"{final['signal']} · conf {final['confidence']:.3f} · "
             f"{_tp1} · {_sl} · "
             f"total {final['elapsed_ms']:.0f} ms", final)
+        # Phase-2b: the queued LOCAL stage-8 answer runs only now — after
+        # Stage 10 has published — so it never delays the verdict.
+        _st8 = job.pop("_stage8_local", None)
+        if _st8:
+            _t8 = asyncio.get_running_loop().create_task(
+                self._stage8_local_bg(job, _st8))
+            _BG_TASKS.add(_t8)
+            _t8.add_done_callback(_BG_TASKS.discard)
         # Phase-1: the calculation_period snapshot was taken BEFORE this
         # "final" stage was emitted, so the footer/row-heal never saw
         # Stage 10 (27 s of the run on screen). Rebuild it now that every
@@ -1842,91 +1866,107 @@ async def _analyse_body(self, job: dict) -> None:
                          "result": None,
                          "error": repr(exc)})
 
+_BG_TASKS: set = set()
+
 async def _analyse_ai_review(self, job: dict, store: dict,
                              tf: str) -> None:
-    """Stage 6: every configured agent reviews the assembled analysis.
+    """Stage 8 (Phase-2b): AI review, split into two legs.
 
-    This stage used to consult exactly two things — a Gemini key and an
-    installed ``llama_cpp`` — so on a host with neither it printed
-    "no AI configured" even when a working Ollama daemon was answering on
-    11434, and the whole Agents tab looked dead. It now goes through
-    ``AgentManager.review()``, which walks the full ladder (cloud keys →
-    local GGUF → Ollama) and returns a payload that always explains
-    itself, including which backend answered.
+    * CLOUD (Gemini / Groq / OpenRouter keys): synchronous, 15 s wall. Every
+      slot reports its exact reason ("no key configured", "http 429", ...).
+    * LOCAL (llama_cpp GGUF / Ollama): ASYNC. A CPU Qwen answer takes
+      ~108 s, so it is queued here and runs in ``_stage8_local_bg`` AFTER
+      Stage 10 publishes. The card reads ``pending (Ns)`` and then
+      ``done`` or ``error`` live. The verdict never waits for it.
 
-    Review is advisory: it can flag errors and propose a correction, and
-    a correction at high confidence is printed in the result, but the
-    deterministic ladder underneath is never overwritten.
+    Review is advisory: a correction at confidence >= 0.60 is printed, but
+    the deterministic ladder underneath is never overwritten.
     """
+    from .agents import build_review_prompt
     t0 = time.time()
     symbol = job["symbol"]
-    # OFFLINE/SLOW-AGENT BUDGET (user order: "agents mostly,
-    # always or partially offline"): the advisory review gets a
-    # hard 20 s wall (Part-3: was5→8 s, which GUARANTEED the local
-    # Qwen Stage-8 verdict was skipped on CPU — the gate wants a
-    # REAL local answer). A dead cloud endpoint still can't stall
-    # the analysis beyond the wall. Timeout ⇒ honest skip note.
+    stub = {"direction": int((self.last_result.get((symbol, tf)) or {})
+                             .get("direction") or 0)}
     try:
         review = await asyncio.wait_for(
-            self.agents.review(
-                symbol, tf, store,
-                result={"direction": int(
-                    (self.last_result.get((symbol, tf)) or {}).get(
-                        "direction") or 0)}),
-            timeout=20.0)
+            self.agents.review(symbol, tf, store, result=stub,
+                               include_local=False),
+            timeout=15.0)
     except TimeoutError:
-        review = {"available": False, "backend": "",
-                  "note": ("agent review exceeded the 20 s budget — "
-                           "slow/offline backend skipped (deterministic "
-                           "pipeline only)"),
-                  "reviews": {}, "correction": None}
+        review = {"available": False, "backend": "", "reviews": {},
+                  "correction": None,
+                  "note": ("cloud AI exceeded the 15 s budget — skipped "
+                           "(deterministic pipeline only)")}
     except Exception as exc:                     # never fail the stage
-        log.exception("agent review failed")
-        review = {"available": False, "backend": "",
-                  "note": f"review stage error: {exc!r}"[:200],
-                  "reviews": {}, "correction": None}
+        log.exception("cloud AI review failed")
+        review = {"available": False, "backend": "", "reviews": {},
+                  "correction": None,
+                  "note": f"cloud review error: {type(exc).__name__}"}
+    reviews = _stage8_reviews(review.get("reviews") or {})
+    if self.agents.settings.get("local_enabled", True):
+        job["_stage8_local"] = {
+            "symbol": symbol, "tf": tf, "t0": t0,
+            "prompt": build_review_prompt(symbol, tf, store, stub),
+            "cloud": reviews}
+        await self._emit_stage(
+            job, "ai_review", "pending", t0, time.time(),
+            "pending (0s) — local agent queued after Stage 10"
+            + (f" · {len(reviews)} cloud slot(s) answered"
+               if reviews else ""),
+            {"pending": True, "reviews": reviews})
+        return
+    await self._stage8_compose(job, reviews, review, t0, time.time())
 
-    raw_reviews = review.get("reviews") or {}
-    reviews: dict[str, dict] = {}
-    for name, rv in raw_reviews.items():
+def _stage8_reviews(raw: dict) -> dict[str, dict]:
+    """Normalise agent review rows into the stage-8 shape."""
+    out: dict[str, dict] = {}
+    for name, rv in raw.items():
         if rv.get("ok"):
             fed = {"direction": rv.get("direction"),
                    "confidence": rv.get("confidence"),
                    "insight": rv.get("reason")}
-            parsed = self._parse_ai_review(rv.get("reason") or "", fed)
+            parsed = _parse_ai_review(rv.get("reason") or "", fed)
             parsed["errors"] = list(rv.get("errors") or [])
             parsed["backend"] = rv.get("backend") or name
-            reviews[name] = parsed
+            parsed["ok"] = True
+            out[name] = parsed
         else:
-            reviews[name] = {"ok": False,
-                             "error": str(rv.get("error") or "failed")}
+            out[name] = {"ok": False,
+                         "error": str(rv.get("error") or "failed")}
+    return out
 
-    t1 = time.time()
-    if not review.get("available"):
-        note = str(review.get("note") or "no AI available")
-        await self._emit_stage(job, "ai_review", "skipped", t0, t1,
-                               note, {"backend": "", "reviews": reviews})
-        job["ai"] = {"available": False, "backend": "",
-                     "note": note, "reviews": reviews,
-                     "correction": None}
+async def _stage8_compose(self, job: dict, reviews: dict, review: dict,
+                          t0: float, t1: float) -> None:
+    """Final stage-8 row: done with a verdict, or an honest error/skip that
+    names the exact reason per slot (never a key, never a fake answer)."""
+    ok = {k: v for k, v in reviews.items() if v.get("ok")}
+    if not ok:
+        bits = [f"{k}: {v.get('error', 'failed')}"
+                for k, v in reviews.items()]
+        if not any(k != "local" for k in reviews):
+            bits.append("cloud: no key configured")
+        note = ("no AI answered — " + "; ".join(bits)
+                + ". The call above stands on formulas + brains + physics.")
+        job["ai"] = {"available": False, "backend": "", "note": note,
+                     "reviews": reviews, "correction": None}
+        await self._emit_stage(job, "ai_review",
+                               "error" if reviews else "skipped",
+                               t0, t1, note[:220],
+                               {"backend": "", "reviews": reviews})
         return
-
-    # an AI correction only counts at confidence >= 0.60 (printed, never
-    # silent — the deterministic ladder stays visible underneath)
     correction = review.get("correction")
     if not correction:
         for name, rv in reviews.items():
             if (rv.get("ok") and abs(int(rv.get("direction") or 0)) == 1
                     and float(rv.get("confidence") or 0) >= 0.60):
-                correction = {
-                    "by": name,
-                    "direction": int(rv["direction"]),
-                    "confidence": float(rv["confidence"]),
-                    "reason": rv.get("reason", "")}
+                correction = {"by": name,
+                              "direction": int(rv["direction"]),
+                              "confidence": float(rv["confidence"]),
+                              "reason": rv.get("reason", "")}
                 break
-    job["ai"] = {"available": True,
-                 "backend": review.get("backend") or "",
-                 "note": review.get("note") or "",
+    backend = next(iter(ok.values())).get("backend", "")
+    job["ai"] = {"available": True, "backend": backend,
+                 "note": f"reviewed by {', '.join(ok)} ({backend})",
                  "reviews": reviews, "correction": correction}
     bits = []
     for name, rv in reviews.items():
@@ -1939,11 +1979,60 @@ async def _analyse_ai_review(self, job: dict, store: dict,
             bits.append(f"{name}: {n_err} issue(s), {verdict}")
         else:
             bits.append(f"{name}: {rv.get('error', 'failed')}")
-    await self._emit_stage(
-        job, "ai_review", "done", t0, t1,
-        (" · ".join(bits) or "no review") +
-        f" [{review.get('backend') or 'agent'}]",
-        job["ai"])
+    await self._emit_stage(job, "ai_review", "done", t0, t1,
+                           " · ".join(bits) + f" [{backend or 'agent'}]",
+                           job["ai"])
+
+async def _stage8_local_bg(self, job: dict, st: dict) -> None:
+    """Runs AFTER Stage 10 publishes. Streams `pending (Ns)` every 2 s to the
+    card (WS events only, not appended to job stages), then the local answer."""
+    started = time.time()
+    t0 = st["t0"]
+    symbol = st["symbol"]
+    stop = asyncio.Event()
+
+    async def _ticker() -> None:
+        while not stop.is_set():
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=2.0)
+            except TimeoutError:
+                pass
+            if stop.is_set():
+                break
+            now = time.time()
+            await self.emit({
+                "type": "analyse_stage", "symbol": symbol,
+                "timeframe": job.get("tf"),
+                "request_id": job.get("request_id"),
+                "stage": {"stage": "ai_review", "status": "pending",
+                          "t_start_ms": int(t0 * 1000),
+                          "t_end_ms": int(now * 1000),
+                          "duration_ms": round((now - t0) * 1000, 1),
+                          "summary": f"pending ({int(now - started)}s) — "
+                                     "local Qwen answering"}})
+
+    tick = asyncio.create_task(_ticker())
+    try:
+        res = await self.agents._call_local(
+            st["prompt"], max_tokens=72, temperature=0.1, timeout=150.0)
+    except Exception as exc:                     # never fail the job
+        log.exception("local stage-8 review failed")
+        res = {"ok": False, "reason": f"local error: {type(exc).__name__}"}
+    finally:
+        stop.set()
+        await tick
+    reviews = dict(st["cloud"])
+    if res.get("ok"):
+        reviews["local"] = {"ok": True,
+                            "reason": res.get("insight", ""),
+                            "errors": res.get("errors") or [],
+                            "direction": res.get("direction"),
+                            "confidence": res.get("confidence"),
+                            "backend": res.get("backend") or "local"}
+    else:
+        reviews["local"] = {"ok": False,
+                            "error": str(res.get("reason") or "no answer")}
+    await self._stage8_compose(job, reviews, {}, t0, time.time())
 
 @staticmethod
 def _parse_ai_review(text: str, fallback: dict) -> dict:

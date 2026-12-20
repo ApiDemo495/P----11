@@ -5381,12 +5381,15 @@ async function loadAgents() {
          <div class="logic" style="font-size:11.5px">${(ins.steps || []).map(st =>
            `${st.ok ? "✓" : "✗"} <b>${esc(st.step)}</b>${st.reason ? " — " + esc(st.reason) : ""}`).join("<br/>")}</div>`
       : "";
-    const ollamaHtml = ins.ollama
+    // Phase-2b: while the embedded llama.cpp model is serving, the Ollama
+    // daemon and the C/C++ compiler are irrelevant — hide both rows.
+    const _embedded = !!(lo.available && lo.backend === "llama_cpp");
+    const ollamaHtml = (ins.ollama && !_embedded)
       ? `<div class="kv"><span>Ollama :11434</span><b class="${ins.ollama.ok ? "" : (lo.available ? "dim" : "")}">${ins.ollama.ok
             ? `up · ${esc((ins.ollama.models || []).join(", ") || "no model pulled")}`
             : `down (${esc(ins.ollama.detail || "?")})${lo.available ? " · optional — llama.cpp active" : ""}`}</b></div>`
       : "";
-    const compilerHtml = ins.compiler
+    const compilerHtml = (ins.compiler && !_embedded)
       ? `<div class="kv"><span>C/C++ compiler</span><b>${ins.compiler.ok
             ? `present (${esc(ins.compiler.cxx || ins.compiler.cc || "cc")}) — source build needs PREDICT_AGENT_SOURCE_BUILD=1`
             : "absent — a source build could never succeed"}</b></div>`
@@ -5538,7 +5541,7 @@ async function loadAgents() {
       // itself (never the key, never the literal mask as a value that a
       // later save could store into another slot).
       el.placeholder = sset[k]
-        ? "•••••• stored — paste a new key to replace"
+        ? "•••••• stored — paste to replace"
         : "paste API key";
     }
     $$(".test-slot").forEach(b => b.addEventListener("click", async () => {
@@ -7113,11 +7116,33 @@ function renderBoot(snap) {
     chip.classList.remove("hidden");
     chip.textContent = `⏳ analysis ${Math.floor((an.remaining_s ?? 0) / 60)}:${String(Math.floor((an.remaining_s ?? 0) % 60)).padStart(2, "0")} — details`;
   }
+  // Phase-2b: a dot is lit when its OWN signal is up or any LATER stage is
+  // up — a downstream stage cannot be green without the upstream data it
+  // consumed, so an upstream dot is never left grey beside a green one.
+  // "price" reads the real snapshot prices (it was hard-coded true before).
+  const _own = {
+    price: Object.values(snap.prices || {}).some(v => Number(v) > 0),
+    bars: ready.bars === true,
+    formulas: ready.formulas === true,
+    brains: ready.brains === true,
+    emotions: ready.emotions === true,
+    physics: ready.physics === true,
+    news: ready.news === true,
+    agents: ready.agents === true,
+    bgn: ready.formulas === true,
+    aggregation: ready.weights === true,
+  };
+  const _order = ["price", "bars", "formulas", "brains", "emotions", "physics",
+    "news", "agents", "bgn", "aggregation"];
+  const _lit = {};
+  let _later = false;
+  for (let i = _order.length - 1; i >= 0; i--) {
+    _later = _later || _own[_order[i]];
+    _lit[_order[i]] = _later;
+  }
   let _bok = 0;
   $$("#boot-checks li").forEach(li => {
-    const k = li.dataset.k;
-    const ok = ready[k] === true || k === "price" ||
-      (k === "bgn" && ready.formulas) || (k === "aggregation" && ready.weights);
+    const ok = _lit[li.dataset.k] === true;
     li.classList.toggle("ok", !!ok);
     if (ok) _bok += 1;
   });
@@ -7562,8 +7587,11 @@ function applySnapshot(snap) {
       chip((c.feed === "binance" || c.feed === "live") ? "● LIVE FEED" : "⚠ SIM FEED",
            (c.feed === "binance" || c.feed === "live") ? "chip-ok" : "chip-warn",
            "tape source from /api/feeds/diagnose") +
-      chip("local " + (c.local_model === "on" ? "ON" : "off"),
-           c.local_model === "on" ? "chip-ok" : "",
+      chip(c.local_model === "on" ? "local ON"
+           : c.local_model === "error" ? "local error"
+           : "local loading model...",
+           c.local_model === "on" ? "chip-ok"
+           : c.local_model === "error" ? "chip-warn" : "",
            "local model availability") +
       chip("agents " + c.agents, c.keyless ? "" : "chip-ok",
            "cloud/ local/ drosophila mode — keyless runs brain+formulas") +
