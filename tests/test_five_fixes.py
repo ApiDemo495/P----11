@@ -1,7 +1,7 @@
 """User's five: quiet brain errors, own LineChart v2 (no ChartX), header
 Binance connect, functional equity sizing."""
-from app.flywire import short_error
 from app import trading
+from app.flywire import short_error
 from tests.contract_fixtures import locked_contract_signal
 
 
@@ -15,13 +15,18 @@ def test_brain_error_never_raw():
 
 
 def test_chart_engine_replaced():
-    js = open("static/app.js").read()
-    lc = open("static/LineChart.js").read()
+    with open("static/app.js", encoding="utf-8") as fh:
+        js = fh.read()
+    with open("static/LineChart.js", encoding="utf-8") as fh:
+        lc = fh.read()
     assert "class PriceChart" in lc and "new PriceChart" in js
     assert "class LineChart" not in js and "class ChartX" not in js
     assert "last-price" in lc and "pcFmt(lp.p, dec)" in lc  # axis tag drawn
-    html = open("static/index.html").read()
-    assert 'id="btn-binance"' in html and "CONNECT BINANCE" in html
+    with open("static/index.html", encoding="utf-8") as fh:
+        html = fh.read()
+    # Phase-1 bridge: the header action reads LIVE FEED (was CONNECT BINANCE)
+    assert 'id="btn-binance"' in html and "LIVE FEED" in html
+    assert "CONNECT BINANCE" not in html
     assert 'id="risk-apply"' in html
 
 
