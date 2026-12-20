@@ -321,6 +321,17 @@ def _spawn_history_seed() -> None:
                     engine.genesis.save()
                 except Exception:
                     log.exception("boot genesis walkforward failed")
+            # REPLAY-SEEDED GRADING BUCKETS (Block-3): seed the FORMULA
+            # LAB's tf2–tf5 forward table from the hydrated 1h cache
+            # (backtest/cache/*_1h.csv). Tagged replay-seeded and stored
+            # in ForwardTables.rows_replay — fusion and every live-settled
+            # count are untouched. Skipped under pytest.
+            if not _os.environ.get("PYTEST_CURRENT_TEST"):
+                try:
+                    from .history_seed import seed_replay_buckets
+                    engine.replay_seed_info = seed_replay_buckets(engine)
+                except Exception:
+                    log.exception("replay bucket seeding failed")
             _os.makedirs("data", exist_ok=True)
             open(stamp, "a").close()
         except Exception:

@@ -435,3 +435,126 @@ def seed_history(engine, hours: int = 2160, *, now: float | None = None) -> dict
     stats["ts"] = time.time()
     log.info("history seed done: %s", stats)
     return stats
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# REPLAY-SEEDED GRADING BUCKETS (tf2–tf5) from the hydrated cache
+# ═══════════════════════════════════════════════════════════════════════
+# The live forward table needs DAYS to grade tf3–tf5 (a 247-minute window
+# settles ~6× a day). The repo's GitHub-mirror fetcher hydrates
+# backtest/cache/{SYM}_1h.csv with real Binance Vision exports, so the
+# FORMULA LAB can quote GRADED bucket statistics for tf2–tf5 immediately —
+# tagged "replay-seeded" and stored in ForwardTables.rows_replay, which
+# fusion never reads. Live-settled rows stay their own, higher-trust set.
+
+REPLAY_HORIZON_BARS = {          # tf -> whole 1h bars to the settlement
+    "tf2": 1.0,                  # 60 min  = 1 bar exactly
+    "tf3": 130.0 / 60.0,         # 130 min = 2 bars + 10 min (interpolated)
+    "tf4": 247.0 / 60.0,         # 247 min = 4 bars + 7 min
+    "tf5": 6.0,                  # 360 min = 6 bars exactly
+}
+REPLAY_WINDOW_BARS = 240         # trailing context handed to the formulas
+REPLAY_STRIDE_BARS = 24          # one lock point per day of 1h tape
+
+
+def seed_replay_buckets(engine, symbols: tuple[str, ...] | None = None,
+                        tfs: tuple[str, ...] = ("tf2", "tf3", "tf4", "tf5"),
+                        window: int = REPLAY_WINDOW_BARS,
+                        stride: int = REPLAY_STRIDE_BARS,
+                        persist_every: int = 256) -> dict:
+    """Walk the hydrated 1h cache forward and seed replay grading buckets.
+
+    No future leakage: the formula context at anchor t0 ends AT t0, the
+    outcome is the (bracketing-bar interpolated) close exactly
+    TIMEFRAMES[tf][\"minutes\"] later, and rows land only when the full
+    horizon exists in the file. Idempotent per (symbol, tf, anchor).
+    """
+    import math as _math
+
+    from .config import SYMBOL_ORDER, TIMEFRAMES
+    from .formulas import compute_all
+    from .models import FormulaContext
+    from .price_action import _cache_csv
+
+    symbols = tuple(symbols or SYMBOL_ORDER)
+    stats: dict = {"state": "seeding", "mode":
+                   "replay-seeded grading from backtest/cache 1h bars",
+                   "window": window, "stride": stride,
+                   "windows": 0, "settled": 0, "skipped_short": [],
+                   "per": {}}
+    caches = {s: _cache_csv(s, "1h") for s in symbols}
+    others_full = {s: ([b["t"] for b in bars], [b["c"] for b in bars])
+                   for s, bars in caches.items()}
+    unsaved = 0
+    for sym in symbols:
+        bars = caches.get(sym) or []
+        if len(bars) < window + 8:
+            stats["skipped_short"].append(sym)
+            continue
+        ts = [b["t"] for b in bars]
+        cs = [b["c"] for b in bars]
+        vs = [b["v"] for b in bars]
+        os_, hs_, ls_ = ([b["o"] for b in bars], [b["h"] for b in bars],
+                         [b["l"] for b in bars])
+        others = {s: series for s, series in others_full.items()
+                  if s != sym}
+        for tf in tfs:
+            spec = TIMEFRAMES.get(tf)
+            if not spec:
+                continue
+            h_bars = REPLAY_HORIZON_BARS.get(
+                tf, float(spec["minutes"]) / 60.0)
+            h_last = _math.ceil(h_bars)
+            n_set = 0
+            for t0 in range(window, len(bars) - h_last - 1, stride):
+                i = int(h_bars)
+                f = h_bars - i
+                settle = cs[t0 + i] * (1.0 - f) + cs[t0 + i + 1] * f
+                entry = cs[t0]
+                if entry <= 0:
+                    continue
+                ctx = FormulaContext(
+                    symbol=sym, tf=tf, W=int(spec["minutes"]),
+                    P=cs[t0 - window:t0 + 1],
+                    V=vs[t0 - window:t0 + 1],
+                    T=ts[t0 - window:t0 + 1],
+                    hist=engine.hist, others=others, intermediates={},
+                    O=os_[t0 - window:t0 + 1],
+                    H=hs_[t0 - window:t0 + 1],
+                    L=ls_[t0 - window:t0 + 1])
+                try:
+                    fv = compute_all(ctx, record=False)
+                except Exception:          
+                    log.exception("replay seed compute failed %s/%s@%d",
+                                  sym, tf, t0)
+                    continue
+                try:
+                    n = engine.forward.record_replay(
+                        sym, tf, fv, entry, settle,
+                        record_id=f"rep:{sym}:{tf}:{ts[t0]}",
+                        persist=False)
+                except Exception:          
+                    log.exception("replay seed record failed %s/%s@%d",
+                                  sym, tf, t0)
+                    continue
+                if n:
+                    n_set += 1
+                    unsaved += 1
+                stats["windows"] += 1
+                if unsaved >= persist_every:
+                    try:
+                        engine.forward.save()
+                    except Exception:      
+                        log.exception("replay seed persist failed")
+                    unsaved = 0
+            stats["per"][f"{sym}|{tf}"] = {"settled": n_set}
+            stats["settled"] += n_set
+    if unsaved:
+        try:
+            engine.forward.save()
+        except Exception:                  
+            log.exception("replay seed final persist failed")
+    stats["state"] = "done" if stats["settled"] else "empty"
+    stats["ts"] = time.time()
+    log.info("replay-seeded grading buckets: %s", stats)
+    return stats
