@@ -147,6 +147,21 @@ The relay must return the upstream body unchanged. Standard
 `HTTPS_PROXY` / `HTTP_PROXY` are honoured as well. No third-party public
 proxy is ever used.
 
+**Live-feed ladder (order).** The feed tries, in order: `data-api.binance.vision`,
+Coinbase Exchange, Kraken, OKX, Bybit V5, KuCoin, and `api.binance.com` last. The
+`/api/health` probe has a connect timeout of ≤4 s per venue; the feed backfill
+uses a 20 s per-request client timeout. The Coinbase Advanced Trade fallback is
+not implemented. `HTTPS_PROXY` / `HTTP_PROXY` apply to every
+venue. `P11_MARKET_PROXY_URL` is your own relay and is used for probes and the
+feed. The header shows `● LIVE · <venue>` for the first reachable venue.
+
+**Offline (every venue blocked).** The app says `Offline/geo-blocked — synthetic
+prices (not live market)` and lists each failed code. SIM prices are anchored to
+the latest reachable REST snapshot, else to the last real tape, else to the
+hydrated 1h archive (labelled `ARCHIVE-ANCHORED SIM`), else to a static base
+(labelled `SIM · fallback`). The ±15 % band is enforced. Price Action shows
+`SOURCE Δ = N/A (SIM)` on simulated tape. Nothing simulated is ever labelled live.
+
 **Model downloads.** `scripts/download_models.py` tries `huggingface.co`,
 then `hf-mirror.com`, then ModelScope, and prints the exact status of each.
 Set `HF_ENDPOINT` to force a specific Hugging Face endpoint.

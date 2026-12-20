@@ -451,6 +451,15 @@ node --check static/app.js
 <li>BRIDGED (pending merge): <code>.github/workflows/hydrate_cache.yml</code>. GitHub registers <code>workflow_dispatch</code> only from the default branch, so it cannot be dispatched from this branch yet.</li>
 <li>Groq and OpenRouter free-tier slots were already present in <code>app/agents.py</code>; they are documented in <code>API_SETUP.md</code> section 7.</li>
 <li>UNVERIFIED: the browser check at 390×844 shows the INITIAL ANALYSIS overlay and horizontal clipping of the header cards; this is not fixed.</li>
+</ul>
+<h5>Live-feed bridge (Phase 1, commit <code>c67b80c</code>; gate on <code>a652b13</code>)</h5>
+<ul>
+<li>BRIDGED: the public REST ladder is wired into the feed backfill (the feed&#x27;s per-request client timeout is 20 s; the 3–4 s budget applies to the <code>/api/health</code> probe only), in this order: <code>data-api.binance.vision</code> → Coinbase Exchange (the Advanced Trade fallback is NOT implemented: STILL-BROKEN, no code path) → Kraken (<code>XBTUSD</code>, <code>ETHUSD</code>, <code>SOLUSD</code>, <code>PAXGUSD</code>; BNB has no verified Kraken pair and stays absent) → OKX → Bybit V5 → KuCoin → <code>api.binance.com</code> last. Each venue is normalised to <code>[ts, o, h, l, c, v]</code> in epoch seconds and ascending order. Field orders are checked against the venue docs: Kraken OHLC is <code>[time, o, h, l, c, vwap, vol, count]</code> (the last row is the forming candle and is dropped); KuCoin candles are <code>[time, o, CLOSE, h, l, vol, turnover]</code>, newest first.</li>
+<li>BRIDGED: the header button reads <code>● LIVE FEED</code>. The badge shows <code>● LIVE · &lt;venue&gt;</code> for the first reachable venue. The sidebar <code>LIVE FEED</code> table lists each venue&#x27;s exact code and latency, fed from <code>/api/health</code> → <code>market_venues</code> without blocking.</li>
+<li>BRIDGED: when no venue is reachable, an amber banner reads <code>Offline/geo-blocked — synthetic prices (not live market)</code>, lists the failed codes, and suggests <code>P11_MARKET_PROXY_URL</code> or <code>HTTPS_PROXY</code>.</li>
+<li>BRIDGED: the SIM anchor chain is live REST snapshot → last real tape → <b>archive</b> (<code>backtest/cache/{SYM}_1h.csv</code>, last close, tagged <code>ARCHIVE-ANCHORED SIM (close … UTC)</code>) → static base (<code>SIM · fallback</code>). The ±15 % clamp is unchanged.</li>
+<li>FIXED: Price Action prints <code>SOURCE Δ = N/A (SIM)</code> on the simulated tape, not <code>SINGLE-SOURCE</code>.</li>
+<li>Tests: <code>tests/test_venue_adapters.py</code> (16 tests: adapters, field orders, URL construction, probe codes 200 / 451 / 403 / timeout / <code>000</code>, proxy modes, archive anchor). All HTTP is mocked.</li>
 </ul></article><article><h1 class="doc-title">API_SETUP.md</h1><h3>API Setup Guide</h3>
 <h4>1. Gemini API (Primary Agent)</h4>
 <p>1. Go to https://aistudio.google.com/app/apikey</p>
@@ -578,6 +587,19 @@ export P11_MARKET_PROXY_URL=&quot;https://your-relay.example.workers.dev/fetch&q
 <p>The relay must return the upstream body unchanged. Standard</p>
 <p><code>HTTPS_PROXY</code> / <code>HTTP_PROXY</code> are honoured as well. No third-party public</p>
 <p>proxy is ever used.</p>
+<p><b>Live-feed ladder (order).</b> The feed tries, in order: <code>data-api.binance.vision</code>,</p>
+<p>Coinbase Exchange, Kraken, OKX, Bybit V5, KuCoin, and <code>api.binance.com</code> last. The</p>
+<p><code>/api/health</code> probe has a connect timeout of ≤4 s per venue; the feed backfill</p>
+<p>uses a 20 s per-request client timeout. The Coinbase Advanced Trade fallback is</p>
+<p>not implemented. <code>HTTPS_PROXY</code> / <code>HTTP_PROXY</code> apply to every</p>
+<p>venue. <code>P11_MARKET_PROXY_URL</code> is your own relay and is used for probes and the</p>
+<p>feed. The header shows <code>● LIVE · &lt;venue&gt;</code> for the first reachable venue.</p>
+<p><b>Offline (every venue blocked).</b> The app says `Offline/geo-blocked — synthetic</p>
+<p>prices (not live market)` and lists each failed code. SIM prices are anchored to</p>
+<p>the latest reachable REST snapshot, else to the last real tape, else to the</p>
+<p>hydrated 1h archive (labelled <code>ARCHIVE-ANCHORED SIM</code>), else to a static base</p>
+<p>(labelled <code>SIM · fallback</code>). The ±15 % band is enforced. Price Action shows</p>
+<p><code>SOURCE Δ = N/A (SIM)</code> on simulated tape. Nothing simulated is ever labelled live.</p>
 <p><b>Model downloads.</b> <code>scripts/download_models.py</code> tries <code>huggingface.co</code>,</p>
 <p>then <code>hf-mirror.com</code>, then ModelScope, and prints the exact status of each.</p>
 <p>Set <code>HF_ENDPOINT</code> to force a specific Hugging Face endpoint.</p>

@@ -476,3 +476,11 @@ Code at `4b555b8` (plus the footer-format commit that follows it, which touched 
 - BRIDGED (pending merge): `.github/workflows/hydrate_cache.yml`. GitHub registers `workflow_dispatch` only from the default branch, so it cannot be dispatched from this branch yet.
 - Groq and OpenRouter free-tier slots were already present in `app/agents.py`; they are documented in `API_SETUP.md` section 7.
 - UNVERIFIED: the browser check at 390×844 shows the INITIAL ANALYSIS overlay and horizontal clipping of the header cards; this is not fixed.
+
+### Live-feed bridge (Phase 1, commit `c67b80c`; gate on `a652b13`)
+- BRIDGED: the public REST ladder is wired into the feed backfill (the feed's per-request client timeout is 20 s; the 3–4 s budget applies to the `/api/health` probe only), in this order: `data-api.binance.vision` → Coinbase Exchange (the Advanced Trade fallback is NOT implemented: STILL-BROKEN, no code path) → Kraken (`XBTUSD`, `ETHUSD`, `SOLUSD`, `PAXGUSD`; BNB has no verified Kraken pair and stays absent) → OKX → Bybit V5 → KuCoin → `api.binance.com` last. Each venue is normalised to `[ts, o, h, l, c, v]` in epoch seconds and ascending order. Field orders are checked against the venue docs: Kraken OHLC is `[time, o, h, l, c, vwap, vol, count]` (the last row is the forming candle and is dropped); KuCoin candles are `[time, o, CLOSE, h, l, vol, turnover]`, newest first.
+- BRIDGED: the header button reads `● LIVE FEED`. The badge shows `● LIVE · <venue>` for the first reachable venue. The sidebar `LIVE FEED` table lists each venue's exact code and latency, fed from `/api/health` → `market_venues` without blocking.
+- BRIDGED: when no venue is reachable, an amber banner reads `Offline/geo-blocked — synthetic prices (not live market)`, lists the failed codes, and suggests `P11_MARKET_PROXY_URL` or `HTTPS_PROXY`.
+- BRIDGED: the SIM anchor chain is live REST snapshot → last real tape → **archive** (`backtest/cache/{SYM}_1h.csv`, last close, tagged `ARCHIVE-ANCHORED SIM (close … UTC)`) → static base (`SIM · fallback`). The ±15 % clamp is unchanged.
+- FIXED: Price Action prints `SOURCE Δ = N/A (SIM)` on the simulated tape, not `SINGLE-SOURCE`.
+- Tests: `tests/test_venue_adapters.py` (16 tests: adapters, field orders, URL construction, probe codes 200 / 451 / 403 / timeout / `000`, proxy modes, archive anchor). All HTTP is mocked.
