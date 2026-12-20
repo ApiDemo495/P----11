@@ -1147,3 +1147,9 @@ input[type="password"]::placeholder { white-space: nowrap; overflow: hidden; tex
   #branch-canvas { height: 210px !important; }
   #branch-stats .kv span, #branch-stats .kv b { overflow-wrap: anywhere; white-space: normal; }
 }
+
+/* Phase 5 A: the 9-column PA table keeps readable column widths on a
+   390 px phone — it scrolls sideways instead of squeezing each cell to a
+   few characters. */
+.pa-tbl-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+#pa-table { min-width: 640px; }
