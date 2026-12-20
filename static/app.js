@@ -5138,6 +5138,10 @@ async function loadBrains() {
       const wo = ro.whole, mo = ro.mb;
       const roEl = $("#br-readout");
       if (roEl) {
+        // Phase-4 §1: no read-out yet is a stated state, never "loading…"
+        if (!(ro.whole || ro.mb)) {
+          roEl.innerHTML = `<div class="dim pad">no read-out yet — the first brain pass has not run for this window</div>`;
+        }
         if (ro.whole || ro.mb) {
           roEl.innerHTML = `
             <div class="kv-row">
