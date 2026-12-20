@@ -5006,7 +5006,11 @@ async function loadBrains() {
         cel.style.color = cc;
         cel.style.border = `1px solid ${cc}`;
       }
-      $("#br-verify").innerHTML = (fw.verify || []).map(v => {
+      // Phase-4 §8: optional NeuPrint rows with no key are clutter, not news —
+      // hidden. A real NeuPrint failure (ok:false) still shows.
+      $("#br-verify").innerHTML = (fw.verify || []).filter(v => !(
+        v.ok && /neuprint/i.test(String(v.step || "")) &&
+        /optional|no key/i.test(String(v.detail || "")))).map(v => {
         // optional sources with no key are neutral, never an error
         // (screenshot: red "no key" beside a healthy connectome)
         const d = String(v.detail || "");
@@ -5064,8 +5068,11 @@ async function loadBrains() {
             }
             bTotals[cName] = s2;
           });
+          // Phase-4 §5: "Show all" widens the grid from 10 to 24 classes;
+          // all-zero classes stay hidden either way (dbMatrixKeep).
+          const _cap = S.dbShowAll ? 24 : 10;
           const keep = dbMatrixKeep(cls.slice(0, 24).map(c => c[0]),
-                                    bTotals, 10);
+                                    bTotals, _cap);
           // Rows AND columns follow the same `keep` order as the headers.
           // (Was: rows filtered in the block's original order while the
           // labels used keep order, so "Kenyon_Cell" was printed beside
@@ -5091,8 +5098,9 @@ async function loadBrains() {
           anEl.innerHTML = `
             <div class="kv-row">
               <div class="kv"><span>neurons (cells)</span><b>${(an.neurons || 0).toLocaleString()}</b></div>
-              <div class="kv"><span>connections (≥5 syn)</span><b>${(an.connections || 0).toLocaleString()}</b></div>
-              <div class="kv"><span>synapses (Σ)</span><b title="${esc(an.synapses_basis || "measured census")}">${an.synapses != null ? Number(an.synapses).toLocaleString() : "unknown — connectome cache has no census"}</b></div>
+              <div class="kv"><span>connections (nonzero edges)</span><b>${(an.connections || 0).toLocaleString()}</b></div>
+              <div class="kv"><span>synapses</span><b title="${esc(an.synapses_basis || "")}">${an.synapses != null ? Number(an.synapses).toLocaleString() : esc(an.synapses_basis || "synapse census not stored in v1 file")}</b></div>
+              <div class="kv"><span>weight Σ (signed · abs)</span><b title="stored normalised edge weights in [-1, 1] — not synapse counts">${an.weight_sum_signed != null ? `${fx(an.weight_sum_signed, 2)} · ${fx(an.weight_sum_abs, 1)}` : "—"}</b></div>
               <div class="kv"><span>mean degree</span><b>${an.mean_degree ?? "—"}</b></div>
               <div class="kv"><span>density</span><b>${an.density ?? "—"}</b></div>
             </div>
@@ -5103,7 +5111,7 @@ async function loadBrains() {
               ${Object.entries(an.sides || {}).filter(([k]) => k && k !== "?").slice(0, 3)
                 .map(([k, n]) => `<div class="kv"><span>side ${esc(k)}</span><b>${n.toLocaleString()}</b></div>`).join("")}
             </div>
-            <div class="hint">cell_class × cell_class summed |W| (log colour) — top10 classes</div>
+            <div class="hint">cell_class × cell_class summed |W| (log colour) — ${S.dbShowAll ? "all non-zero classes" : "top 10 classes"} · ALPN reach: ${["Kenyon_Cell", "CX"].map(k => `${esc(k)} ${an.alpn_reach?.[k] ? `${an.alpn_reach[k].pct}% of ${an.alpn_reach[k].n.toLocaleString()} neurons` : "n/a"}`).join(" · ")} · <button type="button" id="db-show-all" class="feed-chip" style="cursor:pointer">${S.dbShowAll ? "show top 10" : "show all"}</button></div>
             <div style="overflow-x:auto"><table class="blk-matrix"><tr><th></th>${keep.map(c => `<th class="cls-name" title="${esc(c)}">${esc(c)}</th>`).join("")}</tr>
               ${matrix.map((row, r) => `<tr><th class="cls-name" title="${esc(keep[r])}">${esc(keep[r])}</th>${row.map(cellv).join("")}</tr>`).join("")}
             </table></div>
@@ -5111,8 +5119,8 @@ async function loadBrains() {
         } else if (an.state === "computing") {
           anEl.innerHTML = `<div class="kv-row">
               <div class="kv"><span>neurons (cells)</span><b>${Number(an.neurons || 0).toLocaleString()}</b></div>
-              <div class="kv"><span>connections (≥5 syn)</span><b>${Number(an.connections || 0).toLocaleString()}</b></div>
-              <div class="kv"><span>synapses (Σ)</span><b>${an.synapses != null ? Number(an.synapses).toLocaleString() : "unknown"}</b></div>
+              <div class="kv"><span>connections (nonzero edges)</span><b>${Number(an.connections || 0).toLocaleString()}</b></div>
+              <div class="kv"><span>synapses</span><b>${an.synapses != null ? Number(an.synapses).toLocaleString() : "synapse census not stored in v1 file"}</b></div>
               <div class="kv"><span>mean degree</span><b>${an.mean_degree ?? "—"}</b></div>
               <div class="kv"><span>density</span><b>${an.density ?? "—"}</b></div>
             </div>
@@ -5135,14 +5143,14 @@ async function loadBrains() {
             <div class="kv-row">
               <div class="kv"><span>whole-brain balance</span><b>${wo ? fx(wo.balance, 4) : "—"}</b></div>
               <div class="kv"><span>approach / avoid (MBON)</span><b>${wo ? fx(wo.approach, 4) : "—"} / ${wo ? fx(wo.avoid, 4) : "—"}</b></div>
-              <div class="kv"><span>active Kenyon cells</span><b>${wo ? `${wo.kc_active} / ${fw.anatomy?.classes?.Kenyon_Cell ?? "?"}` : "—"}</b></div>
+              <div class="kv"><span>whole-brain active KC</span><b>${wo ? `${wo.kc_active} / ${fw.anatomy?.classes?.Kenyon_Cell ?? "?"}` : "—"}</b></div>
               <div class="kv"><span>active per hop</span><b>${wo?.hop_counts ? wo.hop_counts.join(" → ") : "—"}</b></div>
               <div class="kv"><span>pass</span><b>${wo?.ms ?? mo?.ms ?? "—"} ms</b></div>
             </div>
             <div class="kv-row">
               <div class="kv"><span>MB balance</span><b>${mo ? fx(mo.balance, 4) : "—"}</b></div>
               <div class="kv"><span>LH (lateral horn)</span><b>${mo ? fx(mo.lh, 4) : "—"}</b></div>
-              <div class="kv"><span>MB active KC</span><b>${mo ? `${mo.kc_active} / ${mo.kc_total}` : "—"}</b></div>
+              <div class="kv"><span>MB-only active KC</span><b>${mo ? `${mo.kc_active} / ${mo.kc_total}` : "—"}</b></div>
               <div class="kv"><span>top MBONs</span><b>${(wo?.top_mbons || []).map(t => `${esc(t.mbon)} ${t.h >= 0 ? "+" : ""}${t.h} (${t.nt.slice(0, 3)})`).join(" · ") || "—"}</b></div>
             </div>`;
         } else {
@@ -5154,8 +5162,21 @@ async function loadBrains() {
         }
       }
       // ── PATHWAYS + CHANNEL MATRIX (from the anatomy pass)
+      // Phase-4 §1: never leave "loading…" behind when the pass is not ready
+      if (an.state !== "ready") {
+        const _pe = an.state === "computing"
+          ? "computing — the pathway pass finishes in a few seconds…"
+          : an.state === "absent" ? "connectome absent — pathways withheld"
+          : esc(an.error || "unavailable");
+        for (const id of ["#br-pathways", "#br-chan-matrix"]) {
+          const el = $(id); if (el) el.innerHTML = `<div class="dim pad">${_pe}</div>`;
+        }
+      }
       if (an.state === "ready") {
         const pw = (an.pathways || []).slice(0, 10);
+        // signed Σ W (excitatory +, inhibitory −); the block matrix above is
+        // Σ|W| — the two tables measure different things, say so here
+        const _pwHint = "signed Σ W per class pair (+ excitatory, − inhibitory) — not the |W| matrix above";
         const pwEl = $("#br-pathways");
         if (pwEl) {
           pwEl.innerHTML = pw.length ? `<div class="logic" style="display:grid;grid-template-columns:1fr auto auto;gap:4px 12px">` +
@@ -5163,6 +5184,7 @@ async function loadBrains() {
               `<span style="color:${x.drive >= 0 ? "var(--green)" : "var(--red)"};text-align:right">${x.drive >= 0 ? "+" : ""}${fx(x.drive, 3)}</span>` +
               `<span class="dim">${x.sign}</span>`).join("") + `</div>`
             : `<div class="dim pad">no signed pathways yet</div>`;
+          pwEl.insertAdjacentHTML("beforeend", `<div class="hint">${esc(_pwHint)}</div>`);
         }
         const cm = an.channel_matrix;
         const cmEl = $("#br-chan-matrix");
@@ -5218,7 +5240,7 @@ async function loadBrains() {
         const fo = fw.formulas || {};
         wx.innerHTML = `
           <div class="logic" style="line-height:1.7">
-            <b>1 · Projection (ch1–ch30)</b> — each formula's signed value is written onto its ON/OFF antennal-lobe channels (685 ALPNs, sorted groups). Dominant inputs now: <b>${esc(topIn)}</b><br/>
+            <b>1 · Projection (ch1–ch30, matches the heatmap rows)</b> — each formula's signed value is written onto its ON/OFF antennal-lobe channels (685 ALPNs, sorted groups). Dominant inputs now: <b>${esc(topIn)}</b><br/>
             <b>2 · Kenyon cells (≈5,177)</b> — sparse ReLU code, top 5 % survive every hop (APL). Active now: <b>${wo?.kc_active ?? "—"}</b><br/>
             <b>3 · Dopamine gates</b> — PAM up with +drg, PPL1 up with −drg; RPE learning only. Now: <b>drg ${fx(dop.drg, 3)} · E ${fx(dop.E, 3)} · α ${fx(dop.alpha, 3)}</b><br/>
             <b>4 · MBON outputs</b> — approach {ACh,GABA} vs avoid {Glu}: <b>${wo ? `${fx(wo.approach, 4)} vs ${fx(wo.avoid, 4)}` : "—"}</b><br/>
@@ -5255,7 +5277,12 @@ async function loadBrains() {
         <div class="kv"><span>+1 probe reads</span><b>${pp.oriented ? "approach ✓" : "WRONG VALENCE ✗"}</b></div>
       </div>
       <div class="hint">${esc(pp.note || "")} · raw odd-sum ${fmt(pp.raw_odd_sum, 4)} · ${esc(w.rule || "")}</div>`;
-    } catch (e) { console.warn("wiring:", e); }
+    } catch (e) {
+      console.warn("wiring:", e);
+      // Phase-4 §1: a failed wiring probe must not leave "loading…" behind
+      const _wEl = $("#br-wiring");
+      if (_wEl) _wEl.innerHTML = `<div class="dim pad">wiring probe unavailable — ${esc(String(e && e.message || e).slice(0, 120))}</div>`;
+    }
     const hf = s.hedge || {};
     const em = s.emotion || {};
     const ph = s.physics || {};
@@ -5357,7 +5384,7 @@ async function loadAgents() {
     const banner = $("#ag-mode");
     banner.className = "mode-banner mode-" + mode;
     banner.innerHTML = mode === "drosophila"
-      ? `<b>DROSOPHILA MODE</b> — no keys needed. The 4-instance brain, every core formula, math & physics run everything. Paste any key below for an optional cloud second opinion.`
+      ? `<b>DROSOPHILA MODE</b> — no keys needed. The FlyWire v783 brain (4 instances), every core formula, math & physics run everything. Paste any key below for an optional cloud second opinion.`
       : mode === "local" ? `<b>LOCAL MODEL</b> — on-device inference. Cloud keys optional.`
       : `<b>CLOUD AGENTS</b> — ${ (a.slots || []).filter(s => s.status === "connected").length } slot(s) live. Drosophila core still runs every GRC.`;
     // ── local auditor (Ollama) ──
@@ -5678,6 +5705,13 @@ async function loadMind(force) {
 const MIND_STATUS = { done: "acc-up", partial: "dim", warn: "acc-warn",
                       conflict: "acc-warn" };
 
+// Phase-4 §5: "Show all" / "show top 10" on the cell-class matrix
+document.addEventListener("click", (e) => {
+  if (e.target && e.target.id === "db-show-all") {
+    S.dbShowAll = !S.dbShowAll;
+    loadBrains();
+  }
+});
 function renderMind(t) {
   // ── THE SPINE: the same six steps as a compact, coloured chain.
   // The prose below is honest but reads as a wall of text ("mind is just

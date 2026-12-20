@@ -357,6 +357,37 @@ def short_error(e) -> str | None:
         return "neuPrint token missing/rejected — paste one in Settings → Brain"
     return "brain offline — vote withheld; Settings → Brain → RECONNECT"
 
+SYNAPSE_NOT_STORED = "synapse census not stored in v1 file"
+UNLABELED = "unlabeled"
+
+
+def _canonical_class_names(classes) -> list[str]:
+    """One display name per class: stripped, blank → 'unlabeled', and two raw
+    labels that collapse to the same name are merged by the caller via
+    np.unique on these names (no silent collision, no truncation)."""
+    out: list[str] = []
+    for c in classes:
+        nm = str(c).strip() or UNLABELED
+        out.append(nm)
+    return out
+
+
+def _alpn_reach(W, alpn, cls_code, class_names) -> dict:
+    """{class: {n, reached, pct}} — neurons of each class that receive a
+    synapse from at least one ALPN (olfactory projection) neuron."""
+    reach = np.zeros(W.shape[1], dtype=bool)
+    for a in np.asarray(alpn, dtype=np.int64):
+        reach[W.indices[W.indptr[a]:W.indptr[a + 1]]] = True
+    out: dict[str, dict] = {}
+    for ci, nm in enumerate(class_names):
+        m = cls_code == ci
+        n = int(m.sum())
+        r = int((reach & m).sum())
+        out[nm] = {"n": n, "reached": r,
+                   "pct": round(100.0 * r / n, 2) if n else 0.0}
+    return out
+
+
 class FlyWireBrain:
     """Download → build → verify → encode → propagate → vote → learn.
 
@@ -1479,20 +1510,22 @@ class FlyWireBrain:
         cheap = getattr(self, "_anatomy_cheap", None)
         if cheap is None:
             classes, counts = np.unique(self.cls, return_counts=True)
+            names = _canonical_class_names(classes)
             neurons = int(len(self.roots))
             edges = int(self.W.nnz) if self.W is not None else 0
             cheap = self._anatomy_cheap = {
                 "neurons": neurons,
                 "connections": edges,
+                # Phase-4 §6: the v1 file stores no synapse census — say so
                 "synapses": int(self.meta.get("synapses") or 0) or None,
                 "synapses_basis": ("census from the connectome cache"
                                    if self.meta.get("synapses") else
-                                   "measured pre→post connections"),
+                                   SYNAPSE_NOT_STORED),
                 "mean_degree": round(edges / neurons, 2) if neurons else 0,
                 "density": round(edges / (neurons * max(1, neurons - 1)), 6)
                            if neurons else 0,
-                "classes": {str(c): int(n)
-                            for c, n in zip(classes, counts)},
+                "classes": {nm: int(n)
+                            for nm, n in zip(names, counts)},
             }
         return {"state": "computing", **cheap}
 
@@ -1502,7 +1535,7 @@ class FlyWireBrain:
             classes, counts = np.unique(self.cls, return_counts=True)
             # an empty cell_class used to print as a blank chip and a blank
             # pathway source ("→ +2192 excitatory") — name it, don't hide it
-            class_names = [str(c).strip() or "unlabeled" for c in classes]
+            class_names = _canonical_class_names(classes)
             k = len(class_names)
             cls_code = np.searchsorted(classes, self.cls).astype(np.int32)
 
@@ -1655,10 +1688,22 @@ class FlyWireBrain:
             self._anatomy = {
                 "neurons": neurons,
                 "connections": edges,
-                "synapses": int(synapses) if synapses is not None else edges,
+                # the edge count is NOT a synapse count: with no census in the
+                # file the tile is withheld (None), never the edge total again
+                "synapses": int(synapses) if synapses is not None else None,
                 "synapses_basis": ("connectivity census (parquet)"
                                    if synapses is not None else
-                                   "measured pre→post connections"),
+                                   SYNAPSE_NOT_STORED),
+                # the stored weights are normalised signed values in [-1, 1];
+                # their sums are reported as weights, never as synapse counts
+                "weight_sum_signed": round(float(W.data.sum()), 3),
+                "weight_sum_abs": round(float(np.abs(W.data).sum()), 3),
+                "edge_sign_split": {
+                    "excitatory": int((W.data > 0).sum()),
+                    "inhibitory": int((W.data < 0).sum())},
+                # Phase-4 §5: share of each class's neurons reached by ANY
+                # ALPN (olfactory projection) neuron in one hop
+                "alpn_reach": _alpn_reach(W, self.alpn, cls_code, class_names),
                 "mean_degree": round(edges / neurons, 2) if neurons else 0,
                 "density": round(edges / (neurons * max(1, neurons - 1)), 6),
                 "classes": {c: int(n) for c, n in

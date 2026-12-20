@@ -1121,3 +1121,14 @@ input[type="password"]::placeholder { white-space: nowrap; overflow: hidden; tex
     min-height: 28px; padding: 4px 8px; font-size: 11px; border-radius: 6px;
     border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
 }
+
+/* Phase-4 §7: DB BRAIN titles and keys wrap on a 390 px phone instead of
+   clipping (BRAIN_GENERATIO, MUTATIONS_APPLI, Kenyon_C, TOP MBONS …). */
+@media (max-width: 480px) {
+  #view-brains .kv { flex-wrap: wrap; }
+  #view-brains .kv span, #view-brains .kv b {
+    overflow-wrap: anywhere; white-space: normal; min-width: 0; }
+  #view-brains .panel-h { overflow-wrap: anywhere; white-space: normal; }
+  #view-brains .hub { overflow-wrap: anywhere; max-width: 100%; }
+  #view-brains .blk-matrix th.cls-name { white-space: normal; word-break: break-word; }
+}
