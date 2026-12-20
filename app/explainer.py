@@ -177,12 +177,22 @@ def _tp_sl_block(ctx: dict) -> str:
                 tp_f = float(tps[0].get("level") or ctx.get("tp") or 0.0)
             except (TypeError, ValueError):
                 sl_f = entry_f = tp_f = 0.0
+            # Phase-3 (1): on a locked card the TP is the LOCK's own TP, not
+            # the first sub-target; the ratio comes from one LockSnapshot
+            # built from (lock_id, side, entry, tp, sl) — same number as
+            # the card header and the chart.
+            if from_lock and ctx.get("tp"):
+                tp_f = float(ctx.get("tp"))
+            from app.lock_snapshot import LockSnapshot as _LS
+            _snap = _LS.build(lock_id=ctx.get("lock_id"),
+                              side=("BUY" if direction > 0 else "SELL"),
+                              entry=entry_f, tp=tp_f, sl=sl_f) \
+                if direction else None
             ordered = (sl_f < entry_f < tp_f if direction > 0
                        else tp_f < entry_f < sl_f if direction < 0
                        else None)
-            if ordered:
-                actual = (abs(tp_f - entry_f)
-                          / max(abs(entry_f - sl_f), 1e-12))
+            if ordered and _snap is not None:
+                actual = _snap.ratio()
                 tail = ("from the active lock's sealed levels" if from_lock
                         else "from this call's own entry/TP/SL")
                 lines.append(

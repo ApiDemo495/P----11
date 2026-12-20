@@ -676,6 +676,17 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
            next((r["text"] for r in reasons if r["kind"] == "for"),
                 "the payoff arithmetic is fine and nothing measured "
                 "argues against this side"))
+    # ── Phase-3 (3): NEGATIVE REPLAY EV never prints as a green WORTH IT ──
+    # A measured replay expectancy below zero (any measured windows) makes
+    # the card NOT worth it, whatever the score. The label states the number
+    # and that the 2:1 payoff is only theoretical.
+    _neg_ev = (exp_bps is not None and int(exp_n or 0) >= 1
+               and float(exp_bps) < 0.0)
+    if _neg_ev:
+        worth = False
+        why = (f"replay EV is {float(exp_bps):+.1f} bp per window over "
+               f"{int(exp_n)} windows — the 2:1 payoff is theoretical, "
+               f"not realised")
     # ── STAGE-2.4 SPLIT-EDGE ROUTING (subsystem-4A) ──────────────────
     # A split directional edge — confidence below 0.40, or three-plus
     # against-reasons whose weight outweighs the case FOR — is a coin
@@ -713,8 +724,16 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
                         f"{_sug or 'hedged'} sleeve instead of an "
                         f"unhedged coin flip"),
             }
+    _r_theo = float(ratio) if (ratio and float(ratio) > 0) else 2.0
+    _label = "WORTH IT" if worth else "NOT WORTH IT"
+    if _neg_ev:
+        _label = (f"⚠ NEGATIVE REPLAY EV ({float(exp_bps):.1f} bp) — "
+                  f"theoretical {_r_theo:.2f}:1 only")
     result = {"worth": bool(worth),
-              "label": "WORTH IT" if worth else "NOT WORTH IT",
+              "label": _label,
+              "ev_negative": bool(_neg_ev),
+              "replay_ev_bps": (round(float(exp_bps), 2)
+                                if exp_bps is not None else None),
               "score": round(score, 4),
               "breakeven": breakeven,
               "why": why,

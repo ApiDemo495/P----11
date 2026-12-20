@@ -210,8 +210,8 @@ def _recheck_prediction(*, direction: int, conf: float, floor: float,
          f"with this {'BUY' if direction > 0 else 'SELL'}"
          + (f" — for: {', '.join(agreeing)}" if agreeing else "")
          + (f"; against: {', '.join(disagreeing)}" if disagreeing else "")
-         + " (a head-count of subsystem votes, 3 of 5 = agreement; it is "
-           "not a price target)")
+         + f" (a head-count of {len(voters)} subsystem votes; "
+           f"{3} or more agreeing = agreement; it is not a price target)")
         if direction else "no direction to agree with",
         0.45, credit=(min(1.0, n_agree / 4.0) if direction else 0.0))
     add("strong opposing price action", not pa_conflict,

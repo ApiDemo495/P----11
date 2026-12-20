@@ -1693,7 +1693,9 @@ function chopChip(tf, dir) {
         // When the call flows against the drift, the chip says so in the
         // same breath — one sentence, one story.
         const _ds = r.drift_sign || 0;
-        const _contra = (_ds && dir && (_ds > 0) !== (dir > 0))
+        // Phase-3 (4): no manual ANALYSE yet ⇒ no call exists to flow against
+        const _hasCall = !!(S.lastAnalyse || S.autoPredict === true);
+        const _contra = (_hasCall && _ds && dir && (_ds > 0) !== (dir > 0))
           ? ` — your ${dir > 0 ? "BUY" : "SELL"} call flows against this drift on purpose (the measured fade wins 56.2% vs 46.0% for the chase)`
           : "";
         return `<span class="chip-neutral" title="${title}">◌ no clear regime — neither impulse nor range (ER ${num(r.metrics?.er30)}, z ${num(r.metrics?.drift_z)})${_ds ? ` · drift leans ${_ds > 0 ? "up" : "down"} only` : ""}${_contra}</span>`;
@@ -1797,14 +1799,59 @@ function worthBoxHtml(w) {
     `<div class="wr wr-${esc(x.kind || "info")}">` +
     `${x.kind === "for" ? "▲" : x.kind === "against" ? "▼" : "·"} ` +
     `${esc(x.text)}</div>`).join("");
-  return `<div class="worth-box ${w.worth ? "worth-yes" : "worth-no"}" style="grid-column:1/-1">
-    <div class="worth-head">${w.worth ? "✅" : "⛔"} <b>${esc(w.label)}</b>${tierPassBadge(w)}
+  // Phase-3 (3): a negative replay EV is an amber warning, never a green tick
+  const _icon = w.ev_negative ? "⚠" : (w.worth ? "✅" : "⛔");
+  return `<div class="worth-box ${w.worth && !w.ev_negative ? "worth-yes" : "worth-no"}" style="grid-column:1/-1">
+    <div class="worth-head">${_icon} <b>${esc(w.label)}</b>${tierPassBadge(w)}
       ${w.breakeven != null ? `<span class="worth-be">break-even ${Math.round(w.breakeven * 100)}% wins</span>` : ""}
       <span class="worth-be">score ${fx(w.score ?? 0, 2)}</span>${(w.route && w.route.kind === "sleeve") ? ` <span class="worth-be" title="${esc(String(w.route.why || ""))}">⚖ routes to ${esc(String(w.route.sleeve || "sleeve"))} sleeve</span>` : ""}</div>
     <div class="worth-why">${esc(w.why || "")}</div>
     ${reasons ? `<div class="worth-reasons">${reasons}</div>` : ""}
   </div>${tierWaitHtml(w)}`;
 }
+// ── Phase-3 (2): locked-entry R:R vs live-spot R:R, drift warning, 0.01 BTC
+// P&L preview. Reads the server's ONE lock snapshot (app/lock_snapshot.py);
+// the ratio is recomputed here from (entry, tp, sl) — never typed.
+const TP1_WARN_KEY = "p11.tp1WarnBelow1R";
+function tp1WarnOn() { return localStorage.getItem(TP1_WARN_KEY) !== "0"; }
+function lockRrRows(res, a) {
+  const s = res && res.lock_snapshot;
+  if (!s || !(s.entry > 0) || !(s.tp > 0) || !(s.sl > 0)) return "";
+  const sign = s.side === "BUY" ? 1 : -1;
+  const risk = Math.abs(s.entry - s.sl);
+  if (!(risk > 0)) return "";
+  const ratio = Math.abs(s.tp - s.entry) / risk;
+  const spot = a && Number(a.price) > 0 ? Number(a.price) : null;
+  const rLive = spot != null ? sign * (s.tp - spot) / (sign * (spot - s.sl)) : null;
+  const QTY = 0.01;
+  const pnl = (px) => ({
+    tp: sign * (s.tp - px) * QTY,
+    sl: sign * (s.sl - px) * QTY,
+  });
+  const pl = pnl(s.entry);
+  const ps = spot != null ? pnl(spot) : null;
+  const money = (v) => `${v >= 0 ? "+" : "−"}$${Math.abs(v).toFixed(2)}`;
+  const warn = tp1WarnOn() && rLive != null && rLive < 1.0
+    ? ` <span class="acc-warn" style="font-size:11px">⚠ drift: live spot leaves TF-TP only ${rLive.toFixed(2)}R (< 1.00R) — the locked pair still stands</span>`
+    : "";
+  const stale = res.levels_trusted === false
+    ? ` <span class="acc-warn" style="font-size:11px">⚠ STALE levels — re-analyse before acting</span>` : "";
+  const toggle = `<label class="dim" style="font-size:11px"><input type="checkbox" id="tp1-warn-toggle" ${tp1WarnOn() ? "checked" : ""}> warn when TP1 &lt; 1.0R</label>`;
+  return `<div class="kv"><span>R:R — locked vs live</span><b>TF-TP · ${ratio.toFixed(2)}R full `
+    + `<span class="dim" style="font-size:11px">locked entry ${px(s.entry)}</span>`
+    + ` · ${rLive != null ? `<span title="live spot ${px(spot)}">${rLive.toFixed(2)}R live</span>` : "live —"}`
+    + `${warn}${stale}</b></div>`
+    + `<div class="kv"><span>${QTY} BTC P&amp;L preview</span><b>`
+    + `locked ${money(pl.tp)} TP / ${money(pl.sl)} SL`
+    + (ps ? ` <span class="dim" style="font-size:11px">· from spot ${px(spot)}: ${money(ps.tp)} TP / ${money(ps.sl)} SL</span>` : "")
+    + ` <span class="dim" style="font-size:11px">USDT, fees excluded</span></b></div>`
+    + `<div class="kv"><span>settings</span><b>${toggle}</b></div>`;
+}
+document.addEventListener("change", (e) => {
+  if (e.target && e.target.id === "tp1-warn-toggle") {
+    localStorage.setItem(TP1_WARN_KEY, e.target.checked ? "1" : "0");
+  }
+});
 function renderHero() {
   const tf = S.focusTf;
   const a = S.snap?.assets?.[S.symbol] || {};
@@ -1856,7 +1903,11 @@ function renderHero() {
   // rejects. `verdict` is the sealed answer written with the prediction lock.
   const gateOk = cyc?.gate_ok ?? res.gate_ok ?? issued;
   const prov = !!cyc?.provisional;
-  const verdict = verdictOf(cyc, res);
+  // Phase-3 (4): true standby — before a manual ▶ ANALYSE (AUTO off) the
+  // verdict line must not print ISSUED/LOCK for a card nobody requested.
+  const verdict = (!S.autoPredict && !S.lastAnalyse && !S.analyseRunning)
+    ? "standby — background warmup, not a call"
+    : verdictOf(cyc, res);
   const lockedId = cyc?.prediction_lock?.id || res?.prediction_lock?.id || "";
   const heroEntry = cyc?.entry ?? res.entry ?? res.lock?.price ?? null;
   const heroSl = cyc?.sl ?? res.sl ?? null;
@@ -2032,7 +2083,7 @@ function renderHero() {
         // The displayed ratio is derived from the same target and stop shown
         // on this card; browser code never repairs the prediction.
         return `<div class="kv"><span>TP:SL ratio</span><b>${rr.toFixed(2)}:1 <span class="dim" style="font-size:11px">(${src} ${px(tgt)} vs stop ${px(heroSl)} from entry ${px(heroEntry)})</span>${_warn}${_contractNote}</b></div>`;
-      })()}`;
+      })()}${lockRrRows(res, a)}`;
   }
   // TP ladder — the TF's own horizon ALWAYS first (user rule)
   // provisional card / missing cycles: fall back to the measured preview
@@ -3306,7 +3357,7 @@ function onAnalyseDone(msg) {
         const agree = ks.filter(k => v[k] && dirS && (v[k] > 0) === (dirS > 0));
         const names = { fused: "fused score", spillover: "cross-asset spillover", structure: "price structure", physics: "physics", emotion: "emotion", flow: "money flow", news: "news" };
         return `<div class="an-plain">📖 <b>what the systems say, in plain words:</b> ${agree.length} of ${ks.length} independent subsystem checks lean <b>${esc(r.signal || "?")}</b> (${agree.map(k => names[k] || esc(k)).join(", ") || "none"})${agree.length < ks.length ? ` — the rest lean the other way or stay neutral` : ""}. ${agree.length >= 3 ? "Most systems agree: a normal-strength call." : "Few systems agree: a weak call carried by one or two sources — the worth-it box above prices that in."}</div>`; })()}
-      <div class="an-w">weightage for ${msg.symbol} (per-asset mix): ${(r.weightage || []).map(w => `F${w.id} <b>${w.w}</b>`).join(" · ")}<br/><span class="dim">${esc(r.weightage_note || "")}</span></div>
+      <div class="an-w">weightage for ${msg.symbol} (per-asset mix): ${(r.weightage || []).map(w => `F${w.id}${w.name ? ` <span class="dim">${esc(w.name)}</span>` : ""} <b>${w.w}</b>`).join(" · ")}<br/><span class="dim">${esc(r.weightage_note || "")}</span></div>
       <div class="an-ai">AI review — ${esc(aiLine)}</div>
       ${r.recheck ? `<div class="an-recheck" style="margin-top:6px;font-size:11.5px">
         <b class="${r.recheck.passed ? "acc-up" : "acc-dn"}">${esc(r.recheck.verdict)}</b>

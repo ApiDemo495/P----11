@@ -8,6 +8,16 @@ import cycle).
 from __future__ import annotations
 
 
+def _fnames_short(fid) -> str:
+    """Short human name for a formula id (Phase-3: shown beside F101 etc.)."""
+    try:
+        from .formulas import FORMULA_NAMES
+        n = FORMULA_NAMES.get(int(fid))
+    except (TypeError, ValueError, ImportError):
+        n = None
+    return str(n)[:40] if n else f"F{fid}"
+
+
 def start_analyse(self, symbol: str, tf: str = "tf1",
                   source: str = "manual",
                   request_id: str | None = None,
@@ -1456,7 +1466,9 @@ async def _analyse_body(self, job: dict) -> None:
                                 and not cyc.sl_observed and not cyc.pending_reset
                                 and getattr(self.feed, "mode", None) == "binance")}
                            ),   # preview is never executable
-            "weightage": [{"id": str(k), "w": round(v, 5)}
+            # Phase-3 (3): short names beside the ids (F101, F97, F102 …)
+            "weightage": [{"id": str(k), "w": round(v, 5),
+                           "name": _fnames_short(k)}
                           for k, v in top_w],
             "weightage_note": ("per-asset, per-timeframe weights — "
                                "every asset analyses with its own mix"),
@@ -1620,6 +1632,20 @@ async def _analyse_body(self, job: dict) -> None:
                 calibrated_n=int(_tgate2.get("base_n") or 0),
                 cutoff_pass=_tgate2.get("cutoff_passed"),
                 cutoff=_tgate2.get("cutoff"))
+            # Phase-3 (1): ONE immutable lock snapshot for the whole card —
+            # header, left column, WHY views, chart and position size all
+            # read (lock_id, side, entry, tp, sl) from here; TP:SL is derived.
+            try:
+                from .lock_snapshot import LockSnapshot as _LSnap
+                _snap_obj = (_LSnap.build(
+                    lock_id=(locked_call or {}).get("lock_id"),
+                    side=("BUY" if int(direction or 0) > 0 else "SELL"),
+                    entry=entry_used, tp=_pub_tp, sl=_pub_sl)
+                    if int(direction or 0) in (1, -1) else None)
+                final["lock_snapshot"] = (_snap_obj.to_dict(spot=price)
+                                          if _snap_obj is not None else None)
+            except (TypeError, ValueError):
+                final["lock_snapshot"] = None
             # Part-4 (1): stamp the ORDER-floor verdict for the
             # execution path (engine.execution_eligible). ON mode is
             # the tier's own certified clearance; OFF mode carries the
