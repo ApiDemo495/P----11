@@ -359,3 +359,45 @@ def test_four_brains_run_on_real_flywire_neurons():
     assert "synthetic graph (real circuit not ready" in brain
     js = (root / "static" / "app.js").read_text()
     assert "real neurons" in js and "real synapses" in js
+
+
+# ------------------------------------------------- CCSv2 scale regression
+def test_ccsv2_is_scale_free_and_never_pins_the_rails(brain):
+    """Audit 2026-12-20: ccsv2 fed RAW MBON accumulation sums (O(100))
+    into tanh, so any real imbalance printed exactly ±1.0000 — a sign
+    with no magnitude (F-formula panel: CCSV2 -1.0000 saturation). The
+    readout now normalizes by the same denom pass_mb's `balance` uses
+    and bounds the LH boost, so the value keeps its discrimination."""
+    n = brain.n_channels()
+    values = [0.0] * n
+    values[0], values[1] = 0.8, -0.5
+    brain.vote(values)                       # sets _last_values
+    # 1) real pass never pins the rails
+    out = brain.ccsv2()
+    assert out["zero_reasons"] is None
+    assert -1.0 < out["value"] < 1.0
+    assert abs(out["value"]) < 0.9995, out["value"]
+    # 2) a rigged extreme imbalance (the old bug's exact signature:
+    #    avoid ≫ approach with large LH) must not saturate either
+    rigged = {"ok": True, "approach": 25.0, "avoid": 480.0, "lh": 90.0,
+              "balance": -0.9, "ms": 1.0, "kc_act": None,
+              "kc_active_hop1": 0, "kc_active_final": 0}
+    orig = brain.pass_mb
+    brain.pass_mb = lambda rates, *a, **k: dict(rigged)
+    try:
+        out2 = brain.ccsv2()
+    finally:
+        brain.pass_mb = orig
+    assert out2["zero_reasons"] is None
+    assert out2["value"] < 0.0                 # avoid-heavy stays negative
+    assert out2["value"] > -1.0                # but never the -1 rail
+    assert round(out2["value"], 4) != -1.0
+    # 3) antisymmetry of the normalised readout: mirrored MBON sums
+    #    mirror the value (scale-free consensus, sign is the story)
+    rig_pos = dict(rigged, approach=480.0, avoid=25.0)
+    brain.pass_mb = lambda rates, *a, **k: dict(rig_pos)
+    try:
+        out3 = brain.ccsv2()
+    finally:
+        brain.pass_mb = orig
+    assert abs(out3["value"] + out2["value"]) < 1e-9

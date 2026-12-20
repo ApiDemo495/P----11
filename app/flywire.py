@@ -1426,8 +1426,9 @@ class FlyWireBrain:
 
     # -------------------------------------------------------- formulas
     def ccsv2(self) -> dict:
-        """Circuit consensus: tanh(LH_approach − LH_avoid) over the MB
-        pass on the current input (signed brain formula)."""
+        """Circuit consensus: normalized tanh of the MBON approach/avoid
+        imbalance over the MB pass, magnitude-boosted by LH activity
+        (signed brain formula, scale-free — never saturates at ±1.0000)."""
         if self.state != "ready":
             return {"value": 0.0, "zero_reasons": "brain absent",
                     "kind": "signed"}
@@ -1444,13 +1445,25 @@ class FlyWireBrain:
         # LH readout classified by its own neurotransmitter balance:
         # reuse approach/avoid from MBONs + LH activity as magnitude
         lh = float(r.get("lh", 0.0))
-        signed = math.tanh((r["approach"] - r["avoid"])
-                           * (1.0 + lh))
+        # Scale-free consensus (audit 2026-12-20): approach/avoid are raw
+        # MBON accumulation sums (O(100) on a real pass), so feeding
+        # (approach − avoid)·(1+lh) straight into tanh saturated the
+        # readout at exactly ±1.0000 for ANY real imbalance — the value
+        # carried a sign and no magnitude. Normalize by the same denom
+        # pass_mb's own `balance` uses, and bound the LH magnitude boost
+        # to [0, 1) so the tanh input stays inside (−4, 4): the readout
+        # keeps its discrimination instead of pinning at the rails.
+        denom = abs(r["approach"]) + abs(r["avoid"]) + 1e-9
+        bal = 2.0 * (r["approach"] - r["avoid"]) / denom      # (−2, 2)
+        lh_n = max(0.0, lh / (1.0 + abs(lh)))                 # [0, 1)
+        signed = math.tanh(bal * (1.0 + lh_n))
         return {"value": round(signed, 6), "kind": "signed",
                 "zero_reasons": None,
                 "trace": [{"label": "approach", "value": r["approach"]},
                           {"label": "avoid", "value": r["avoid"]},
-                          {"label": "lh", "value": lh}]}
+                          {"label": "lh", "value": lh},
+                          {"label": "balance (norm)", "value": round(bal, 6)},
+                          {"label": "lh_norm", "value": round(lh_n, 6)}]}
 
     def kcae(self) -> dict:
         """Kenyon-cell assembly entropy over the last 10 evaluations —

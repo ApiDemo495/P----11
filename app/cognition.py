@@ -420,7 +420,7 @@ def _assumptions(res: dict, store: dict, comp: dict) -> list[dict]:
     add("no two sources are secretly the same source", True,
         "sources are counted independently here, but correlation is not "
         f"re-estimated: above \u03c1\u2248{CIRCULAR_RHO} two 'independent' "
-        "readings can be one")
+        "readings can be one and the same source.")
 
     em = (store.get("emotions") or {}).get(res.get("_tf") or "") or \
         (res.get("emotion") or {})
