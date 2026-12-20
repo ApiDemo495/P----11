@@ -1072,6 +1072,16 @@ class MarketFeed:
         accepted: dict[str, dict[int, tuple]] = {s: {} for s in SYMBOL_ORDER}
         source = f"{provider}-rest"
 
+        def _absorb_bars(rows, have, w0, w1, src):
+            """Pure filter: bars inside the window, not already held, valid."""
+            out = []
+            for stamp, o, h, l, c, v in rows:
+                ms = stamp * 60_000
+                if (w0 <= ms < w1 and stamp not in have
+                        and _valid_ohlcv(stamp, o, h, l, c, v)):
+                    out.append((stamp, o, h, l, c, v, src))
+            return out
+
         async with httpx.AsyncClient(timeout=_backfill_timeout_s()) as client:
 
             async def one(sym: str, ex: str, w0: int, w1: int) -> None:
@@ -1082,7 +1092,11 @@ class MarketFeed:
                         async with sem:
                             r = await client.get(url)
                         r.raise_for_status()
-                        rows = parser(r.json())
+                        # Phase-2b: parse + bar filter on a worker thread —
+                        # 6.5k-bar payloads were blocking the event loop
+                        # (asyncio debug: 2–4 s single steps).
+                        data = r.json()
+                        rows = await asyncio.to_thread(parser, data)
                         last = None
                         break
                     except Exception as exc:  # noqa: BLE001 — venue/429
@@ -1090,11 +1104,10 @@ class MarketFeed:
                         await asyncio.sleep(0.6 * (attempt + 1))
                 if last is not None:
                     raise last
-                for stamp, o, h, l, c, v in rows:
-                    ms = stamp * 60_000
-                    if (w0 <= ms < w1 and stamp not in accepted[sym]
-                            and _valid_ohlcv(stamp, o, h, l, c, v)):
-                        accepted[sym][stamp] = (stamp, o, h, l, c, v, source)
+                fresh = await asyncio.to_thread(
+                    _absorb_bars, rows, accepted[sym], w0, w1, source)
+                for row in fresh:
+                    accepted[sym][row[0]] = row
 
             results = await asyncio.gather(*(
                 one(sym, ex, w0, w1)

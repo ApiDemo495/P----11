@@ -82,6 +82,16 @@ from starlette.middleware.gzip import GZipMiddleware as _GZipMiddleware
 app.add_middleware(_GZipMiddleware, minimum_size=1024)
 
 
+def _vault_save_all() -> None:
+    engine.learning.save(engine)
+    engine.cci.save()
+    engine.physics.save()
+    engine.forward.save()
+    engine.genesis.save()
+    engine.vault_last_write = time.time()
+    engine.hindsight()          # reads rings; keeps payload warm
+
+
 async def _vault_loop() -> None:
     """§9 state vault (E-7): persist learned state every 30s — formula
     states, hindsight rows, meta/forward fits, outcomes, brain weights —
@@ -89,13 +99,9 @@ async def _vault_loop() -> None:
     while True:
         try:
             await asyncio.sleep(30.0)
-            engine.learning.save(engine)
-            engine.cci.save()
-            engine.physics.save()
-            engine.forward.save()
-            engine.genesis.save()
-            engine.vault_last_write = time.time()
-            engine.hindsight()          # reads rings; keeps payload warm
+            # Phase-2b: the saves are blocking disk + JSON work — run them on a
+            # worker thread, not the event loop (they froze reads for seconds).
+            await asyncio.to_thread(_vault_save_all)
         except asyncio.CancelledError:
             raise
         except Exception:
