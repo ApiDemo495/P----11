@@ -1097,8 +1097,12 @@ function renderBranches() {
   const lastP = hist.length ? hist[hist.length - 1].p : (b.entry || a.price || 0);
   // ── plain-English takeaway: the panel must answer "so what?" ──
   const fanEnd = (b.fan && b.fan.length) ? b.fan[b.fan.length - 1] : null;
-  const pT = Math.round((b.p_target_cond ?? b.p_target ?? 0) * 100);
+  // Headline replay odds (same measure as the P(TARGET BEFORE STOP) card).
+  // The similar-setups figure is quoted separately, never mixed in here.
+  const pT = Math.round((b.p_target ?? 0) * 100);
   const pS = Math.round((b.p_stop ?? 0) * 100);
+  const pCond = b.p_target_cond != null ? Math.round(b.p_target_cond * 100) : null;
+  const condTxt = pCond != null ? ` Similar setups matched on momentum+vol: ${pCond}% (N=${b.n_cond ?? "?"}).` : "";
   const medTxt = fanEnd && Number.isFinite(fanEnd.q50)
     ? `most likely price at the ${Math.round((b.rem_s || 0) / 60) || TF_META[S.focusTf].mins}-minute mark is <b>${px(fanEnd.q50)}</b>` : "";
   const rangeTxt = fanEnd && Number.isFinite(fanEnd.q25) && Number.isFinite(fanEnd.q75)
@@ -1109,10 +1113,10 @@ function renderBranches() {
       : pS >= 60 ? `favours the STOP (${pS}% stop first vs ${pT}% target first)`
         : `is a coin-flip (${pT}% target first vs ${pS}% stop first)`;
     const resolvedTxt = b.resolved
-      ? `<b class="acc-warn">${esc(b.resolved.barrier || "barrier observed")}</b> — this window is already decided, so P(target first) is a fact (${pT}%), not a forecast. `
+      ? `<b class="acc-warn">${esc(b.resolved.barrier || "barrier observed")}</b> — this window is already decided on the simulated tape (a recorded touch, not verified against live prices), so P(target first) is a recorded outcome (${pT}%), not a forecast. `
       : "";
     tk.innerHTML = `<b>IN PLAIN ENGLISH</b> — ${resolvedTxt}from ${b.entry ? px(b.entry) : "entry"} with TP ${b.tp ? px(b.tp) : "—"} and SL ${b.sl ? px(b.sl) : "—"}, `
-      + `the measured path ${verdict}. ${medTxt ? medTxt + "; " : ""}${rangeTxt ? rangeTxt + " — the shaded bands below show the full 10th–90th percentile spread. " : ""}`
+      + `the measured path ${verdict}.${condTxt} ${medTxt ? medTxt + "; " : ""}${rangeTxt ? rangeTxt + " — the shaded bands below show the full 10th–90th percentile spread. " : ""}`
       + `<span class="dim">${b.method === "empirical-first-touch" ? `Measured on ${b.n} replayed windows of this asset's own tape, not a model guess.` : b.n ? `Measured on ${b.n} windows (${esc(b.fan_basis || "all windows")}).` : "Thin tape — this is a driftless approximation until 20+ windows can be replayed."}</span>`;
   }
   // ── zones: green TARGET band (price → TP), red STOP band (price → SL) ──
