@@ -1461,9 +1461,14 @@ class MarketFeed:
                       or (arch[0] if arch else None)
                       or SIM_BASE_PRICES[sym])
             self._sim_anchor[sym] = anchor
+            prev_src = self._sim_anchor_src.get(sym)
             if quotes.get(sym):
                 self._sim_anchor_src[sym] = "LIVE · REST snapshot"
-            elif delivered or self._sim_anchor.get(sym) or tape_close:
+            elif delivered:
+                self._sim_anchor_src[sym] = "last real tape (live)"
+            elif self._sim_anchor.get(sym) and prev_src:
+                pass                       # carried anchor keeps its own label
+            elif tape_close:
                 self._sim_anchor_src[sym] = "last real tape"
             elif arch:
                 self._sim_anchor_src[sym] = (
