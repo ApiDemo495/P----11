@@ -452,7 +452,7 @@ node --check static/app.js
 <li>Groq and OpenRouter free-tier slots were already present in <code>app/agents.py</code>; they are documented in <code>API_SETUP.md</code> section 7.</li>
 <li>UNVERIFIED: the browser check at 390×844 shows the INITIAL ANALYSIS overlay and horizontal clipping of the header cards; this is not fixed.</li>
 </ul>
-<h5>Live-feed bridge (Phase 1, commit <code>c67b80c</code>; gate on <code>a652b13</code>)</h5>
+<h5>Live-feed bridge (Phase 1, commit <code>c67b80c</code>; gate receipt on <code>62ff6d7</code>)</h5>
 <ul>
 <li>BRIDGED: the public REST ladder is wired into the feed backfill (the feed&#x27;s per-request client timeout is 20 s; the 3–4 s budget applies to the <code>/api/health</code> probe only), in this order: <code>data-api.binance.vision</code> → Coinbase Exchange (the Advanced Trade fallback is NOT implemented: STILL-BROKEN, no code path) → Kraken (<code>XBTUSD</code>, <code>ETHUSD</code>, <code>SOLUSD</code>, <code>PAXGUSD</code>; BNB has no verified Kraken pair and stays absent) → OKX → Bybit V5 → KuCoin → <code>api.binance.com</code> last. Each venue is normalised to <code>[ts, o, h, l, c, v]</code> in epoch seconds and ascending order. Field orders are checked against the venue docs: Kraken OHLC is <code>[time, o, h, l, c, vwap, vol, count]</code> (the last row is the forming candle and is dropped); KuCoin candles are <code>[time, o, CLOSE, h, l, vol, turnover]</code>, newest first.</li>
 <li>BRIDGED: the header button reads <code>● LIVE FEED</code>. The badge shows <code>● LIVE · &lt;venue&gt;</code> for the first reachable venue. The sidebar <code>LIVE FEED</code> table lists each venue&#x27;s exact code and latency, fed from <code>/api/health</code> → <code>market_venues</code> without blocking.</li>
@@ -460,6 +460,13 @@ node --check static/app.js
 <li>BRIDGED: the SIM anchor chain is live REST snapshot → last real tape → <b>archive</b> (<code>backtest/cache/{SYM}_1h.csv</code>, last close, tagged <code>ARCHIVE-ANCHORED SIM (close … UTC)</code>) → static base (<code>SIM · fallback</code>). The ±15 % clamp is unchanged.</li>
 <li>FIXED: Price Action prints <code>SOURCE Δ = N/A (SIM)</code> on the simulated tape, not <code>SINGLE-SOURCE</code>.</li>
 <li>Tests: <code>tests/test_venue_adapters.py</code> (16 tests: adapters, field orders, URL construction, probe codes 200 / 451 / 403 / timeout / <code>000</code>, proxy modes, archive anchor). All HTTP is mocked.</li>
+<li>STILL-BROKEN: Coinbase Advanced Trade fallback is not implemented (no code path). BNB has no Kraken pair, so BNB bars come from the other rungs only.</li>
+<li>STILL-BROKEN (test isolation): <code>tests/test_meta_router.py::test_engine_router_flips_off_and_spares_on</code> fails in the full ordering but passes alone and after <code>test_engine.py</code>. The router is a process-wide singleton that other tests write into.</li>
+<li>Gate receipt (<code>62ff6d7</code>, code identical to <code>24abcff</code> apart from one label line): <code>p5_live_verify</code> 14/14 after the warm replay (<code>fresh-sim</code>, 2160 h, 1100 windows, 68 graded). Probes: <code>/api/health</code> 200 (0.30 s), <code>/api/snapshot</code> 200 (2.3 s), <code>/api/price-action/BTC</code> 200 (2.9 s), <code>/api/candles</code> 200 (67 ms), <code>/api/trading/status</code> 200 (120 ms). Zero <code>/v1/models</code> 404s in the boot log. Venue probe: all nine venues <code>000 ConnectError</code> (88–232 ms).</li>
+<li>Full offline pytest on <code>24abcff</code>: 1701 passed, 2 failed, 6 skipped. The failures are <code>test_tp4_locked_and_tp23_pending_at_lock</code> (owned by Phase 5) and the router test above.</li>
+<li>Ruff: repo total 1657 (target ≤1658; <code>de5a675</code> was 1661). The touched files carry no new findings.</li>
+<li>Browser 390×844 (<code>scripts/browser_check.mjs</code>, all 11 tabs): zero page or console errors. The dashboard reports 86 clipped elements, mostly the header strip running past the right edge (the BNB card). The baseline could not be compared fairly, because its screenshot was taken under the boot overlay. Treat it as the pre-existing header-clipping issue, which is not fixed.</li>
+<li>ENV-BLOCKED: <code>hydrate_cache.yml</code> cannot be dispatched until this branch is merged to the default branch. Not merged, per instructions.</li>
 </ul></article><article><h1 class="doc-title">API_SETUP.md</h1><h3>API Setup Guide</h3>
 <h4>1. Gemini API (Primary Agent)</h4>
 <p>1. Go to https://aistudio.google.com/app/apikey</p>
