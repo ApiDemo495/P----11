@@ -1113,7 +1113,7 @@ function renderBranches() {
       : pS >= 60 ? `favours the STOP (${pS}% stop first vs ${pT}% target first)`
         : `is a coin-flip (${pT}% target first vs ${pS}% stop first)`;
     const resolvedTxt = b.resolved
-      ? `<b class="acc-warn">${esc(b.resolved.barrier || "barrier observed")}</b> — this window is already decided on the simulated tape (a recorded touch, not verified against live prices), so P(target first) is a recorded outcome (${pT}%), not a forecast. `
+      ? `<b class="acc-warn">${esc(b.resolved.barrier || "barrier observed")}</b> — this window is already decided: a recorded touch on the <b>simulated tape</b> (not live-price verified), so P(target first) is a recorded outcome (${pT}%), not a forecast. `
       : "";
     tk.innerHTML = `<b>IN PLAIN ENGLISH</b> — ${resolvedTxt}from ${b.entry ? px(b.entry) : "entry"} with TP ${b.tp ? px(b.tp) : "—"} and SL ${b.sl ? px(b.sl) : "—"}, `
       + `the measured path ${verdict}.${condTxt} ${medTxt ? medTxt + "; " : ""}${rangeTxt ? rangeTxt + " — the shaded bands below show the full 10th–90th percentile spread. " : ""}`
@@ -2012,7 +2012,7 @@ function renderHero() {
           || (S.lastAnalyse && S.lastAnalyse.tape && S.lastAnalyse.tape.session)
           || null;
         if (!sess || !sess.session) return "";
-        return `<div class="kv"><span>session</span><b>${esc(sess.session)} · fade ${Number(sess.fade).toFixed(2)} · breakout ${Number(sess.breakout).toFixed(2)}<span class="dim" style="font-size:11px"> · UTC ${sess.utc_hour ?? "?"}:00 window — published label; measured gates read settlement, not clock</span></b></div>`;
+        return `<div class="kv kv-session"><span>session</span><b>${esc(sess.session)} · fade ${Number(sess.fade).toFixed(2)} · breakout ${Number(sess.breakout).toFixed(2)}<span class="dim" style="font-size:11px"> · UTC ${sess.utc_hour ?? "?"}:00 window — published label; measured gates read settlement, not clock</span></b></div>`;
       })()}
       ${worthBoxHtml(res.worth)}
       <div class="kv"><span>call</span><b class="${_standby || S.analyseRunning ? "dim" : dir > 0 ? (weak ? "flat" : "up") : dir < 0 ? (weak ? "flat" : "down") : "flat"}">${_standby ? `standby — no verified call yet · click ▶ ANALYSE ${S.symbol}` : S.analyseRunning ? "analysis running — no new call yet · results bind on completion" : dir > 0 ? "▲ BULL" : dir < 0 ? "▼ BEAR" : "● FLAT"}${(!_standby && !S.analyseRunning && weak && dir) ? "*" : ""}${conflict ? ' <span class="acc-warn" style="font-size:11px">· ungraded-free: no order routed</span>' : ""}</b></div>
@@ -3393,7 +3393,14 @@ function onAnalyseDone(msg) {
       ${(r.tps || []).length ? `<div class="an-w" style="margin:2px 0"><b>measured rungs</b> — ${r.tps.map(t => `${t.minutes}m <b>${px(t.level)}</b>`).join(" · ")}</div>` : ""}
       ${(() => { const flip = (r.trend_flip && r.trend_flip.applied) ? r.trend_flip : (r.mandate_flip || null);
         const src = r.ladder?.source || r.direction_source || "—";
-        if (!flip) return `<div class="an-cell" style="grid-column:1/-1"><div class="k">SIDE CHAIN — one decision</div><div class="v" style="font-size:11.5px;font-weight:400">${esc(src)}</div></div>`;
+        // The header label is updated in BOTH branches (it used to be
+        // written only in the flip branch, so the no-flip cell could show
+        // a stale/raw side word that contradicted the locked call). The
+        // no-flip label names the DECIDED side, taken from the same lock
+        // the card and chart render, so it can never contradict them.
+        const _decided = Number(r.prediction_lock?.direction ?? r.direction ?? 0);
+        const _decidedWord = _decided > 0 ? "BUY" : _decided < 0 ? "SELL" : "—";
+        if (!flip) return `<div class="an-cell" style="grid-column:1/-1"><div class="k">SIDE CHAIN — one decision · decided ${_decidedWord}</div><div class="v" style="font-size:11.5px;font-weight:400">the chain decided <b>${_decidedWord}</b> (${esc(src)}) — no flip: the published call and the locked call are the same side — one call, one story.</div></div>`;
         const via = flip.rule ? `mandate rule ${esc(String(flip.rule))}` : "the measured fade of the chase (the fade wins 56.2% vs 46.0% for the chase)";
         return `<div class="an-cell" style="grid-column:1/-1"><div class="k">Side-chain vote (raw, non-vetoing) — the final call differs, one decision, explained</div><div class="v" style="font-size:11.5px;font-weight:400">the chain read <b>${flip.from > 0 ? "UP" : "DOWN"}</b> (${esc(src)}) — ${via} moved the published call to <b>${flip.to > 0 ? "BUY" : "SELL"}</b>. The chain's raw read stays visible as <i>direction_raw</i>; the card, chart and lock all show the final side — one call, one story.</div></div>`; })()}
       ${(() => { const v = (r.recheck && r.recheck.voters) || {}; const ks = Object.keys(v); if (!ks.length) return "";
@@ -4302,16 +4309,25 @@ async function loadFormulas() {
           // thin sample (n < 30) — the number is shown, never implied to
           // be settled.
           const tds = TF.map(tf => {
-            const est = fwdEstimate(fwd.buckets?.[`F${fid} ${S.symbol} ${tf}`] || [],
-                                    Math.max(-1, Math.min(1, core[fid])));
+            const _v = Math.max(-1, Math.min(1, core[fid]));
+            const est = fwdEstimate(fwd.buckets?.[`F${fid} ${S.symbol} ${tf}`] || [], _v);
+            // replay-seeded grading (hydrated 1h cache walk-forward): fills
+            // buckets the live-settled table has not graded yet, and is
+            // ALWAYS tagged — it never masquerades as live settlement.
+            const estRep = fwdEstimate(fwd.buckets_rep?.[`F${fid} ${S.symbol} ${tf}`] || [], _v);
             if (!est) {
-              return `<td class="dim" title="no settled window in this bucket yet">—</td>`;
+              if (!estRep) {
+                return `<td class="dim" title="no settled window in this bucket yet">—</td>`;
+              }
+              return `<td class="fwd-pooled" title="replay-seeded from the hydrated 1h cache (not live-settled): ${estRep.exact ? `bucket ${estRep.bucket}` : `pooled ±${estRep.span}`} n=${estRep.n}">${(estRep.p * 100).toFixed(0)}%`
+                + `<span class="dim"> n${estRep.n} · replay-seeded</span></td>`;
             }
             const note = est.exact ? `bucket ${est.bucket}, n=${est.n}`
               : est.smoothed
                 ? `smoothed from ±${est.span} pooled reading, n=${est.n}`
                 : `pooled ±${est.span} reading span, n=${est.n}`;
-            return `<td title="${note}" class="${est.exact ? "" : "fwd-pooled"}">${(est.p * 100).toFixed(0)}%`
+            const repNote = estRep ? ` · replay-seeded reference n=${estRep.n} (not counted here)` : "";
+            return `<td title="${note}${repNote}" class="${est.exact ? "" : "fwd-pooled"}">${(est.p * 100).toFixed(0)}%`
               + `<span class="dim"> n${est.n}${est.exact ? "" : est.smoothed ? " · thin" : " · ±" + est.span}</span></td>`;
           }).join("");
           const cur = (fv.raw?.[fid] ?? core[fid]);
@@ -4322,7 +4338,7 @@ async function loadFormulas() {
         fwEl.innerHTML = `<table class="fwd-table"><thead><tr><th>formula ✓/✗</th><th>now</th>
           ${TF.map(tf => `<th>${tf} P(up)</th>`).join("")}</tr></thead>
           <tbody>${rows}</tbody></table>
-          <div class="hint">Forward P(up) is a walked-forward frequency from this ledger. n≥30 in the exact reading bucket → plain %; below that the reading is POOLED with neighbouring buckets (±0.5 then ±1.0) and marked, and if the whole table is still thin the cell shows a Laplace-smoothed (up+1)/(n+2) frequency tagged <b>thin</b> — never an unexplained dash. Current value beside it: superposition (§2.8).</div>`;
+          <div class="hint">Forward P(up) is a walked-forward frequency from this ledger. n≥30 in the exact reading bucket → plain %; below that the reading is POOLED with neighbouring buckets (±0.5 then ±1.0) and marked, and if the whole table is still thin the cell shows a Laplace-smoothed (up+1)/(n+2) frequency tagged <b>thin</b> — never an unexplained dash. Cells with no live-settled rows fall back to grading buckets seeded from the hydrated 1h cache, tagged <b>replay-seeded</b> (separate rows — never mixed into live-settled counts). Current value beside it: superposition (§2.8).</div>`;
       }
     } catch (e) { console.warn("forward/flat:", e); }
     // §7 genesis: pool counts, next generation, top formula + 7 metrics
@@ -4799,7 +4815,12 @@ async function loadNews() {
       if (liveNiv !== undefined) pushNiv(liveNiv);
       else if (h1 && h1.niv !== undefined) pushNiv(h1.niv);
     } catch (e) { /* status optional */ }
-    $("#nw-scope").textContent = `${S.symbol} · ${d.source || ""} · ${d.count ?? (d.items || []).length} items`;
+    const _nwItems = `${S.symbol} · ${d.source || ""} · ${d.count ?? (d.items || []).length} items`
+      + ((d.items_scored ?? null) === 0
+        ? " · SIM mode: synthetic news excluded from scoring (0 scored)"
+        : (d.items_scored != null
+          ? ` · ${d.items_scored} scored${d.simulated_items ? ` · ${d.simulated_items} synthetic listed, never scored` : ""}` : ""));
+    $("#nw-scope").textContent = _nwItems;
     const cats = d.categories || {};
     // §5.1 the AGGREGATE row is the horizon-weighted mean of the four TF
     // impacts, so it can never contradict the rows directly above it.
@@ -7212,6 +7233,11 @@ async function loadPriceAction() {
     // always-populated calibrated probabilities (never "—")
     const pC = fc.p_complete ?? fc.historical_completion_prob;
     const pW = fc.post_wr ?? fc.post_formation_win_rate;
+    // consistent decimals: both rates print the SAME 1-dp percent form the
+    // verified/decided rates use ("72.4%"), never raw 4-dp fractions
+    // (0.7244) beside rounded ones (0.7).
+    const _pct1 = v => v == null || !Number.isFinite(Number(v)) ? "—"
+      : (Number(v) * 100).toFixed(1) + "%";
     const form = fc.projected_formation || fc.projected_event || "";
     $("#pa-forecast").innerHTML =
       `<span class="kv">${form || "formation"}</span>` +
@@ -7219,8 +7245,8 @@ async function loadPriceAction() {
       `<span class="kv">(${fc.formation_at_utc || fc.projected_at_utc || ""})</span>` +
       `<span class="kv">in ${fc.formation_in_minutes ?? fc.formation_countdown_minutes ?? "—"} min</span>` +
       `<span class="kv">trigger ${trig.length ? fmt(trig[0]) + "–" + fmt(trig[1]) : "—"}</span>` +
-      `<span class="kv">p(complete) ${pC ?? "—"}</span>` +
-      `<span class="kv">post-WR ${pW ?? "—"}</span>` +
+      `<span class="kv">p(complete) ${_pct1(pC)}</span>` +
+      `<span class="kv">post-WR ${_pct1(pW)}</span>` +
       `<span class="kv">confluence ${r.pa_confluence_count ?? "—"}</span>`;
     $("#pa-score").innerHTML =
       `<span class="kv">pa_score ${r.pa_score ?? 0}</span>` +

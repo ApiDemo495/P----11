@@ -113,18 +113,33 @@ def live_engine():
     h.engine = engine
     h.feed = feed
     h.emitted = emitted
-    run(_boot(engine))
 
-    async def _freeze():
-        # determinism: the live GRC/tick loops would otherwise fire
-        # mid-test on the real 4-minute grid and re-lock the cycles
-        # the tests manufacture state on. Tests drive internals
-        # synchronously (direct _on_target_hit/_on_sl_hit calls).
+    # FLAKE FIX (test_tp4_locked_and_tp23_pending_at_lock, 10× proof):
+    # the boot used to run with the REAL wall clock and the task freeze ran
+    # in a SECOND event-loop turn — so a run straddling a 4-minute GRC edge
+    # (or a phase-deadline edge under full-suite load) could let a live
+    # settle/GRC pass manufacture target state before the cancel landed.
+    # (a) freeze time.time across the boot so the seeded tape, GRC-grid
+    #     alignment and deadline math are bit-identical every run;
+    # (b) cancel the engine tasks in the SAME coroutine, before its first
+    #     await after the lock — the 1 Hz tick loop can never interleave
+    #     between "phase=live" and the cancel.
+    import time as _time
+    _real_time = _time.time
+    _frozen = _real_time()
+    _time.time = lambda: _frozen
+
+    async def _boot_freeze():
+        try:
+            await _boot(engine)
+        finally:
+            _time.time = _real_time
         for t in engine._tasks:
             t.cancel()
         await asyncio.gather(*engine._tasks, return_exceptions=True)
         engine._tasks.clear()
-    run(_freeze())
+
+    run(_boot_freeze())
     yield h
     run(engine.stop())
 

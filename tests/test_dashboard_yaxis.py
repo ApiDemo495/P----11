@@ -71,9 +71,14 @@ def test_main_chart_draws_pa_structure_and_fetches_the_right_asset():
     # extras helper builds all four overlay kinds
     assert "function paMainChartExtras" in app
     for needle in ('label: "SWEEP"', "e.type === \"TRENDLINE\"",
-                   "e.type === \"ROLE_FLIP\"", "zones: zones.concat(_paX.zones)"):
+                   "e.type === \"ROLE_FLIP\""):
         assert needle in app, needle
-    # the branch chart model receives them
-    assert "overlays: _paX.overlays" in app
+    # Phase-5 A contract: the PA overlay BUILDER stays (the PA panel's own
+    # struct chart consumes it), but the branch cone deliberately draws
+    # ONLY price + fan + the locked triplet — pattern badges live in the
+    # PA panel, not on top of the measured outcome fan.
+    assert "PA pattern badges belong in the PA panel, not the cone" in app
+    assert "overlays: []," in app
+    assert "paMainChartExtras" in app
     # symbol/tf switches invalidate the cached report
     assert "S.paReport = null; S.paReportKey = \"\"; S.paFetchAt = 0" in app

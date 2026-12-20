@@ -79,7 +79,9 @@ def test_branch_fan_anchored_at_now():
     assert "originT: tN" in js                  # fan rooted at now (PriceChart model)
     lc = (ROOT / "static" / "LineChart.js").read_text()
     assert "levels: in-range = line + direct tag; off-scale = edge tag" in lc
-    assert '{ p: b.tp, label: "TP", color: "#26a69a", dash: true, contract: true }' in js
+    # Phase-3: the TP anchor is the LOCK's tp (_tpB), not the raw branch
+    # tp — the cone must price against the locked contract
+    assert '{ p: _tpB, label: "TP", color: "#26a69a", dash: true, contract: true }' in js
 
 
 def test_chart_labels_and_liq_filter():

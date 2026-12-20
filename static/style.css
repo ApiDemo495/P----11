@@ -100,7 +100,11 @@ code { font-family: var(--mono); background: var(--panel2); padding: 1px 5px; bo
 .kv-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 6px; }
 .kv { background: var(--panel2); border-radius: 7px; padding: 7px 10px; display: flex; flex-direction: column; gap: 2px; }
 .kv span { font-size: 11px; color: var(--dim); letter-spacing: .5px; text-transform: uppercase; }
-.kv b { font: 500 13.5px/1.2 var(--mono); }
+.kv b { font: 500 13.5px/1.2 var(--mono); overflow-wrap: anywhere; }
+/* SESSION card is one long published label: on phones give it the full
+   row width and let it wrap, instead of squeezing it into a 3-col cell. */
+.kv-session { grid-column: 1 / -1; }
+.kv-session b { line-height: 1.45; }
 .bar { position: relative; height: 6px; background: #1a1a2c; border-radius: 3px; overflow: hidden; flex: 1; min-width: 60px; }
 .bar i { display: block; height: 100%; background: var(--cyan); border-radius: 3px; transition: width .4s; }
 .bar i.pos { background: var(--green); } .bar i.neg { background: var(--red); }
@@ -713,6 +717,9 @@ canvas { max-width: 100%; }
   border: 1px solid var(--line); border-radius: 999px;
   padding: 3px 9px 3px 4px; font: 600 10px/1 var(--mono);
   letter-spacing: 0.5px; background: #101019; color: var(--dim);
+  /* never let a step pill squeeze its label down to "OBSE"/"RECA" —
+     the chain wraps instead (390px: 6 pills × full names fit in 2 rows) */
+  white-space: nowrap; flex-shrink: 0;
 }
 .mind-node i {
   display: inline-flex; align-items: center; justify-content: center;

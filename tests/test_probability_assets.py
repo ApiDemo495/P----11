@@ -57,7 +57,10 @@ def test_regime_reports_recent_and_baseline_volatility_in_bps():
 
 def test_branch_stats_is_empirical_with_n():
     src = (ROOT / "app" / "engine.py").read_text()
-    i = src.index("def branch_stats")
+    # must anchor on the METHOD itself: plain "def branch_stats" also
+    # matches "def branch_stats_cached" 35 lines earlier, which pushed the
+    # 26000-char window past the driftless-fallback literal
+    i = src.index("def branch_stats(self")
     # window widened 22000 → 26000 for the Stage-1 first-passage /
     # graded-barrier block (2026-12-09) — literals must still live
     # inside branch_stats itself, not somewhere later in the file
