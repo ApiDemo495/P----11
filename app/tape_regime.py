@@ -41,6 +41,8 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+
 #: efficiency-ratio lookback (bars)
 N = 24
 #: fast/slow volatility windows for the fluctuation intensity
@@ -128,13 +130,18 @@ def _structure_side(highs: list[float], lows: list[float],
     opposite, 0 mixed or not enough pivots."""
     ph: list[int] = []
     pl: list[int] = []
-    for i in range(2, len(highs) - 2):
-        if highs[i] >= max(highs[i - 2:i]) and highs[i] >= max(
-                highs[i + 1:i + 3]):
-            ph.append(i)
-        if lows[i] <= min(lows[i - 2:i]) and lows[i] <= min(
-                lows[i + 1:i + 3]):
-            pl.append(i)
+    # Phase-2c perf: the pivot test "≥ (or ≤) both neighbours on each side"
+    # was a Python loop over the full tape (≈1.7 s per compute_asset). It is
+    # the same comparison over shifted NumPy views; indices are identical.
+    if len(highs) >= 5:
+        _h = np.asarray(highs, dtype=np.float64)
+        _l = np.asarray(lows, dtype=np.float64)
+        _hp = _h[2:-2] >= np.maximum(np.maximum(_h[0:-4], _h[1:-3]),
+                                     np.maximum(_h[3:-1], _h[4:]))
+        _lp = _l[2:-2] <= np.minimum(np.minimum(_l[0:-4], _l[1:-3]),
+                                     np.minimum(_l[3:-1], _l[4:]))
+        ph = (np.flatnonzero(_hp) + 2).tolist()
+        pl = (np.flatnonzero(_lp) + 2).tolist()
     if len(ph) < 2 or len(pl) < 2:
         return 0
     hh = sum(1 for a, b in zip(ph[-pivots:], ph[-pivots + 1:])

@@ -391,31 +391,59 @@ def f19_pmtl(ctx) -> float:
 
     num_total = 0.0
     w_total = 0.0
-    from bisect import bisect_right as _bisect_right
     for sym, (times, prices) in ctx.others.items():
         # forward-fill `other` prices onto the target's minute grid
-        other_map: dict[int, float] = dict(zip(times, prices))
-        # Phase-4 perf: the backward search rescanned every `times` entry
-        # for each leading target minute the other asset had not reached
-        # yet (O(|T|·|times|) — 46.7 ms on the live tape). With sorted times
-        # bisect gives the same element (last time ≤ ts) in O(log n).
-        _sorted_times = all(times[i] <= times[i + 1]
-                            for i in range(len(times) - 1))
-        series: list[float] = []
-        last_val = None
-        for ts in T:
-            if ts in other_map:
-                last_val = other_map[ts]
-            if last_val is None:             # try backwards for the first point
-                if _sorted_times:
-                    _k = _bisect_right(times, ts)
-                    last_val = other_map[times[_k - 1]] if _k else None
-                else:
+        # Phase-2c perf: the forward-fill was a Python loop over every target
+        # minute (129,600 on the live tape) and the sortedness test a Python
+        # all() over the other asset's full tape — 4.1 s of the 7.6 s
+        # compute_asset call. For SORTED times the forward-fill is exactly
+        # "value at the last time <= ts" = one searchsorted; computed here in
+        # NumPy. Unsorted input keeps the original loop (same results).
+        _t_arr = np.asarray(times, dtype=np.int64)
+        _sorted_times = bool(_t_arr.size < 2
+                             or np.all(_t_arr[1:] >= _t_arr[:-1]))
+        if _sorted_times and len(_t_arr):
+            _p_arr = np.asarray(prices, dtype=np.float64)
+            # last price per distinct time (dict(zip) kept the last value):
+            # sorted input -> keep the final element of each run of equal times
+            _last = np.ones(len(_t_arr), dtype=bool)
+            _last[:-1] = _t_arr[1:] != _t_arr[:-1]
+            _ut, _uv = _t_arr[_last], _p_arr[_last]
+            # EXACT replica of the loop below: an exact key match takes its
+            # price; otherwise the last MATCHED price is carried forward; only
+            # before the first match does the backward "last key <= ts" apply.
+            _T = np.asarray(T, dtype=np.int64)
+            _pos = np.searchsorted(_ut, _T, side="left")
+            _in = _pos < len(_ut)
+            _match = np.zeros(len(_T), dtype=bool)
+            _match[_in] = _ut[_pos[_in]] == _T[_in]
+            _ar = np.arange(len(_T))
+            _ff = np.maximum.accumulate(np.where(_match, _ar, -1))
+            _vals = np.empty(len(_T), dtype=np.float64)
+            _seen = _ff >= 0
+            _vals[_seen] = _uv[_pos[_ff[_seen]]]
+            if not bool(_seen.all()):
+                # the loop sets the backward value ONCE at the first unmatched
+                # minute and carries it through the prefix (it is not
+                # recomputed per minute) — replicate that exactly.
+                _kb = int(np.searchsorted(_ut, _T[0], side="right")) - 1
+                if _kb < 0:
+                    continue                 # a target minute precedes the data
+                _vals[~_seen] = _uv[_kb]
+            series = _vals.tolist()
+        else:
+            other_map: dict[int, float] = dict(zip(times, prices))
+            series = []
+            last_val = None
+            for ts in T:
+                if ts in other_map:
+                    last_val = other_map[ts]
+                if last_val is None:
                     prior = [other_map[t] for t in times if t <= ts]
                     last_val = prior[-1] if prior else None
-            if last_val is None:
-                break
-            series.append(last_val)
+                if last_val is None:
+                    break
+                series.append(last_val)
         if len(series) != len(T) or len(series) < 4:
             continue
         ra_fwd = pct_returns(series)
@@ -423,9 +451,10 @@ def f19_pmtl(ctx) -> float:
         if len(ra) != n:
             continue
 
-        denom = math.sqrt(
-            sum(v * v for v in ra[:n]) * sum(v * v for v in rt[:n])
-        )
+        # Phase-2c: the energy terms are NumPy dots (same value to ~1e-15).
+        _ra = np.asarray(ra[:n], dtype=np.float64)
+        _rt = np.asarray(rt[:n], dtype=np.float64)
+        denom = math.sqrt(float(np.dot(_ra, _ra)) * float(np.dot(_rt, _rt)))
         if denom < EPS:
             continue
 
@@ -434,8 +463,6 @@ def f19_pmtl(ctx) -> float:
         # one vectorised dot per lag. Identical arithmetic and identical
         # tie-breaking (first lag with strictly greater |ccf| wins, because
         # the comparison below is still sequential and still strict).
-        _ra = np.asarray(ra[:n], dtype=np.float64)
-        _rt = np.asarray(rt[:n], dtype=np.float64)
         best_lag, best_ccf = 1, 0.0
         for lag in range(1, min(l_max, n - 1) + 1):
             ccf = float(np.dot(_ra[lag:], _rt[:n - lag])) / denom
