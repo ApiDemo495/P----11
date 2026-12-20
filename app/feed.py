@@ -23,6 +23,7 @@ import random
 import time
 from collections import deque
 from functools import lru_cache
+from pathlib import Path
 
 import httpx
 
@@ -49,7 +50,16 @@ BINANCE_WS_VISION = "wss://data-stream.binance.vision"
 # bottom of this file). SIM is the LAST fallback, never the first.
 BINANCE_REST_LADDER: tuple[str, ...] = (
     BINANCE_REST_VISION, BINANCE_REST, "https://data-api.binance.vision")
-FALLBACK_PROVIDERS: tuple[str, ...] = ("bybit", "okx", "coinbase")
+FALLBACK_PROVIDERS: tuple[str, ...] = (
+    "coinbase", "kraken", "okx", "bybit", "kucoin")
+# Venues whose REST endpoint ignores ``since``/window params and returns a
+# fixed recent tape (Kraken: last 720 minutes). Requested once, not per window.
+ONE_SHOT_PROVIDERS: frozenset = frozenset({"kraken"})
+# Kraken pair names (XBT, not BTC) for the symbols we track. BNB is not
+# requested from Kraken: no verified pair, so its bars stay absent.
+KRAKEN_PAIR: dict[str, str] = {
+    "BTCUSDT": "XBTUSD", "ETHUSDT": "ETHUSD",
+    "SOLUSDT": "SOLUSD", "PAXGUSDT": "PAXGUSD"}
 # SIM anchoring: the simulator may wander, but never more than ±15 % from
 # the last-known real spot (a real delivery, else the tape's last close,
 # else the historical base). A gentle pull keeps it from riding the cap.
@@ -104,7 +114,9 @@ def _family(source: str) -> str:
     # "binance"); `stats()["provider"]` carries which venue is truthful.
     if name in {"bybit", "bybit-rest", "bybit-ws",
                 "okx", "okx-rest", "okx-ws",
-                "coinbase", "coinbase-rest", "coinbase-ws"}:
+                "coinbase", "coinbase-rest", "coinbase-ws",
+                "kraken", "kraken-rest", "kraken-ws",
+                "kucoin", "kucoin-rest", "kucoin-ws"}:
         return "binance"
     if name == "sim":
         return "sim"
@@ -337,6 +349,8 @@ class MarketFeed:
         # Phase-1: last-known REAL spot per symbol (updated on every real
         # delivery) — the sim tape is capped ±SIM_ANCHOR_BAND around it.
         self._sim_anchor: dict[str, float] = {}
+        # which rung seeded each SIM anchor — shown verbatim in the UI
+        self._sim_anchor_src: dict[str, str] = {}
         self.provider = ""        # active real venue: binance|bybit|okx|coinbase
         self._poll_task: asyncio.Task | None = None
         # exchange-server physics telemetry (Chrono-Sieve-inspired gauges)
@@ -507,6 +521,7 @@ class MarketFeed:
             # band is anchored (last-known real spot per symbol).
             "provider": self.provider or None,
             "sim_anchor": dict(self._sim_anchor),
+            "sim_anchor_src": dict(getattr(self, "_sim_anchor_src", {})),
             "real_age_s": (round(now - self.last_real_delivery, 1)
                            if self.last_real_delivery else None),
             "bars": sum(len(st.times) for st in self.states.values()),
@@ -735,6 +750,8 @@ class MarketFeed:
                     for sym, ex in SYMBOLS.items():
                         if self._stop.is_set() or self.mode != "binance":
                             break
+                        if _venue_symbol(provider, ex) is None:
+                            continue
                         r = await client.get(_provider_ticker_url(provider, ex))
                         r.raise_for_status()
                         parsed = _PROVIDER_TICKER[provider](r.json())
@@ -933,17 +950,25 @@ class MarketFeed:
         the simulator keeps the tape — honestly labelled.
         """
         last_exc: Exception | None = None
-        for base in BINANCE_REST_LADDER:
-            try:
-                pushed = await self._fetch_backfill_binance(base)
-                self.provider = "binance"
-                return pushed
-            except Exception as exc:  # noqa: BLE001 — next rung
-                last_exc = exc
+        vision = BINANCE_REST_LADDER[0]
+        rest_bases = [b for b in BINANCE_REST_LADDER[1:] if b != vision]
+        try:
+            pushed = await self._fetch_backfill_binance(vision)
+            self.provider = "binance"
+            return pushed
+        except Exception as exc:  # noqa: BLE001 — next rung
+            last_exc = exc
         for provider in FALLBACK_PROVIDERS:
             try:
                 pushed = await self._fetch_backfill_provider(provider)
                 self.provider = provider
+                return pushed
+            except Exception as exc:  # noqa: BLE001 — next rung
+                last_exc = exc
+        for base in rest_bases:
+            try:
+                pushed = await self._fetch_backfill_binance(base)
+                self.provider = "binance"
                 return pushed
             except Exception as exc:  # noqa: BLE001 — next rung
                 last_exc = exc
@@ -1028,6 +1053,10 @@ class MarketFeed:
             w0 = max(start_ms, w_end - window_min * 60_000)
             windows.append((w0, w_end))
             w_end = w0
+        if provider in ONE_SHOT_PROVIDERS:      # fixed recent tape, one call
+            windows = [(start_ms, end_ms + 1)]
+        venue_syms = {s: v for s, ex in SYMBOLS.items()
+                      if (v := _venue_symbol(provider, ex)) is not None}
         sem = asyncio.Semaphore(6)
         accepted: dict[str, dict[int, tuple]] = {s: {} for s in SYMBOL_ORDER}
         source = f"{provider}-rest"
@@ -1059,7 +1088,7 @@ class MarketFeed:
             results = await asyncio.gather(*(
                 one(sym, ex, w0, w1)
                 for w0, w1 in windows
-                for sym, ex in SYMBOLS.items()), return_exceptions=True)
+                for sym, ex in venue_syms.items()), return_exceptions=True)
         hard = [r for r in results if isinstance(r, Exception)]
         if hard and not any(accepted.values()):
             raise hard[0]
@@ -1071,7 +1100,7 @@ class MarketFeed:
         # venue ticker → authoritative 24h open (day_open), fail-open
         try:
             async with httpx.AsyncClient(timeout=10.0) as tc:
-                for sym, ex in SYMBOLS.items():
+                for sym, ex in venue_syms.items():
                     r = await tc.get(_provider_ticker_url(provider, ex))
                     r.raise_for_status()
                     op = float(_PROVIDER_TICKER[provider](r.json())
@@ -1424,10 +1453,23 @@ class MarketFeed:
                           else 0.0)
             delivered = (float(st.live_price or 0.0)
                         if _family(self.source) == "binance" else 0.0)
+            arch = None if (quotes.get(sym) or delivered
+                            or self._sim_anchor.get(sym) or tape_close) \
+                else _archive_anchor(sym)
             anchor = (quotes.get(sym) or delivered
                       or self._sim_anchor.get(sym) or tape_close
+                      or (arch[0] if arch else None)
                       or SIM_BASE_PRICES[sym])
             self._sim_anchor[sym] = anchor
+            if quotes.get(sym):
+                self._sim_anchor_src[sym] = "LIVE · REST snapshot"
+            elif delivered or self._sim_anchor.get(sym) or tape_close:
+                self._sim_anchor_src[sym] = "last real tape"
+            elif arch:
+                self._sim_anchor_src[sym] = (
+                    f"ARCHIVE-ANCHORED SIM (close {arch[1]} UTC)")
+            else:
+                self._sim_anchor_src[sym] = "SIM · fallback (static base)"
 
     def _sim_clamp(self, sym: str, price: float) -> float:
         """Hard ±15 % cap vs the anchor plus a gentle pull back inside it."""
@@ -1866,8 +1908,122 @@ def parse_coinbase_stats(doc) -> dict:
     return {"last": last, "open": op}
 
 
+def parse_kraken_klines(doc) -> list[tuple]:
+    """Kraken /0/public/OHLC: ``[time_s, o, h, l, c, vwap, vol, count]``.
+
+    Verified against docs.kraken.com: strings for prices, time in seconds,
+    ascending. The LAST entry is always the still-forming candle, so it is
+    dropped — only completed minutes are emitted.
+    """
+    if not isinstance(doc, dict) or doc.get("error"):
+        return []
+    res = doc.get("result") or {}
+    rows = next((v for k, v in res.items()
+                 if k != "last" and isinstance(v, list)), [])
+    out: list[tuple] = []
+    for row in rows[:-1]:
+        try:
+            stamp = int(float(row[0])) // 60 * 60
+            op, high, low, close, vol = (float(row[1]), float(row[2]),
+                                         float(row[3]), float(row[4]),
+                                         float(row[6]))
+        except (IndexError, TypeError, ValueError):
+            continue
+        out.append((stamp, op, high, low, close, vol))
+    return out
+
+
+def parse_kucoin_klines(doc) -> list[tuple]:
+    """KuCoin /api/v1/market/candles: ``[time_s, open, CLOSE, high, low,
+    volume, turnover]`` — close precedes high/low (docs.kucoin.com), strings,
+    time in seconds, newest first. Re-sorted by the caller."""
+    if not isinstance(doc, dict) or doc.get("code") != "200000":
+        return []
+    out: list[tuple] = []
+    for row in doc.get("data") or []:
+        try:
+            stamp = int(float(row[0])) // 60 * 60
+            op, close, high, low, vol = (float(row[1]), float(row[2]),
+                                         float(row[3]), float(row[4]),
+                                         float(row[5]))
+        except (IndexError, TypeError, ValueError):
+            continue
+        out.append((stamp, op, high, low, close, vol))
+    return out
+
+
+def parse_kraken_ticker(doc) -> dict:
+    """Kraken /0/public/Ticker: ``c[0]`` is the last trade. Kraken's ``o``
+    is the UTC-day open, not a 24h open, so ``open`` stays 0 (absent)."""
+    res = (doc or {}).get("result") or {}
+    row = next(iter(res.values()), {}) if isinstance(res, dict) else {}
+    try:
+        last = float((row.get("c") or [0])[0])
+    except (TypeError, ValueError, IndexError):
+        last = 0.0
+    return {"last": last, "open": 0.0}
+
+
+def parse_kucoin_stats(doc) -> dict:
+    """KuCoin /api/v1/market/stats: ``last`` and ``changePrice`` (24h change
+    amount). 24h open is derived as last − changePrice."""
+    data = (doc or {}).get("data") or {}
+    try:
+        last = float(data.get("last") or 0)
+        chg = float(data.get("changePrice") or 0)
+    except (TypeError, ValueError):
+        return {"last": 0.0, "open": 0.0}
+    return {"last": last, "open": (last - chg) if last > 0 else 0.0}
+
+
+_ARCHIVE_DIR = Path(__file__).resolve().parent.parent / "backtest" / "cache"
+_ARCHIVE_CACHE: dict[str, tuple | None] = {}
+
+
+def _archive_anchor(sym: str) -> tuple[float, str] | None:
+    """Last 1h close of the hydrated archive, as (price, 'YYYY-MM-DD HH:MM').
+
+    Source: the git-ignored ``backtest/cache/{SYM}_1h.csv`` written by the
+    hydrate step from data.binance.vision. It is stale by design and is only
+    ever used to seed the SIM band — always labelled ARCHIVE-ANCHORED SIM.
+    """
+    if sym in _ARCHIVE_CACHE:
+        return _ARCHIVE_CACHE[sym]
+    out = None
+    try:
+        last = ""
+        with open(_ARCHIVE_DIR / f"{sym}_1h.csv", encoding="utf-8") as fh:
+            for line in fh:
+                if line[:1].isdigit():
+                    last = line
+        parts = last.strip().split(",")
+        close = float(parts[4])
+        if close > 0 and math.isfinite(close):
+            ts = time.strftime("%Y-%m-%d %H:%M",
+                               time.gmtime(int(float(parts[0]))))
+            out = (close, ts)
+    except (OSError, IndexError, ValueError):
+        out = None
+    _ARCHIVE_CACHE[sym] = out
+    return out
+
+
+def _venue_symbol(provider: str, ex: str) -> str | None:
+    """Binance-style symbol -> the venue's own symbol, or None if unlisted."""
+    if provider == "kraken":
+        return KRAKEN_PAIR.get(ex)
+    if provider == "kucoin":
+        return f"{ex[:-4]}-USDT" if len(ex) > 4 else None
+    return ex
+
+
 # provider -> (url template, parser, window minutes per single request)
 _PROVIDER_KLINE: dict[str, tuple] = {
+    "kraken": ("https://api.kraken.com/0/public/OHLC?pair={ex}&interval=1",
+               parse_kraken_klines, 720),
+    "kucoin": (("https://api.kucoin.com/api/v1/market/candles?type=1min"
+                "&symbol={ex}&startAt={w0s}&endAt={w1s}"),
+               parse_kucoin_klines, 1500),
     "bybit": (("https://api.bybit.com/v5/market/kline?category=linear"
                "&symbol={ex}&interval=1&limit=1000&end={w1}"),
               parse_bybit_klines, 1000),
@@ -1881,17 +2037,20 @@ _PROVIDER_KLINE: dict[str, tuple] = {
 
 _PROVIDER_TICKER = {"bybit": parse_bybit_ticker,
                     "okx": parse_okx_ticker,
-                    "coinbase": parse_coinbase_stats}
+                    "coinbase": parse_coinbase_stats,
+                    "kraken": parse_kraken_ticker,
+                    "kucoin": parse_kucoin_stats}
 
 
 def _provider_kline_url(provider: str, path_fmt: str, ex: str,
                         w0_ms: int, w1_ms: int) -> str:
-    venue_ex = ex
+    venue_ex = _venue_symbol(provider, ex) or ex
     if provider == "okx":
         venue_ex = _okx_symbol(ex)
     elif provider == "coinbase":
         venue_ex = _coinbase_symbol(ex)
     return path_fmt.format(ex=venue_ex, w0=w0_ms, w1=w1_ms,
+                           w0s=w0_ms // 1000, w1s=w1_ms // 1000,
                            w0iso=_iso_utc(w0_ms), w1iso=_iso_utc(w1_ms))
 
 
@@ -1901,5 +2060,10 @@ def _provider_ticker_url(provider: str, ex: str) -> str:
                 f"?category=linear&symbol={ex}")
     if provider == "okx":
         return f"https://www.okx.com/api/v5/market/ticker?instId={_okx_symbol(ex)}"
+    if provider == "kraken":
+        return f"https://api.kraken.com/0/public/Ticker?pair={_venue_symbol(provider, ex)}"
+    if provider == "kucoin":
+        return ("https://api.kucoin.com/api/v1/market/stats?symbol="
+                f"{_venue_symbol(provider, ex)}")
     return (f"https://api.exchange.coinbase.com/products/"
             f"{_coinbase_symbol(ex)}/stats")

@@ -49,7 +49,7 @@ def test_fallback_venue_sources_share_the_real_family():
 def test_ladder_has_binance_mirrors_and_three_fallbacks():
     assert len(BINANCE_REST_LADDER) >= 3
     assert any("vision" in base for base in BINANCE_REST_LADDER)
-    assert FALLBACK_PROVIDERS == ("bybit", "okx", "coinbase")
+    assert FALLBACK_PROVIDERS == ("coinbase", "kraken", "okx", "bybit", "kucoin")
 
 
 # ── pure venue parsers ───────────────────────────────────────────────────
@@ -103,8 +103,8 @@ def test_backfill_falls_through_to_first_working_rung(monkeypatch):
     monkeypatch.setattr(feed, "_fetch_backfill_binance", dead_binance)
     monkeypatch.setattr(feed, "_fetch_backfill_provider", live_bybit)
     assert run_sync(feed._fetch_backfill()) == 7
-    assert feed.provider == "bybit"
-    assert tried == [*BINANCE_REST_LADDER, "bybit"]
+    assert feed.provider == "coinbase"              # first fallback rung
+    assert tried == [BINANCE_REST_LADDER[0], "coinbase"]
 
 
 def test_backfill_raises_when_every_rung_is_down(monkeypatch):

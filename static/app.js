@@ -6981,7 +6981,12 @@ async function loadPriceAction() {
         // Bybit/OKX/Coinbase) — null → honest SINGLE-SOURCE (OFFLINE),
         // never a same-origin self-compare that always prints 0 bps.
         const sdBps = r.source_delta_bps;
-        const delta = sdBps == null ? "SINGLE-SOURCE (OFFLINE)"
+        // Simulated tape: no real second venue exists, so the delta is N/A (SIM)
+        // — never a comparison of a simulated price to a real quote.
+        const simTape = String(r.sources?.second_source_kind || "")
+          .startsWith("N/A (SIM)") || !!S.feedSimulated;
+        const delta = sdBps == null
+          ? (simTape ? "SOURCE Δ = N/A (SIM)" : "SINGLE-SOURCE (OFFLINE)")
           : `${Number(sdBps).toFixed(2)} bps`;
         // Part 6: Step-1 (OHLCV variance ≤0.05%) + Step-2 (close hold +
         // volume/orderflow) pass/fail badges, the exact required trigger
@@ -7218,12 +7223,14 @@ setInterval(() => {
       // NOT an offline engine — surface it as its own state and let the
       // server-side watchdog heal it
       if (h.clock) S.clockInfo = h.clock;
+      try { renderVenueBridge(h); } catch (e) { /* bridge view optional */ }
       if (h.brain?.state) S.brainLive = h.brain;
       // Part 6: LIVE MARKET vs SIM TAPE source pill + delivery latency
       // (feed.stats() in /api/health — which tape is on screen is never
       // a guess; sim says WHY: real_reason carries the failed attempts)
       const _fs = h.feed_stats || {};
       const _sp = $("#src-pill");
+      S.feedSimulated = !!_fs.simulated;
       if (_sp) {
         const _live = !_fs.simulated && _fs.mode === "binance";
         const _age = _fs.last_delivery_age_s;
@@ -7233,7 +7240,9 @@ setInterval(() => {
         _sp.style.color = _live ? "var(--green)" : "#e6b93d";
         _sp.title = _live
           ? `live · ${_fs.source || "binance"} · ${_fs.ticks_per_s ?? "?"} ticks/s · ${_fs.label || ""}`
-          : (_fs.real_reason || "simulated tape — exchange unreachable, retrying every 30 s");
+          : (_fs.real_reason || "simulated tape — exchange unreachable, retrying every 30 s")
+            + (_fs.sim_anchor_src ? "\nSIM anchors: " + Object.entries(_fs.sim_anchor_src)
+                .map(([k, v]) => k + " " + v).join(" · ") : "");
       }
       if (!h.commit || h.commit === "?") return;
       if (!S._commit) { S._commit = h.commit; return; }
@@ -7842,6 +7851,47 @@ window.addEventListener("unhandledrejection", e => {
   // REST safety net lives in the single master setInterval below (H-2)
 })();
 
+// Live-feed bridge view. Input is /api/health → market_venues (cached probe
+// rows, non-blocking on the server). Shows the LIVE · <venue> badge, the
+// per-venue status table, and the amber offline banner only when every venue
+// failed. Never displays a price — it reports reachability only.
+function renderVenueBridge(h) {
+  const mv = h.market_venues || {};
+  const rows = mv.rows || {};
+  const names = Object.keys(rows);
+  const best = mv.best_live && rows[mv.best_live] ? mv.best_live : null;
+  const badge = $("#live-feed-badge");
+  const sum = $("#venue-bridge-sum");
+  const banner = $("#offline-banner");
+  if (badge) {
+    badge.textContent = best ? `● LIVE · ${rows[best].label || best}`
+      : names.length ? "○ OFFLINE · SIM" : "○ FEED …";
+    badge.className = "feed-chip " + (best ? "live" : names.length ? "sim" : "");
+  }
+  if (sum) sum.textContent = best
+    ? `● LIVE FEED — LIVE · ${rows[best].label || best}`
+    : names.length ? "● LIVE FEED — no venue reachable" : "● LIVE FEED — probing venues…";
+  const tb = $("#venue-table tbody");
+  if (tb) tb.innerHTML = names.map(n => {
+    const r = rows[n];
+    const ok = !!r.ok;
+    const code = r.http_status == null ? "—" : String(r.http_status);
+    return `<tr class="${ok ? "ok" : "bad"}"><td>${esc(r.label || n)}</td>` +
+      `<td>${esc(code)}</td><td>${r.ms ?? "—"}</td><td>${esc(r.via || "")}</td></tr>`;
+  }).join("");
+  if (banner) {
+    const failed = names.filter(n => !rows[n].ok)
+      .map(n => `${rows[n].label || n} ${rows[n].http_status ?? "?"}`);
+    const offline = names.length > 0 && !best;
+    banner.hidden = !offline;
+    if (offline) {
+      banner.textContent = "Offline/geo-blocked — synthetic prices (not live market)"
+        + " · failed: " + failed.join(", ")
+        + " · hint: set P11_MARKET_PROXY_URL or HTTPS_PROXY";
+    }
+  }
+}
+
 // [binance-header-btn] discoverable exchange entry point in the header.
 (() => {
   const b = $("#btn-binance"); if (!b) return;
@@ -7874,7 +7924,7 @@ window.addEventListener("unhandledrejection", e => {
   var paint = async () => {
     try { const t = await (await fetch("/api/trading/status")).json();
       const c = t.config || {};
-      b.textContent = !c.enabled ? "⬢ CONNECT BINANCE"
+      b.textContent = !c.enabled ? "● LIVE FEED"
         : !c.has_keys ? "⬢ BINANCE — KEYS NEEDED"
         : c.armed ? "⬢ BINANCE — LIVE (ARMED)" : "⬢ BINANCE — CONNECTED";
       b.style.borderColor = c.armed ? "var(--up)" : c.has_keys ? "var(--gold,#c9a227)" : "";
