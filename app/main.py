@@ -21,6 +21,7 @@ from typing import Any
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from .clock import MasterClock, seconds_to_next_grc
 from .config import BACKFILL_BARS, SYMBOL_ORDER, SYMBOLS, TF_ORDER, TIMEFRAMES
@@ -723,17 +724,35 @@ def prime_snapshot_cache(snap: dict) -> None:
         _snap_cache.update(at=time.time(), body=body, bytes=raw)
 
 
+def _kick_snapshot_refresh() -> None:
+    """Rebuild in the background; never blocks a reader (stale-while-revalidate)."""
+    with _snap_lock:
+        if _snap_cache["building"]:
+            return
+    threading.Thread(target=_snapshot_payload, name="snapshot-refresh",
+                     daemon=True).start()
+
+
 @app.get("/api/snapshot")
-async def snapshot() -> Response:    # async + dedicated pool, see run_pass
-    # A sync route runs in Starlette's shared request pool; a multi-second
-    # snapshot build there starved every other request (measured: 3.1 s
-    # /api/health round-trips during a GRC). The engine's own bounded pool
-    # keeps request handling independent of analytics.
+async def snapshot() -> Response:
+    # Phase-2: the last COMPLETED snapshot is served immediately, even when
+    # it is past its TTL; a background rebuild refreshes it. Only the very
+    # first request after boot (no snapshot yet) waits for a build. Readers
+    # therefore never queue behind ANALYSE or warm-up CPU work.
+    with _snap_lock:
+        raw = _snap_cache["bytes"]
+        age = time.time() - _snap_cache["at"]
+    if raw:
+        if age >= SNAPSHOT_TTL_S:
+            _kick_snapshot_refresh()
+        return Response(content=raw, media_type="application/json",
+                        headers={"X-Snapshot-Age-S": f"{age:.2f}",
+                                 "X-Snapshot-Stale": "1" if age >= SNAPSHOT_TTL_S else "0"})
     await run_pass(_snapshot_payload)
     with _snap_lock:
         raw = _snap_cache["bytes"]
-    # pre-serialised: ~1 MB of JSON used to be re-encoded per request
-    return Response(content=raw, media_type="application/json")
+    return Response(content=raw, media_type="application/json",
+                    headers={"X-Snapshot-Age-S": "0.00", "X-Snapshot-Stale": "0"})
 
 
 @app.get("/api/formula-traces")
@@ -1630,6 +1649,72 @@ async def nn_status() -> JSONResponse:
     })
 
 
+# Price Action report cache: one completed report per (symbol, tf). A read
+# returns the last report at once; past PA_TTL_S it also kicks a background
+# rebuild. The build itself runs in a worker thread, never on the event loop.
+_PA_CACHE: dict[tuple, tuple[float, dict]] = {}
+_PA_BUILDING: set = set()
+_PA_ERR: dict[tuple, str] = {}
+_PA_LOCK = threading.Lock()
+PA_TTL_S = 5.0
+
+
+def _pa_kick(symbol: str, tf: str, qp_tf: str) -> None:
+    key = (symbol, tf)
+    with _PA_LOCK:
+        if key in _PA_BUILDING:
+            return
+        _PA_BUILDING.add(key)
+
+    def _run() -> None:
+        try:
+            rep = _price_action_build(symbol, tf)
+            with _PA_LOCK:
+                _PA_CACHE[key] = (time.time(), rep)
+            _PA_ERR.pop(key, None)
+        except Exception as exc:  # noqa: BLE001 — keep the last good report
+            _PA_ERR[key] = repr(exc)[:200]
+        finally:
+            with _PA_LOCK:
+                _PA_BUILDING.discard(key)
+
+    threading.Thread(target=_run, name="pa-refresh", daemon=True).start()
+
+
+def _price_action_build(symbol: str, tf: str) -> dict:
+    """Pure build (runs in a worker thread): bars → analyze → report dict."""
+    from . import price_action as pa_mod
+    st = engine.feed.state(symbol)
+    family = _family(getattr(engine.feed, "mode", "unknown"))
+    indices = st.indices_for_family(family)
+    bars_1m = [
+        {"t": int(st.times[i]), "o": float(st.opens[i]),
+         "h": float(st.highs[i]), "l": float(st.lows[i]),
+         "c": float(st.closes[i]), "v": float(st.volumes[i])}
+        for i in indices if st.times[i] > 0]
+    price = float(st.closes[indices[-1]]) if indices else \
+        float(getattr(st, "live_price", 0.0) or 0.0)
+    tf_minutes = int((TIMEFRAMES.get(tf) or {}).get("minutes") or 40)
+    if family == "sim":
+        basis = {"ok": False, "sim": True}
+    else:
+        try:
+            from . import feed as _feed_mod
+            basis = _feed_mod.secondary_basis(symbol)
+        except Exception:  # noqa: BLE001 — offline box stays honest
+            basis = None
+    rep = pa_mod.analyze(
+        symbol, tf, bars_1m=bars_1m, price=price,
+        tf_minutes=tf_minutes,
+        daily=pa_mod._cache_csv(symbol, "1d"),
+        second_basis=basis,
+        now=time.time())
+    rep["tape"] = {"simulated": bool(family == "sim"),
+                   "family": family,
+                   "minute_bars": len(bars_1m)}
+    return rep
+
+
 @app.get("/api/price-action/{symbol}")
 async def price_action_report(symbol: str, request: Request) -> JSONResponse:
     """Price Action tab report (2026-12 mandate Part 5).
@@ -1650,42 +1735,25 @@ async def price_action_report(symbol: str, request: Request) -> JSONResponse:
     if tf not in TIMEFRAMES:
         tf = "tf1"
     try:
-        from . import price_action as pa_mod
-        st = engine.feed.state(symbol)
-        family = _family(getattr(engine.feed, "mode", "unknown"))
-        indices = st.indices_for_family(family)
-        bars_1m = [
-            {"t": int(st.times[i]), "o": float(st.opens[i]),
-             "h": float(st.highs[i]), "l": float(st.lows[i]),
-             "c": float(st.closes[i]), "v": float(st.volumes[i])}
-            for i in indices if st.times[i] > 0]
-        price = float(st.closes[indices[-1]]) if indices else \
-            float(getattr(st, "live_price", 0.0) or 0.0)
-        tf_minutes = int((TIMEFRAMES.get(tf) or {}).get("minutes") or 40)
-        # Part 2: independent second-exchange basis (Bybit/OKX public
-        # klines) — fail-open to None → honest SINGLE-SOURCE (OFFLINE)
-        import asyncio as _aio
-        if family == "sim":
-            # Phase-1: never compare a simulated price against a real
-            # venue quote — that ratio (8318 bps on screen) is
-            # arithmetic theatre, not information.
-            basis = {"ok": False, "sim": True}
-        else:
-            try:
-                from . import feed as _feed_mod
-                basis = await _aio.to_thread(_feed_mod.secondary_basis, symbol)
-            except Exception:  # noqa: BLE001 — offline box stays honest
-                basis = None
-        rep = pa_mod.analyze(
-            symbol, tf, bars_1m=bars_1m, price=price,
-            tf_minutes=tf_minutes,
-            daily=pa_mod._cache_csv(symbol, "1d"),
-            second_basis=basis,
-            now=time.time())
-        rep["tape"] = {"simulated": bool(family == "sim"),
-                       "family": family,
-                       "minute_bars": len(bars_1m)}
-        return JSONResponse(rep)
+        key = (symbol, tf)
+        with _PA_LOCK:
+            hit = _PA_CACHE.get(key)
+        now = time.time()
+        if hit is not None:
+            age = now - hit[0]
+            if age >= PA_TTL_S:
+                _pa_kick(symbol, tf, tf)
+            out = dict(hit[1])
+            out["cache"] = {"age_s": round(age, 2),
+                            "stale": age >= PA_TTL_S}
+            return JSONResponse(out)
+        # cold: build once, in a worker thread, off the event loop
+        rep = await run_in_threadpool(_price_action_build, symbol, tf)
+        with _PA_LOCK:
+            _PA_CACHE[key] = (time.time(), rep)
+        out = dict(rep)
+        out["cache"] = {"age_s": 0.0, "stale": False}
+        return JSONResponse(out)
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"ok": False, "error": repr(exc)},
                             status_code=500)

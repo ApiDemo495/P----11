@@ -74,7 +74,7 @@ def test_url_construction_for_new_venues():
 
 def test_fallback_order_matches_spec():
     assert feed.FALLBACK_PROVIDERS == (
-        "coinbase", "kraken", "okx", "bybit", "kucoin")
+        "coinbase", "coinbase-adv", "kraken", "okx", "bybit", "kucoin")
     assert "kraken" in feed.ONE_SHOT_PROVIDERS
 
 
@@ -156,3 +156,36 @@ def test_archive_anchor_reads_last_close_and_is_tagged(tmp_path, monkeypatch):
     assert asof == "2026-09-30 23:00"                  # UTC stamp of that bar
     assert feed._archive_anchor("ETH") is None                  # no file → none
     feed._ARCHIVE_CACHE.clear()
+
+
+def test_coinbase_advanced_trade_candles_read_by_name():
+    # Verified shape: {"candles":[{"start","low","high","open","close","volume"}]},
+    # strings, newest first. Parsed by key, so order of keys cannot misalign it.
+    doc = {"candles": [
+        {"start": "1639508100", "low": "3", "high": "5", "open": "4",
+         "close": "4.5", "volume": "7"},
+        {"start": "1639508040", "low": "1", "high": "2", "open": "1.5",
+         "close": "1.7", "volume": "9"}]}
+    rows = feed.parse_coinbase_adv_klines(doc)
+    assert (1639508040, 1.5, 2.0, 1.0, 1.7, 9.0) in rows
+    assert (1639508100, 4.0, 5.0, 3.0, 4.5, 7.0) in rows
+    assert feed.parse_coinbase_adv_klines({"error": "bad"}) == []
+
+
+def test_coinbase_advanced_trade_url_and_symbol():
+    url = feed._provider_kline_url("coinbase-adv", feed._PROVIDER_KLINE["coinbase-adv"][0],
+                                   "BTCUSDT", 1_700_000_000_000, 1_700_021_000_000)
+    assert url.startswith("https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles")
+    assert "granularity=ONE_MINUTE" in url and "start=1700000000" in url
+    assert feed._PROVIDER_KLINE["coinbase-adv"][2] == 350        # documented cap
+
+
+def test_backfill_timeout_is_configurable_and_bounded(monkeypatch):
+    monkeypatch.delenv("P11_BACKFILL_TIMEOUT_S", raising=False)
+    assert feed._backfill_timeout_s() == 8.0
+    monkeypatch.setenv("P11_BACKFILL_TIMEOUT_S", "5")
+    assert feed._backfill_timeout_s() == 5.0
+    monkeypatch.setenv("P11_BACKFILL_TIMEOUT_S", "0.1")
+    assert feed._backfill_timeout_s() == 2.0                      # floor
+    monkeypatch.setenv("P11_BACKFILL_TIMEOUT_S", "nope")
+    assert feed._backfill_timeout_s() == 8.0

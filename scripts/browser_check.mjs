@@ -31,7 +31,16 @@ for (const tab of TABS) {
     if (b) { b.click(); return true; }
     return false;
   }, tab);
-  await new Promise((r) => setTimeout(r, 3500));
+  // Phase-2: a tab's loaders need ~10–12 s after the click. Wait (max 15 s)
+  // until no VISIBLE placeholder reads "loading…", so "stuck" means stuck.
+  for (let i = 0; i < 15; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    const pending = await page.evaluate(() => [...document.querySelectorAll("body *")].filter((e) => {
+      const r = e.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && e.childElementCount === 0 && /^\s*loading(\.\.\.|…)/i.test(e.textContent || "");
+    }).length);
+    if (pending === 0) break;
+  }
   const rep = await page.evaluate(() => {
     const vw = 390;
     const clipped = [];

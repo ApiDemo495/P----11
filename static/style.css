@@ -1072,3 +1072,13 @@ canvas { max-width: 100%; }
 .venue-table .ok { color: var(--green, #3ec28f); }
 .venue-table .bad { color: #e6b93d; }
 .venue-hint { color: #9aa3b2; margin-top: 4px; }
+
+/* Phase-2 (390 px): hold-policy tiles shrink and wrap instead of pushing the
+   dashboard past the viewport (clipping measured on 62ff6d7: 86 elements). */
+@media (max-width: 480px) {
+  .cells-grid { grid-template-columns: minmax(0, 1fr) !important; }
+  .hcell { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .hcell .hc-top { flex-wrap: wrap; }
+  .hcell .hc-tier { white-space: normal; }
+  .q-drift { overflow-wrap: anywhere; }
+}

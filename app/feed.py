@@ -19,6 +19,7 @@ import itertools
 import json
 import logging
 import math
+import os
 import random
 import time
 from collections import deque
@@ -51,7 +52,16 @@ BINANCE_WS_VISION = "wss://data-stream.binance.vision"
 BINANCE_REST_LADDER: tuple[str, ...] = (
     BINANCE_REST_VISION, BINANCE_REST, "https://data-api.binance.vision")
 FALLBACK_PROVIDERS: tuple[str, ...] = (
-    "coinbase", "kraken", "okx", "bybit", "kucoin")
+    "coinbase", "coinbase-adv", "kraken", "okx", "bybit", "kucoin")
+# Per-request client timeout for backfill (was a hard-coded 20 s). A blocked
+# venue usually fails at connect in ~0.1 s; a stalled one should not hold the
+# ladder for 20 s per rung. Override with P11_BACKFILL_TIMEOUT_S.
+def _backfill_timeout_s() -> float:
+    try:
+        v = float(os.environ.get("P11_BACKFILL_TIMEOUT_S", "8"))
+    except ValueError:
+        v = 8.0
+    return min(max(v, 2.0), 60.0)
 # Venues whose REST endpoint ignores ``since``/window params and returns a
 # fixed recent tape (Kraken: last 720 minutes). Requested once, not per window.
 ONE_SHOT_PROVIDERS: frozenset = frozenset({"kraken"})
@@ -116,7 +126,8 @@ def _family(source: str) -> str:
                 "okx", "okx-rest", "okx-ws",
                 "coinbase", "coinbase-rest", "coinbase-ws",
                 "kraken", "kraken-rest", "kraken-ws",
-                "kucoin", "kucoin-rest", "kucoin-ws"}:
+                "kucoin", "kucoin-rest", "kucoin-ws",
+                "coinbase-adv", "coinbase-adv-rest"}:
         return "binance"
     if name == "sim":
         return "sim"
@@ -1061,7 +1072,7 @@ class MarketFeed:
         accepted: dict[str, dict[int, tuple]] = {s: {} for s in SYMBOL_ORDER}
         source = f"{provider}-rest"
 
-        async with httpx.AsyncClient(timeout=20.0) as client:
+        async with httpx.AsyncClient(timeout=_backfill_timeout_s()) as client:
 
             async def one(sym: str, ex: str, w0: int, w1: int) -> None:
                 url = _provider_kline_url(provider, path_fmt, ex, w0, w1)
@@ -1938,6 +1949,26 @@ def parse_kraken_klines(doc) -> list[tuple]:
     return out
 
 
+def parse_coinbase_adv_klines(doc) -> list[tuple]:
+    """Coinbase Advanced Trade public candles (api.coinbase.com/api/v3/brokerage
+    /market/products/{id}/candles): ``{"candles":[{"start","low","high","open",
+    "close","volume"}]}``. Fields are read BY NAME (the API returns objects, not
+    positional arrays); strings; ``start`` in seconds; newest first (re-sorted by
+    the caller). At most 350 buckets per call."""
+    rows = (doc or {}).get("candles") if isinstance(doc, dict) else None
+    out: list[tuple] = []
+    for row in rows if isinstance(rows, list) else []:
+        try:
+            stamp = int(float(row["start"])) // 60 * 60
+            low, high = float(row["low"]), float(row["high"])
+            op, close = float(row["open"]), float(row["close"])
+            vol = float(row["volume"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        out.append((stamp, op, high, low, close, vol))
+    return out
+
+
 def parse_kucoin_klines(doc) -> list[tuple]:
     """KuCoin /api/v1/market/candles: ``[time_s, open, CLOSE, high, low,
     volume, turnover]`` — close precedes high/low (docs.kucoin.com), strings,
@@ -2019,11 +2050,16 @@ def _venue_symbol(provider: str, ex: str) -> str | None:
         return KRAKEN_PAIR.get(ex)
     if provider == "kucoin":
         return f"{ex[:-4]}-USDT" if len(ex) > 4 else None
+    if provider == "coinbase-adv":
+        return _coinbase_symbol(ex)
     return ex
 
 
 # provider -> (url template, parser, window minutes per single request)
 _PROVIDER_KLINE: dict[str, tuple] = {
+    "coinbase-adv": (("https://api.coinbase.com/api/v3/brokerage/market/products/"
+                      "{ex}/candles?granularity=ONE_MINUTE&start={w0s}&end={w1s}"),
+                     parse_coinbase_adv_klines, 350),
     "kraken": ("https://api.kraken.com/0/public/OHLC?pair={ex}&interval=1",
                parse_kraken_klines, 720),
     "kucoin": (("https://api.kucoin.com/api/v1/market/candles?type=1min"
@@ -2043,6 +2079,7 @@ _PROVIDER_KLINE: dict[str, tuple] = {
 _PROVIDER_TICKER = {"bybit": parse_bybit_ticker,
                     "okx": parse_okx_ticker,
                     "coinbase": parse_coinbase_stats,
+                    "coinbase-adv": parse_coinbase_stats,
                     "kraken": parse_kraken_ticker,
                     "kucoin": parse_kucoin_stats}
 
@@ -2052,7 +2089,7 @@ def _provider_kline_url(provider: str, path_fmt: str, ex: str,
     venue_ex = _venue_symbol(provider, ex) or ex
     if provider == "okx":
         venue_ex = _okx_symbol(ex)
-    elif provider == "coinbase":
+    elif provider in ("coinbase", "coinbase-adv"):
         venue_ex = _coinbase_symbol(ex)
     return path_fmt.format(ex=venue_ex, w0=w0_ms, w1=w1_ms,
                            w0s=w0_ms // 1000, w1s=w1_ms // 1000,

@@ -49,7 +49,7 @@ def test_fallback_venue_sources_share_the_real_family():
 def test_ladder_has_binance_mirrors_and_three_fallbacks():
     assert len(BINANCE_REST_LADDER) >= 3
     assert any("vision" in base for base in BINANCE_REST_LADDER)
-    assert FALLBACK_PROVIDERS == ("coinbase", "kraken", "okx", "bybit", "kucoin")
+    assert FALLBACK_PROVIDERS == ("coinbase", "coinbase-adv", "kraken", "okx", "bybit", "kucoin")
 
 
 # ── pure venue parsers ───────────────────────────────────────────────────
@@ -259,7 +259,7 @@ def test_sim_route_never_fetches_a_real_quote_for_the_delta():
     src = Path("app/main.py").read_text(encoding="utf-8")
     assert 'basis = {"ok": False, "sim": True}' in src
     i_branch = src.index('if family == "sim":')
-    i_fetch = src.index("_feed_mod.secondary_basis, symbol")
+    i_fetch = src.index("_feed_mod.secondary_basis(symbol)")
     assert i_branch < i_fetch
 
 

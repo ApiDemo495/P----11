@@ -16,7 +16,22 @@ from __future__ import annotations
 
 import os
 
+import pytest
+
+from app import meta_label
 from app.meta_label import N_MIN, WR_MAX, SourceCellRouter, source_router
+
+
+@pytest.fixture(autouse=True)
+def _fresh_process_router(tmp_path, monkeypatch):
+    """source_router() is a process-wide singleton. Rings observed by other
+    test modules leaked into compute_asset's 'healthy baseline' and flipped
+    cells here (a full-suite-only failure). Give every test a fresh router on
+    a private file, and drop it again afterwards."""
+    monkeypatch.setenv("P11_META_ROUTER_PATH", str(tmp_path / "meta_router.jsonl"))
+    monkeypatch.setattr(meta_label, "_router", None)
+    yield
+    monkeypatch.setattr(meta_label, "_router", None)
 
 
 def _seed(router: SourceCellRouter, source: str, tf: str,

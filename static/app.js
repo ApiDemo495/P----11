@@ -7266,8 +7266,12 @@ setInterval(() => {
   // Codespaces/mobile proxy — say "polling", don't accuse the engine.
   const _fc = $("#feed-chip");
   const _wsLive = ws && ws.readyState === 1;
-  const _httpFresh = S.lastHttpAt && Date.now() - S.lastHttpAt < 10000;
-  const _msgFresh = S.lastMsgAt && Date.now() - S.lastMsgAt < 15000;
+  // Phase-2: staleness = actual heartbeat age. A slow REST poll during ANALYSE
+  // used to look like a dead link (10 s window); a successful snapshot or any
+  // HTTP answer inside 30 s now counts as the link being alive.
+  const _httpFresh = (S.lastHttpAt && Date.now() - S.lastHttpAt < 30000)
+    || (S._lastSnapAt && Date.now() - S._lastSnapAt < 30000);
+  const _msgFresh = S.lastMsgAt && Date.now() - S.lastMsgAt < 20000;
   if (_fc) {
     if (!_wsLive && !_msgFresh && !_httpFresh) {
       if (!_fc.dataset.stale) {
