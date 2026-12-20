@@ -141,9 +141,18 @@ code { font-family: var(--mono); background: var(--panel2); padding: 1px 5px; bo
 .tab-btn.active { color: var(--gold); border-top-color: var(--gold); background: #10101a; }
 
 /* ── boot overlay ──────────────────────────────────────────── */
+/* Non-modal: never blocks the dashboard. Anchored above the tab bar,
+   taps pass through everywhere except the card itself. */
 #boot-overlay {
-  position: fixed; inset: 0; z-index: 100; background: rgba(5,5,10,.55);
-  display: flex; align-items: center; justify-content: center;
+  position: fixed; left: 8px; right: 8px; bottom: 62px; z-index: 100;
+  background: transparent; pointer-events: none;
+  display: flex; align-items: flex-end; justify-content: center;
+  max-height: 58vh; overflow: auto;
+}
+#boot-overlay .boot-card {
+  pointer-events: auto; background: #0f0f1ccc; border: 1px solid #2a2a3c;
+  border-radius: 10px; padding: 12px 14px; width: 100%; max-width: 360px;
+  box-sizing: border-box; max-height: 58vh; overflow: auto;
 }
 #boot-dismiss {
   margin-top: 18px; padding: 11px 22px; min-height: 44px; cursor: pointer;
@@ -158,7 +167,7 @@ code { font-family: var(--mono); background: var(--panel2); padding: 1px 5px; bo
   font: 600 11px var(--mono);
 }
 #boot-overlay.gone { display: none; }
-.boot-card { width: 320px; text-align: center; }
+.boot-card { width: 320px; max-width: 100%; text-align: center; }
 .boot-clock { font: 700 52px/1 var(--mono); color: var(--gold); letter-spacing: 2px; }
 .boot-title { font: 600 12px/1 var(--mono); letter-spacing: 4px; color: var(--dim); margin: 10px 0 22px; }
 #boot-checks { list-style: none; display: flex; flex-direction: column; gap: 7px; text-align: left; }
@@ -1032,3 +1041,21 @@ canvas { max-width: 100%; }
    8 characters (Kenyon_Cell was shown as "Kenyon_C"). */
 .blk-matrix th.cls-name { white-space: normal; max-width: 9em; word-break: break-word;
   font-size: 9px; line-height: 1.15; }
+
+/* ═══════ Phase-2 mobile (≤ 600 px): header never runs off the right edge.
+   Measured in headless Chromium at 390×844 (scripts/browser_check.mjs). */
+@media (max-width: 600px) {
+  .toolbar-actions { flex-wrap: wrap; justify-content: space-between; row-gap: 8px; }
+  .toolbar-actions #btn-binance { margin-left: auto; }
+  .toolbar-status .feed-chip { max-width: 100%; white-space: normal; min-width: 0; }
+  #toolbar .seg-btn { min-width: 52px; }
+  #toolbar .btn-analyse { white-space: normal; }
+}
+@media (max-width: 600px) {
+  /* wide data tables scroll inside their own box instead of pushing the
+     page past 390 px */
+  table { display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+}
+@media (max-width: 600px) {
+  #toolbar .toolbar-selectors { width: 100%; max-width: 100%; box-sizing: border-box; }
+}

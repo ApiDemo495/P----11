@@ -1,12 +1,16 @@
-// Headless Chromium check of the live dashboard at a phone viewport.
-// Run from a directory that has puppeteer-core + @sparticuz/chromium
-// installed (kept OUT of the repo; see API_SETUP.md). Usage:
-//   node browser_check.mjs http://127.0.0.1:8000/ out.png
+// Headless Chromium pass over every dashboard tab at 390x844.
+// Run from a dir with puppeteer-core + @sparticuz/chromium installed (kept
+// OUT of the repo), with LD_LIBRARY_PATH pointing at the bundled al2023 libs:
+//   node browser_check.mjs http://127.0.0.1:8000/ /tmp/p11_shots
 import chromium from "@sparticuz/chromium";
 import puppeteer from "puppeteer-core";
+import fs from "node:fs";
 
 const url = process.argv[2] || "http://127.0.0.1:8000/";
-const shot = process.argv[3] || "browser_390x844.png";
+const outDir = process.argv[3] || "/tmp/p11_shots";
+fs.mkdirSync(outDir, { recursive: true });
+const TABS = ["dash", "formulas", "emotion", "physics", "news", "priceaction",
+  "brains", "agents", "mind", "history", "settings"];
 const exe = await chromium.executablePath();
 const browser = await puppeteer.launch({
   executablePath: exe, headless: true,
@@ -16,21 +20,48 @@ const browser = await puppeteer.launch({
 const page = await browser.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
-page.on("console", (m) => { if (m.type() === "error") errors.push(`console: ${m.text()}`); });
-await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
-await new Promise((r) => setTimeout(r, 8000));
-const report = await page.evaluate(() => {
-  const txt = (s) => (document.querySelector(s) || {}).textContent || "";
-  const stuck = [...document.querySelectorAll("div,span")]
-    .filter((e) => e.childElementCount === 0 && /^\s*loading…\s*$/.test(e.textContent || ""))
-    .map((e) => e.id || e.className || e.tagName).slice(0, 20);
-  return {
-    title: document.title,
-    stuckLoading: stuck,
-    venueBadge: txt("#feed-badge, #feed-label, .feed-badge").slice(0, 80),
-    overflowX: document.documentElement.scrollWidth - window.innerWidth,
-  };
-});
-await page.screenshot({ path: shot, fullPage: false });
-console.log(JSON.stringify({ url, viewport: "390x844", report, errors: errors.slice(0, 15) }, null, 2));
+page.on("console", (m) => { if (m.type() === "error") errors.push(`console: ${m.text().slice(0, 160)}`); });
+await page.goto(url, { waitUntil: "domcontentloaded", timeout: 90000 });
+await new Promise((r) => setTimeout(r, 6000));
+
+const results = [];
+for (const tab of TABS) {
+  const clicked = await page.evaluate((t) => {
+    const b = document.querySelector(`button[data-view="${t}"]`) || (t === "dash" ? document.querySelector("[data-view='dash'],.tab-btn") : null);
+    if (b) { b.click(); return true; }
+    return false;
+  }, tab);
+  await new Promise((r) => setTimeout(r, 3500));
+  const rep = await page.evaluate(() => {
+    const vw = 390;
+    const clipped = [];
+    const stuck = [];
+    for (const e of document.querySelectorAll("body *")) {
+      const cs = getComputedStyle(e);
+      if (cs.display === "none" || cs.visibility === "hidden") continue;
+      const r = e.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      const own = [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+      if (own && r.right > vw + 1) {
+        // Scroll-contained overflow (own horizontal scroller that fits the
+        // viewport) is intentional; only count overflow that escapes it.
+        let contained = false;
+        for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) {
+          const ov = getComputedStyle(a).overflowX;
+          if (ov === "auto" || ov === "scroll" || ov === "hidden" || ov === "clip") {
+            const ar = a.getBoundingClientRect();
+            if (ar.right <= vw + 1) { contained = true; break; }
+          }
+        }
+        if (!contained) clipped.push(((e.id || e.className || e.tagName) + "").slice(0, 40) + ` r=${Math.round(r.right)}`);
+      }
+      if (own && /^\s*loading(\.\.\.|…)/i.test(e.textContent || "") && e.childElementCount === 0) stuck.push((e.id || e.className || e.tagName) + "");
+    }
+    return { clipped: clipped.length, clippedSample: clipped.slice(0, 6), stuckLoading: stuck.length, stuckSample: stuck.slice(0, 6) };
+  });
+  const file = `${outDir}/${tab}_390x844.png`;
+  await page.screenshot({ path: file, fullPage: false });
+  results.push({ tab, clicked, ...rep, png: file });
+}
+console.log(JSON.stringify({ url, viewport: "390x844", tabs: results, errors: errors.slice(0, 20) }, null, 2));
 await browser.close();

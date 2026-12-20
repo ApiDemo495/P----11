@@ -224,6 +224,15 @@ const S = {
 /* ═══════════ shell: assets, tabs, focus bar ═══════════ */
 document.addEventListener("DOMContentLoaded", () => {
   $("#btn-repair-link")?.addEventListener("click", () => repairChartLink(true));
+  // The initial-analysis card is informational: collapse it to the chip
+  // 15 s after first paint so it never sits over the dashboard.
+  setTimeout(() => {
+    if (!S.bootDismissed && !$("#boot-overlay")?.classList.contains("gone")) {
+      S.bootDismissed = true;
+      $("#boot-overlay")?.classList.add("gone");
+      $("#boot-chip")?.classList.remove("hidden");
+    }
+  }, 15000);
   $("#boot-dismiss")?.addEventListener("click", () => {
     S.bootDismissed = true;
     $("#boot-overlay")?.classList.add("gone");
