@@ -1,0 +1,119 @@
+# Final artifacts — verification pass Blocks 1–5 (2026-12-20)
+# Branch: arena/cd3d9df2-p-11 (from ce38dbf of arena/b2330aed-p-11)
+# Policy: pushed directly to the branch; no PR opened (mandate).
+# This file is the editable receipt manifest referenced by README
+# ("Verification pass — Blocks 1–5"). Paths are repo-relative unless
+# marked external (sandbox run evidence, outside Git).
+
+branch: arena/cd3d9df2-p-11
+date: 2026-12-20
+commits:
+  blocks:
+    - sha: e2cfa6e
+      block: 2
+      title: "CCSV2 balances to tanh in (-1,1) — never ±1.0000"
+    - sha: 30f186d
+      block: 4
+      title: "p19 top-5 shortcut via compute_all(only=) — same values, less CPU"
+    - sha: 686fc62
+      block: 3
+      title: "replay-seeded grading buckets from the hydrated 1h cache"
+    - sha: 94a3cf0
+      block: "1-3"
+      title: "UI polish + test-contract hardening"
+  push: "git push -u origin arena/cd3d9df2-p-11 — all block commits on origin"
+
+final_gate:
+  full_pytest: "1741 passed / 0 failed / 6 skipped in 1271.19s (2026-12-20, serial)"
+  previous_baseline: "1726 passed / 9 failed / 6 skipped (1417s) — 9 = 6 mid-run-edit artifacts + 3 stale tests, all resolved this pass"
+  ruff: "1,659 findings (ruff 0.17.8) vs 1,660 on pristine ce38dbf — zero new, one pre-existing removed; session's earlier 1,657 figure was a different ruff version"
+  node_check: "static/app.js + static/LineChart.js OK"
+  p5_live_verify: "14/14 PASS (live server :8000)"
+
+blocks:
+  block_1:
+    status: PASS
+    items:
+      - "p(complete)/post-WR decimals normalized to 1-dp percent form"
+      - "resolvedTxt: 'a recorded touch on the simulated tape (not live-price verified)'"
+      - "[SESSION] box: full-row wrapping .kv-session cell at 390x844; kvOverflowCount=0"
+      - "MIND step pills: nowrap, full names, never truncated"
+    evidence:
+      - "external: /tmp/p11_shots/dash_390x844.png"
+      - "external: /tmp/p11_shots/mind_390x844.png"
+      - "external: kv-session probe wraps=true, parentOverflows=false"
+  block_2:
+    status: PASS
+    items:
+      - "ccsv2 = tanh(bal*(1+lh_n)) with bal=2(a-v)/(|a|+|v|+1e-9), lh_n=max(0,lh/(1+|lh|)) — strictly inside (-1,1)"
+      - "pinned: tests/test_flywire_brain.py (ccsv2 tolerance)"
+      - "SIDE CHAIN header names decided side in both branches"
+      - "MIND assumption wording: 'one and the same source'"
+    evidence:
+      - "tests/test_flywire_brain.py green in battery (169 passed batch)"
+  block_3:
+    status: PASS
+    items:
+      - "ForwardTables.rows_replay + record_replay() + payload buckets_rep (src=live-settled|replay-seeded)"
+      - "seed_replay_buckets(): no-future-leakage walk-forward, interp settle, tf2/3/4/5 = 60/130/247/360 min, stride 24x1h, window 240"
+      - "boot hook in _spawn_history_seed before stamp write, PYTEST_CURRENT_TEST-guarded"
+      - "FORMULA LAB fallback cell '57% n35 · replay-seeded' (title: 'not live-settled'), 156/343 cells carry 'replay-seeded reference n=263 (not counted here)'"
+      - "live run: buckets_rep = 780 groups / 205,140 graded counts, all src=replay-seeded"
+      - "stale tests corrected: test_probability_assets (branch_stats(self anchor), test_tpsl_greed_anchor (_tpB), test_dashboard_yaxis (Phase-5-A cone contract)"
+    evidence:
+      - "tests/test_replay_seed.py: 3/3 (isolation, persist/reload, no-future-leakage)"
+      - "external: /tmp/p11_shots/fwd_fallback_390x844.png"
+      - "external: /tmp/p11_shots/fwd_table_390x844.png"
+  block_3_flake:
+    status: RESOLVED
+    test: "tests/test_engine.py::test_tp4_locked_and_tp23_pending_at_lock"
+    root_cause: "wall-clock nondeterminism (int(time.time()) GRC-grid alignment) + tick-settle able to run in the event-loop gap between boot's phase=live and the task freeze"
+    fix: "live_engine freezes time.time across boot AND cancels engine tasks in the same coroutine before its first await after the lock"
+    proof: "10x repeat solo: 10/10 PASS; 6x under 5-spinner CPU load: 6/6 PASS (was already timing-sensitive class); full tests/test_engine.py 17/17"
+  block_4:
+    status: PASS
+    items:
+      - "compute_all(only=) id-set filter; physics.py p19 top-5 shortcut with TypeError fallback"
+      - "all recompute providers forward only= (engine._recompute, engine_analyse._recompute, warmup)"
+      - "value per fid identical; ~2.7s of 14.7s compute_asset saved"
+    pins:
+      - "tests/test_part3.py::test_p19_only_top5_filter_is_equivalent_to_full_recompute"
+      - "tests/test_part3.py::test_p19_gspi_value_unchanged_under_only_shortcut"
+  block_5:
+    status: PASS
+    items:
+      - "full pytest receipt above"
+      - "final gate above"
+      - "wr_matrix run + input mismatch recorded below"
+      - "one order-dependent audit test fixed: tests/test_silent_wrong_answers.py — autouse identity-damp fixture (damp_all shares process state across tests) + sign assert aligned to the documented 'never cross zero, factor 0 = no-call' contract; proven green alone (10/10) and after engine-suite contamination (27/27)"
+
+wr_matrix:
+  command: "WR_WORKERS=2 .venv/bin/python -m backtest.wr_matrix --data-root backtest/out/hydrated/vidroot --out-dir backtest/out/hydrated --capture-out backtest/out/hydrated/wr_matrix_capture.json"
+  output_policy: "all output strictly under gitignored backtest/out/hydrated/ — backtest/results/ untouched"
+  data: "backtest/cache/{BTC,ETH,BNB,SOL,PAXG}_1h.csv (GitHub mirror, 6,552 hourly bars each, 2026-01-01..2026-09-30, strict cadence) re-split per-day into the Binance-Vision directory layout"
+  captured_decision_points: 2550
+  results:
+    all25_wr: "54.8% @1:1 / 53.9% @1.5:1 / 53.8% @2:1"
+    all25_netev_bp: "+126.0 / +180.5 / +225.1"
+    oos_slots: 1025
+    abstentions: 0
+  exact_input_mismatch: >-
+    The harness defines TF windows as BAR counts equal to the app's MINUTE
+    lengths (tf1=40 … tf5=360 bars on a 1-minute tape) but the only
+    GitHub-mirror tape covering all five symbols is 1-hour bars
+    (per_tf_real.load_bars: "the mirror is 1h-only … the whole harness is
+    1m-ready via WR_INTERVAL=1m"). Each decision horizon in this run
+    therefore spans 40–360 HOURS, not minutes. Internally consistent and
+    reproducible, but not commensurate with the live engine's minute-scale
+    TF windows; a 1-minute tape would be needed for that comparison.
+
+browser_checks:
+  tool: "scripts/browser_check.mjs (puppeteer-core + @sparticuz/chromium, 390x844 isMobile)"
+  tabs: "dash, formulas, emotion, physics, news, priceaction, brains, agents, mind, history, settings"
+  result: "11/11 clicked+rendered; 0 clipped; 0 stuck-loading; 0 page/console errors"
+  shots: "external: /tmp/p11_shots/*_390x844.png (+ fwd_fallback_390x844.png, fwd_table_390x844.png)"
+
+notes:
+  - "tp4 flake class also proven out under synthetic CPU load before the fixture fix (6/6 green) — the fix removes the race rather than papering over it."
+  - "Never edit repo files during a live pytest run (inspect.getsource tests read shifted line offsets): the 6 phantom failures in the earlier baseline came exactly from that."
+  - "ruff version drift: repo baselines recorded 1,657 under an older ruff; ruff 0.17.8 reports 1,660 on pristine ce38dbf — compare deltas against a pristine checkout, not the stale absolute."
