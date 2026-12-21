@@ -7106,19 +7106,16 @@ function renderPaTop7(r) {
   const forming = evs.filter(e => !verified.includes(e));
   const byProx = (a, b) => near(a) - near(b) ||
     (Number(b.bar_t || 0) - Number(a.bar_t || 0));
-  // Dedupe: the same structure reported on several bars (or repeated on
-  // a stale candle) produced identical cards. Key on what the card shows —
-  // name + direction + level — never the live distance, which moves each
-  // tick and would let the same formation re-enter on the next render.
+  // Dedupe: same structure on several bars produced identical cards.
+  // Key on name+direction+level, never the live distance (it moves each tick).
   const seen = new Set();
   const uniq = [...verified.sort(byProx), ...forming.sort(byProx)].filter(e => {
-    const t0 = Number(e.required_trigger_price), z0 = Array.isArray(e.zone) ? e.zone : null;
-    const lvl = t0 > 0 ? t0.toFixed(2)
-      : (z0 && Number(z0[0]) > 0 && Number(z0[1]) > 0)
-        ? `${Number(z0[0]).toFixed(2)}-${Number(z0[1]).toFixed(2)}`
-        : Number(e.level || 0).toFixed(2);
+    const t = Number(e.required_trigger_price), z = Array.isArray(e.zone) ? e.zone : null;
+    const lvl = t > 0 ? t.toFixed(2) : (z && z[0] > 0 && z[1] > 0)
+      ? `${Number(z[0]).toFixed(2)}-${Number(z[1]).toFixed(2)}`
+      : Number(e.level || 0).toFixed(2);
     const nm = String(e.pattern || e.detail || e.type || "").trim().toLowerCase();
-    const dr = Number(e.direction || 0) > 0 ? "up" : Number(e.direction || 0) < 0 ? "dn" : "flat";
+    const dr = (e.direction || 0) > 0 ? "up" : (e.direction || 0) < 0 ? "dn" : "flat";
     const k = `${nm}|${dr}|${lvl}`;
     if (seen.has(k)) return false;
     seen.add(k);
