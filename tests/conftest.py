@@ -63,6 +63,14 @@ def _isolate_lock_file(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _sim_opt_in(monkeypatch):
+    """Block 1: SIM is opt-in via P11_ALLOW_SIM=1 — the test fixture sets
+    it (the task contract). Tests that exercise the no-silent-sim ladder
+    delete it explicitly (monkeypatch.delenv) to see OFFLINE behaviour."""
+    monkeypatch.setenv("P11_ALLOW_SIM", "1")
+
+
+@pytest.fixture(autouse=True)
 def _fresh_locks(_isolate_lock_file):
     """Every test starts with no inherited contract."""
     try:

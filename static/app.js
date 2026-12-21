@@ -7521,17 +7521,33 @@ setInterval(() => {
       const _sp = $("#src-pill");
       S.feedSimulated = !!_fs.simulated;
       if (_sp) {
-        const _live = !_fs.simulated && _fs.mode === "binance";
+        // Block 1: authoritative data_mode (5 states) — never a boolean.
+        const _dm = _fs.data_mode || (_fs.simulated ? "SIM_OPT_IN" : "LIVE");
+        const _live = _dm === "LIVE";
         const _age = _fs.last_delivery_age_s;
-        _sp.textContent = (_live ? "● LIVE MARKET" : "◐ SIM TAPE")
+        const _dmText = {
+          LIVE: "● LIVE MARKET",
+          CONNECTING: "◐ CONNECTING",
+          CACHED_ARCHIVE: "▣ CACHED ARCHIVE",
+          SIM_OPT_IN: "◐ SIM TAPE",
+          OFFLINE: "✖ OFFLINE",
+        }[_dm] || _dm;
+        _sp.textContent = _dmText
           + (_age != null ? ` · ${Math.round(_age)}s latency` : "");
         _sp.className = "feed-chip" + (_live ? " live" : "");
         _sp.style.color = _live ? "var(--green)" : "#e6b93d";
-        _sp.title = _live
-          ? `live · ${_fs.source || "binance"} · ${_fs.ticks_per_s ?? "?"} ticks/s · ${_fs.label || ""}`
-          : (_fs.real_reason || "simulated tape — exchange unreachable, retrying every 30 s")
-            + (_fs.sim_anchor_src ? "\nSIM anchors: " + Object.entries(_fs.sim_anchor_src)
-                .map(([k, v]) => k + " " + v).join(" · ") : "");
+        _sp.title = (_fs.data_mode_reason
+          || _fs.real_reason
+          || "tape state unknown — see /api/health feed_stats")
+          + (_fs.sim_anchor_src ? "\nSIM anchors: " + Object.entries(_fs.sim_anchor_src)
+              .map(([k, v]) => k + " " + v).join(" · ") : "")
+          + (_fs.real_attempts != null
+              ? `\nreal attempts: ${_fs.real_attempts} (${_fs.real_attempts_ok ?? 0} ok)`
+                + ((_fs.real_attempts_log || []).length
+                    ? " · last: " + (_fs.real_attempts_log.at(-1).url || "")
+                      + " " + (_fs.real_attempts_log.at(-1).detail || "")
+                    : "")
+              : "");
       }
       if (!h.commit || h.commit === "?") return;
       if (!S._commit) { S._commit = h.commit; return; }
@@ -7565,14 +7581,16 @@ setInterval(() => {
     if (!_wsLive && !_msgFresh && !_httpFresh) {
       if (!_fc.dataset.stale) {
         _fc.dataset.stale = "1";
+        // remember the tape label so recovery RESTORES it instead of
+        // overwriting the data_mode text with a bare "live"/"polling"
+        _fc.dataset.restore = _fc.textContent;
         _fc.textContent = "⚠ connection stale — retrying";
         _fc.className = "feed-chip stale";
       }
-    } else if (_fc.dataset.stale || !_fc.dataset.mode) {
+    } else if (_fc.dataset.stale) {
       delete _fc.dataset.stale;
-      _fc.dataset.mode = _wsLive ? "live" : "polling";
-      _fc.textContent = _wsLive ? "live" : "polling · ws off";
-      _fc.className = "feed-chip" + (_wsLive ? "" : " poll");
+      _fc.textContent = _fc.dataset.restore || _fc.textContent;
+      _fc.className = "feed-chip" + (_wsLive ? " live" : " poll");
     }
   }
   // 3) §10.4 silent-socket guard (inside THE one interval, H-2): a socket
@@ -7837,30 +7855,70 @@ function applySnapshot(snap) {
   const fchip = $("#feed-chip");
   if (fchip && snap.feed) {
     const f = snap.feed;
-    fchip.textContent = f.simulated ? "⚠ SIMULATED TAPE" : f.label;
-    fchip.className = "feed-chip " + (f.simulated ? "sim" : f.stale ? "stale" : "live");
+    // Block 1: the chip is driven by the authoritative data_mode — LIVE
+    // needs real fresh ticks; CONNECTING/CACHED_ARCHIVE/SIM_OPT_IN/OFFLINE
+    // each show their own label, never a bare "simulated" or a fake live.
+    const dm = f.data_mode || (f.simulated ? "SIM_OPT_IN" : "LIVE");
+    const dmText = {
+      LIVE: f.label || "live tape",
+      CONNECTING: "◐ CONNECTING",
+      CACHED_ARCHIVE: "▣ CACHED ARCHIVE",
+      SIM_OPT_IN: "⚠ SIMULATED TAPE",
+      OFFLINE: "✖ OFFLINE — NO LIVE VENUE",
+    }[dm] || String(dm);
+    fchip.textContent = dmText;
+    fchip.className = "feed-chip " + (dm === "LIVE"
+      ? (f.stale ? "stale" : "live")
+      : dm === "SIM_OPT_IN" ? "sim"
+      : f.stale ? "stale" : "");
     // "simulated" alone reads as a setting. The chip says WHY the real feed is
     // not in use, because the honest answer is usually "this host cannot reach
     // the exchange" and the user deserves to see the attempt and its error.
-    fchip.title = `source ${f.source} · last delivery ${f.last_delivery_age_s ?? "?"}s ago · ${f.updates} updates · ${f.switches} switches`
+    fchip.dataset.mode = dm;
+    fchip.title = `data_mode ${dm} · source ${f.source} · last delivery ${f.last_delivery_age_s ?? "?"}s ago · ${f.updates} updates · ${f.switches} family switches`
+      + (f.real_attempts != null ? ` · real attempts ${f.real_attempts} (${f.real_attempts_ok ?? 0} ok)` : "")
       + (f.real_reason ? `\n${f.real_reason}` : "");
   }
-  // §10.3 status chips — every subsystem's honesty state, one glance
+  // §10.3 status chips — every subsystem's honesty state, one glance.
+  // Block 1: the tape pill is driven by the authoritative data_mode (5
+  // states) and the LOCAL-MODEL pill is explicitly the LLM domain —
+  // "local error" (LLM) next to "▲ SIM FEED" (tape) was unreadable as
+  // one blob; each pill now names its domain and carries a tooltip.
   const sc = $("#status-chips");
   if (sc && snap.chips) {
     const c = snap.chips;
     const chip = (label, cls, tip) =>
       `<span class="chip ${cls}" title="${esc(tip || "")}">${label}</span>`;
+    const f = snap.feed || {};
+    const dm = f.data_mode || (f.simulated ? "SIM_OPT_IN" : "LIVE");
+    const feedTip = f.data_mode_reason
+      || "tape source from /api/feeds/diagnose";
+    const dmPill = {
+      LIVE: ["● LIVE FEED", "chip-ok"],
+      CONNECTING: ["◐ CONNECTING", "chip-warn"],
+      CACHED_ARCHIVE: ["▣ CACHED ARCHIVE", "chip-warn"],
+      SIM_OPT_IN: ["▲ SIM FEED", "chip-warn"],
+      OFFLINE: ["✖ OFFLINE — NO LIVE VENUE", "chip-warn"],
+    }[dm] || [String(dm), "chip-warn"];
+    // visible domain separator between TAPE pills and MODEL pills
+    const sep = '<span class="chip" style="opacity:.45;pointer-events:none" '
+      + 'title="left: market-data tape · right: local LLM model — two '
+      + 'independent subsystems">│</span>';
     sc.innerHTML =
-      chip((c.feed === "binance" || c.feed === "live") ? "● LIVE FEED" : "⚠ SIM FEED",
-           (c.feed === "binance" || c.feed === "live") ? "chip-ok" : "chip-warn",
-           "tape source from /api/feeds/diagnose") +
-      chip(c.local_model === "on" ? "local ON"
-           : c.local_model === "error" ? "local error"
-           : "local loading model...",
+      chip(dmPill[0], dmPill[1],
+           `TAPE STATE: ${dm} — ${feedTip}`
+           + (f.active_venue ? ` · venue ${f.active_venue}` : "")
+           + " · click ● LIVE FEED (top bar) to retry the real feed now") +
+      sep +
+      chip(c.local_model === "on" ? "◆ LLM local ON"
+           : c.local_model === "error" ? "◆ LLM local error"
+           : "◆ LLM local loading model...",
            c.local_model === "on" ? "chip-ok"
            : c.local_model === "error" ? "chip-warn" : "",
-           "local model availability") +
+           c.local_model === "error"
+             ? "LOCAL LLM MODEL error — the language model failed to load; "
+               + "this is NOT the market tape (see ▲ SIM FEED for tape state)"
+             : "LOCAL LLM MODEL availability — independent of the market tape") +
       chip("agents " + c.agents, c.keyless ? "" : "chip-ok",
            "cloud/ local/ drosophila mode — keyless runs brain+formulas") +
       chip("news " + c.news, c.news === "live" ? "chip-ok" : "chip-warn",
@@ -8217,12 +8275,15 @@ function renderVenueBridge(h) {
     b.disabled = true; b.textContent = "⌛ CONNECTING REAL FEED…";
     try {
       const r = await api("/api/feeds/connect", { method: "POST" });
-      if (r.ok && r.mode === "binance") {
+      const dmNow = r.feed && (r.feed.data_mode
+        || (r.feed.simulated ? "SIM_OPT_IN" : "LIVE"));
+      if (r.ok && (r.mode === "binance" || dmNow === "LIVE")) {
         toast(`real tape adopted — ${r.detail || r.source || "exchange"}`, "ok");
         refreshActiveView(true);
       } else {
         toast("real feed unavailable — " + (r.error || r.detail || "unknown") +
-              " · the simulator keeps the tape", "warn");
+              " · data_mode: " + (dmNow || r.mode || "?") +
+              " · the tape keeps its honest label", "warn");
       }
       // execution settings stay reachable regardless
       document.querySelector('.tab[data-t="settings"]')?.click();

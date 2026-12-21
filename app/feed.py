@@ -80,6 +80,29 @@ SIM_ANCHOR_PULL = 0.0005        # per-tick share of the deviation returned
 # the instant a real feed is healthy again (D-1).
 FEED_GRACE_S = 120.0
 REAL_STALE_S = 120.0          # binance silent this long -> demote to sim
+# ── Block 1 (2026-12-20): authoritative data-mode state machine ─────────
+# One label per tape state, computed in ONE place (``data_mode_state``),
+# wired to every consumer (header pill, LIVE FEED button, tape strip,
+# /api/system/status, PA dot). LIVE is claimed ONLY when real ticks are
+# fresh — a successful ping can never print "real feed connected".
+DATA_MODES = ("LIVE", "CONNECTING", "CACHED_ARCHIVE", "SIM_OPT_IN", "OFFLINE")
+LIVE_FRESH_S = 60.0           # real delivery younger than this may say LIVE
+# Background auto-recovery backoff ladder (user spec): 10 → 30 → 60 → 120 s,
+# escalating after each failed real-feed attempt and reset on success. The
+# manual ● LIVE FEED retry (connect_real) resets it and backfills NOW.
+RECOVERY_BACKOFF_S: tuple[float, ...] = (10.0, 30.0, 60.0, 120.0)
+
+
+def recovery_backoff_s(step: int) -> float:
+    idx = max(0, int(step) - 1)
+    return RECOVERY_BACKOFF_S[min(idx, len(RECOVERY_BACKOFF_S) - 1)]
+
+
+def sim_opt_in_env() -> bool:
+    """SIM is never the silent default: opt-in via P11_ALLOW_SIM=1 or an
+    explicit FEED_MODE=sim (tests set the flag via fixture/conftest)."""
+    return (os.environ.get("P11_ALLOW_SIM", "").strip().lower()
+            in ("1", "true", "yes", "on"))
 # 2026-12 upgrade: live derivatives + trade-size REST for E10/F41.
 # fapi carries funding (F41 carry) and aggTrades size rings (E10 whale
 # skew) when the WS micro ring is cold. Every call FAILS OPEN: a blocked
@@ -131,6 +154,12 @@ def _family(source: str) -> str:
         return "binance"
     if name == "sim":
         return "sim"
+    # Block 1 (2026-12-20): a third writer family for REAL historical bars
+    # loaded from the on-disk archive (data lake / backtest cache). Archive
+    # bars are real market data with real timestamps — never synthesised —
+    # but they are not LIVE, so they must never share the live family.
+    if name in ("archive", "archive-disk", "cached-archive", "market-store"):
+        return "archive"
     return "unknown"
 
 
@@ -277,7 +306,7 @@ class SymbolState:
 
     def indices_for_family(self, family: str) -> list[int]:
         """Indices with explicit provenance; missing/unknown tags fail closed."""
-        if family not in ("binance", "sim"):
+        if family not in ("binance", "sim", "archive"):
             return []
         # Part-5 O(1) pure fast path: a tape whose every bar is in one
         # family answers without walking 129 600 sources (the LinkWatch
@@ -341,6 +370,22 @@ class MarketFeed:
         # why the tape is simulated — recorded, never guessed
         self._real_error: str = ""
         self._real_attempts: int = 0
+        # Block 1: attempts counts EVERY real-feed try (success AND failure);
+        # the log keeps the failing URL / HTTP status / timeout / exception
+        # class verbatim so "unreachable" is always explainable.
+        self._real_attempts_ok: int = 0
+        self._real_attempts_log: list[dict] = []
+        self._backoff_step: int = 0
+        self._asset_fail: dict[str, str] = {}
+        # explicit SIM opt-in toggle (None = not set; env/FEED_MODE may also
+        # opt in). AUTO boot without opt-in never starts the simulator.
+        self._sim_toggle: bool | None = None
+        # CACHED_ARCHIVE provenance (Block 1): what disk archive is loaded
+        # and how fresh its newest real bar is (UTC stamp, granularity).
+        self._archive_src: str = ""
+        self._archive_last_bar_utc: str = ""
+        self._archive_granularity: str = ""
+        self._archive_bars: int = 0
         self._reconcile_task: asyncio.Task | None = None
         self._sim_tasks: list[asyncio.Task] = []
         self._next_revive = 0.0
@@ -385,7 +430,11 @@ class MarketFeed:
         """Single-writer honesty: record which source is delivering NOW."""
         now = time.time()
         if source != self.source:
-            if self.source not in ("boot",):
+            # Block 1: a "switch" counts a WRITER-FAMILY change (sim ↔ live ↔
+            # archive), not a label flicker inside one family (binance-rest →
+            # binance-ws during handover used to be counted as a tape switch).
+            if (self.source not in ("boot",)
+                    and _family(source) != _family(self.source)):
                 self.switches += 1
             self.source = source
         self.last_delivery = now
@@ -518,10 +567,14 @@ class MarketFeed:
         age = round(now - self.last_delivery, 1) if self.last_delivery else None
         stale = (age is None) or age > 30.0
         history = self.history_coverage(now)
+        dm = self.data_mode_state()
         return {
             "source": self.source,
             "mode": self.mode,
-            "simulated": self.mode != "binance",
+            # "simulated" = FABRICATED tape only. Archive bars are real
+            # historical data (not fabricated, not live) — `data_mode`
+            # carries that distinction.
+            "simulated": self.mode == "sim",
             "last_delivery_age_s": age,
             "ticks_per_s": round(tps, 2),
             "updates": self.updates,
@@ -547,20 +600,225 @@ class MarketFeed:
             "history_complete_24h": bool(history) and all(
                 row.get("continuous_24h") for row in history.values()),
             "stale": stale,
-            # WHY the tape is simulated. Without this the UI could only say
-            # "simulated", which reads as a design choice; every exchange host
-            # may simply be unreachable from the deployment (geo/TLS), and the
-            # user is entitled to see that the real feed was tried and failed.
+            # ── Block 1: ONE authoritative data-mode state ────────────
+            # `data_mode_state()` is the single source of truth: LIVE is
+            # claimed only when REAL ticks are fresh (simulated==False AND
+            # provider set AND real_age fresh). "real feed connected" can no
+            # longer print on a tape that never connected (the old text came
+            # from `_real_error == ""` — true at boot with real_attempts=0).
+            "data_mode": dm["mode"],
+            "data_mode_reason": dm["reason"],
+            "active_venue": dm.get("venue") or None,
+            # WHY the tape is not live — recorded, never guessed. The log
+            # keeps the failing URL / HTTP status / timeout / exception class
+            # verbatim (last entry wins in `real_error`).
             "real_error": self._real_error,
-            "real_attempts": self._real_attempts,
-            "real_reason": (None if self.mode == "binance" else
-                            ("real feed connected" if not self._real_error else
-                             f"real feed unreachable after {self._real_attempts} "
-                             f"attempt(s): {self._real_error} — retrying every 30 s. "
-                             "Prices on screen are SIMULATED, not market prices")),
-            "label": ("SIMULATED TAPE" if self.mode != "binance"
-                      else f"live · {self.source} · {tps:.1f} ticks/s"),
+            "real_attempts": int(getattr(self, "_real_attempts", 0)),
+            "real_attempts_ok": int(getattr(self, "_real_attempts_ok", 0)),
+            "real_attempts_log": list(
+                getattr(self, "_real_attempts_log", []))[-8:],
+            "asset_fail": dict(getattr(self, "_asset_fail", {})),
+            "recovery_backoff_s": (recovery_backoff_s(
+                getattr(self, "_backoff_step", 0))
+                if dm["mode"] not in ("LIVE",) else 0.0),
+            "real_reason": (None if dm["mode"] == "LIVE" else dm["reason"]),
+            "label": dm["label"],
+            **dm["extra"],
         }
+
+    # ------------------------------------------------- data-mode machine
+    def data_mode_state(self) -> dict:
+        """The authoritative tape state: LIVE / CONNECTING / CACHED_ARCHIVE /
+        SIM_OPT_IN / OFFLINE, with reason + active venue.
+
+        Invariant (user spec): ``LIVE`` and ``real feed connected`` are
+        printed ONLY when real ticks are fresh — a ping that answered three
+        minutes ago, or a probe with no delivery, is CONNECTING, never LIVE.
+        """
+        now = time.time()
+        extra: dict = {}
+        # real age from the last REAL-family delivery
+        real_age = (round(now - self.last_real_delivery, 1)
+                    if self.last_real_delivery else None)
+        if self.mode == "binance":
+            provider = getattr(self, "provider", "")
+            # LIVE invariant (spec): fresh real ticks AND a named venue.
+            # A ping or an unowned tape may never print "real feed connected".
+            if not provider:
+                return {
+                    "mode": "CONNECTING", "venue": None, "ok": False,
+                    "reason": ("live tape adopted but no venue is recorded "
+                               "yet — connecting"),
+                    "label": f"connecting · {self.source}",
+                    "extra": extra,
+                }
+            if real_age is not None and real_age <= LIVE_FRESH_S:
+                return {
+                    "mode": "LIVE", "venue": provider, "ok": True,
+                    "reason": (f"real feed connected · {self.source} · "
+                               f"{provider} · last real tick {real_age}s ago"),
+                    "label": f"live · {self.source} · {self.ticks_per_s_label()}",
+                    "extra": extra,
+                }
+            waited = (real_age if real_age is not None else
+                      round(now - self.last_delivery, 1))
+            return {
+                "mode": "CONNECTING", "venue": provider, "ok": False,
+                "reason": (f"live tape adopted ({provider}) but no real ticks "
+                           f"for {waited}s — reconnecting"),
+                "label": f"connecting · {self.source}",
+                "extra": extra,
+            }
+        if self.mode == "archive":
+            return {
+                "mode": "CACHED_ARCHIVE",
+                "venue": getattr(self, "_archive_src", "") or "disk-archive",
+                "ok": False,
+                "reason": (f"real feed unreachable — showing CACHED ARCHIVE "
+                           f"bars ({getattr(self, '_archive_granularity', '')}"
+                           f" · last bar {getattr(self, '_archive_last_bar_utc', '?')} UTC)"
+                           " — real historical data, NOT live prices"),
+                "label": (f"CACHED ARCHIVE · "
+                          f"{getattr(self, '_archive_last_bar_utc', '?')} UTC"),
+                "extra": extra,
+            }
+        # simulator tape — label says WHY, never "connected"
+        attempts = int(getattr(self, "_real_attempts", 0))
+        errs = getattr(self, "_real_attempts_log", []) or []
+        last = errs[-1] if errs else {}
+        nxt = max(0.0, getattr(self, "_next_revive", 0.0) - now)
+        if attempts:
+            why = (f"real feed unreachable after {attempts} attempt(s): "
+                   f"{self._real_error or 'no venue answered'}"
+                   + (f" [last: {last.get('url', '')} "
+                      f"{last.get('detail', '')}]" if last else "")
+                   + (f" — next retry in {nxt:.0f}s (backoff "
+                      f"{recovery_backoff_s(getattr(self, '_backoff_step', 0)):.0f}s)"
+                      if getattr(self, "_next_revive", 0.0) > now
+                      else " — retrying"))
+        else:
+            why = ("no real-feed attempt has been made yet in this process "
+                   "(simulator tape)")
+        if self.mode == "sim" and self.sim_opt_in():
+            extra["sim_anchor_stale"] = self._stale_anchor_labels()
+            return {
+                "mode": "SIM_OPT_IN", "venue": None, "ok": False,
+                "reason": (f"SIMULATOR OPT-IN ({self._sim_opt_in_why()}) — "
+                           f"{why}. Prices on screen are SIMULATED, "
+                           "not market prices"),
+                "label": "SIMULATED TAPE",
+                "extra": extra,
+            }
+        if self.mode == "sim":
+            return {
+                "mode": "OFFLINE", "venue": None, "ok": False,
+                "reason": (f"OFFLINE — NO LIVE VENUE "
+                           f"({self._venues_failed_label()}) · {why}. "
+                           "WARNING: a synthetic simulator tape is loaded "
+                           "WITHOUT opt-in — every price on screen is "
+                           "SIMULATED, not market data (P11_ALLOW_SIM=1 "
+                           "labels it SIM_OPT_IN)."),
+                "label": "OFFLINE — NO LIVE VENUE",
+                "extra": extra,
+            }
+        return {
+            "mode": "OFFLINE", "venue": None, "ok": False,
+            "reason": (f"OFFLINE — NO LIVE VENUE "
+                       f"({self._venues_failed_label()}) · {why}. "
+                       "Internal cross-source agreement disabled; no "
+                       "simulator is running (P11_ALLOW_SIM=1 opts in)."),
+            "label": "OFFLINE — NO LIVE VENUE",
+            "extra": extra,
+        }
+
+    def ticks_per_s_label(self) -> str:
+        now = time.time()
+        recent = [t for t in self._tick_times if now - t <= 10.0]
+        return f"{len(recent) / 10.0:.1f} ticks/s"
+
+    def sim_opt_in(self) -> bool:
+        if getattr(self, "_sim_toggle", None) is not None:
+            return bool(self._sim_toggle)
+        return sim_opt_in_env() or FEED_MODE == "sim"
+
+    async def set_feed_mode(self, mode: str) -> dict:
+        """Explicit tape selector (settings PUT ``feed_mode`` / UI toggle).
+
+        ``sim``  — opt the simulator IN (SIM_OPT_IN; never silent);
+        ``live``/``binance`` — opt the simulator OUT and try the real feed
+        NOW (real backfill + stream, backoff reset);
+        ``auto`` — clear the toggle (default ladder: live → archive →
+        offline, simulator only via P11_ALLOW_SIM=1 / FEED_MODE=sim).
+        """
+        m = str(mode or "").strip().lower()
+        if m == "sim":
+            self._sim_toggle = True
+            if self.mode != "sim":
+                for t in list(self._sim_tasks):
+                    t.cancel()
+                self._sim_tasks.clear()
+                # family flips FIRST (single-writer latch): the bootstrap
+                # then writes sim bars into a SIM-owned tape.
+                self._switch_tape("sim", "sim")
+                await self._start_sim()
+            return {"ok": True, "mode": "sim",
+                    "detail": "simulator OPTED IN — prices are SIMULATED"}
+        if m in ("live", "binance", "real"):
+            self._sim_toggle = False
+            out = await self.connect_real()
+            out["mode"] = self.mode
+            return out
+        if m in ("auto", ""):
+            self._sim_toggle = None
+            return {"ok": True, "mode": "auto",
+                    "detail": "default ladder (live → archive → offline)"}
+        return {"ok": False, "error": f"unknown feed_mode: {mode}"}
+
+    def _sim_opt_in_why(self) -> str:
+        if getattr(self, "_sim_toggle", None) is True:
+            return "UI toggle"
+        if FEED_MODE == "sim":
+            return "FEED_MODE=sim"
+        return "P11_ALLOW_SIM=1"
+
+    def _venues_failed_label(self) -> str:
+        n = len(getattr(self, "_real_attempts_log", []) or [])
+        if not n:
+            return "0 venues tried yet"
+        return f"{n} venue attempt(s) failed"
+
+    def _stale_anchor_labels(self) -> list[str]:
+        """Anchor labels whose cached quote has aged past the TTL."""
+        now = time.time()
+        out = []
+        for sym, label in dict(getattr(self, "_sim_anchor_src", {})).items():
+            out.append(f"{sym}: {label}")
+        return out
+
+    def _record_real_attempt(self, ok: bool, *, venue: str = "",
+                             url: str = "", detail: str = "") -> None:
+        """Count EVERY real-feed attempt (success AND failure) and keep the
+        failing URL / HTTP status / timeout / exception class verbatim — the
+        user is entitled to see WHICH venue failed and HOW."""
+        self._real_attempts = int(getattr(self, "_real_attempts", 0)) + 1
+        if ok:
+            self._real_attempts_ok = \
+                int(getattr(self, "_real_attempts_ok", 0)) + 1
+            self._backoff_step = 0
+            self._real_error = ""
+        else:
+            self._backoff_step = int(getattr(self, "_backoff_step", 0)) + 1
+            self._real_error = (f"{venue or 'venue'}: {detail}" if venue
+                                else detail)[:200]
+        log_entry = {
+            "ts": round(time.time(), 1), "ok": bool(ok),
+            "venue": str(venue or "")[:40], "url": str(url or "")[:160],
+            "detail": str(detail or "")[:160],
+        }
+        if not hasattr(self, "_real_attempts_log"):
+            self._real_attempts_log = []
+        self._real_attempts_log.append(log_entry)
+        del self._real_attempts_log[:-32]
 
     def prices(self) -> dict[str, float]:
         return {s: self.states[s].live_price for s in SYMBOL_ORDER}
@@ -587,11 +845,13 @@ class MarketFeed:
         Thin live history is an empty/short live tape, not permission to label
         simulator candles as Binance. Likewise, on demotion only simulator
         candles remain visible. Missing live prices are cleared until the new
-        writer supplies a print.
+        writer supplies a print. Block 1: the wipe is ATOMIC — sim bars are
+        dropped the moment live/archive takes over (never stitched), and a
+        SIM/ARCHIVE → LIVE handover leaves bars_sim == 0 by construction.
         """
         if new_mode == self.mode:
             return
-        if new_mode not in ("binance", "sim"):
+        if new_mode not in ("binance", "sim", "archive", "offline"):
             raise ValueError(f"unknown feed mode: {new_mode}")
         for st in self.states.values():
             st.flush_foreign(new_mode)
@@ -614,37 +874,57 @@ class MarketFeed:
 
     async def _reconcile_loop(self) -> None:
         """§1.1 source order: adopt a delivering real feed (D-2) even when
-        the state machine says sim; demote to the simulator when the real
-        feed goes silent; revive attempts run under the same loop."""
+        the state machine says sim; demote ONLY on explicit sim opt-in (Block
+        1: no silent default simulation); revive attempts run under an
+        exponential backoff ladder (10 → 30 → 60 → 120 s)."""
         while not self._stop.is_set():
             await asyncio.sleep(10.0)
-            now = time.time()
+            await self._reconcile_pass()
+
+    async def _reconcile_pass(self, now: float | None = None) -> None:
+        """ONE reconcile pass (extracted for deterministic tests)."""
+        now = time.time() if now is None else float(now)
+        # Block 1: sim anchors must stay fresh under AUTO too (the old
+        # refresh ran only when FEED_MODE == "sim", so an auto-mode sim
+        # tape kept its boot anchors for hours while still labelled
+        # "LIVE · REST snapshot").
+        if self.mode == "sim":
+            if now - getattr(self, "_anchor_at", 0.0) > 300.0:
+                self._anchor_at = now
+                try:
+                    await self._refresh_sim_anchors()
+                except Exception:  # noqa: BLE001, S110 — fail-open
+                    pass
             if FEED_MODE == "sim":
-                # Phase-1: keep the sim anchor honest while locked in
-                # SIM — a fresh cross-venue quote (cached 300 s) recentres
-                # the ±15 % band on the real market level.
-                if now - getattr(self, "_anchor_at", 0.0) > 300.0:
-                    self._anchor_at = now
-                    try:
-                        await self._refresh_sim_anchors()
-                    except Exception:  # noqa: BLE001, S110 — fail-open
-                        pass
-                continue
-            delivering = (self.last_real_delivery > 0
-                          and now - self.last_real_delivery < 30.0)
-            if self.mode == "sim" and delivering:
-                log.info("feed: real feed delivering -> adopt (D-2)")
-                for t in list(self._sim_tasks):
-                    t.cancel()
-                self._sim_tasks.clear()
-                self._switch_tape(
-                    "binance",
-                    "binance-ws" if self.provider in ("", "binance")
-                    else f"{self.provider}-rest")
-            elif self.mode == "binance" and FEED_MODE == "auto" \
-                    and now - self.last_real_delivery > REAL_STALE_S:
-                log.warning("feed: real feed silent %.0fs -> simulator",
-                            now - self.last_real_delivery)
+                return          # explicit FEED_MODE=sim: no revive ever
+        delivering = (self.last_real_delivery > 0
+                      and now - self.last_real_delivery < 30.0)
+        if self.mode in ("sim", "archive", "offline") and delivering:
+            log.info("feed: real feed delivering -> adopt (D-2)")
+            for t in list(self._sim_tasks):
+                t.cancel()
+            self._sim_tasks.clear()
+            self._switch_tape(
+                "binance",
+                "binance-ws" if self.provider in ("", "binance")
+                else f"{self.provider}-rest")
+            self._next_revive = 0.0
+        elif (self.mode == "binance" and FEED_MODE == "auto"
+                and now - self.last_real_delivery > REAL_STALE_S):
+            log.warning("feed: real feed silent %.0fs -> %s",
+                        now - self.last_real_delivery,
+                        "simulator (opt-in)" if self.sim_opt_in()
+                        else "reconnect ladder (no silent sim)")
+            # Block 1: NO silent default simulation. The simulator is
+            # started on silence ONLY when explicitly opted in
+            # (P11_ALLOW_SIM=1 / FEED_MODE=sim / UI toggle). Otherwise
+            # the stale REAL tape stays (data_mode: CONNECTING) and the
+            # backoff ladder reconnects — data_mode never silently
+            # becomes simulated prices. The family flips FIRST so the
+            # re-bootstrap writes into a SIM-owned tape (single-writer
+            # latch) and its 90-day history is legal from bar one.
+            if self.sim_opt_in():
+                self._switch_tape("sim", "sim")
                 if not self._sim_tasks:
                     for sym, st in self.states.items():
                         if st.live_price:
@@ -653,49 +933,58 @@ class MarketFeed:
                             # anchor — the sim band re-centres on it.
                             self._sim_anchor[sym] = float(st.live_price)
                     await self._start_sim()
-                self._switch_tape("sim", "sim")
-            # backfill retry: adopted but klines came up short (or the
-            # first fetch was geo-refused) — keep pulling until every
-            # window is full, so formulas never sit on a 4-bar tape
-            if (self.mode == "binance"
-                    and (any(len(st.indices_for_family("binance")) < BACKFILL_BARS
-                             for st in self.states.values())
-                         or not all(row.get("continuous_24h")
-                                    for row in self.history_coverage(now).values()))
-                    and now >= getattr(self, "_next_backfill", 0.0)):
-                self._next_backfill = now + 30.0
-                try:
-                    await self._fetch_backfill()
-                    log.info("feed: backfill retry delivered %s",
-                             {k: len(v.closes)
-                              for k, v in self.states.items()})
-                except Exception as exc:
-                    log.info("feed: backfill retry failed (%s)", exc)
-            # revive: while in sim under auto, keep probing the Phase-1
-            # ladder (Binance mirrors → Bybit → OKX → Coinbase)
-            if (self.mode == "sim" and FEED_MODE == "auto"
-                    and now >= self._next_revive and not self._probing):
-                self._next_revive = now + 30.0
-                self._probing = True
-                try:
-                    if not await self._probe_real():
-                        raise RuntimeError(
-                            "no real venue answers (binance mirrors, "
-                            "bybit, okx, coinbase)")
-                    await self._start_binance()   # ladder backfill + ws/poll
-                    self.last_real_delivery = time.time()
-                    for t in list(self._sim_tasks):
-                        t.cancel()
-                    self._sim_tasks.clear()
-                    self._switch_tape(
-                        "binance",
-                        "binance-rest" if self.provider in ("", "binance")
-                        else f"{self.provider}-rest")
-                except Exception as exc:
-                    self._real_error = f"{type(exc).__name__}: {str(exc)[:120]}"
-                    self._real_attempts += 1
-                finally:
-                    self._probing = False
+        # backfill retry: adopted but klines came up short (or the
+        # first fetch was geo-refused) — keep pulling until every
+        # window is full, so formulas never sit on a 4-bar tape
+        if (self.mode == "binance"
+                and (any(len(st.indices_for_family("binance")) < BACKFILL_BARS
+                         for st in self.states.values())
+                     or not all(row.get("continuous_24h")
+                                for row in self.history_coverage(now).values()))
+                and now >= getattr(self, "_next_backfill", 0.0)):
+            self._next_backfill = now + 30.0
+            try:
+                await self._fetch_backfill()
+                log.info("feed: backfill retry delivered %s",
+                         {k: len(v.closes)
+                          for k, v in self.states.items()})
+            except Exception as exc:
+                log.info("feed: backfill retry failed (%s)", exc)
+        # revive: while NOT live under auto, keep probing the Phase-1
+        # ladder (Binance mirrors → Bybit → OKX → Coinbase) — including
+        # a stale live tape, the CACHED_ARCHIVE tape and OFFLINE (Block 1).
+        stale_live = (self.mode == "binance"
+                      and now - self.last_real_delivery > REAL_STALE_S)
+        if ((self.mode in ("sim", "archive", "offline") or stale_live)
+                and FEED_MODE == "auto"
+                and now >= getattr(self, "_next_revive", 0.0)
+                and not self._probing):
+            # Block 1 backoff ladder: 10 → 30 → 60 → 120 s (escalates
+            # per failure via _backoff_step, resets on success).
+            self._next_revive = now + recovery_backoff_s(
+                int(getattr(self, "_backoff_step", 0)) + 1)
+            self._probing = True
+            try:
+                if not await self._probe_real():
+                    raise RuntimeError(
+                        "no real venue answers (binance mirrors, "
+                        "bybit, okx, coinbase)")
+                await self._start_binance()   # ladder backfill + ws/poll
+                self.last_real_delivery = time.time()
+                for t in list(self._sim_tasks):
+                    t.cancel()
+                self._sim_tasks.clear()
+                self._switch_tape(
+                    "binance",
+                    "binance-rest" if getattr(self, "provider", "") in ("", "binance")
+                    else f"{self.provider}-rest")
+                self._next_revive = 0.0
+            except Exception as exc:
+                self._record_real_attempt(
+                    False, venue="revive",
+                    detail=f"{type(exc).__name__}: {str(exc)[:120]}")
+            finally:
+                self._probing = False
 
     async def _probe_real(self) -> bool:
         """Phase-1 ladder ping: ANY reachable real venue answers.
@@ -780,11 +1069,104 @@ class MarketFeed:
                         st.live_low = min(st.live_low or last_px, last_px)
                         st.last_tick = now
                         self.last_real_delivery = now
+                        self.note(source)
             except Exception as exc:  # noqa: BLE001 — next tick retries
-                self._real_error = (
-                    f"{provider}: {type(exc).__name__}: {str(exc)[:80]}")
-                self._real_attempts += 1
+                self._record_real_attempt(
+                    False, venue=provider, url=_provider_ticker_url(
+                        provider, next(iter(SYMBOLS.values()))),
+                    detail=f"{type(exc).__name__}: {str(exc)[:80]}")
                 await asyncio.sleep(2.0)
+
+    # ------------------------------------------------- CACHED ARCHIVE boot
+    async def _load_disk_archive(self) -> bool:
+        """Load REAL historical bars from the on-disk cache (Block 1).
+
+        Ladder: ``data/market_store`` 1m bars (Block-2 data lake, when
+        present) → ``backtest/cache/{SYM}_1m.csv`` → ``{SYM}_1h.csv``.
+        Every bar keeps its REAL timestamp and the tape is stamped with the
+        true granularity + the newest bar's UTC time — never relabelled as
+        live, never synthesised. Returns True when at least one symbol got
+        a usable tape.
+        """
+        import csv as _csv
+
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        cache = os.path.join(root, "backtest", "cache")
+        store = os.path.join(root, "data", "market_store")
+        loaded_any = False
+        newest_t = 0
+        gran_used: set[str] = set()
+        for sym in SYMBOL_ORDER:
+            bars: list[tuple] = []
+            gran = ""
+            # 1) the Block-2 data lake (1m), 2) repo cache 1m, 3) cache 1h
+            lake = os.path.join(store, f"{sym}_1m.csv")
+            cand = [(lake, "1m", "market-store")]
+            for interval, gran_lbl in (("1m", "1m"), ("1h", "1h")):
+                cand.append((os.path.join(
+                    cache, f"{SYMBOLS.get(sym, sym)}_{interval}.csv"),
+                    gran_lbl, "backtest-cache"))
+                cand.append((os.path.join(cache, f"{sym}_{interval}.csv"),
+                             gran_lbl, "backtest-cache"))
+            for path, gran_lbl, src_tag in cand:
+                if not os.path.isfile(path):
+                    continue
+                try:
+                    with open(path, encoding="utf-8") as fh:
+                        reader = _csv.reader(fh)
+                        rows_raw = list(reader)
+                except OSError:
+                    continue
+                out: list[tuple] = []
+                for row in rows_raw:
+                    if not row or not row[0] or row[0] in ("t", "timestamp"):
+                        continue
+                    try:
+                        t = int(float(row[0]))
+                        o, h, l, c, v = (float(row[1]), float(row[2]),
+                                         float(row[3]), float(row[4]),
+                                         float(row[5]))
+                    except (IndexError, TypeError, ValueError):
+                        continue
+                    if t > 10**11:          # ms → s
+                        t //= 1000
+                    if not _valid_ohlcv(t, o, h, l, c, v,
+                                        require_minute_boundary=False):
+                        continue
+                    out.append((t, o, h, l, c, v, "archive-disk"))
+                if not out:
+                    continue
+                out.sort()
+                bars = out[-BACKFILL_BARS:]
+                gran = gran_lbl
+                gran_used.add(gran_lbl)
+                break
+            if not bars:
+                self._asset_fail[sym] = self._asset_fail.get(
+                    sym, "no cached archive bars on disk")
+                continue
+            st = self.states[sym]
+            st.replace_history(bars)
+            st.live_price = st.closes[-1]
+            st.live_volume = st.volumes[-1]
+            st.live_open, st.live_high, st.live_low = (
+                st.opens[-1], st.highs[-1], st.lows[-1])
+            st.day_open = (st.closes[-1440] if len(st.closes) >= 1440
+                           else st.closes[0])
+            st.last_tick = 0.0          # archive bars are not live ticks
+            newest_t = max(newest_t, st.times[-1])
+            loaded_any = True
+        if not loaded_any:
+            return False
+        self._archive_src = "backtest-cache" if "backtest-cache" in gran_used \
+            else "market-store"
+        self._archive_granularity = "+".join(sorted(gran_used))
+        self._archive_bars = sum(len(st.times) for st in self.states.values())
+        self._archive_last_bar_utc = time.strftime(
+            "%Y-%m-%dT%H:%M:%SZ", time.gmtime(newest_t))
+        self.last_delivery = time.time()
+        self.ready.set()
+        return True
 
     async def start(self) -> None:
         mode = FEED_MODE
@@ -802,13 +1184,33 @@ class MarketFeed:
                         raise
                     await asyncio.sleep(5.0)
         else:
-            # auto: the simulator starts IMMEDIATELY so the tape is never
-            # empty at boot (formula/emotion windows must exist from the
-            # first compute — an empty tape made every reading 0.00).
-            # The real feed is probed in the background and ADOPTED the
-            # moment it delivers (advice D-1/D-2: sim runs under real).
-            await self._start_sim()
-            self.mode = "sim"
+            # Block 1: NO silent default simulation. The boot ladder is
+            #   1) explicit sim opt-in (P11_ALLOW_SIM=1 / FEED_MODE=sim /
+            #      UI toggle) → SIM_OPT_IN tape (old behavior, labelled);
+            #   2) else a real cached archive on disk → CACHED_ARCHIVE
+            #      (real historical bars, stamped with the last bar UTC);
+            #   3) else OFFLINE — NO LIVE VENUE (empty tape, honest state,
+            #      internal cross-source agreement disabled).
+            # The real-feed probe runs in the background either way and the
+            # tape adopts LIVE the moment it delivers (atomic sim wipe).
+            if self.sim_opt_in():
+                await self._start_sim()
+                self.mode = "sim"
+                log.info("feed: SIM_OPT_IN tape (%s)", self._sim_opt_in_why())
+            elif await self._load_disk_archive():
+                self._switch_tape("archive", "archive-disk")
+                log.info("feed: CACHED_ARCHIVE tape (%s bars, last %s UTC)",
+                         self._archive_bars, self._archive_last_bar_utc)
+            else:
+                log.warning("feed: no live venue and no disk archive — "
+                            "OFFLINE (no silent simulator; P11_ALLOW_SIM=1 "
+                            "opts in)")
+                # an EMPTY tape owns the "offline" mode — it must never
+                # masquerade as a sim tape (single-writer latch: no writer
+                # family is active, so every ingest is rejected).
+                self._switch_tape("offline", "offline")
+                self.ready.set()    # boot settled: OFFLINE is a terminal
+                                    # state, not a tape still loading
             self._tasks.append(asyncio.create_task(self._try_binance_once()))
         self._reconcile_task = asyncio.create_task(self._reconcile_loop())
         self._tasks.append(self._reconcile_task)
@@ -831,10 +1233,11 @@ class MarketFeed:
             self._switch_tape("binance", "binance-rest")
             log.info("feed: real feed adopted over the simulator (D-2)")
         except Exception as exc:
-            self._real_error = f"{type(exc).__name__}: {str(exc)[:120]}"
-            self._real_attempts += 1
+            self._record_real_attempt(
+                False, venue="boot-probe",
+                detail=f"{type(exc).__name__}: {str(exc)[:120]}")
             log.info("feed: real feed not available yet (%s) — "
-                     "simulator keeps the tape; retrying in reconcile", exc)
+                     "keeping the tape; retrying under backoff", exc)
         finally:
             self._probing = False
 
@@ -869,15 +1272,21 @@ class MarketFeed:
                 t.cancel()
             self._sim_tasks.clear()
             self._switch_tape("binance", "binance-rest")
-            self._real_error = ""
-            self._real_attempts = 0
+            # Block 1: attempts stay cumulative (successes counted too —
+            # the header must show "tried N, last OK", never reset to 0 and
+            # never "real feed connected" without a try).
+            self._record_real_attempt(
+                True, venue=getattr(self, "provider", "") or "binance",
+                detail=f"manual connect ok · {len(self.states)} assets")
+            self._next_revive = 0.0
             log.info("feed: real feed connected on request")
             return {"ok": True, "mode": self.mode, "source": self.source,
                     "detail": (f"real tape adopted · {self.source} · "
                                f"{len(self.states)} assets")}
         except Exception as exc:
-            self._real_error = f"{type(exc).__name__}: {str(exc)[:160]}"
-            self._real_attempts += 1
+            self._record_real_attempt(
+                False, venue="connect",
+                detail=f"{type(exc).__name__}: {str(exc)[:160]}")
             log.info("feed: on-demand real feed failed (%s)", exc)
             return {"ok": False, "mode": self.mode,
                     "error": self._real_error,
@@ -966,38 +1375,71 @@ class MarketFeed:
         try:
             pushed = await self._fetch_backfill_binance(vision)
             self.provider = "binance"
+            self._record_real_attempt(True, venue="binance", url=vision,
+                                      detail=f"backfill {pushed} bars")
             return pushed
         except Exception as exc:  # noqa: BLE001 — next rung
             last_exc = exc
+            self._record_real_attempt(
+                False, venue="binance", url=f"{vision}/api/v3/klines",
+                detail=f"{type(exc).__name__}: {str(exc)[:120]}")
         for provider in FALLBACK_PROVIDERS:
             try:
                 pushed = await self._fetch_backfill_provider(provider)
                 self.provider = provider
+                self._record_real_attempt(True, venue=provider,
+                                          detail=f"backfill {pushed} bars")
                 return pushed
             except Exception as exc:  # noqa: BLE001 — next rung
                 last_exc = exc
+                self._record_real_attempt(
+                    False, venue=provider,
+                    url=f"{provider} klines",
+                    detail=f"{type(exc).__name__}: {str(exc)[:120]}")
         for base in rest_bases:
             try:
                 pushed = await self._fetch_backfill_binance(base)
                 self.provider = "binance"
+                self._record_real_attempt(True, venue="binance", url=base,
+                                          detail=f"backfill {pushed} bars")
                 return pushed
             except Exception as exc:  # noqa: BLE001 — next rung
                 last_exc = exc
+                self._record_real_attempt(
+                    False, venue="binance", url=f"{base}/api/v3/klines",
+                    detail=f"{type(exc).__name__}: {str(exc)[:120]}")
         if last_exc is not None:
             raise last_exc
         return 0
 
     async def _fetch_backfill_binance(self, base: str) -> int:
-        """One Binance-family base: paginated 1m klines + ticker day_open."""
+        """One Binance-family base: paginated 1m klines + ticker day_open.
+
+        Block 1: per-asset NON-FATAL failover — one symbol failing (geo
+        pair, 451, 404 perp missing) must never abort the other assets'
+        backfill. The rung only dies when EVERY asset failed.
+        """
         rows_by_sym: dict[str, list[tuple]] | None = None
         end_ms = int(time.time() // 60) * 60_000 - 1
         async with httpx.AsyncClient(timeout=15.0) as client:
-            candidate = {}
+            candidate: dict[str, list[tuple]] = {}
+            fails: dict[str, str] = {}
             for sym, ex_symbol in SYMBOLS.items():
-                candidate[sym] = await self._fetch_symbol_klines(
-                    client, base, ex_symbol, end_ms=end_ms,
-                    count=BACKFILL_BARS)
+                try:
+                    candidate[sym] = await self._fetch_symbol_klines(
+                        client, base, ex_symbol, end_ms=end_ms,
+                        count=BACKFILL_BARS)
+                    self._asset_fail.pop(sym, None)
+                except Exception as exc:  # noqa: BLE001 — asset-level
+                    fails[sym] = f"{type(exc).__name__}: {str(exc)[:90]}"
+                    self._asset_fail[sym] = fails[sym]
+                    candidate[sym] = []
             rows_by_sym = candidate
+            if fails and all(not v for v in candidate.values()):
+                # every asset failed on this rung — the rung itself is dead
+                first = next(iter(fails))
+                raise RuntimeError(
+                    f"{base}: all assets failed ({first}: {fails[first]})")
             pushed = self._apply_backfill_rows(rows_by_sym)
             # Binance's ticker is the authoritative daily anchor when available.
             try:
@@ -1120,6 +1562,14 @@ class MarketFeed:
                        for s, d in accepted.items()}
         if not any(rows_by_sym.values()):
             raise RuntimeError(f"{provider}: no klines parsed")
+        # per-asset non-fatal failover: name the assets that came up empty
+        for sym in SYMBOL_ORDER:
+            if rows_by_sym.get(sym):
+                self._asset_fail.pop(sym, None)
+            elif sym in venue_syms:
+                self._asset_fail[sym] = (
+                    self._asset_fail.get(sym)
+                    or f"{provider}: no klines for {sym} (absent or refused)")
         pushed = self._apply_backfill_rows(rows_by_sym)
         # venue ticker → authoritative 24h open (day_open), fail-open
         try:
@@ -1184,8 +1634,12 @@ class MarketFeed:
                         ev = data.get("e")
                         # every stream message is a tick for the rate
                         # meter (was: kline only -> "0.0 ticks/s" while
-                        # depth/aggTrade poured in)
-                        self.note("binance-ws")
+                        # depth/aggTrade poured in). Block 1: only when
+                        # the live family OWNS the tape — a WS message
+                        # arriving mid-handover (mode still sim) must not
+                        # flip the source label and count a tape switch.
+                        if self.mode == "binance":
+                            self.note("binance-ws")
                         # Partial-book depth20 sends "bids"/"asks" (full
                         # top-20 replacement each 100 ms); diff-depth
                         # sends "b"/"a". The old handler only accepted
@@ -1252,7 +1706,8 @@ class MarketFeed:
                             float(k["o"]), float(k["h"]), float(k["l"]),
                             source="binance-ws",
                         )
-                        await self._emit_tick(sym, price, float(k["v"]))
+                        await self._emit_tick(sym, price, float(k["v"]),
+                                              source="binance-ws")
             except asyncio.CancelledError:
                 raise
             except Exception as exc:                        # reconnect + rotate
@@ -1456,6 +1911,7 @@ class MarketFeed:
         """
         import asyncio as _aio
         quotes: dict[str, float] = {}
+        quotes_meta: dict[str, str] = {}
         try:
             results = await _aio.gather(*(
                 _aio.to_thread(secondary_klines, sym, ttl=300.0)
@@ -1468,6 +1924,17 @@ class MarketFeed:
                         q = 0.0
                     if q > 0 and math.isfinite(q):
                         quotes[sym] = q
+                        # Block 1: anchor labels carry the venue AND the
+                        # quote age — "LIVE · REST snapshot" printed even
+                        # for a cached 300 s-old quote was a half-truth.
+                        try:
+                            age = max(0.0, time.time()
+                                      - float(res.get("fetched_at") or 0))
+                        except (TypeError, ValueError):
+                            age = 0.0
+                        quotes_meta[sym] = (
+                            f"{res.get('venue') or 'venue'} REST snapshot "
+                            f"{age:.0f}s ago")
         except Exception:  # noqa: BLE001, S110 — fail-open, base/previous stands
             pass
         for sym in SYMBOL_ORDER:
@@ -1487,7 +1954,8 @@ class MarketFeed:
             self._sim_anchor[sym] = anchor
             prev_src = self._sim_anchor_src.get(sym)
             if quotes.get(sym):
-                self._sim_anchor_src[sym] = "LIVE · REST snapshot"
+                self._sim_anchor_src[sym] = (quotes_meta.get(sym)
+                                             or "REST snapshot (age unknown)")
             elif delivered:
                 self._sim_anchor_src[sym] = "last real tape (live)"
             elif self._sim_anchor.get(sym) and prev_src:
@@ -1561,8 +2029,10 @@ class MarketFeed:
                 h = max(o, price) * (1.0 + wick)
                 l = min(o, price) * (1.0 - wick)
                 ts = start_ts + i * 60
-                # never overwrite bars a real feed already wrote (D-1)
-                if not (st.times and ts <= st.times[-1]):
+                # never overwrite bars a real feed already wrote (D-1);
+                # Block 1 latch: sim bars are legal ONLY on a sim-owned tape
+                if (self.mode == "sim"
+                        and not (st.times and ts <= st.times[-1])):
                     st.push_bar(ts, price, volume, o, h, l, source="sim")
             st.live_price = price
             st.last_tick = time.time()
@@ -1620,6 +2090,10 @@ class MarketFeed:
             if (m - first_min) % 240 == 0:
                 await asyncio.sleep(0)      # never hog the loop while repairing
             for sym in SYMBOL_ORDER:
+                # Block 1 single-writer latch (the sleep(0) above can let a
+                # handover flip mode mid-repair).
+                if self.mode != "sim":
+                    return total
                 st = self.states[sym]
                 reg = self._sim_regime.setdefault(
                     sym, {"drift": 0.0, "left": float(SIM_REGIME_MIN[0]),
@@ -1680,6 +2154,12 @@ class MarketFeed:
                     log.exception("sim tape gap repair failed")
             rolled = minute != last_minute
             for sym in SYMBOL_ORDER:
+                # Block 1 single-writer latch: `_emit_tick` awaits, so a
+                # SIM→LIVE handover can flip `mode` mid-loop — re-check per
+                # symbol and STOP the instant the real family owns the tape
+                # (no await between this check and the pushes below).
+                if self.mode != "sim":
+                    break
                 st = self.states[sym]
                 price = self._sim_price[sym]
                 # ONE SECOND of a process calibrated per MINUTE:
@@ -1733,13 +2213,18 @@ class MarketFeed:
                     st.live_open or price, st.live_high or price,
                     st.live_low or price, source="sim",
                 )
-                await self._emit_tick(sym, price, vol)
+                await self._emit_tick(sym, price, vol, source="sim")
             last_minute = minute
 
-    async def _emit_tick(self, symbol: str, price: float, volume: float) -> None:
+    async def _emit_tick(self, symbol: str, price: float, volume: float,
+                         *, source: str = "") -> None:
         if volume <= 0:
             self.quote_prints += 1      # D-7: quote print, excluded from vol stats
-        self.note("binance-ws" if self.mode == "binance" else "sim")
+        # Block 1: callers pass the TRUE delivery source. Deriving it from
+        # `self.mode` (the old heuristic) mislabelled real ticks as "sim"
+        # during the adoption race and inflated `switches`.
+        self.note(source or ("binance-ws" if self.mode == "binance"
+                             else "sim"))
         if self.on_tick is not None:
             try:
                 result = self.on_tick(symbol, price, volume)

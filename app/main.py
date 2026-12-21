@@ -1030,16 +1030,23 @@ def system_status() -> JSONResponse:
         rows.append({"label": label, "ok": bool(ok), "state": state,
                      "detail": str(detail)[:220]})
 
-    # TAPE
+    # TAPE — the authoritative data_mode, never "sim · … · live"
     try:
         st = eng.feed.state("BTC")
         age = int(time.time() - (st.times[-1] if st.times else 0)) \
             if st.times else -1
         bars = len(st.closes)
-        row("tape", bars >= 30,
-            f"{eng.feed.mode} · {bars} BTC bars · last tick {age}s ago"
-            + (" · live" if bars >= 30 else " · warming up"),
-            "ok" if bars >= 30 else "warn")
+        dm = eng.feed.data_mode_state()
+        mode = dm["mode"]
+        live = mode == "LIVE"
+        # ok:true ONLY for a live real tape or a full cached archive — a
+        # simulated or empty tape is never a healthy "ok" row.
+        ok = live or (mode == "CACHED_ARCHIVE" and bars >= 30)
+        row("tape", ok,
+            f"{mode} · {bars} BTC bars · last tick {age}s ago"
+            + (f" · {dm.get('venue')}" if dm.get("venue") else "")
+            + (f" · {dm['reason']}" if not live else ""),
+            "ok" if ok else ("warn" if mode != "OFFLINE" else "err"))
     except Exception as exc:
         row("tape", False, f"error: {exc}", "err")
     # FORMULAS

@@ -42,7 +42,7 @@ def candle_tape_integrity(
     bucket_minutes = max(1, int(bucket_minutes or 1))
     live = float(live_price or 0.0)
     reasons: list[str] = []
-    if family not in ("binance", "sim"):
+    if family not in ("binance", "sim", "archive"):
         reasons.append("unknown-active-source")
     if int(foreign_bars or 0) > 0:
         reasons.append("foreign-or-unknown-bars")
