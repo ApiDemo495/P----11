@@ -3930,7 +3930,10 @@ function renderLedger() {
         ` (${(led.last_settle?.tf || "").toUpperCase()} ${led.last_settle?.result || ""})` +
         (lg.tf ? ` · newest graded ${lg.ago_s}s ago (${lg.tf.toUpperCase()} ${lg.result})` : " · no graded row yet") +
         ` · ${t.win ?? 0}W / ${t.loss ?? 0}L / ${abst + ung} skipped` +
-        ` (${abst} abstain + ${ung} ungraded) · rows ${led.rows_total ?? 0}`;
+        ` (${abst} abstain + ${ung} ungraded) · rows ${t.rows ?? led.rows_total ?? 0}` +
+        // SIM QUARANTINE: synthetic grades are stored but never counted
+        // in the live W/L above — say so instead of hiding them.
+        ((t.sim_rows ?? 0) > 0 ? ` · ${t.sim_rows} SIM grades QUARANTINED (outside live metrics)` : "");
     } else {
       ll.textContent =
         "no window settled yet — each call expires at its stated deadline; unresolved expiry is a loss, later price moves do not change the grade (needs n≥20 to speak a rate)";

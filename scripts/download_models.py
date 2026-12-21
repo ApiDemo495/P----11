@@ -53,23 +53,71 @@ MIRROR_TEMPLATES = (
 )
 
 
+def sha256_file(path: str) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _etag_sha256(headers) -> str | None:
+    """A bare 64-hex ETag is the source's SHA-256 (HF LFS serves exactly
+    that). Quoted or multipart ETags are not checksums — ignore them."""
+    import re
+    raw = (headers.get("x-linked-etag") or headers.get("etag")
+           or "").strip().strip('"')
+    m = re.fullmatch(r"[0-9a-fA-F]{64}", raw)
+    return m.group(0).lower() if m else None
+
+
 def _fetch_one(url: str, dest: str) -> tuple[bool, str]:
-    """Stream ``url`` to ``dest`` (via .part). Returns (ok, status text)."""
+    """Stream ``url`` to ``dest`` via a RESUMABLE ``.part`` download.
+
+    * HTTP Range resume — an interrupted 4 GB GGUF continues from its
+      ``.part`` instead of restarting (``.part`` survives failures);
+    * SHA-256 verification against the source ETag whenever the server
+      publishes one (HF + hf-mirror LFS objects carry the content
+      sha256 as their ETag) — a mismatch deletes the part and fails;
+    * timeouts on every call (auto-start must never stall);
+    * atomic rename — ``dest`` never shows a half-written file.
+    """
     import httpx
     tmp = dest + ".part"
+    have = os.path.getsize(tmp) if os.path.exists(tmp) else 0
+    headers = {"Range": f"bytes={have}-"} if have else {}
     try:
         with httpx.stream("GET", url, follow_redirects=True,
-                          timeout=httpx.Timeout(15.0, read=60.0)) as r:
-            if r.status_code != 200:
+                          timeout=httpx.Timeout(15.0, read=60.0),
+                          headers=headers) as r:
+            if have and r.status_code == 206:
+                mode = "ab"            # resumed where the .part stopped
+                resumed = True
+            elif r.status_code == 200:
+                mode = "wb"            # full body (server ignored Range)
+                have, resumed = 0, False
+            elif have and r.status_code == 416:
+                # .part already covers the whole object — verify + rename
+                want = _etag_sha256(r.headers)
+                if want and sha256_file(tmp) != want:
+                    os.remove(tmp)
+                    return False, "sha256 mismatch on resumed part"
+                os.replace(tmp, dest)
+                return True, "HTTP 416 part complete"
+            else:
                 return False, f"HTTP {r.status_code}"
-            with open(tmp, "wb") as fh:
+            want_sha = _etag_sha256(r.headers)
+            with open(tmp, mode) as fh:
                 for chunk in r.iter_bytes(1 << 20):
                     fh.write(chunk)
-        os.replace(tmp, dest)
-        return True, "HTTP 200"
-    except httpx.HTTPError as exc:
-        if os.path.exists(tmp):
+        if want_sha and sha256_file(tmp) != want_sha:
             os.remove(tmp)
+            return False, "sha256 mismatch vs source ETag"
+        os.replace(tmp, dest)
+        return True, ("HTTP 206 resumed" if resumed else "HTTP 200")
+    except httpx.HTTPError as exc:
+        # KEEP the .part — the next attempt resumes it (Range)
         return False, type(exc).__name__
 
 

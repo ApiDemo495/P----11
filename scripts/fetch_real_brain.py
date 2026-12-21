@@ -16,7 +16,15 @@ neurons, top-40 hubs with real type/instance names (APL, DPM, MBONs…),
 neurotransmitter census, graph statistics.
 """
 from __future__ import annotations
-import csv, io, json, os, sys, urllib.request
+
+import csv
+import hashlib
+import io
+import json
+import os
+import sys
+import time
+import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "data", "brain_real.json")
@@ -30,10 +38,27 @@ FILES = {
 }
 
 
-def _gh(path: str) -> str:
+def _gh(path: str) -> tuple[str, str]:
+    """Fetch one GitHub raw file with timeout + retry.
+
+    Returns (text, sha256-of-bytes) so the caller can record a checksum
+    per artefact — every HTTP call has a timeout and one retry (the
+    Range-resume path for big files lives in scripts/download_models.py;
+    these CSVs are tiny, retry is the right tool).
+    """
     req = urllib.request.Request(GH + path,
                                  headers={"Accept": "application/vnd.github.raw"})
-    return urllib.request.urlopen(req, timeout=40).read().decode("utf-8", "replace")
+    last: Exception | None = None
+    for attempt in (1, 2):
+        try:
+            raw = urllib.request.urlopen(req, timeout=40).read()
+            sha = hashlib.sha256(raw).hexdigest()
+            return raw.decode("utf-8", "replace"), sha
+        except Exception as e:                      # noqa: BLE001
+            last = e
+            if attempt == 1:
+                time.sleep(1.0)
+    raise last  # type: ignore[misc]
 
 
 def fetch_neuprint() -> dict | None:
@@ -59,11 +84,11 @@ def fetch_neuprint() -> dict | None:
 
 
 def fetch_github() -> dict:
-    degree = _gh(FILES["degree"])
-    hubs = _gh(FILES["hubs"])
-    summary = _gh(FILES["summary"])
-    nt = _gh(FILES["nt"])
-    types = _gh(FILES["types"])
+    degree, sha_deg = _gh(FILES["degree"])
+    hubs, sha_hubs = _gh(FILES["hubs"])
+    summary, sha_sum = _gh(FILES["summary"])
+    nt, sha_nt = _gh(FILES["nt"])
+    types, sha_types = _gh(FILES["types"])
     import re
     stats = {}
     for m in re.finditer(r"(neurons|edges|synapses|density|reciprocity)"
@@ -82,6 +107,15 @@ def fetch_github() -> dict:
         "source": "hemibrain v1.2 — Janelia FlyEM (CC BY 4.0)",
         "via": "github.com/ROHITCRAFTSYT/FruitFlyBrain",
         "retrieved": __import__("datetime").date.today().isoformat(),
+        # per-artefact SHA-256 — every input is checksummed and the
+        # checksums travel with the derived file (verification trail).
+        "artifacts_sha256": {
+            "neuron_degree_table.csv": sha_deg,
+            "top_hubs.csv": sha_hubs,
+            "summary.txt": sha_sum,
+            "counts_by_neurotransmitter.csv": sha_nt,
+            "top_cell_types.csv": sha_types,
+        },
         "stats": stats,
         "degree_distribution": {
             "mean": round(sum(degs) / len(degs), 2),
@@ -102,11 +136,17 @@ def fetch_github() -> dict:
 def main() -> int:
     data = fetch_neuprint() or fetch_github()
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    with open(OUT, "w") as fh:
-        json.dump(data, fh)
+    # Atomic write: a crash mid-dump must never leave a half-written
+    # brain_real.json (the app parses this file at boot).
+    blob = json.dumps(data).encode("utf-8")
+    tmp = OUT + ".part"
+    with open(tmp, "wb") as fh:
+        fh.write(blob)
+    os.replace(tmp, OUT)
     print(f"real connectome saved → {OUT}")
     print(f"  source : {data.get('source')}")
     print(f"  stats  : {data.get('stats')}")
+    print(f"  sha256 : {hashlib.sha256(blob).hexdigest()[:12]}…")
     print(f"  hubs   : {', '.join(h['type'] for h in (data.get('hubs') or [])[:6])}")
     return 0
 

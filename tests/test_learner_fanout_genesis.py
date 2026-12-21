@@ -27,6 +27,11 @@ def test_warm_history_fans_graded_windows_into_live_learners(monkeypatch):
 
     # opt in: the fan-out is hermetic under pytest by default
     monkeypatch.setenv("P11_LEARNER_FANOUT", "1")
+    # the persistent fanned-id list must not decide this count (a prior
+    # run's ids would silently skip the fan-out and flake the equality)
+    import app.warmup as WU
+    monkeypatch.setattr(WU, "_load_fanned_ids", lambda _p: [])
+    monkeypatch.setattr(WU, "_save_fanned_ids", lambda _p, _ids: True)
     nn_calls: list[dict] = []
     mut_calls: list[dict] = []
     monkeypatch.setattr(
@@ -39,6 +44,14 @@ def test_warm_history_fans_graded_windows_into_live_learners(monkeypatch):
 
     eng, _f, _e = make_engine()
     run(_boot(eng))
+    # SIM QUARANTINE (2026-12): the harness tape is synthetic, and a
+    # synthetic grade must NOT teach the live learners. Relabel the tape
+    # as REAL exchange bars so this test keeps proving the FAN-OUT
+    # machinery; the quarantine itself is pinned by
+    # tests/test_sim_quarantine.py (sim tape -> nn_updates == 0).
+    for _st in eng.feed.states.values():
+        _st.sources[:] = ["binance-rest"] * len(_st.sources)
+    eng.feed.mode = "binance"
     info = warm_history(eng, hours=2)
     graded = int(info.get("graded") or 0)
     ff = info.get("learner_fanout") or {}

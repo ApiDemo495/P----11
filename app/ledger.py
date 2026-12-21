@@ -40,6 +40,31 @@ def _positive(value) -> float | None:
     return number if number is not None and number > 0 else None
 
 
+SIM_FAMILY = "sim"
+
+
+def row_family(row: dict) -> str:
+    """Writer family of a settled row — the SIM QUARANTINE boundary.
+
+    Warmup replay rows carry ``record_id="warm-v2:<family>:..."`` (family =
+    the tape the window was replayed from). Everything else is a live
+    settle. A synthetic-tape (``sim``) grade is QUARANTINED: it is stored
+    (labelled, never deleted) but never counted in live ledger_n, live
+    win/loss rates or live learner fan-out — a simulated grade must not
+    move a published live metric. Unknown warm-v2 families quarantine too
+    (an unproven tape is not a live one).
+    """
+    rid = str((row or {}).get("record_id") or "")
+    if rid.startswith("warm-v2:"):
+        fam = rid.split(":", 2)[1]
+        return fam if fam in ("sim", "binance", "archive") else SIM_FAMILY
+    return "live"
+
+
+def is_sim_row(row: dict) -> bool:  # public: the SIM QUARANTINE predicate
+    return row_family(row) == SIM_FAMILY
+
+
 class SettlementLedger:
     def __init__(self, path: str | None = None) -> None:
         if path is None and os.environ.get("PYTEST_CURRENT_TEST"):
@@ -58,6 +83,9 @@ class SettlementLedger:
         self.last_settle_ts = 0.0
         self.last_settle: dict = {}
         self.totals = {"win": 0, "loss": 0, "skip": 0}
+        #: SIM QUARANTINE: synthetic-tape grades counted here, never in
+        #: `totals` (which is the LIVE counter every published metric reads).
+        self.totals_sim = {"win": 0, "loss": 0, "skip": 0}
         self._lock = threading.RLock()
         self.load()
 
@@ -97,12 +125,15 @@ class SettlementLedger:
             self.last_settle_ts = 0.0
             self.last_settle = {}
             self.totals = {"win": 0, "loss": 0, "skip": 0}
+            self.totals_sim = {"win": 0, "loss": 0, "skip": 0}
             last_row, last_key = {}, ""
             last_g, last_g_key, last_g_ts = {}, "", 0.0
             for key, values in self.rows.items():
                 for row in values:
                     result = row.get("result", "skip")
-                    self.totals[result] = self.totals.get(result, 0) + 1
+                    bucket = (self.totals_sim if is_sim_row(row)
+                              else self.totals)
+                    bucket[result] = bucket.get(result, 0) + 1
                     self.settle_calls += 1
                     stamp = _finite(row.get("ts")) or 0.0
                     if stamp >= self.last_settle_ts:
@@ -277,7 +308,8 @@ class SettlementLedger:
                 self.last_settle = {"symbol": str(symbol), "tf": str(tf),
                                     "result": result, "side": side_value,
                                     "entry": row["entry"]}
-                self.totals[result] = self.totals.get(result, 0) + 1
+                _bucket = self.totals_sim if is_sim_row(row) else self.totals
+                _bucket[result] = _bucket.get(result, 0) + 1
                 return {**row, "_persisted": True, "_deferred": True}
             if not self.save():
                 self.rows[key] = old_rows
@@ -289,7 +321,8 @@ class SettlementLedger:
             self.last_settle = {"symbol": str(symbol), "tf": str(tf),
                                 "result": result, "side": side_value,
                                 "entry": row["entry"]}
-            self.totals[result] = self.totals.get(result, 0) + 1
+            _bucket = self.totals_sim if is_sim_row(row) else self.totals
+            _bucket[result] = _bucket.get(result, 0) + 1
             return {**row, "_persisted": True}
 
     def record_outcome(self, *, symbol: str, tf: str, won: bool,
@@ -344,7 +377,11 @@ class SettlementLedger:
             }
 
     def stats(self, symbol: str, tf: str) -> dict:
-        rows = self.rows.get(self._key(symbol, tf), [])
+        all_rows = self.rows.get(self._key(symbol, tf), [])
+        # SIM QUARANTINE: a synthetic-tape grade is stored and labelled but
+        # never enters a published live rate (win %, expectancy, streaks).
+        rows = [r for r in all_rows if not is_sim_row(r)]
+        sim_rows = [r for r in all_rows if is_sim_row(r)]
         graded = [r for r in rows if r.get("result") in ("win", "loss")]
         wins = sum(r.get("result") == "win" for r in graded)
         losses = len(graded) - wins
@@ -413,6 +450,9 @@ class SettlementLedger:
             "n": n, "wins": wins, "losses": losses,
             "ties": 0, "seeded": sum(bool(r.get("seeded")) for r in rows),
             "skipped": skipped,
+            "sim_rows": len(sim_rows),
+            "sim_graded": sum(r.get("result") in ("win", "loss")
+                              for r in sim_rows),
             "rate": round(wins / n, 4) if n else None,
             "enough": n >= MIN_N_RATE,
             "streak": cur, "best_streak": best,
@@ -421,10 +461,14 @@ class SettlementLedger:
 
     def pooled(self, tf: str) -> dict:
         wins = losses = skipped = 0
+        sim_rows = 0
         for key, rows in self.rows.items():
             if not key.endswith(f"|{tf}"):
                 continue
             for row in rows:
+                if is_sim_row(row):        # SIM QUARANTINE — live rates only
+                    sim_rows += 1
+                    continue
                 if row.get("result") == "win":
                     wins += 1
                 elif row.get("result") == "loss":
@@ -434,7 +478,45 @@ class SettlementLedger:
         n = wins + losses
         return {"n": n, "wins": wins, "losses": losses, "skipped": skipped,
                 "rate": round(wins / n, 4) if n else None,
-                "enough": n >= MIN_N_RATE}
+                "enough": n >= MIN_N_RATE,
+                "sim_rows": sim_rows}
+
+    def reconciled_totals(self) -> dict:
+        """ONE self-consistent pass over the rows that exist NOW.
+
+        The history header used to print the cumulative counters (``totals``,
+        ``settle_calls``) next to per-row counts. Those drift apart whenever
+        old rows are trimmed out of a bucket (the cumulative counter keeps
+        counting the trimmed rows) or when in-memory "ungraded" rows hide a
+        fourth bucket key the header did not print — the user-visible symptom
+        was ``144W/126L/0skip · 182 settles`` where 144 + 126 ≠ 182 and
+        nobody could say which number was wrong. Every number returned here
+        is computed from the SAME rows: win + loss + skip + ungraded ==
+        rows (the LIVE block), always. The SIM-quarantined block is split
+        out under ``sim``/``sim_rows``, and the all-families lifetime
+        counter is labelled ``settled_lifetime``.
+        """
+        with self._lock:
+            live = {"win": 0, "loss": 0, "skip": 0, "ungraded": 0}
+            sim = {"win": 0, "loss": 0, "skip": 0, "ungraded": 0}
+            rows_n = 0
+            for values in self.rows.values():
+                for row in values:
+                    bucket = sim if is_sim_row(row) else live
+                    result = row.get("result") or "skip"
+                    if result not in bucket:
+                        result = "skip"
+                    bucket[result] += 1
+                    rows_n += 1
+            out = dict(live)
+            out.update({
+                # LIVE rows only — the top-level buckets sum to this
+                "rows": sum(live.values()),
+                "settled_lifetime": int(self.settle_calls),
+                "sim": dict(sim),
+                "sim_rows": sum(sim.values()),
+            })
+            return out
 
     def api_payload(self, symbols: list[str], tfs: list[str]) -> dict:
         per = {f"{symbol}|{tf}": self.stats(symbol, tf)
@@ -463,7 +545,10 @@ class SettlementLedger:
                                       if self.last_settle_ts else None),
                 "last_settle": self.last_settle,
                 "last_graded": self._newest_graded(),
-                "totals": dict(self.totals),
+                # ONE self-consistent pass (live + SIM-quarantined split) —
+                # the cumulative `totals`/`settle_calls` drift apart under
+                # bucket trimming and hid a fourth (ungraded) key.
+                "totals": self.reconciled_totals(),
                 "rows_total": rows_total}
 
 

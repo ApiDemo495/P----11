@@ -341,12 +341,17 @@ def warm_history(engine, *, hours: int = 2160,
     want.update(windows or {})
     mode = str(getattr(engine.feed, "mode", "sim") or "sim")
     family = FAMILY.get(mode, "sim")
+    # SIM QUARANTINE: grades replayed off a synthetic tape are stored and
+    # labelled, but they feed NO live metric (ledger_n, published W/L,
+    # learner fan-out, forward P(up), accuracy rings, calibration, meta).
+    live_tape = family != "sim"
     status: dict[str, Any] = {
         "state": "seeding", "mode": "multi-subsystem walk-forward replay",
         "family": family, "hours": int(hours),
         "windows": 0, "settled": 0, "new_settled": 0, "graded": 0,
         "duplicates": 0, "skipped_gaps": 0, "target_first": 0,
         "stop_first": 0, "neither": 0, "unavailable": 0, "ambiguous": 0,
+        "quarantined": 0,   # sim-family grades kept OUT of live metrics
         "symbols": {}, "subsystems": {}, "elapsed_s": 0.0,
     }
     now_ts = time.time() if now is None else float(now)
@@ -471,6 +476,8 @@ def warm_history(engine, *, hours: int = 2160,
                 # switched the measured lever off.
                 try:
                     from . import trend_gate as _tg_w
+                    # grade-free tape state (a sampled close), not a grade
+                    # metric — seeded for every family (cold-start fix)
                     _tg_w.observe(symbol, tf, float(closes[start_i]))
                 except Exception:
                     log.exception("warm trend-gate seed failed %s/%s",
@@ -483,12 +490,16 @@ def warm_history(engine, *, hours: int = 2160,
                 try:
                     from .formulas.f11_f20 import current_streak as _cs_w
                     _ss, _nn, _ll = _cs_w(ctx)
+                    # grade-free tape state (the F18 streak baseline) —
+                    # seeded for every family (cold-start fix, pinned by
+                    # test_live_defects_2026 "F18 learning ring is seeded")
                     engine.hist.commit_streak(symbol, _ss, _nn, _ll)
                 except Exception:
                     log.exception("warm streak seed failed %s/%s",
                                   symbol, tf)
                 try:
                     from .formulas.f22_f31 import analyze_vol_clusters
+                    # grade-free tape state (F27 baseline) — every family
                     engine.hist.commit_vol_cluster(
                         symbol, analyze_vol_clusters(ctx))
                 except Exception:
@@ -496,10 +507,10 @@ def warm_history(engine, *, hours: int = 2160,
                                   symbol, tf)
                 try:
                     import collections as _coll
-                    _hist = engine.score_hist.setdefault(
-                        (symbol, tf), _coll.deque(maxlen=60))
                     _sc = abs(float(pack.get("cci_adjusted") or 0.0))
-                    if _sc > 0:
+                    if _sc > 0:      # grade-free |score| scale — every family
+                        _hist = engine.score_hist.setdefault(
+                            (symbol, tf), _coll.deque(maxlen=60))
                         _hist.append(_sc)
                         engine.hist.ring(
                             engine.hist.tf_key(symbol, tf, "score_abs"),
@@ -563,22 +574,28 @@ def warm_history(engine, *, hours: int = 2160,
                     if res.get("result") in ("win", "loss"):
                         row["graded"] += 1
                         status["graded"] += 1
+                # SIM QUARANTINE: a synthetic-tape grade feeds NO live
+                # learner — no NN update, no mutator, no forward P(up) row.
                 if (res.get("result") in ("win", "loss")
                         and rid not in fanned_set):
-                    learner_fanout.append(
-                        (symbol, tf, res.get("result") == "win",
-                         confidence, rid))
-                    # ── forward P(up) table (batched, new rows only) ──
-                    try:
-                        forward.record(
-                            symbol, tf,
-                            {int(f): float(v) for f, v in values.items()
-                             if _finite(v)},
-                            entry, settle_price, record_id=rid,
-                            persist=False)
-                    except Exception:
-                        log.exception("warm forward row failed %s/%s",
-                                      symbol, tf)
+                    if not live_tape:
+                        status["quarantined"] = status.get(
+                            "quarantined", 0) + 1
+                    else:
+                        learner_fanout.append(
+                            (symbol, tf, res.get("result") == "win",
+                             confidence, rid))
+                        # ── forward P(up) table (batched, new rows only) ──
+                        try:
+                            forward.record(
+                                symbol, tf,
+                                {int(f): float(v) for f, v in values.items()
+                                 if _finite(v)},
+                                entry, settle_price, record_id=rid,
+                                persist=False)
+                        except Exception:
+                            log.exception("warm forward row failed %s/%s",
+                                          symbol, tf)
 
                 if not move_sign:
                     continue
@@ -606,7 +623,7 @@ def warm_history(engine, *, hours: int = 2160,
                     subs["brain"] = _sign(float(br.get("polarity") or 0.0))
                     brain_sigs = [float(i.get("h_signal", 0.0))
                                   for i in br.get("instances", [])]
-                    if subs["brain"]:
+                    if subs["brain"] and live_tape:   # SIM QUARANTINE
                         engine.hist.ring(engine.hist.tf_key(
                             symbol, tf, "facc_brain"), 50).append(
                             1.0 if subs["brain"] == move_sign else -1.0)
@@ -625,14 +642,15 @@ def warm_history(engine, *, hours: int = 2160,
                             dirs.get(eid, 0) or 0)
                         if eid == 21:
                             term *= 1.0 - 0.5 * float(emos.get(eid, 0.0) or 0.0)
-                        if _sign(term):
+                        if _sign(term) and live_tape:   # SIM QUARANTINE
                             engine.hist.ring(engine.hist.tf_key(
                                 symbol, tf, f"eacc{eid}"), 50).append(
                                 1.0 if _sign(term) == move_sign else -1.0)
-                    engine.emotions.reward_update(
-                        symbol, tf, emos, dirs, float(em.get("cerc") or 0.0),
-                        move, eta=engine.learning.rates.get("emotion"),
-                        scale=max(abs(entry) * 0.0005, 1e-9))
+                    if live_tape:      # SIM QUARANTINE — no live teaching
+                        engine.emotions.reward_update(
+                            symbol, tf, emos, dirs, float(em.get("cerc") or 0.0),
+                            move, eta=engine.learning.rates.get("emotion"),
+                            scale=max(abs(entry) * 0.0005, 1e-9))
                 except Exception:
                     log.exception("warm emotion failed %s/%s", symbol, tf)
 
@@ -656,20 +674,22 @@ def warm_history(engine, *, hours: int = 2160,
                         _u, dict) else float(_u or 0.0)
                     subs["physics"] = _sign(ufp)
                     pvals = ph.get("values") or {}
-                    if _sign(ufp):
-                        engine.hist.ring(engine.hist.tf_key(
-                            symbol, tf, "pacc22"), 50).append(
-                            1.0 if _sign(ufp) == move_sign else -1.0)
-                    for pid in range(1, 22):
-                        if _sign(float(pvals.get(pid, 0.0) or 0.0)):
+                    if live_tape:      # SIM QUARANTINE — no live rings
+                        if _sign(ufp):
                             engine.hist.ring(engine.hist.tf_key(
-                                symbol, tf, f"pacc{pid}"), 50).append(
-                                1.0 if _sign(float(pvals[pid])) == move_sign
-                                else -1.0)
-                    engine.physics.reward_update(
-                        symbol, tf, pvals, move,
-                        eta=engine.learning.rates.get("physics"),
-                        scale=max(abs(entry) * 0.0005, 1e-9))
+                                symbol, tf, "pacc22"), 50).append(
+                                1.0 if _sign(ufp) == move_sign else -1.0)
+                        for pid in range(1, 22):
+                            if _sign(float(pvals.get(pid, 0.0) or 0.0)):
+                                engine.hist.ring(engine.hist.tf_key(
+                                    symbol, tf, f"pacc{pid}"), 50).append(
+                                    1.0 if _sign(float(pvals[pid])) == move_sign
+                                    else -1.0)
+                    if live_tape:      # SIM QUARANTINE — no live teaching
+                        engine.physics.reward_update(
+                            symbol, tf, pvals, move,
+                            eta=engine.learning.rates.get("physics"),
+                            scale=max(abs(entry) * 0.0005, 1e-9))
                 except Exception:
                     log.exception("warm physics failed %s/%s", symbol, tf)
 
@@ -702,7 +722,7 @@ def warm_history(engine, *, hours: int = 2160,
                         minutes=width)
                     subs["adv"] = _sign(float(adv.get("vote") or 0.0))
                     for name, s in (adv.get("signs") or {}).items():
-                        if s:
+                        if s and live_tape:   # SIM QUARANTINE
                             engine.hist.ring(engine.hist.tf_key(
                                 symbol, tf, f"adv_{name}"), 600).append(
                                 1.0 if int(s) == move_sign else 0.0)
@@ -717,7 +737,7 @@ def warm_history(engine, *, hours: int = 2160,
                                   ("physics", 99), ("news", 100),
                                   ("hf", 101)):
                     s = int(subs.get(name) or 0)
-                    if s:
+                    if s and live_tape:   # SIM QUARANTINE
                         engine.learning.acc500[cid].append(
                             1 if s == move_sign else 0)
                         engine.hist.ring(engine.hist.tf_key(
@@ -744,42 +764,46 @@ def warm_history(engine, *, hours: int = 2160,
 
                 # calibration rings (stated confidence vs realised sign)
                 try:
-                    engine.hist.ring(engine.hist.tf_key(
-                        symbol, tf, "calib_p"), 400).append(
-                        round(min(1.0, max(0.0, confidence)) * 20) / 20.0)
-                    engine.hist.ring(engine.hist.tf_key(
-                        symbol, tf, "calib_h"), 400).append(
-                        1.0 if _sign(float(pack.get("cci_adjusted") or 0.0))
-                        == move_sign else 0.0)
+                    if live_tape:      # SIM QUARANTINE
+                        engine.hist.ring(engine.hist.tf_key(
+                            symbol, tf, "calib_p"), 400).append(
+                            round(min(1.0, max(0.0, confidence)) * 20) / 20.0)
+                        engine.hist.ring(engine.hist.tf_key(
+                            symbol, tf, "calib_h"), 400).append(
+                            1.0 if _sign(float(pack.get("cci_adjusted") or 0.0))
+                            == move_sign else 0.0)
                 except Exception:
                     pass
 
                 # per-formula + subsystem micro bookkeeping
                 try:
-                    signals = {int(f): _sign(float(v))
-                               for f, v in values.items() if _sign(float(v))}
-                    engine.learning.record_micro(
-                        symbol, tf, move_sign, signals, subs, brain_sigs,
-                        1 if touch == "target" else None,
-                        1 if touch == "stop" else None)
+                    if live_tape:      # SIM QUARANTINE
+                        signals = {int(f): _sign(float(v))
+                                   for f, v in values.items() if _sign(float(v))}
+                        engine.learning.record_micro(
+                            symbol, tf, move_sign, signals, subs, brain_sigs,
+                            1 if touch == "target" else None,
+                            1 if touch == "stop" else None)
                 except Exception:
                     log.exception("warm learning row failed %s/%s", symbol, tf)
 
                 # meta combiner row (fitted once after the replay)
                 try:
-                    engine.meta.rows.append({
-                        "ts": float(start_ts), "symbol": symbol, "tf": tf,
-                        "inputs": {
-                            "score": float(subs.get("core", 0) or 0),
-                            "brain": float(subs.get("brain", 0) or 0),
-                            "physics": float(subs.get("physics", 0) or 0),
-                            "emotion": float(subs.get("emotion", 0) or 0),
-                            "news": float(subs.get("news", 0) or 0),
-                            "agent": 0.0,
-                        },
-                        "up": 1 if move_sign > 0 else 0,
-                        "seeded": True,
-                    })
+                    if live_tape:      # SIM QUARANTINE — no live meta row
+                        engine.meta.rows.append({
+                            "ts": float(start_ts), "symbol": symbol,
+                            "tf": tf,
+                            "inputs": {
+                                "score": float(subs.get("core", 0) or 0),
+                                "brain": float(subs.get("brain", 0) or 0),
+                                "physics": float(subs.get("physics", 0) or 0),
+                                "emotion": float(subs.get("emotion", 0) or 0),
+                                "news": float(subs.get("news", 0) or 0),
+                                "agent": 0.0,
+                            },
+                            "up": 1 if move_sign > 0 else 0,
+                            "seeded": True,
+                        })
                 except Exception:
                     pass
 
@@ -833,7 +857,9 @@ def warm_history(engine, *, hours: int = 2160,
     status["ts"] = time.time()
     status["why"] = (
         "replayed the simulated tape (dashboard already flags SIMULATED "
-        "TAPE; these rows are warm-up, not market evidence)"
+        "TAPE; these rows are warm-up, not market evidence — SIM "
+        "QUARANTINE: they are stored and labelled but never counted in "
+        "live ledger_n, live win/loss rates or live learner fan-out)"
         if family == "sim" else
         "replayed verified exchange tape through the app's own formulas, "
         "brains, emotions, physics, hedge and advanced layers")

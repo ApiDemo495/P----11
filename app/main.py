@@ -27,6 +27,7 @@ from .clock import MasterClock, seconds_to_next_grc
 from .config import BACKFILL_BARS, SYMBOL_ORDER, SYMBOLS, TF_ORDER, TIMEFRAMES
 from .engine import PredictionEngine
 from .feed import MarketFeed, _family
+from .ledger import is_sim_row as ledger_is_sim
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -177,7 +178,12 @@ async def _lag_meter() -> None:
             if time.time() - _selfheal_gate["at"] > 5.0:
                 _selfheal_gate["at"] = time.time()
                 await clock.watchdog()
-                _heal["last"] = engine.heal()
+                # OFF the event loop: heal() can run the flywire scipy
+                # connectome load (8.5s+ CPU) through supervise() on a
+                # dead-build restart — on the loop that froze every route
+                # ("engine offline" reports). Worker thread, exactly as
+                # the docstring promises.
+                _heal["last"] = await _a.to_thread(engine.heal)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -601,8 +607,16 @@ async def health() -> dict:
         "seconds_since_window": age,
         "stalled": age > (TIMEFRAMES[TF_ORDER[-1]]["minutes"] * 60 + 45),
         "locks": len(engine.locks),
+        # SIM QUARANTINE: `ledger_n` is a LIVE metric — synthetic-tape
+        # grades are counted separately (and never in the live number).
         "ledger_n": sum(1 for rows in engine.ledger.rows.values()
-                        for r in rows if r.get("result") in ("win", "loss")),
+                        for r in rows
+                        if r.get("result") in ("win", "loss")
+                        and not ledger_is_sim(r)),
+        "ledger_n_sim": sum(1 for rows in engine.ledger.rows.values()
+                            for r in rows
+                            if r.get("result") in ("win", "loss")
+                            and ledger_is_sim(r)),
     }
 
 
@@ -1164,16 +1178,32 @@ def system_status() -> JSONResponse:
         led = eng.ledger
         ago = (round(time.time() - led.last_settle_ts, 1)
                if led.last_settle_ts else None)
-        tot = led.totals
+        # SIM QUARANTINE + self-consistent math: ONE pass over the rows
+        # that exist NOW. The old header mixed the cumulative counters
+        # (`totals`, `settle_calls`) with per-row counts, and those drift
+        # apart under bucket trimming — the user-visible symptom was
+        # "144W/126L/0skip · 182 settles" where 144 + 126 ≠ 182 and
+        # neither number explained itself. Here win + loss + skip +
+        # ungraded == rows, always; the lifetime counter is labelled.
+        rt = led.reconciled_totals()
+        sim_n = int(rt.get("sim_rows") or 0)
+        life = int(rt.get("settled_lifetime") or 0)
+        trimmed = life - int(rt.get("rows") or 0) - sim_n
         ls = led.last_settle or {}
         last_txt = (f"last {ago}s ago ({ls.get('tf', '')} "
                     f"{ls.get('result', '')})" if ago is not None
                     else "none yet — the first window boundary fills it "
-                         "(tf1 ≤22 m, windows are epoch-aligned)")
-        row("history", led.settle_calls > 0,
-            f"{tot.get('win', 0)}W/{tot.get('loss', 0)}L/"
-            f"{tot.get('skip', 0)}skip · {led.settle_calls} settles · "
-            f"{last_txt}",
+                         "(tf1 = 40 m, windows are epoch-aligned)")
+        row("history", bool(rt.get("rows")),
+            f"{rt.get('win', 0)}W/{rt.get('loss', 0)}L/"
+            f"{rt.get('skip', 0) + rt.get('ungraded', 0)}skip · "
+            f"{rt.get('rows', 0)} rows settled"
+            + (f" · {life} settles lifetime"
+               + (" (older rows trimmed, 500/cell)" if trimmed > 0 else "")
+               if life else "")
+            + (f" · {sim_n} SIM grades QUARANTINED (outside live metrics)"
+               if sim_n else "")
+            + f" · {last_txt}",
             "ok" if led.last_settle_ts else "idle")
     except Exception as exc:
         row("history", False, f"error: {exc}", "err")
@@ -1222,8 +1252,14 @@ async def brain_wiring(symbol: str = "BTC", tf: str = "tf1") -> JSONResponse:
 
 @app.post("/api/brain/reconnect")
 async def brain_reconnect() -> JSONResponse:
-    """A-6: re-run verification on demand (never a stale ❌)."""
-    return JSONResponse({"ok": True, **engine.brains.reconnect()})
+    """A-6: re-run verification on demand (never a stale ❌).
+
+    rebuild() + initialize() can run the scipy connectome load (8.5s+
+    CPU) — a worker thread, never the event loop (the loop-lag meter
+    must stay flat while the brain loads).
+    """
+    return JSONResponse(
+        {"ok": True, **await asyncio.to_thread(engine.brains.reconnect)})
 
 
 @app.get("/api/brain/explain")
