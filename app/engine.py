@@ -5518,6 +5518,14 @@ class PredictionEngine:
         price = self.feed.prices().get(symbol, 0.0)
         atr = float(res.get("atr") or 0.0)
         bd = res.get("breakdown") or {}
+        # a preview/periodic result can carry no component list; the
+        # display copy for the SAME window does. Read it (never invent one)
+        # so the WHY panel's TOP CONTRIBUTORS is not "none this window"
+        # while the Formula Lab lists 47 components for the same window.
+        if not (bd.get("components") or []):
+            _dbd = disp.get("breakdown") or {}
+            if _dbd.get("components"):
+                bd = _dbd
         # Phase-2: ONE tuple per call — entry/tp/sl come from the ACTIVE
         # analysis result, never from the cycle (an older call whose SL
         # sat on the wrong side of today's direction: "SL 284272.32 on

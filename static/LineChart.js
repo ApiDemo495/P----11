@@ -46,6 +46,15 @@ function pcFmt(v, dec) {
                       : v.toFixed(dec);
   return s;
 }
+/* Fit a label into a fixed-width canvas pill: measures the REAL text and
+   truncates with an ellipsis instead of letting "EQUILIBRIUM" bleed out of
+   the 56 px axis tag on top of its neighbour. */
+function pcFitText(g, txt, maxW) {
+  let s = String(txt == null ? "" : txt);
+  if (g.measureText(s).width <= maxW) return s;
+  while (s.length > 1 && g.measureText(s + "…").width > maxW) s = s.slice(0, -1);
+  return s.length > 1 ? s + "…" : s;
+}
 function pcFmtVol(v) {
   if (!isFinite(v)) return "";
   if (v >= 1e9) return (v / 1e9).toFixed(2) + "B";
@@ -355,6 +364,7 @@ class PriceChart {
        fillPct — the darker cap shows how far price has traded INTO
        the zone (bull fills down from the top, bear up from the bottom) ── */
     if (!spark && Array.isArray(m.zones) && m.zones.length) {
+      const zoneLabels = [];   // placed label rects — two zones that share a top edge
       for (const z of m.zones) {
         const a = Number(z.from), b2 = Number(z.to);
         if (!Number.isFinite(a) || !Number.isFinite(b2)) continue;
@@ -367,8 +377,8 @@ class PriceChart {
         g.fillStyle = z.color || "rgba(38,166,154,.08)";
         g.fillRect(zx0, top, zx1 - zx0, hgt);
         const fp = Number(z.fillPct);            // 0..1 (fraction, not %)
+        const frac = Number.isFinite(fp) ? Math.min(1, Math.max(0, fp)) : 0;
         if (Number.isFinite(fp) && fp > 0.005) {
-          const frac = Math.min(1, Math.max(0, fp));
           const filled = Math.max(1.5, hgt * frac);
           const fTop = z.bull === false ? (top + hgt - filled) : top;
           g.fillStyle = z.fillColor
@@ -377,9 +387,24 @@ class PriceChart {
         }
         if (z.label) {
           g.font = "bold 9px ui-monospace,monospace";
-          g.fillStyle = z.text || "rgba(230,230,245,.75)";
-          g.fillText(z.label + (Number.isFinite(fp) ? ` ${Math.round(fp * 100)}%` : ""),
-                     zx0 + 5, top + 11);
+          // fill % is capped at 100 (never "150%" / negative)
+          const txt = z.label + (Number.isFinite(fp) ? ` ${Math.round(frac * 100)}%` : "");
+          const tw = g.measureText(txt).width;
+          const lx = zx0 + 5;
+          // TARGET ZONE and STOP ZONE both start at the entry price: their
+          // labels landed on the same pixel row ("ZONEZONE"). Stack them
+          // DOWN, staying inside this zone's own box; a label that cannot
+          // fit inside its box is dropped (the fill colour still shows it)
+          // rather than spilling over a neighbouring zone.
+          let ly = top + 11;
+          const clash = yy => zoneLabels.some(q =>
+            Math.abs(q.y - yy) < 10 && lx < q.x + q.w && lx + tw > q.x);
+          while (clash(ly) && ly + 2 <= top + hgt) ly += 10;
+          if (!clash(ly) && ly + 2 <= top + hgt && ly <= padT + priceH - 2) {
+            zoneLabels.push({ x: lx, y: ly, w: tw });
+            g.fillStyle = z.text || "rgba(230,230,245,.75)";
+            g.fillText(txt, lx, ly);
+          }
           g.font = "11px ui-monospace,monospace";
         }
       }
@@ -412,8 +437,13 @@ class PriceChart {
       g.fillRect(x, padT, padL + plotW - x, plotH);
       g.strokeStyle = "rgba(230,185,61,.5)"; g.setLineDash([3, 3]);
       g.beginPath(); g.moveTo(x, padT); g.lineTo(x, padT + plotH); g.stroke(); g.setLineDash([]);
-      if (!spark) { g.fillStyle = PC_GOLD; g.font = "bold 9px ui-monospace,monospace";
-        g.fillText("NOW", Math.min(padL + plotW - 24, x + 5), padT + 9); g.font = "11px ui-monospace,monospace"; }
+      if (!spark) {
+        // NOW sits in the TOP-LEFT corner of the future region so it never
+        // lands on the zone labels (premium/equilibrium/target/stop) or the
+        // right-side level tags that share the plot's top edge.
+        g.fillStyle = PC_GOLD; g.font = "bold 9px ui-monospace,monospace";
+        const nx = Math.min(padL + plotW - 28, x + 5);
+        g.fillText("NOW", nx, padT + 9); g.font = "11px ui-monospace,monospace"; }
     }
 
     /* ── projected future-candle trigger zone (PA forecast): dashed
@@ -438,8 +468,16 @@ class PriceChart {
             0, Math.round((Number(tz.t1) - Date.now()) / 60000));
           g.fillStyle = "rgba(150,160,255,.95)";
           g.font = "bold 9px ui-monospace,monospace";
-          g.fillText(`TRIGGER ZONE · ${mins}m`, xa + 4,
-                     zt - 4 >= padT + 8 ? zt - 4 : Math.min(zt + zh + 11, padT + priceH - 4));
+          // keep the countdown inside the plot's X extent (it used to run
+          // past the right edge on a 390 px canvas and print over the axis)
+          const tzt = `TRIGGER ZONE · ${mins}m`;
+          const tzw = g.measureText(tzt).width;
+          const txx = Math.max(padL + 2, Math.min(xa + 4, padL + plotW - tzw - 2));
+          const below = Math.min(zt + zh + 11, padT + priceH - 4);
+          // the label sits above the box only when that row is clear of the
+          // top edge — otherwise inside the box on its own row
+          const above = zt - 4 >= padT + 12;
+          g.fillText(tzt, txx, above ? zt - 4 : below);
           g.font = "11px ui-monospace,monospace";
         }
       }
@@ -535,6 +573,10 @@ class PriceChart {
       }
     }
     const narrow = (W || 0) < 380;
+    // right-edge level-tag rows are recorded so overlay labels drawn later
+    // can step around them ("PROPULSION · pend 0%" used to end under the
+    // axis pill at the same height and print across it)
+    const tagRows = [];
     for (const L of levels) {
       if (L.p < lo || L.p > hi) { offScale.push(L); continue; }
       const y = Y(L.p);
@@ -544,12 +586,15 @@ class PriceChart {
       g.setLineDash([]); g.globalAlpha = 1;
       if (!spark && L.label) {
         const ty = tagY.get(L) ?? y;
+        tagRows.push({ y: ty, x: padL + plotW });
         g.font = "bold 9px ui-monospace,monospace";
         g.fillStyle = L.color; g.globalAlpha = .9;
         g.fillRect(padL + plotW + 1, ty - 8, padR - 3, 15);
         g.globalAlpha = 1;
         g.fillStyle = "#0b0b14";
-        g.fillText(L.label, padL + plotW + 4, ty + 3);
+        // fit the tag to the 56 px axis strip — long names (EQUILIBRIUM,
+        // PREMIUM, 7D H) used to bleed over the neighbouring tag
+        g.fillText(pcFitText(g, L.label, padR - 7), padL + plotW + 4, ty + 3);
         // left-side "LABEL price" repeats the right tag; on phone-width
         // canvases keep only the right tag so the two never collide
         if (!compact && !narrow && !crowded(L)) { g.fillStyle = L.color; g.fillText(`${L.label} ${pcFmt(L.p, dec)}`, padL + 4, y - 3); }
@@ -635,11 +680,15 @@ class PriceChart {
         if (ov.label && !spark) {
           const e = ov.pts[ov.pts.length - 1];
           g.font = "bold 8px ui-monospace,monospace";
-          const tw = Math.min(150, Math.max(30,
-            g.measureText(ov.label).width + 12));
+          // the badge text is SHORTENED to the pill width (measured with
+          // the real font) — the old min(150, width+12) clamp let a long
+          // pattern name overflow its own pill and the pill overflow the
+          // plot: "MITIGATION · pend 4…" printed right across the axis
+          const lbl = pcFitText(g, ov.label, 120);
+          const tw = Math.min(134, Math.max(30, g.measureText(lbl).width + 12));
           badgeCand.push({
             x: Math.min(padL + plotW - tw - 2, X(e.t) + 8),
-            y: Y(e.p) - 18, w: tw, h: 14, ov,
+            y: Y(e.p) - 18, w: tw, h: 14, ov, label: lbl,
           });
           g.font = "11px ui-monospace,monospace";
         }
@@ -652,7 +701,18 @@ class PriceChart {
       if (ov.label && !spark) {
         const e = ov.pts[ov.pts.length - 1];
         g.fillStyle = ov.color || "#e8e8f2"; g.font = "8px ui-monospace,monospace";
-        g.fillText(ov.label, Math.min(padL + plotW - 24, X(e.t) + 3), Y(e.p) - 3);
+        // trendline / overlay names are long ("rising support trendline");
+        // cap them to 16 chars and keep the right edge inside the plot —
+        // they used to start on the candles and run past the axis into the
+        // price tags
+        const lbl = pcFitText(g, ov.label, Math.min(150, plotW - 10));
+        const lw = g.measureText(lbl).width;
+        const ly0 = Y(e.p) - 3;
+        const lxx = Math.max(padL + 2, Math.min(X(e.t) + 3, padL + plotW - lw - 2));
+        // drop this label when it would sit on a right-edge level tag
+        if (!tagRows.some(r => ly0 > r.y - 8 && ly0 - 8 < r.y + 7 && lxx + lw > r.x - 4)) {
+          g.fillText(lbl, lxx, ly0);
+        }
         g.font = "11px ui-monospace,monospace";
       }
     }
@@ -677,9 +737,10 @@ class PriceChart {
         g.strokeStyle = ov.color || "rgba(232,232,242,.4)";
         g.lineWidth = 1; g.stroke(); g.lineWidth = 1;
         g.fillStyle = ov.color || "#e8e8f2";
-        g.fillText(ov.label, sp.x + 6, sp.y + 10);
+        const _btxt = it.label || pcFitText(g, ov.label, sp.w - 12);
+        g.fillText(_btxt, sp.x + 6, sp.y + 10);
         this.badges.push({ x: sp.x, y: sp.y, w: sp.w, h: sp.h,
-                           label: ov.label,
+                           label: _btxt,
                            detail: ov.detail || ov.label,
                            color: ov.color || "#e8e8f2" });
       }
@@ -732,7 +793,11 @@ class PriceChart {
     if (!spark) {
       // off-scale levels: pinned to the plot edge they lie beyond,
       // with their real distance from the last price (never hidden,
-      // never allowed to compress the data range)
+      // never allowed to compress the data range). Several pinned levels
+      // share ONE edge row, so their left-side text used to print on top
+      // of itself ("PREMIUM ▲ +X% 7D H ▲ …") — the detail line goes on
+      // its own row per level, capped at the plot width.
+      let offRow = 0, offRowDn = 0;
       for (const L of offScale) {
         const above = L.p > hi, ey = above ? padT + 8 : padT + priceH - 8;
         g.fillStyle = L.color;
@@ -743,12 +808,14 @@ class PriceChart {
         if (compact) continue;   // small cards: arrow only — TP/SL values live in the card text
         g.fillRect(padL + plotW + 1, ey - 8, padR - 2, 15);
         g.fillStyle = "#0b0b14"; g.font = "bold 9px ui-monospace,monospace";
-        g.fillText(L.label || "", padL + plotW + 4, ey + 3);
+        g.fillText(pcFitText(g, L.label || "", padR - 7), padL + plotW + 4, ey + 3);
         if (L.label) {
           const dist = lp.p ? (L.p / lp.p - 1) * 100 : 0;
           g.fillStyle = L.color; g.font = "8px ui-monospace,monospace"; g.textAlign = "right";
+          const i = above ? offRow++ : offRowDn++;
+          const ry = above ? padT + 26 + i * 10 : padT + priceH - 26 - i * 10;
           g.fillText(`${L.label} ${pcFmt(L.p, dec)} ${above ? "▲" : "▼"} ${dist >= 0 ? "+" : ""}${dist.toFixed(2)}%`,
-                     padL + plotW - 12, above ? ey + 4 : ey + 3);
+                     padL + plotW - 6, Math.max(padT + 8, Math.min(padT + priceH - 4, ry)));
           g.textAlign = "left";
         }
         g.font = "11px ui-monospace,monospace";

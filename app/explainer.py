@@ -232,7 +232,8 @@ def fallback(view: str, symbol: str, tf: str, ctx: dict) -> str:
             ("; ".join(f"{c.get('name')} {_fmt(c.get('contribution'))} "
                        f"(ω {_fmt(c.get('weight'), 3)} × "
                        f"F {_fmt(c.get('value'))})" for c in top)
-             or "none this window"),
+             or "no component list recorded for this window — the score had "
+                "no formula ticks to attribute"),
         ]
         if zeros:
             parts.append(
