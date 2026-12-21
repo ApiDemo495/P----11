@@ -414,6 +414,9 @@ class MarketFeed:
         from .micro import MicroPhysics
         self.micro = MicroPhysics()
         self.book = DepthBook()                    # live top-20 L2 book
+        # Block 2: per-symbol WS freshness (seq/dedup/gap/stale/24h/429).
+        from app.engine_ws import WsFreshness
+        self.ws_fresh = WsFreshness(list(SYMBOLS))
         self._fo_task: asyncio.Task | None = None   # forceOrder listener
         # live fapi rings (2026-12): funding rates + aggTrades sizes
         self._fapi_funding: dict[str, deque] = {}
@@ -622,6 +625,14 @@ class MarketFeed:
                 getattr(self, "_backoff_step", 0))
                 if dm["mode"] not in ("LIVE",) else 0.0),
             "real_reason": (None if dm["mode"] == "LIVE" else dm["reason"]),
+            # Block 2: aggregate WS freshness (per-symbol seq/dedup/gaps +
+            # live/arch/stale + 24h continuity + 429 backoff) for the header
+            # pill — additive, getattr-guarded for __new__-built stubs.
+            "ws_freshness": (
+                self.ws_fresh.snapshot()
+                if getattr(self, "ws_fresh", None) is not None else
+                {"state": "arch", "stale_mark": False,
+                 "reason": "ws tracker not attached"}),
             "label": dm["label"],
             **dm["extra"],
         }
@@ -1628,6 +1639,9 @@ class MarketFeed:
         while not self._stop.is_set():
             try:
                 async with websockets.connect(urls[url_i], ping_interval=20) as ws:
+                    _wsf = getattr(self, "ws_fresh", None)
+                    if _wsf is not None:
+                        _wsf.note_connect()
                     async for raw in ws:
                         msg = json.loads(raw)
                         data = msg.get("data", msg)
@@ -1681,6 +1695,11 @@ class MarketFeed:
                                         bool(data.get("m")))
                                 except Exception:
                                     pass
+                                # Block 2: the venue's per-symbol trade id
+                                # is the channel's dynamic sequence — gaps
+                                # here are REAL dropped prints.
+                                if _wsf is not None:
+                                    _wsf.handle_message(_sym, int(data.get("a") or 0))
                             continue
                         if ev != "kline":
                             continue
@@ -1689,6 +1708,11 @@ class MarketFeed:
                         sym = reverse.get(ex)
                         if not sym:
                             continue
+                        # Block 2: per-symbol minute-seq (dynamic, not a
+                        # global counter) — intra-minute updates allowed.
+                        if _wsf is not None:
+                            _wsf.handle_message(
+                                sym, int(k["t"]) // 60000, allow_update=True)
                         self.last_real_delivery = time.time()
                         if not self._ingest_ok("binance-ws"):
                             continue          # D-1: foreign writer rejected
@@ -1712,6 +1736,10 @@ class MarketFeed:
                 raise
             except Exception as exc:                        # reconnect + rotate
                 log.warning("feed: ws reconnect (%s)", exc)
+                _wsf = getattr(self, "ws_fresh", None)
+                if _wsf is not None:
+                    _wsf.note_disconnect(reason=f"{type(exc).__name__}: "
+                                                f"{str(exc)[:80]}")
                 url_i = (url_i + 1) % len(urls) if FEED_MODE == "auto" else url_i
                 await asyncio.sleep(2.0)
 

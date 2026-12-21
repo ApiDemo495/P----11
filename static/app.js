@@ -7900,6 +7900,22 @@ function applySnapshot(snap) {
       SIM_OPT_IN: ["▲ SIM FEED", "chip-warn"],
       OFFLINE: ["✖ OFFLINE — NO LIVE VENUE", "chip-warn"],
     }[dm] || [String(dm), "chip-warn"];
+    // Block 2: WS freshness pill (live/arch/stale) — the aggregated
+    // per-symbol channel state (seq/dedup/gaps/24h/429) from
+    // app/engine_ws.py via stats(). Sits on the TAPE side of the divider.
+    const wsf = f.ws_freshness || {};
+    const wsPill = {
+      live: ["▶ WS live", "chip-ok"],
+      stale: ["⏱ WS stale", "chip-warn"],
+      arch: ["▤ WS arch", ""],
+    }[wsf.state] || ["▤ WS arch", ""];
+    const wsTip = (wsf.reason ? `WS FRESHNESS: ${wsf.reason}` : "WS FRESHNESS")
+      + (wsf.gap_count != null
+         ? ` · gaps ${wsf.gap_count} (${wsf.gap_fill_min ?? 0} min to fill)`
+           + ` · dupes ${wsf.dupes ?? 0} ignored`
+           + ` · ${wsf.continuous_24h ? "24h continuity kept" : "24h continuity BROKEN"}`
+           + (wsf.reconnects ? ` · ${wsf.reconnects} reconnect(s)` : "")
+         : "");
     // visible domain separator between TAPE pills and MODEL pills
     const sep = '<span class="chip" style="opacity:.45;pointer-events:none" '
       + 'title="left: market-data tape · right: local LLM model — two '
@@ -7909,6 +7925,7 @@ function applySnapshot(snap) {
            `TAPE STATE: ${dm} — ${feedTip}`
            + (f.active_venue ? ` · venue ${f.active_venue}` : "")
            + " · click ● LIVE FEED (top bar) to retry the real feed now") +
+      chip(wsPill[0], wsPill[1], wsTip) +
       sep +
       chip(c.local_model === "on" ? "◆ LLM local ON"
            : c.local_model === "error" ? "◆ LLM local error"
