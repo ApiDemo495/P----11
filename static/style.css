@@ -1018,6 +1018,10 @@ canvas { max-width: 100%; }
 
 /* ═══════ PART-1: continuous WR matrix heatmaps (#cm-dash / #cm-hist) ═══════ */
 .cm-wrap { overflow-x: auto; }
+#view-settings .kv { min-width: 0; overflow: hidden; }
+#view-settings input, #view-settings select {
+  width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box;
+}
 .cm-head { margin-bottom: 6px; font-size: 12px; }
 .cm-grid { border-collapse: collapse; width: 100%; font-size: 12px; }
 .cm-grid th, .cm-grid td { padding: 3px 4px; text-align: center; }
@@ -1033,6 +1037,13 @@ canvas { max-width: 100%; }
 .cm-cell:hover { transform: translateY(-1px); border-color: var(--cyan, #00d4f0); }
 .cm-cell.cm-hot { background: rgba(16, 185, 129, .28); color: #d1fae5; }
 .cm-cell.cm-warm { background: rgba(245, 158, 11, .22); color: #fef3c7; }
+/* 390 px phone: the correlation grid fits in one clean scroll row.
+   At 58 px min-width the rightmost columns are unreadable at 390 px;
+   the default size keeps tablets and desktop unchanged. */
+@media (max-width: 440px) {
+  .cm-grid { font-size: 10px; }
+  .cm-cell { min-width: 42px; padding: 4px 3px; }
+}
 .cm-cell.cm-cold { background: rgba(239, 68, 68, .22); color: #fee2e2; }
 .cm-cell.cm-na { background: #1e293b; color: #64748b; cursor: default; }
 .cm-block { margin-bottom: 14px; }
@@ -1046,7 +1057,8 @@ canvas { max-width: 100%; }
 
 /* DB BRAIN matrices: full cell-class names wrap instead of being cut to
    8 characters (Kenyon_Cell was shown as "Kenyon_C"). */
-.blk-matrix th.cls-name { white-space: normal; max-width: 9em; word-break: break-word;
+/* 83d3's 1-char-wrap fix: names wrap at spaces without mid-word split. */
+.blk-matrix th.cls-name { white-space: normal; min-width: 54px; word-break: normal; overflow-wrap: break-word;
   font-size: 9px; line-height: 1.15; }
 
 /* ═══════ Phase-2 mobile (≤ 600 px): header never runs off the right edge.
@@ -1137,7 +1149,7 @@ input[type="password"]::placeholder { white-space: nowrap; overflow: hidden; tex
     overflow-wrap: anywhere; white-space: normal; min-width: 0; }
   #view-brains .panel-h { overflow-wrap: anywhere; white-space: normal; }
   #view-brains .hub { overflow-wrap: anywhere; max-width: 100%; }
-  #view-brains .blk-matrix th.cls-name { white-space: normal; word-break: break-word; }
+  #view-brains .blk-matrix th.cls-name { white-space: normal; min-width: 54px; word-break: normal; overflow-wrap: break-word; }
 }
 
 /* Phase-5 A: PROBABILITY BRANCHES at 390 px — plain-English Simple Read card,

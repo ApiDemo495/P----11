@@ -230,13 +230,19 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!S.bootDismissed && !$("#boot-overlay")?.classList.contains("gone")) {
       S.bootDismissed = true;
       $("#boot-overlay")?.classList.add("gone");
-      $("#boot-chip")?.classList.remove("hidden");
+      // Only an active, non-terminal analysis earns a floating pill.
+      // A late timer must never resurrect it after phase=live.
+      const active = S.snap?.phase === "analysis"
+        && Number(S.snap?.analysis?.remaining_s ?? 0) > 0;
+      $("#boot-chip")?.classList.toggle("hidden", !active);
     }
   }, 15000);
   $("#boot-dismiss")?.addEventListener("click", () => {
     S.bootDismissed = true;
     $("#boot-overlay")?.classList.add("gone");
-    $("#boot-chip")?.classList.remove("hidden");
+    const active = S.snap?.phase === "analysis"
+      && Number(S.snap?.analysis?.remaining_s ?? 0) > 0;
+    $("#boot-chip")?.classList.toggle("hidden", !active);
   });
   $("#boot-chip")?.addEventListener("click", () => {
     S.bootDismissed = false;
@@ -3275,6 +3281,10 @@ function onAnalyseStage(msg) {
 function onAnalyseDone(msg) {
   stopAnalysePoll();
   const b = $("#btn-analyse"); if (b) b.disabled = false;
+  // A terminal WS event is authoritative.  Clear the floating boot pill
+  // here as well as in renderBoot so success and error cannot leave an
+  // old "⏳ analysis" chip waiting for the next snapshot poll.
+  $("#boot-chip")?.classList.add("hidden");
   const r = msg.result;
   const sub = $("#an-sub");
   stopAnalyseTicker();
@@ -3512,8 +3522,16 @@ function renderRail() {
     // neurons (the screenshot's red chip over a healthy brain tab). If the
     // component says ready, the chip says ready and explains the pending vote.
     if (lb?.ready && (!bc || bc.kind !== "ok")) {
-      bc = { kind: "ok", text: `FlyWire ready · vote pending until the next GRC`
+      bc = { kind: "ok", text: `FlyWire v783 ready · vote pending until the next GRC`
              + (lb.pass_age_s != null ? ` (pass ${Math.round(lb.pass_age_s)}s ago)` : "") };
+    }
+    const _mindWithheld = (S.lastThink?.working_memory?.withheld || [])
+      .some(w => String(w?.source || "") === "brain");
+    const _sysBrainReady = fly ? (fly.ready !== false) : true;
+    const _brainWithheldFlag = _mindWithheld || (!!lb?.ready && !_sysBrainReady);
+    if (bc.kind === "ok" && _brainWithheldFlag) {
+      bc = { kind: "build", stalled: true,
+             text: `FlyWire v783 ready · withheld from Mind working memory` };
     }
     const snapAge = S.snap?.ts ? (Date.now() / 1000 - S.snap.ts) : null;
     if (snapAge != null && snapAge > 20 && bc.kind !== "ok") {
@@ -5070,8 +5088,15 @@ async function loadBrains() {
     // ── FlyWire v783: chip, five-step verification, polarity, RPE ──
     if (bst && bst.flywire) {
       const fw = bst.flywire;
-      const chip = bst.chip || fw.chip || { kind: "absent", text: "brain absent" };
+      let chip = bst.chip || fw.chip || { kind: "absent", text: "brain absent" };
+      const _mw = (S.lastThink?.working_memory?.withheld || [])
+        .some(w => String(w?.source || "") === "brain");
+      const _sysFw = S.snap?.systems?.[`${S.symbol || "BTC"}|${S.focusTf || "tf1"}`]?.brain?.flywire;
+      if (chip.kind === "ok" && (_mw || (fw.state === "ready" && _sysFw && _sysFw.ready === false))) {
+        chip = { kind: "withheld", text: "FlyWire v783 ready · withheld from Mind working memory" };
+      }
       const cc = chip.kind === "ok" ? "#22c55e"
+        : chip.kind === "withheld" ? "#f59e0b"
         : chip.kind === "build" ? "#3b82f6" : "#ef4444";
       const cel = $("#br-chip");
       if (cel) {
@@ -5343,7 +5368,13 @@ async function loadBrains() {
       }
     }
     renderCorel(s.corelation);
-    // §3.3 wiring + A-2/A-3 probes (cached server-side after first run)
+    // §3.3 wiring + A-2/A-3 probes (cached server-side after first run).
+    // Replace the HTML boot placeholder before a potentially slow first
+    // probe: "pending" is the truthful state; a stale "loading…" is not.
+    const _wPending = $("#br-wiring");
+    if (_wPending && /loading…/i.test(_wPending.textContent || "")) {
+      _wPending.innerHTML = `<div class="dim pad">wiring probe pending — first measured push/pull pass is running</div>`;
+    }
     try {
       const w = await api(`/api/brain/wiring?symbol=${S.symbol}&tf=${S.focusTf}`);
       const pp = w.push_pull || {};
@@ -7076,12 +7107,19 @@ function renderPaTop7(r) {
   const byProx = (a, b) => near(a) - near(b) ||
     (Number(b.bar_t || 0) - Number(a.bar_t || 0));
   // Dedupe: the same structure reported on several bars (or repeated on
-  // a stale candle) produced identical cards. Key on what the card shows.
+  // a stale candle) produced identical cards. Key on what the card shows —
+  // name + direction + level — never the live distance, which moves each
+  // tick and would let the same formation re-enter on the next render.
   const seen = new Set();
   const uniq = [...verified.sort(byProx), ...forming.sort(byProx)].filter(e => {
-    const k = [e.pattern || e.type, e.direction,
-      Number(e.required_trigger_price || 0).toFixed(6),
-      Number(near(e)).toFixed(4)].join("|");
+    const t0 = Number(e.required_trigger_price), z0 = Array.isArray(e.zone) ? e.zone : null;
+    const lvl = t0 > 0 ? t0.toFixed(2)
+      : (z0 && Number(z0[0]) > 0 && Number(z0[1]) > 0)
+        ? `${Number(z0[0]).toFixed(2)}-${Number(z0[1]).toFixed(2)}`
+        : Number(e.level || 0).toFixed(2);
+    const nm = String(e.pattern || e.detail || e.type || "").trim().toLowerCase();
+    const dr = Number(e.direction || 0) > 0 ? "up" : Number(e.direction || 0) < 0 ? "dn" : "flat";
+    const k = `${nm}|${dr}|${lvl}`;
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
@@ -7187,7 +7225,9 @@ async function loadPriceAction() {
       tbody.innerHTML = evs.slice(0, 18).map(e => {
         const dir = e.direction > 0 ? "▲ UP" : e.direction < 0 ? "▼ DOWN" : "—";
         const lvl = e.zone ? `${fmt(e.zone[0])}–${fmt(e.zone[1])}`
-          : e.level ? fmt(e.level) : "—";
+          : (e.level != null && Number(e.level) > 0) ? fmt(e.level)
+          : (e.required_trigger_price != null && Number.isFinite(Number(e.required_trigger_price)) && Number(e.required_trigger_price) > 0)
+            ? fmt(Number(e.required_trigger_price)) : "—";
         // Part-2: SOURCE Δ is the CROSS-EXCHANGE delta (Binance vs
         // Bybit/OKX/Coinbase) — null → honest SINGLE-SOURCE (OFFLINE),
         // never a same-origin self-compare that always prints 0 bps.
@@ -7248,9 +7288,17 @@ async function loadPriceAction() {
       `<span class="kv">p(complete) ${_pct1(pC)}</span>` +
       `<span class="kv">post-WR ${_pct1(pW)}</span>` +
       `<span class="kv">confluence ${r.pa_confluence_count ?? "—"}</span>`;
+    const allTf = r.pa_all_tf || r.sources?.cross_tf;
+    const allTfSummary = allTf && typeof allTf === "object"
+      ? Object.entries(allTf).slice(0, 7).map(([k, v]) => {
+          if (v?.status === "unavailable") return `${String(k).toUpperCase()} n/a`;
+          const d = Number(v?.pa_direction ?? v?.direction ?? v?.score ?? v);
+          return `${String(k).toUpperCase()} ${d > 0 ? "▲" : d < 0 ? "▼" : "—"}`;
+        }).join(" · ") : "";
     $("#pa-score").innerHTML =
       `<span class="kv">pa_score ${r.pa_score ?? 0}</span>` +
       `<span class="kv">pa_direction ${(r.pa_direction || 0) > 0 ? "▲ LONG" : (r.pa_direction || 0) < 0 ? "▼ SHORT" : "—"}</span>` +
+      (allTfSummary ? `<span class="kv">cross-TF ${esc(allTfSummary)}</span>` : "") +
       `<span class="kv">total ${c.total || 0}</span>` +
       `<span class="kv">generated ${r.generated_at ? new Date(r.generated_at * 1000).toLocaleTimeString() : ""}</span>`;
     const src = r.sources || {};
@@ -7587,8 +7635,12 @@ function haptic(kind) {
   try {
     const nav = S.snap?.settings?.haptics;
     if (nav === false) return;
-    if (kind === "last10" && navigator.vibrate) navigator.vibrate(8);
-    if (kind === "grc" && navigator.vibrate) navigator.vibrate([6, 40, 6]);
+    // Chromium rejects vibration before a real user gesture and logs a
+    // console error.  Timers still update silently; haptics start only after
+    // the user has interacted with this document.
+    if (!navigator.userActivation?.hasBeenActive || !navigator.vibrate) return;
+    if (kind === "last10") navigator.vibrate(8);
+    if (kind === "grc") navigator.vibrate([6, 40, 6]);
   } catch { /* no vibration API */ }
 }
 
@@ -8119,9 +8171,21 @@ function renderVenueBridge(h) {
       : names.length ? "○ OFFLINE · SIM" : "○ FEED …";
     badge.className = "feed-chip " + (best ? "live" : names.length ? "sim" : "");
   }
+  // the summary used to read "● LIVE FEED — probing venues…" for the whole
+  // first 15 s and then "● LIVE FEED — no venue reachable" — still claiming
+  // LIVE FEED while every venue failed. Say what was measured: how many
+  // venues probed, how many failed, their codes, and how long ago.
+  const _bad = names.filter(n => !rows[n].ok);
+  const _codes = [...new Set(_bad.map(n => String(rows[n].http_status ?? "?")))];
+  const _age = mv.age_s != null ? ` · probed ${Math.round(mv.age_s)}s ago` : "";
   if (sum) sum.textContent = best
-    ? `● LIVE FEED — LIVE · ${rows[best].label || best}`
-    : names.length ? "● LIVE FEED — no venue reachable" : "● LIVE FEED — probing venues…";
+    ? `● LIVE FEED — LIVE · ${rows[best].label || best}${_age}`
+    : names.length
+      ? `○ NO LIVE VENUE — ${_bad.length}/${names.length} probes failed (${
+          (rows[names[0]] && rows[names[0]].error) || "unreachable"
+        }${_codes.length ? ` · HTTP ${_codes.join("/")}` : ""}) · SIM tape${_age}`
+      : `◐ FEED — probing venues…${mv.refreshing ? " (in flight)" : ""}${_age}`;
+  if (sum) sum.style.color = best ? "" : "var(--amber, #e6b93d)";
   const tb = $("#venue-table tbody");
   if (tb) tb.innerHTML = names.map(n => {
     const r = rows[n];
