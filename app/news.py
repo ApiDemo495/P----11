@@ -116,6 +116,7 @@ _MACRO_BEAR = (
 # (advice §4.1 relevance.py; error C-4: "News irrelevant" -> count drops).
 _ASSET_KEYS: dict[str, tuple[str, ...]] = {
     "BTC": ("bitcoin", "btc", "crypto", "etf", "halving"),
+    "PAXG": ("paxg", "gold", "bullion", "xau", "safe-haven", "safe haven"),
     "SOL": ("solana", "sol ", "validator", "l1", "ecosystem"),
     "ETH": ("ethereum", "eth", "ether", "layer 2", "staking"),
     "BNB": ("bnb", "binance", "chain", "token"),
@@ -702,6 +703,27 @@ class NewsSystem:
         })
 
     # -- reads --------------------------------------------------------------
+    @staticmethod
+    def _expired(item: dict[str, Any], now: float) -> bool:
+        """Whether an item is past its declared category lifetime.
+
+        ``_live_items`` deliberately retains the wider aggregate window so
+        the feed can still display a just-expired headline and label it as
+        such.  Decision paths must use this narrower predicate: an expired
+        row is audit evidence, not a vote.
+        """
+        age_min = max(0.0, (now - float(item.get("ts") or now)) / 60.0)
+        duration = item.get("duration")
+        if duration is None:
+            category = NEWS_CATEGORIES.get(str(item.get("category") or ""), {})
+            duration = category.get("duration")
+        # Unenriched display/test rows have no declared lifetime.  Production
+        # ingestion adds one in _append(); absence must not mean "expired at
+        # birth", and this helper must not invent a category lifetime.
+        if duration is None or float(duration) <= 0.0:
+            return False
+        return age_min >= float(duration)
+
     def _live_items(self) -> list[dict[str, Any]]:
         now = time.time()
         return [
@@ -732,13 +754,11 @@ class NewsSystem:
     _CRITICAL_WORDS = ("war", "hack", "ban", "halt", "attack", "sanctions",
                        "collapse", "depeg", "exploit", "invasion", "outage",
                        "default")
-    # A critical headline must ALSO name a market term to fire. This list
-    # was written for the gold slot: it carried "gold"/"paxg" and had no
-    # SOL term, so after the 2026-11-27 swap a war/ban/hack headline could
-    # never raise a critical flag on the asset that replaced gold. Terms for
-    # assets the app no longer trades are removed so the list cannot drift
-    # from SYMBOLS again.
+    # A critical headline must ALSO name a market term to fire. Keep this in
+    # sync with the five active assets: PAXG was restored, so gold-specific
+    # emergencies must not be silently withheld while SOL emergencies work.
     _MARKET_TERMS = ("bitcoin", "btc", "eth", "bnb", "sol", "solana",
+                     "paxg", "gold", "bullion", "xau",
                      "exchange", "etf", "fed", "rate", "sec", "binance",
                      "coinbase", "market", "price")
 
@@ -756,7 +776,8 @@ class NewsSystem:
         """
         now = time.time()
         return [it for it in self._live_items()
-                if (include_synthetic or not it.get("synthetic"))
+                if not self._expired(it, now)
+                and (include_synthetic or not it.get("synthetic"))
                 and (it.get("reliability") or 0.0) >= 0.8
                 and float((it.get("relevance_by_asset") or {}).get(symbol, 0.0)) > 0
                 and now - float(it.get("ts") or 0) <= within_min * 60.0]
@@ -770,7 +791,7 @@ class NewsSystem:
             head = str(it.get("headline") or "")
             low = head.lower()
             age_min = (now - float(it.get("ts") or 0)) / 60.0
-            if age_min > 10.0:
+            if self._expired(it, now) or age_min > 10.0:
                 continue
             words = set(re.findall(r"[a-z]+", low))
             hit = [w for w in self._CRITICAL_WORDS
@@ -824,24 +845,30 @@ class NewsSystem:
         rows: list[dict] = []
         impacts = {tf: 0.0 for tf in TF_ORDER}
         n_expired = 0
+        active_mine: list[dict] = []
         for it in mine:
             age = (now - it["ts"]) / 60.0
-            # Phase-5: an item past its category duration is expired (same rule
-            # as the UI table: duration − age ≤ 0). It is reported separately
-            # and no longer counted as active.
-            if float(it.get("duration") or 0.0) - age <= 0.0:
+            # Retain expired rows for the audit table, but zero every decision
+            # path.  Previously ``count`` said zero while ``value``/CCI still
+            # carried the expired headline's decayed score.
+            expired = self._expired(it, now)
+            if expired:
                 n_expired += 1
-            score = impact_score(
-                it["category"], it["sentiment"], age, it["reliability"]
-            )
-            total += score
-            if score >= 0:
-                bull += score
+                score = 0.0
             else:
-                bear += score
+                active_mine.append(it)
+                score = impact_score(
+                    it["category"], it["sentiment"], age, it["reliability"]
+                )
+                total += score
+                if score >= 0:
+                    bull += score
+                else:
+                    bear += score
             dur = it["duration"]
-            for tf in TF_ORDER:
-                impacts[tf] += tf_impact(score, dur, tf)
+            if not expired:
+                for tf in TF_ORDER:
+                    impacts[tf] += tf_impact(score, dur, tf)
             rows.append({
                 # ts MUST survive the repack — without it the table
                 # renders Date(0) = 05:30 IST for every row and the feed
@@ -861,8 +888,10 @@ class NewsSystem:
         # so a single stale headline can never pin the aggregate.
         wsum = sum(abs(impact_score(it["category"], it["sentiment"],
                                     (now - it["ts"]) / 60.0,
-                                    it["reliability"])) for it in mine) or 0.0
-        niv = max(-1.0, min(1.0, total / (wsum + 0.5))) if mine else 0.0
+                                    it["reliability"]))
+                   for it in active_mine) or 0.0
+        niv = (max(-1.0, min(1.0, total / (wsum + 0.5)))
+               if active_mine else 0.0)
         # cache the resting base so niv_live() never has to call back into
         # aggregate() (that was an infinite recursion on the first sample)
         _nb = getattr(self, "_niv_base", None)
@@ -891,7 +920,7 @@ class NewsSystem:
             "bull": round(max(0.0, min(1.0, bull)), 4),
             "bear": round(max(0.0, min(1.0, -bear)), 4),
             "polarity": round(total, 4),
-            "count": len(mine) - n_expired,
+            "count": len(active_mine),
             "expired": n_expired,
             # Phase-5: when this figure was computed. The analysis pass and the
             # news panel call aggregate() at different times, so the timestamp
@@ -983,7 +1012,8 @@ class NewsSystem:
         # ignores them, so they can never fire a lock or a re-lock.
         _by_asset = [
             it for it in self._live_items()
-            if float((it.get("relevance_by_asset") or {}).get(symbol, 0.0)) > 0.0
+            if not self._expired(it, now)
+            and float((it.get("relevance_by_asset") or {}).get(symbol, 0.0)) > 0.0
         ]
         relevant = [it for it in _by_asset if not it.get("synthetic")]
         synthetic_items = [it for it in _by_asset if it.get("synthetic")]
@@ -1210,7 +1240,9 @@ class NewsSystem:
         now = time.time()
         # same relevance gate aggregate() uses — items carry `symbols`
         mine = [it for it in self._live_items()
-                if symbol in (it.get("symbols") or ())
+                if not it.get("synthetic")
+                and not self._expired(it, now)
+                and symbol in (it.get("symbols") or ())
                 and relevance(symbol, str(it.get("headline") or "")) > 0.0]
         last_ts = max((float(it.get("ts") or 0.0) for it in mine), default=0.0)
         dt_min = max(0.0, (now - last_ts) / 60.0) if last_ts else 0.0
@@ -1261,8 +1293,7 @@ class NewsSystem:
             "categories": len(NEWS_CATEGORIES),
             "filtered": self.filtered,
             "filtered_examples": self.filtered_examples,
-            "niv": {sym: self.niv_live(sym) for sym in
-                    ("BTC", "ETH", "SOL", "XRP")},
+            "niv": {sym: self.niv_live(sym) for sym in SYMBOL_ORDER},
             "coverage": self.coverage_string(),
             "sources": self.source_lines(),
             "horizons": {sym: ev.get("horizons")

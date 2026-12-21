@@ -1,9 +1,9 @@
 """docs11-news.md §8 acceptance tests — written against the rebuilt news
 component (three layers, per-horizon arithmetic, emergency re-lock)."""
-import math
 import time
 
-from app.news import NewsSystem, enrich_item, relevance
+from app.config import NEWS_CATEGORIES, SYMBOL_ORDER
+from app.news import NewsSystem, relevance
 
 
 def _wire(ns: NewsSystem, headlines, now=None):
@@ -35,6 +35,42 @@ def test_acc1_relevance_paths():
     # irrelevant: counted with an example, never silently zero
     assert ns.filtered >= 1
     assert any("fashion" in h for h in ns.filtered_examples)
+
+
+def test_paxg_direct_relevance_critical_terms_and_status_coverage():
+    """Restored PAXG is a first-class news asset, not the old removed slot."""
+    assert relevance("PAXG", "PAXG gold-backed token tracks bullion rally") == 1.0
+
+    ns = NewsSystem(); ns.initialize(); ns.items = []
+    now = time.time()
+    ns._append({"headline": "PAXG exchange hack halts gold-backed token",
+                "category": "structure", "sentiment": -0.8,
+                "reliability": 1.0, "source": "Reuters",
+                "symbols": ["PAXG"], "ts": now})
+    agg = ns.aggregate("PAXG")
+    assert agg["count"] == 1
+    assert agg["critical"]["active"] is True
+    assert set(ns.status()["niv"]) == set(SYMBOL_ORDER)
+
+
+def test_expired_headline_is_visible_but_cannot_vote():
+    """Category expiry must zero aggregate, TF, NIV and evaluation paths."""
+    ns = NewsSystem(); ns.initialize(); ns.items = []
+    now = time.time()
+    duration = NEWS_CATEGORIES["sentiment"]["duration"]
+    ns._append({"headline": "PAXG gold sentiment rally fades",
+                "category": "sentiment", "sentiment": 1.0,
+                "reliability": 1.0, "source": "Reuters",
+                "symbols": ["PAXG"], "ts": now - (duration + 1) * 60})
+
+    agg = ns.aggregate("PAXG")
+    assert agg["count"] == 0 and agg["expired"] == 1
+    assert agg["value"] == 0.0 and agg["niv"] == 0.0
+    assert all(value == 0.0 for value in agg["impacts"].values())
+    assert agg["items"] and agg["items"][0]["impact"] == 0.0
+    ev = ns.evaluate("PAXG", now)
+    assert ev["items_scored"] == 0
+    assert all(row["n_items"] == 0 for row in ev["horizons"].values())
 
 
 # 2. Same headline twice within 600 s keeps one item; older copy counts once.
@@ -114,12 +150,8 @@ def test_acc5_horizon_weights_ordered():
     nivs = [ev["horizons"][t]["niv"] for t in by_len]
     assert nivs == sorted(nivs), (by_len, nivs)
     assert nivs[0] < nivs[-1], (by_len, nivs)
-    assert all("half_life_min" in ev["horizons"][t] for t in nivs_keys()) \
-        if False else True
-
-
-def niv_keys():
-    return ("tf1", "tf2", "tf3", "tf4")
+    # every horizon row reports its own decay half-life
+    assert all("half_life_min" in ev["horizons"][t] for t in by_len)
 
 
 # 6. Emergency re-lock: new entry = today's price, original entry preserved,
@@ -259,7 +291,7 @@ def test_settlement_write_failure_retries_the_frozen_boundary_price(monkeypatch,
     eng.rl.q_on_settle = lambda *_args: None
     eng.rl.audit = lambda *_args: None
     now = time.time()
-    start, end = eng._grid_window("tf1", now)
+    start, _end = eng._grid_window("tf1", now)
     eng.locks[("BTC", "tf1")] = {
         "symbol": "BTC", "tf": "tf1", "side": 1, "confidence": 0.9,
         "price": 100.0, "locked_at": now - 100,
@@ -327,6 +359,10 @@ def test_acc9_synthetic_never_scored():
     ev = ns.evaluate("BTC", now)
     for h in ev["horizons"].values():
         assert all(not d["synthetic"] for d in h["drivers"])
+    agg = ns.aggregate("BTC")
+    assert agg["value"] == 0.0 and agg["niv"] == 0.0
+    assert agg["live"]["niv_live"] == 0.0
+    assert agg["live"]["niv_impulse"] == 0.0
     # but it is still visible in the feed, labelled synthetic
     assert ns.items and ns.items[-1]["synthetic"] is True
 

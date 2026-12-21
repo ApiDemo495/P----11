@@ -5502,8 +5502,18 @@ class PredictionEngine:
     def explain_ctx(self, view: str, symbol: str, tf: str) -> dict:
         """Everything the tab explainer needs, built from live state.
         No computation of its own — it only READS the engine."""
-        res = self.last_result.get((symbol, tf)) or {}
+        view_name = (view or "dashboard").lower()
+        live_res = self.last_result.get((symbol, tf)) or {}
         disp = self.display_systems.get((symbol, tf)) or {}
+        # Tab cards render ``display_systems`` — the coherent, timestamped
+        # result of one completed cell pass.  A later preview may refresh
+        # ``last_result`` without republishing that display block; mixing the
+        # two made the WHY panel say SELL / CCI 0.0046 beside a FORMULAS card
+        # that said BULL / CCI 0.0389.  Read the same published pass as each
+        # subsystem tab.  Dashboard keeps its own latest-result semantics.
+        tab_views = {"formulas", "emotion", "physics", "news",
+                     "hedge", "hedgefund"}
+        res = disp if view_name in tab_views and disp else live_res
         cyc = self.cycles.get((symbol, tf))
         price = self.feed.prices().get(symbol, 0.0)
         atr = float(res.get("atr") or 0.0)
@@ -5559,7 +5569,7 @@ class PredictionEngine:
         # open lock for (asset, tf) wins; the periodic card is a preview
         # and is labelled as one when no lock exists.
         ctx.update(self._explain_lock_overlay(symbol, tf))
-        view = (view or "dashboard").lower()
+        view = view_name
         if view == "formulas":
             ctx["zero_reasons"] = (res.get("formula_zero_reasons")
                                    or disp.get("formula_zero_reasons") or {})

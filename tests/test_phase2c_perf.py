@@ -6,7 +6,11 @@ import math
 import random
 from types import SimpleNamespace
 
+from app.formulas import FORMULA_FUNCTIONS, compute_all
 from app.formulas.f11_f20 import f19_pmtl, pct_returns
+from app.history import HistoryStore
+from app.models import FormulaContext
+from app.physics import Scene, gauge_transform, p19_gspi
 from app.tape_regime import _structure_side, read
 
 
@@ -155,3 +159,75 @@ def test_tape_read_still_classifies_a_clear_trend():
                lows=[c - 0.5 for c in closes])
     assert out["side"] in (-1, 0, 1)
     assert "regime" in out
+
+
+# ── P19 subset-pass equivalence (adapted from arena/e6aa7f00-p-11 to this
+# branch's compute_all(only=) API — the sibling's compute_selected helper is
+# deliberately not ported; only=set(ids) is this branch's equivalent) ────
+def _gauge_ctx(seed: int = 41) -> FormulaContext:
+    rnd = random.Random(seed)
+    n = 96
+    base_t = 1_700_000_000
+    times = [base_t + 60 * i for i in range(n)]
+    prices = [100.0]
+    eth = [50.0]
+    sol = [20.0]
+    for _ in range(1, n):
+        prices.append(prices[-1] * math.exp(rnd.gauss(0.0002, 0.003)))
+        eth.append(eth[-1] * math.exp(rnd.gauss(0.0001, 0.0025)))
+        sol.append(sol[-1] * math.exp(rnd.gauss(-0.0001, 0.004)))
+    volumes = [80.0 + 30.0 * rnd.random() for _ in range(n)]
+    return FormulaContext(
+        symbol="BTC", tf="tf2", W=44, P=prices, V=volumes, T=times,
+        hist=HistoryStore(), O=[p * 0.999 for p in prices],
+        H=[p * 1.002 for p in prices], L=[p * 0.998 for p in prices],
+        others={"ETH": (times, eth), "SOL": (times, sol)},
+    )
+
+
+def test_selected_formula_pass_equals_full_pass_under_every_gauge():
+    """P19's fast path is the exact requested subset of a full pass."""
+    base = _gauge_ctx()
+    ids = list(FORMULA_FUNCTIONS)
+    numeraire = base.others["ETH"][1]
+    for mode in ("shift", "scale", "numeraire"):
+        full_ctx = gauge_transform(base, mode, numeraire)
+        assert full_ctx is not None
+        full = compute_all(full_ctx, record=False)
+        # Run every formula independently on a fresh transformed context.  This
+        # proves a selected formula does not depend on an intermediate left by
+        # an earlier registry entry in the full pass.
+        for fid in ids:
+            selected_ctx = gauge_transform(base, mode, numeraire)
+            assert selected_ctx is not None
+            assert compute_all(selected_ctx, record=False,
+                               only={fid}) == {fid: full[fid]}
+
+
+def test_p19_selected_recompute_is_identical_to_full_recompute():
+    base = _gauge_ctx(73)
+    raws = compute_all(base, record=False)
+    # High weights deliberately select formulas from across the registry,
+    # not only the usual cold-start F1-F4 set.
+    weights = {fid: 0.001 + fid * 1e-6 for fid in FORMULA_FUNCTIONS}
+    for fid, weight in zip((44, 31, 19, 13, 4), (0.9, 0.8, 0.7, 0.6, 0.5)):
+        weights[fid] = weight
+    scene = Scene(
+        "BTC", "tf2", base,
+        atr=sum(abs(b - a) for a, b in zip(base.P, base.P[1:]))
+            / (len(base.P) - 1),
+        raws=raws, cci_ref=0.2,
+        long_closes={"BTC": list(base.P)}, news_minutes={},
+        t_market_prev=None,
+    )
+    # slow: ignore the only= hint and always run the full formula pass.
+    slow = p19_gspi(scene, raws, weights,
+                    recompute=lambda ctx, only=None: compute_all(
+                        ctx, record=False))
+    # fast: honour only= — p19_gspi's own top-5 shortcut path.
+    fast = p19_gspi(
+        scene, raws, weights,
+        recompute=lambda ctx, only=None: compute_all(
+            ctx, record=False, only=only),
+    )
+    assert fast == slow

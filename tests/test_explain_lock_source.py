@@ -74,6 +74,22 @@ def test_no_open_lock_falls_back_to_labelled_periodic_card(tmp_path):
     assert "59446.76" in text                    # periodic entry still shown
 
 
+def test_subsystem_why_uses_same_published_pass_as_its_card(tmp_path):
+    """A newer preview must not contradict the timestamped subsystem card."""
+    engine = _engine_with([], tmp_path)
+    engine.display_systems[("BTC", "tf2")] = {
+        "direction": -1, "entry": 60000.0, "sl": 60100.0, "tp": 59800.0,
+        "atr": 100.0, "confidence": 0.71, "cci_raw": -0.22,
+        "cci_adjusted": -0.18, "tps": [], "breakdown": {},
+    }
+    # _engine_with() left a contradictory BUY preview in last_result.
+    ctx = engine.explain_ctx("formulas", "BTC", "tf2")
+    assert ctx["direction"] == -1 and ctx["direction_label"] == "SELL"
+    assert ctx["cci_adjusted"] == -0.18
+    assert ctx["confidence"] == 0.71
+    assert ctx["entry"] == 60000.0
+
+
 def test_settled_lock_still_drives_the_panels_with_its_status(tmp_path):
     """A lock already lost inside its window is the analyse result's lock:
     the panels must show it (labelled with its status), not the card."""
