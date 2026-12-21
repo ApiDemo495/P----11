@@ -578,10 +578,35 @@ class FlyWireBrain:
                 self._restore_bundled()
             if npz.exists():
                 try:
-                    self.progress = {"stage": "loading connectome", "pct": 60.0}
+                    # Block 3: NEVER stuck at "60 % – loading connectome" —
+                    # the load band estimates 60 → 95 while _load runs in
+                    # THIS thread and is forced to 100.0 exactly at ready.
+                    # A wedged load stops advancing (stalled), honestly.
+                    from .brain import LoadBand
+                    band = LoadBand(start_pct=60.0, cap_pct=95.0,
+                                    span_s=30.0, stall_after_s=60.0)
+                    self.progress = {"stage": "loading connectome (est.)",
+                                     "pct": band.pct(0.0)}
                     self.build_beat_at = time.time()
                     t0 = time.perf_counter()
-                    self._load(npz)
+                    _done = threading.Event()
+
+                    def _band():
+                        while not _done.wait(0.25):
+                            self.progress = {
+                                "stage": "loading connectome (est.)",
+                                "pct": band.pct(time.perf_counter() - t0)}
+                    _bt = threading.Thread(target=_band, daemon=True,
+                                           name="flywire-loadband")
+                    _bt.start()
+                    try:
+                        self._load(npz)
+                    finally:
+                        _done.set()
+                        _bt.join(timeout=2.0)
+                        # ready clears the pill: the band lands on 100.0
+                        self.progress = {"stage": "loading connectome",
+                                         "pct": band.finish()}
                     self.load_ms = round((time.perf_counter() - t0) * 1000, 1)
                     self.state = "ready"
                     self.last_error = None
@@ -1013,6 +1038,7 @@ class FlyWireBrain:
             age = (round(time.time() - self.last_pass_at)
                    if getattr(self, "last_pass_at", 0) else None)
             return {"kind": "ok",
+                    "pct": 100.0,
                     "text": (f"FlyWire v783 · "
                              f"{self.meta.get('neurons', 0):,} n · "
                              f"pass {self.last_pass_ms or 0:.0f} ms"
@@ -1024,6 +1050,7 @@ class FlyWireBrain:
             kind = self._classify_worker()
             return {"kind": "build",
                     "stalled": kind in ("wedged", "dead", "foreign"),
+                    "pct": float(self.progress.get("pct", 0.0) or 0.0),
                     "text": (self.progress_line()
                              + (" · vote live from current build"
                                 if _live else ""))}

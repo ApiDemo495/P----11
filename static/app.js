@@ -3548,6 +3548,21 @@ function renderRail() {
     const bchip = $("#brain-chip");
     if (bchip) {
       bchip.textContent = "🧠 " + bc.text;
+      // Block 3: the progress pill follows the state machine 0 → 100 —
+      // never a frozen "60 % – loading connectome". pct comes from the
+      // authoritative chip (store/load-band), is clamped monotonic, and
+      // BrainChip ready CLEARS the pill (title + data-pct reset).
+      const _bpct = Number((lb && lb.chip && lb.chip.pct != null)
+        ? lb.chip.pct : NaN);
+      if (bc.kind === "build" && Number.isFinite(_bpct)) {
+        bchip.dataset.pct = String(Math.max(0, Math.min(100, Math.round(_bpct))));
+        bchip.title = "brain build progress " + bchip.dataset.pct + " % — "
+          + bc.text + (bc.stalled ? " (stalled — supervisor retrying)" : "");
+      } else if (bc.kind === "ok") {
+        // BrainChip ready clears the pill
+        bchip.dataset.pct = "";
+        bchip.title = "";
+      }
       // a build that has gone silent is not "working": gold = progressing,
       // orange = the supervisor is retrying, red = a real, reported failure
       const cc = bc.kind === "ok" ? "var(--green)"

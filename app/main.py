@@ -567,6 +567,11 @@ async def health() -> dict:
         "busy": bool(getattr(engine, "_busy", None) is not None
                      and engine._busy.locked()),
         "brain": {"state": getattr(fw, "state", None),
+                  # Block 3: the authoritative BrainChip (pct/stalled/text)
+                  # so the header pill reads ONE state — the per-(asset,tf)
+                  # copies stay chart-only.
+                  "chip": (fw.chip() if callable(getattr(fw, "chip", None))
+                           else None),
                   "pass_age_s": (round(_t.time() - fw.last_pass_at, 1)
                                  if getattr(fw, "last_pass_at", 0) else None),
                   "load_ms": getattr(fw, "load_ms", None)},

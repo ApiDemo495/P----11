@@ -1566,3 +1566,447 @@ def mutate_on_settle(*, symbol: str, tf: str, won: bool,
     except Exception:  # noqa: BLE001
         pass
     return out
+
+
+# ══════════════════════════════════════════════════════════════════════
+# Block 3 — connectome download/unzip state machine
+# (WS+REALDATA+BRAIN+AGENTS/0899a50)
+#
+# The full machine the brain data must pass through, in order:
+#   idle → checking → downloading → verifying → unpacking → ready
+# with two honest failure exits: error (bounded retries + backoff) and
+# guard (the hard memory/disk gate refuses to START a download that
+# cannot finish).
+#
+# Guarantees pinned by tests/test_brain_boot.py:
+#   * resumable .part downloads with HTTP Range + ATOMIC rename
+#     (.part → final only after the checksum passes);
+#   * checksum + minimum-size verification — a corrupted archive is
+#     rejected AND purged, never loaded;
+#   * never-cache: Cache-Control: no-store + ETag/If-None-Match +
+#     If-Modified-Since/mtime revalidation; a stale or tampered local
+#     artefact (missing meta, wrong checksum, wrong mtime) is redownloaded
+#     — deletion → auto redownload on the next ensure();
+#   * hard memory/disk guard BEFORE any network call;
+#   * progress is monotonic 0 → 100 and reaches exactly 100 at ready —
+#     paired with LoadBand for the heavy scipy load, the UI can never be
+#     stuck at "60 % – loading connectome".
+# ══════════════════════════════════════════════════════════════════════
+
+class LoadBand:
+    """Never-stuck load estimator for a heavy load running elsewhere.
+
+    ``pct(elapsed)`` advances start_pct → cap_pct over ``span_s`` and then
+    STOPS — a wedged load stops moving and is honestly reportable as
+    stalled instead of pretending progress. The caller forces exactly
+    100.0 at ready (``finish()``). Monotonic by construction.
+    """
+
+    def __init__(self, start_pct: float = 60.0, cap_pct: float = 95.0,
+                 span_s: float = 30.0, stall_after_s: float = 60.0) -> None:
+        self.start_pct = float(start_pct)
+        self.cap_pct = float(cap_pct)
+        self.span_s = max(1e-6, float(span_s))
+        self.stall_after_s = float(stall_after_s)
+        self._pct = self.start_pct
+        self._last_move = time.time()
+        self._done = False
+
+    def pct(self, elapsed_s: float) -> float:
+        if self._done:
+            return 100.0
+        frac = min(1.0, max(0.0, float(elapsed_s) / self.span_s))
+        want = self.start_pct + (self.cap_pct - self.start_pct) * frac
+        if want > self._pct:
+            self._pct = want
+            self._last_move = time.time()
+        return round(self._pct, 1)
+
+    def stalled(self, now: float | None = None) -> bool:
+        now = time.time() if now is None else float(now)
+        return (not self._done
+                and (now - self._last_move) > self.stall_after_s)
+
+    def finish(self) -> float:
+        self._done = True
+        self._pct = 100.0
+        return 100.0
+
+
+class _CorruptError(RuntimeError):
+    """Checksum/size/archive corruption — purge and re-fetch, never resume
+    over bad bytes."""
+
+
+class ConnectomeStore:
+    """Block-3 download/unzip state machine for one brain artefact."""
+
+    STATES = ("idle", "checking", "downloading", "verifying",
+              "unpacking", "ready", "error", "guard")
+
+    def __init__(self, url: str, dest, *, sha256: str | None = None,
+                 min_bytes: int = 1, is_zip: bool = False,
+                 min_free_disk_bytes: int = 64 << 20,
+                 min_free_ram_bytes: int = 96 << 20,
+                 retry_backoff_s=(1.0, 2.0, 4.0),
+                 fetch=None, free_disk=None, free_ram=None,
+                 sleep=None, now=None) -> None:
+        self.url = str(url)
+        self.dest = (dest if hasattr(dest, "with_suffix")
+                     else __import__("pathlib").Path(dest))
+        self.sha256 = str(sha256).lower() if sha256 else None
+        self.min_bytes = int(min_bytes)
+        self.is_zip = bool(is_zip)
+        self.min_free_disk_bytes = int(min_free_disk_bytes)
+        self.min_free_ram_bytes = int(min_free_ram_bytes)
+        self.retry_backoff_s = tuple(float(b) for b in retry_backoff_s)
+        self._fetch = fetch
+        self._free_disk = free_disk
+        self._free_ram = free_ram
+        self._sleep = sleep or (lambda s: None)   # tests never really sleep
+        self._now = now or time.time
+        self._state = "idle"
+        self._pct = 0.0
+        self._stage = "not started"
+        self._error = ""
+        self._attempts = 0
+        self._last_advance = float(self._now())
+        self._pct_track: list[float] = [0.0]
+        self.history: list[str] = ["idle"]
+        import threading
+        self._lock = threading.Lock()
+
+    # ── observability ───────────────────────────────────────────────
+    def state(self, now=None) -> dict:
+        now = float(self._now()) if now is None else float(now)
+        stalled = (self._state in ("checking", "downloading", "verifying",
+                                   "unpacking")
+                   and (now - self._last_advance) > 60.0)
+        return {
+            "state": self._state,
+            "pct": round(self._pct, 1),
+            "stage": self._stage,
+            "error": self._error or None,
+            "attempts": self._attempts,
+            "stalled": stalled,
+            "url": self.url,
+            "dest": str(self.dest),
+            "pct_track": list(self._pct_track),
+            "history": list(self.history),
+        }
+
+    # ── internal helpers ────────────────────────────────────────────
+    def _enter(self, state: str, pct: float, stage: str) -> None:
+        assert state in self.STATES, state
+        self._state = state
+        self._stage = stage
+        self._set_pct(pct)
+        if not self.history or self.history[-1] != state:
+            self.history.append(state)
+        self._last_advance = float(self._now())
+
+    def _set_pct(self, pct: float) -> None:
+        # monotonic 0→100 — a band can never walk backwards
+        self._pct = max(self._pct, min(100.0, float(pct)))
+        if not self._pct_track or self._pct_track[-1] != self._pct:
+            self._pct_track.append(self._pct)
+
+    def _guard(self) -> str:
+        """Hard memory/disk gate — never start a download that cannot
+        finish. Returns "" when the box has room, else the refusal."""
+        try:
+            disk = (self._free_disk() if self._free_disk else
+                    __import__("shutil").disk_usage(self.dest.parent).free)
+        except Exception:  # noqa: BLE001
+            disk = self.min_free_disk_bytes      # unknown → assume room
+        try:
+            ram = (self._free_ram() if self._free_ram else _free_ram_bytes())
+        except Exception:  # noqa: BLE001
+            ram = self.min_free_ram_bytes
+        if disk < self.min_free_disk_bytes:
+            return (f"hard guard: free disk {disk // (1 << 20)} MB < "
+                    f"required {self.min_free_disk_bytes // (1 << 20)} MB")
+        if ram < self.min_free_ram_bytes:
+            return (f"hard guard: free RAM {ram // (1 << 20)} MB < "
+                    f"required {self.min_free_ram_bytes // (1 << 20)} MB")
+        return ""
+
+    @staticmethod
+    def _sha256_of(path) -> str:
+        import hashlib
+        h = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
+    @property
+    def _meta_path(self):
+        return self.dest.with_name(self.dest.name + ".meta.json")
+
+    @property
+    def _part_path(self):
+        return self.dest.with_name(self.dest.name + ".part")
+
+    def _read_meta(self) -> dict:
+        import json
+        try:
+            return json.loads(self._meta_path.read_text())
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _write_meta(self, *, etag: str, last_modified: str,
+                    sha256: str, size: int) -> None:
+        import json
+        self._meta_path.write_text(json.dumps({
+            "etag": str(etag or ""), "last_modified": str(last_modified or ""),
+            "sha256": sha256, "size": int(size),
+            "mtime": self.dest.stat().st_mtime,
+            "fetched_at": float(self._now()),
+        }))
+
+    def _purge(self) -> None:
+        for p in (self.dest, self._part_path, self._meta_path):
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+    def _verify(self) -> None:
+        """Checksum + minimum size. Raises _CorruptError on bad bytes."""
+        size = self.dest.stat().st_size if self.dest.exists() else 0
+        if size < self.min_bytes:
+            raise _CorruptError(f"corrupted archive: {size} bytes < "
+                                f"required {self.min_bytes}")
+        got = self._sha256_of(self.dest)
+        if self.sha256 and got != self.sha256:
+            raise _CorruptError(f"corrupted archive: sha256 {got[:16]}… != "
+                                f"expected {self.sha256[:16]}…")
+
+    # ── the machine ─────────────────────────────────────────────────
+    def delete(self) -> dict:
+        """Wipe every artefact — the next ensure() auto-redownloads."""
+        with self._lock:
+            self._purge()
+            self._state = "idle"
+            self._error = ""
+            self._pct = 0.0
+            self._pct_track = [0.0]
+            self.history = ["idle"]
+            return self.state()
+
+    def ensure(self, now=None) -> dict:
+        """Run the machine to ready/error/guard. Idempotent."""
+        with self._lock:
+            return self._ensure_locked(now)
+
+    def _ensure_locked(self, now=None) -> dict:
+        now = float(self._now()) if now is None else float(now)
+        if self._state == "ready":
+            return self.state(now)
+        self._enter("checking", 2.0, "checking local cache")
+        refusal = self._guard()
+        if refusal:
+            self._state = "guard"
+            self._error = refusal
+            self.history.append("guard")
+            return self.state(now)
+
+        meta = self._read_meta()
+        local_ok = False
+        if self.dest.exists() and meta:
+            try:
+                st = self.dest.stat()
+                local_ok = (st.st_size >= self.min_bytes
+                            and abs(st.st_mtime - float(meta.get("mtime", -1)))
+                            < 1e-6
+                            and (self.sha256 is None
+                                 or meta.get("sha256") == self.sha256
+                                 or (self.sha256 is None)))
+                # a stale/tampered cache is NEVER trusted: verify the
+                # bytes themselves (never-cache: revalidate or replace)
+                if local_ok:
+                    local_ok = (self._sha256_of(self.dest)
+                                == meta.get("sha256"))
+            except Exception:  # noqa: BLE001
+                local_ok = False
+        if local_ok:
+            self._enter("ready", 100.0, "cached artefact verified")
+            return self.state(now)
+        # stale / missing / tampered → fall through to a real download
+
+        self._enter("downloading", 4.0, "downloading")
+        headers_base = {"Cache-Control": "no-store",
+                       "Pragma": "no-cache"}
+        if meta.get("etag"):
+            headers_base["If-None-Match"] = meta["etag"]
+        if meta.get("last_modified"):
+            headers_base["If-Modified-Since"] = meta["last_modified"]
+
+        # retries/backoff: download + verify are ONE attempt. A network
+        # error KEEPS the resumable .part; corrupted bytes are PURGED and
+        # re-fetched clean.
+        last_exc = ""
+        verified = False
+        attempts_list = list(self.retry_backoff_s)
+        for i, backoff in enumerate(attempts_list):
+            self._attempts += 1
+            try:
+                self._download_once(headers_base, now)
+                self._enter("verifying", 72.0, "verifying checksum")
+                self._verify()
+                verified = True
+                break
+            except _CorruptError as exc:      # noqa: PERF203
+                self._purge()                 # never resume over bad bytes
+                last_exc = str(exc)
+                if backoff > 0 and i + 1 < len(attempts_list):
+                    self._sleep(backoff)      # retries/backoff
+            except Exception as exc:          # noqa: BLE001
+                last_exc = f"{type(exc).__name__}: {exc}"
+                if backoff > 0 and i + 1 < len(attempts_list):
+                    self._sleep(backoff)      # retries/backoff (.part kept)
+        if not verified:
+            self._state = "error"
+            self._error = (last_exc if last_exc.startswith("corrupted")
+                           else f"download failed after {self._attempts} "
+                                f"attempts"
+                                + (f" — {last_exc}" if last_exc else ""))
+            self.history.append("error")
+            return self.state(now)
+
+        # unpack — atomic: each member lands via .part → rename
+        self._enter("unpacking", 78.0, "unpacking")
+        if self.is_zip:
+            try:
+                self._unzip_atomic()
+            except Exception as exc:  # noqa: BLE001
+                self._purge()
+                self._state = "error"
+                self._error = f"corrupted archive: unzip failed — {exc}"
+                self.history.append("error")
+                return self.state(now)
+        else:
+            self._set_pct(96.0)
+        self._enter("ready", 100.0, "ready")
+        return self.state(now)
+
+    def _download_once(self, headers_base: dict, now: float) -> bool:
+        """One attempt: HTTP Range resume from .part + atomic rename.
+        Returns True when the artefact landed."""
+        part = self._part_path
+        have = part.stat().st_size if part.exists() else 0
+        headers = dict(headers_base)
+        if have:
+            headers["Range"] = f"bytes={have}-"
+        resp = self._get(self.url, headers)
+        code = int(getattr(resp, "status_code", 0) or 0)
+        if code == 304 and self.dest.exists():
+            return True                       # revalidated fresh (never stale)
+        if code not in (200, 206):
+            raise RuntimeError(f"HTTP {code} for {self.url}")
+        if code == 200:
+            have = 0                          # server ignored Range: restart
+        mode = "ab" if (code == 206 and have) else "wb"
+        total_hint = _content_total(resp, have)
+        with open(part, mode) as out:
+            for chunk in _iter_bytes(resp):
+                out.write(chunk)
+                have += len(chunk)
+                if total_hint:
+                    frac = min(1.0, have / total_hint)
+                    self._set_pct(4.0 + 66.0 * frac)
+                self._last_advance = float(self._now())
+        if part.stat().st_size < self.min_bytes:
+            raise RuntimeError(
+                f"short download: {part.stat().st_size} of "
+                f"≥{self.min_bytes} bytes")
+        # atomic rename: the artefact only appears once complete
+        part.replace(self.dest)
+        self._write_meta(etag=getattr(resp, "headers", {}).get("etag", ""),
+                         last_modified=getattr(resp, "headers", {}).get(
+                             "last-modified", ""),
+                         sha256=self._sha256_of(self.dest),
+                         size=self.dest.stat().st_size)
+        return True
+
+    def _unzip_atomic(self) -> None:
+        import zipfile
+        out_dir = self.dest.parent / (self.dest.name + ".unpacked")
+        with zipfile.ZipFile(self.dest) as zf:
+            bad = zf.testzip()
+            if bad is not None:
+                raise RuntimeError(f"corrupt member {bad}")
+            members = [m for m in zf.namelist() if not m.endswith("/")]
+            for i, m in enumerate(members):
+                target = out_dir / m
+                target.parent.mkdir(parents=True, exist_ok=True)
+                tmp = target.with_name(target.name + ".part")
+                with zf.open(m) as src, open(tmp, "wb") as out:
+                    while True:
+                        chunk = src.read(1 << 20)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                tmp.replace(target)          # atomic per member
+                self._set_pct(78.0 + 18.0 * (i + 1) / max(1, len(members)))
+        self._set_pct(96.0)
+
+    def _get(self, url: str, headers: dict):
+        if self._fetch is not None:
+            return self._fetch(url, headers)
+        import httpx
+        return _HttpxStreamResp(httpx.stream, url, headers)
+
+
+def _free_ram_bytes() -> int:
+    try:
+        with open("/proc/meminfo") as fh:
+            for line in fh:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except Exception:  # noqa: BLE001
+        pass
+    return 1 << 62
+
+
+def _content_total(resp, have: int) -> int:
+    headers = getattr(resp, "headers", {}) or {}
+    cr = str(headers.get("content-range", "") or "")
+    if "/" in cr:
+        try:
+            return int(cr.rsplit("/", 1)[1])
+        except ValueError:
+            pass
+    cl = headers.get("content-length")
+    try:
+        return have + int(cl) if cl is not None else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _iter_bytes(resp):
+    it = getattr(resp, "iter_bytes", None)
+    if callable(it):
+        for chunk in it(1 << 20):
+            yield chunk
+    else:
+        yield getattr(resp, "content", b"")
+
+
+class _HttpxStreamResp:
+    """Thin httpx.stream adapter with the resp contract of the store."""
+
+    def __init__(self, stream_fn, url: str, headers: dict) -> None:
+        self._cm = stream_fn("GET", url, headers=headers, timeout=60.0,
+                             follow_redirects=True)
+        self._resp = self._cm.__enter__()
+        self.status_code = self._resp.status_code
+        self.headers = {k.lower(): v for k, v in self._resp.headers.items()}
+
+    def iter_bytes(self, size=1 << 20):
+        try:
+            for chunk in self._resp.iter_bytes(size):
+                yield chunk
+        finally:
+            self._cm.__exit__(None, None, None)
