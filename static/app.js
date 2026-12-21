@@ -408,6 +408,64 @@ async function loadSystemPanel() {
   } catch (e) {
     box.innerHTML = `<div class="dim pad">status: ${esc(e.message)}</div>`;
   }
+  loadDataStore().catch(() => {});   // DATA STORE card (same tab)
+}
+
+/* ═══════ DATA STORE card (2026-12 mandate) ═══════
+   The local market-data lake, honestly: per-asset venue/mode, 1m bars,
+   oldest→newest UTC, futures OI/funding coverage, disk use and gaps —
+   in DASH→SYSTEM and SETTINGS, both reading GET /api/data/status. */
+function dataStoreCardHtml(d) {
+  if (!d || !d.ok) {
+    return `<div class="dim pad">lake unavailable — ${esc(d?.error || "no data")}</div>`;
+  }
+  const cov = d.coverage || [];
+  const fut = (name) => {
+    const f = d.funding_rows ?? 0, m = d.metrics_rows ?? 0;
+    return `${f} funding · ${m} OI/long-short rows`;
+  };
+  const rows = cov.map(c => `
+    <tr><td class="mono">${esc(c.symbol)}</td><td class="mono">${esc(c.market)}</td>
+    <td class="mono">${esc(c.interval)}</td><td class="mono">${c.bars}</td>
+    <td class="mono dim">${esc(c.oldest_utc)} → ${esc(c.newest_utc)}</td>
+    <td class="mono ${c.gaps ? "acc-warn" : "dim"}">${c.gaps}</td></tr>`).join("");
+  return `
+    <div class="kv-row">
+      <div class="kv"><span>store</span><b class="mono">SQLite WAL · data/market_store</b></div>
+      <div class="kv"><span>bars</span><b>${d.bars} · funding ${d.funding_rows ?? 0} · OI/LS ${d.metrics_rows ?? 0}</b></div>
+      <div class="kv"><span>disk</span><b class="${d.cap_ok ? "" : "acc-dn"}">${d.disk_mb} MB / ${d.disk_cap_mb} MB cap</b></div>
+      <div class="kv"><span>gaps pending</span><b class="${d.pending_gaps ? "acc-warn" : "acc-up"}">${d.pending_gaps}</b></div>
+      <div class="kv"><span>manifest</span><b>${d.manifest_rows ?? 0} artefacts · ${d.manifest_skipped ?? 0} skipped (n/a)</b></div>
+      <div class="kv"><span>mode hint</span><b>${esc(d.data_mode_hint || "")}</b></div>
+    </div>
+    ${cov.length ? `<table class="tbl" style="margin-top:6px">
+      <thead><tr><th>ASSET</th><th>VENUE</th><th>INT</th><th>1m/BARS</th><th>OLDEST → NEWEST UTC</th><th>GAPS</th></tr></thead>
+      <tbody>${rows}</tbody></table>` :
+      `<div class="dim pad">no bars ingested yet — POST /api/data/ingest or run scripts/ingest_massive_history.py</div>`}
+    <div class="hint">${esc(fut(""))} — futures OI/funding coverage per manifest; PAXGUSDT has no USDⓈ-M future (recorded n/a). Ingest: <span class="mono">scripts/ingest_massive_history.py --profile standard|deep|max</span> (resumable .part + SHA-256 .CHECKSUM, caps P11_MAX_HIST_MONTHS / P11_DISK_CAP_GB).</div>`;
+}
+
+async function loadDataStore() {
+  for (const id of ["sys-data-store", "set-data-store"]) {
+    const box = document.getElementById(id);
+    if (!box) continue;
+    try {
+      const d = await api("/api/data/status");
+      box.innerHTML = dataStoreCardHtml(d);
+    } catch (e) {
+      box.innerHTML = `<div class="dim pad">lake: ${esc(e.message)}</div>`;
+    }
+  }
+  const bars = document.getElementById("sys-data-store");
+  if (bars) {
+    try {
+      const d = await api("/api/data/status");
+      for (const id of ["ds-meta", "ds-meta2"]) {
+        const m = document.getElementById(id);
+        if (m) m.textContent = `${d.bars ?? 0} bars · ${d.disk_mb ?? 0} MB`;
+      }
+    } catch { /* optional */ }
+  }
 }
 
 /* ═══════ PROBABILITY BRANCHES chart (own canvas — no chart lib) ═══════ */
@@ -6764,6 +6822,7 @@ async function loadSettings() {
     loadRL().catch(() => {});
     loadTrading().catch(() => {});
     loadDemoSync().catch(() => {});
+    loadDataStore().catch(() => {});   // DATA STORE card (settings tab)
     const l = await api("/api/learning");
     const lr = l.learning || {};
     $("#st-eta").textContent = fmt(lr.eta ?? lr.rates?.eta ?? 0.02, 3);

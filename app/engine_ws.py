@@ -26,7 +26,13 @@ pill (live / arch / stale).
 """
 from __future__ import annotations
 
+import logging
+import os
+import threading
 import time
+from collections import deque
+
+log = logging.getLogger(__name__)
 
 PONG_TIMEOUT_S = 60.0            # ping → pong must answer within 60 s
 STALE_AFTER_S = 30.0             # aggregate stale_mark threshold
@@ -293,3 +299,187 @@ class WsFreshness:
                     + (f" · disconnected: {self.disconnect_reason}"
                        if self.disconnect_reason else ""))
         return "no live ws — archive/static tape (stale_mark on outage)"
+
+
+
+# ---------------------------------------------------------------------
+# data-lake bridge (2026-12 mandate): closed 1m bars -> batched async
+# SQLite writes (app/data_lake.py); aggTrade size rings -> real E10
+# whale-vs-retail skew when LIVE. Offline honesty: with no live events
+# the rings stay EMPTY and E10 reports its honest zero — never a
+# fabricated skew.
+# ---------------------------------------------------------------------
+
+
+class AggTradeRing:
+    """Bounded per-symbol ring of live aggTrade sizes (base qty).
+
+    The ring is E10's evidence trail: >= 20 samples let the emotion
+    engine measure whale-vs-retail skew; fewer is an honest zero.
+    """
+
+    def __init__(self, maxlen: int = 500) -> None:
+        self.maxlen = maxlen
+        self._q: dict[str, deque[float]] = {}
+        self._totals: dict[str, list[float]] = {}   # [n, sum, max]
+
+    def add(self, symbol: str, size: float) -> None:
+        try:
+            s = float(size)
+        except (TypeError, ValueError):
+            return
+        if not (s > 0):
+            return
+        q = self._q.setdefault(symbol, deque(maxlen=self.maxlen))
+        q.append(s)
+        t = self._totals.setdefault(symbol, [0.0, 0.0, 0.0])
+        t[0] += 1
+        t[1] += s
+        t[2] = max(t[2], s)
+
+    def trade_sizes(self, symbol: str) -> list[float]:
+        return list(self._q.get(symbol) or [])
+
+    def totals(self, symbol: str) -> dict:
+        t = self._totals.get(symbol) or [0.0, 0.0, 0.0]
+        return {"n": int(t[0]), "sum": t[1], "max": t[2]}
+
+    def snapshot(self) -> dict:
+        return {sym: {"n": len(q), "totals": self.totals(sym)}
+                for sym, q in self._q.items()}
+
+
+class BarSink:
+    """Batched async writer: closed 1m bars -> the data lake.
+
+    Events enqueue; a daemon worker flushes in batches (INSERT OR
+    IGNORE — idempotent) and persists the aggTrade size buckets on the
+    same cadence. Fail-open: a lake error drops the batch with one log
+    line and NEVER touches the live feed path.
+    """
+
+    FLUSH_ROWS = 200
+    FLUSH_S = 5.0
+
+    def __init__(self) -> None:
+        self._q: deque[tuple] = deque(maxlen=20000)
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._conn = None
+        self.written = 0
+        self.dropped = 0
+        self.last_error = ""
+        self.enabled = os.environ.get("P11_LAKE_WRITES", "1") != "0"
+
+    def _ensure_thread(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(
+            target=self._run, name="lake-bar-sink", daemon=True)
+        self._thread.start()
+
+    def note_bar(self, row: tuple) -> None:
+        """row = (symbol, market, interval, open_ms, o, h, l, c, v,
+        close_ms, quote_v, trades, tbb, tbq)."""
+        if not self.enabled:
+            return
+        with self._lock:
+            if len(self._q) >= self._q.maxlen:
+                self.dropped += 1
+                return
+            self._q.append(row)
+        self._ensure_thread()
+        if len(self._q) >= self.FLUSH_ROWS:
+            self._wake.set()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            self._wake.wait(self.FLUSH_S)
+            self._wake.clear()
+            self.flush()
+            self.persist_trade_buckets()
+
+    def flush(self) -> int:
+        with self._lock:
+            batch = [self._q.popleft()
+                     for _ in range(min(len(self._q), self.FLUSH_ROWS * 4))]
+        if not batch:
+            return 0
+        try:
+            from . import data_lake
+            if self._conn is None:
+                self._conn = data_lake.connect()
+            n = data_lake.write_bar_batch(self._conn, batch)
+            self.written += n
+            return n
+        except Exception as exc:               # noqa: BLE001 — fail-open
+            self.dropped += len(batch)
+            self.last_error = f"{type(exc).__name__}: {str(exc)[:80]}"
+            log.warning("lake bar sink batch dropped: %s", self.last_error)
+            return 0
+
+    def persist_trade_buckets(self) -> None:
+        """Persist each symbol's aggTrade size totals once per flush
+        (E10's whale-vs-retail evidence survives restarts)."""
+        try:
+            from . import data_lake
+            if self._conn is None:
+                self._conn = data_lake.connect()
+            bucket = int(time.time() // 60) * 60_000
+            for sym, t in _TRADE_RINGS.snapshot().items():
+                tot = t["totals"]
+                if int(tot["n"]) > 0:
+                    data_lake.record_trade_bucket(
+                        self._conn, symbol=sym, market="futures_um",
+                        bucket_ms=bucket, n_trades=int(tot["n"]),
+                        sum_size=float(tot["sum"]),
+                        max_size=float(tot["max"]))
+        except Exception as exc:               # noqa: BLE001 — fail-open
+            self.last_error = f"buckets {type(exc).__name__}"
+
+    def stats(self) -> dict:
+        return {"queued": len(self._q), "written": self.written,
+                "dropped": self.dropped, "enabled": self.enabled,
+                "last_error": self.last_error}
+
+
+_BAR_SINK = BarSink()
+_TRADE_RINGS = AggTradeRing()
+
+
+def note_closed_bar(symbol: str, market: str, interval: str,
+                    open_ms: int, o: float, h: float, l: float,
+                    c: float, v: float, close_ms: int = 0,
+                    quote_v: float = 0.0, trades: int = 0,
+                    tbb: float = 0.0, tbq: float = 0.0) -> None:
+    """feed hook: ONE closed 1m bar (fail-open, never raises)."""
+    import contextlib
+    with contextlib.suppress(Exception):
+        _BAR_SINK.note_bar((symbol, market, interval, int(open_ms),
+                            float(o), float(h), float(l), float(c),
+                            float(v), int(close_ms), float(quote_v),
+                            int(trades), float(tbb), float(tbq)))
+
+
+def note_aggtrade(symbol: str, size: float) -> None:
+    """feed hook: ONE live aggTrade base size (fail-open).
+
+    Only the in-memory ring is touched here — persistence rides the
+    BarSink flush cadence (``persist_trade_buckets``), never a
+    per-trade database call.
+    """
+    import contextlib
+    with contextlib.suppress(Exception):
+        _TRADE_RINGS.add(symbol, size)
+
+
+def trade_sizes(symbol: str) -> list[float]:
+    """E10 input: the live aggTrade size ring (empty offline — the
+    emotion engine turns that into its honest zero)."""
+    return _TRADE_RINGS.trade_sizes(symbol)
+
+
+def lake_bridge_stats() -> dict:
+    return {"bars": _BAR_SINK.stats(), "aggtrades": _TRADE_RINGS.snapshot()}

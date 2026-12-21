@@ -1262,6 +1262,56 @@ async def brain_reconnect() -> JSONResponse:
         {"ok": True, **await asyncio.to_thread(engine.brains.reconnect)})
 
 
+# ── DATA LAKE (2026-12 mandate): status + background ingest ───────────
+_ingest_job: dict[str, Any] = {"running": False, "last": None,
+                               "profile": ""}
+
+
+@app.get("/api/data/status")
+async def data_status() -> JSONResponse:
+    """DATA STORE card backbone: per-asset coverage, disk, gaps, caps."""
+    from . import data_lake
+    return JSONResponse(data_lake.status_payload())
+
+
+@app.post("/api/data/ingest")
+async def data_ingest(profile: str = "standard") -> JSONResponse:
+    """Start the massive-history ingest worker (one run at a time)."""
+    if _ingest_job.get("running"):
+        return JSONResponse({"ok": False, "running": True,
+                             "detail": "ingest already running"})
+    prof = profile if profile in ("standard", "deep", "max") else "standard"
+
+    def _work() -> None:
+        import subprocess
+        import sys as _sys
+        _ingest_job["running"] = True
+        _ingest_job["profile"] = prof
+        try:
+            out = subprocess.run(
+                [_sys.executable,
+                 os.path.join(os.path.dirname(os.path.dirname(
+                     os.path.abspath(__file__))),
+                    "scripts", "ingest_massive_history.py"),
+                 "--profile", prof],
+                capture_output=True, text=True, timeout=3600,
+                check=False)   # rc is surfaced in the job status below
+            _ingest_job["last"] = {
+                "rc": out.returncode,
+                "tail": (out.stdout or "")[-2000:],
+                "at": time.time()}
+        except Exception as exc:               # noqa: BLE001 — status
+            _ingest_job["last"] = {"rc": -1, "error": repr(exc)[:200],
+                                   "at": time.time()}
+        finally:
+            _ingest_job["running"] = False
+
+    threading.Thread(target=_work, name="data-ingest", daemon=True).start()
+    return JSONResponse({"ok": True, "started": True, "profile": prof,
+                         "detail": "background worker — poll "
+                                   "GET /api/data/status"})
+
+
 @app.get("/api/brain/explain")
 async def brain_explain(symbol: str = "BTC", tf: str = "tf1") -> JSONResponse:
     """§3.5 show the wiring: activations, hormones, dominant state."""

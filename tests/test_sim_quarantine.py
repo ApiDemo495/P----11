@@ -14,6 +14,54 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def _boot_frozen_engine(monkeypatch, tmp_path):
+    """Boot exactly like tests.test_engine.live_engine — plus two fixes
+    that make the warmup assertions REAL instead of trivial:
+
+    * a FRESH PRED_LOCKS_PATH: the session-shared lock file carries locks
+      manufactured by earlier tests, and the engine boot settles them
+      (55 inherited-lock settles wrote facc/calib rings + ledger wins
+      into this test's engine — the conftest comment warns about exactly
+      this leak);
+    * a fresh ledger FILE (SettlementLedger's pytest default is per-PID,
+      so two engines in one session share record ids and the second
+      engine's replay rows all land ``_duplicate`` → graded == 0);
+    * minute-aligned tape times: make_engine() anchors the tape with
+      SECOND precision (``int(time.time())``), so no bar ever lands on
+      warm_history's epoch grid and the window scan finds 0 windows —
+      every fan-out assertion was passing trivially (graded == 0).
+    """
+    import asyncio
+    import time as _time
+
+    import app.ledger as _led
+    from tests.test_engine import _boot, make_engine, run
+    _orig_sl = _led.SettlementLedger
+    monkeypatch.setattr(
+        _led, "SettlementLedger",
+        lambda path=None: _orig_sl(path or str(tmp_path / "ledger.json")))
+    monkeypatch.setenv("PRED_LOCKS_PATH", str(tmp_path / "locks.json"))
+    eng, f, e = make_engine()
+    real = _time.time
+    frozen = real()
+    _time.time = lambda: frozen
+
+    async def _frozen_boot():
+        try:
+            await _boot(eng)
+        finally:
+            _time.time = real
+        for t in list(eng._tasks):
+            t.cancel()
+        await asyncio.gather(*eng._tasks, return_exceptions=True)
+        eng._tasks.clear()
+
+    run(_frozen_boot())
+    for st in eng.feed.states.values():
+        st.times[:] = [int(t // 60) * 60 for t in st.times]
+    return eng, f, e
+
+
 # ── ledger: reconciled totals + family split ──────────────────────────
 def _row(result, ts, *, rid=None, tf="tf1"):
     r = {"result": result, "ts": ts, "side": 1, "entry": 100.0}
@@ -106,13 +154,13 @@ def test_api_payload_totals_use_the_reconciled_pass(tmp_path):
 
 
 # ── warmup: sim grades feed NO live learner/forward/ring ──────────────
-def test_sim_warmup_grades_are_quarantined_from_live_metrics(monkeypatch):
+def test_sim_warmup_grades_are_quarantined_from_live_metrics(
+        monkeypatch, tmp_path):
     from types import SimpleNamespace
 
     import app.brain as B
     import app.learning as L
     from app.warmup import warm_history
-    from tests.test_engine import _boot, make_engine, run
 
     monkeypatch.setenv("P11_LEARNER_FANOUT", "1")
     # hermetic fan-out dedup: the persistent id list must not decide the
@@ -130,34 +178,52 @@ def test_sim_warmup_grades_are_quarantined_from_live_metrics(monkeypatch):
         B, "mutate_on_settle",
         lambda **kw: mut_calls.append(kw) or {"ok": True})
 
-    eng, _f, _e = make_engine()          # test harness = SIM tape
-    run(_boot(eng))
-    info = warm_history(eng, hours=2)
+    eng, _f, _e = _boot_frozen_engine(monkeypatch, tmp_path)
+    fwd_before = {k: dict(v) for k, v in eng.forward.rows.items()}
+    rt0 = eng.ledger.reconciled_totals()
+    sim_graded0 = rt0["sim"]["win"] + rt0["sim"]["loss"]
+    # snapshot the guarded live-accuracy rings BEFORE the replay: the
+    # ENGINE's own boot (_warmup_baselines / compute_asset settle path)
+    # legitimately seeds some of these rings, and boot behavior is
+    # read-only/protected — the quarantine contract is that the SIM
+    # REPLAY adds NO live-ring values.
+    _guard = ("facc", "eacc", "pacc", "calib_", "adv_")
+    rings_pre = {k: len(v) for k, v in
+                 (getattr(eng.hist, "_rings", {}) or {}).items()
+                 if any(tag in str(k) for tag in _guard)}
+    info = warm_history(eng, hours=24)
     graded = int(info.get("graded") or 0)
+    assert graded > 0, (
+        "the aligned harness tape must produce REAL graded windows — "
+        "graded == 0 makes every quarantine assertion vacuous")
     ff = info.get("learner_fanout") or {}
     # SIM QUARANTINE: even with the fan-out opted IN, synthetic grades
     # teach nothing live
     assert ff.get("nn_updates", 0) == 0 and not nn_calls
     assert ff.get("mutated", 0) == 0 and not mut_calls
-    # forward P(up) rows: nothing live
-    assert not eng.forward.rows
+    # forward P(up) rows: the sim replay adds NOTHING (delta check — the
+    # shared data/forward.json may carry rows from earlier tests)
+    assert {k: dict(v) for k, v in eng.forward.rows.items()} == fwd_before
     # ledger: every sim grade is stored, labelled and OUT of live totals
+    # (delta checks — the shared per-PID test ledger carries rows from
+    # earlier tests in the same process)
     rt = eng.ledger.reconciled_totals()
     sim_graded = rt["sim"]["win"] + rt["sim"]["loss"]
-    assert sim_graded == graded
-    assert rt["win"] == 0 and rt["loss"] == 0     # live block untouched
+    assert sim_graded - sim_graded0 == graded
+    assert rt["win"] == rt0["win"] and rt["loss"] == rt0["loss"]
     assert info.get("quarantined", 0) == graded   # visible, never hidden
-    # no live accuracy ring was FILLED by the sim replay (engine accessors
-    # may create empty ring keys — the quarantine is about GRADES/values)
-    rings = getattr(eng.hist, "_rings", {})
-    leaked = {k: len(v) for k, v in rings.items()
-              if any(tag in str(k) for tag in
-                     ("facc", "eacc", "pacc", "calib_", "adv_"))
-              and len(v) > 0}
-    assert not leaked, f"sim replay leaked grades into live rings: {leaked}"
+    # the SIM replay added NO value to any live accuracy ring (delta —
+    # the engine boot legitimately seeds some rings itself; engine
+    # behavior is read-only here, the contract is about the REPLAY)
+    rings_post = {k: len(v) for k, v in
+                  (getattr(eng.hist, "_rings", {}) or {}).items()
+                  if any(tag in str(k) for tag in _guard)}
+    grew = {k: n - rings_pre.get(k, 0) for k, n in rings_post.items()
+            if n > rings_pre.get(k, 0)}
+    assert not grew, f"sim replay leaked grades into live rings: {grew}"
 
 
-def test_real_family_grades_still_feed_live_learners(monkeypatch):
+def test_real_family_grades_still_feed_live_learners(monkeypatch, tmp_path):
     """The genesis contract preserved: warm-seeded REAL-family windows
     still fan out to the online NN + brain mutator (test fix root-caused
     to the quarantine contract — the old harness used a sim tape)."""
@@ -166,7 +232,6 @@ def test_real_family_grades_still_feed_live_learners(monkeypatch):
     import app.brain as B
     import app.learning as L
     from app.warmup import warm_history
-    from tests.test_engine import _boot, make_engine, run
 
     monkeypatch.setenv("P11_LEARNER_FANOUT", "1")
     import app.warmup as WU
@@ -182,27 +247,28 @@ def test_real_family_grades_still_feed_live_learners(monkeypatch):
         B, "mutate_on_settle",
         lambda **kw: mut_calls.append(kw) or {"ok": True})
 
-    eng, _f, _e = make_engine()
-    run(_boot(eng))
+    eng, _f, _e = _boot_frozen_engine(monkeypatch, tmp_path)
     # relabel the harness tape as REAL exchange bars (binance family)
     for st in eng.feed.states.values():
         st.sources[:] = ["binance-rest"] * len(st.sources)
     eng.feed.mode = "binance"
-    info = warm_history(eng, hours=2)
+    rt0 = eng.ledger.reconciled_totals()
+    info = warm_history(eng, hours=24)
     graded = int(info.get("graded") or 0)
+    assert graded > 0, (
+        "the aligned harness tape must produce REAL graded windows — "
+        "graded == 0 makes the fan-out assertions vacuous")
     ff = info.get("learner_fanout") or {}
-    if graded == 0:
-        assert ff.get("nn_updates", 0) == 0 and not nn_calls
-        return
     expect = min(graded, 200)
     assert ff.get("nn_updates") == expect
     assert ff.get("mutated") == expect
     assert len(nn_calls) == expect and len(mut_calls) == expect
     assert all("won" in c and "p_hat" in c for c in nn_calls)
-    # and the rows landed in the LIVE block of the ledger
+    # and the rows landed in the LIVE block of the ledger (delta — the
+    # shared per-PID test ledger carries earlier tests' rows)
     rt = eng.ledger.reconciled_totals()
-    assert rt["win"] + rt["loss"] >= 1
-    assert rt["sim_rows"] == 0
+    assert (rt["win"] + rt["loss"]) - (rt0["win"] + rt0["loss"]) == graded
+    assert rt["sim_rows"] == rt0["sim_rows"]
 
 
 # ── system_status rows: honest math, honest labels ────────────────────

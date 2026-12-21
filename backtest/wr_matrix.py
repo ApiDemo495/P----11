@@ -807,10 +807,13 @@ def write_report(out: dict, out_dir: str) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-root", default="/tmp/crypto")
+    # hydrated wr_matrix artifacts live under backtest/out/hydrated/ —
+    # gitignored, and NEVER in the committed backtest/results/ tree
     ap.add_argument("--out-dir", default=os.path.join(
-        os.path.dirname(__file__), "results"))
+        os.path.dirname(__file__), "out", "hydrated"))
     ap.add_argument("--capture-out", default=os.path.join(
-        os.path.dirname(__file__), "results", "wr_matrix_capture.json"))
+        os.path.dirname(__file__), "out", "hydrated",
+        "wr_matrix_capture.json"))
     ap.add_argument("--reuse-capture", action="store_true")
     args = ap.parse_args()
     os.environ["WR_MATRIX_CAPTURE"] = args.capture_out

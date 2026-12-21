@@ -448,11 +448,14 @@ def seed_history(engine, hours: int = 2160, *, now: float | None = None) -> dict
 # fusion never reads. Live-settled rows stay their own, higher-trust set.
 
 REPLAY_HORIZON_BARS = {          # tf -> whole 1h bars to the settlement
-    "tf2": 1.0,                  # 60 min  = 1 bar exactly
+    "tf1": 40.0 / 60.0,          #  40 min = 1 bar minus 20 min (interpolated)
+    "tf2": 1.0,                  #  60 min = 1 bar exactly
     "tf3": 130.0 / 60.0,         # 130 min = 2 bars + 10 min (interpolated)
     "tf4": 247.0 / 60.0,         # 247 min = 4 bars + 7 min
     "tf5": 6.0,                  # 360 min = 6 bars exactly
 }
+# The real minute horizons are 40m/60m/130m/247m/360m (config.TIMEFRAMES)
+# — never the stale 22m/44m numbers some docs still carry.
 REPLAY_WINDOW_BARS = 240         # trailing context handed to the formulas
 REPLAY_STRIDE_BARS = 24          # one lock point per day of 1h tape
 

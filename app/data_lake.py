@@ -1,0 +1,711 @@
+"""Local market-data lake (2026-12 mandate): SQLite WAL under
+``data/market_store/`` (gitignored — never commit gigabytes).
+
+Design contract
+---------------
+* One WAL-mode SQLite database, standard library only (sqlite3/zipfile/
+  csv/gzip/hashlib) — no ORM, no numpy.
+* Every bar is indexed by ``(symbol, market, interval, open_time_ms)``;
+  inserts are idempotent (``INSERT OR IGNORE``), so a re-ingest or a
+  crash mid-import never double-counts.
+* A ``manifest`` row per downloaded artefact records its checksum, row
+  counts, first/last open time (UTC) and detected gaps — the audit
+  trail for "what is actually in the lake".
+* Resumable downloads land as ``.part`` next to the cache zip and are
+  renamed atomically; ``.CHECKSUM`` SHA-256 sidecars are verified before
+  anything touches SQLite.
+* Caps: ``P11_MAX_HIST_MONTHS`` (history depth) and ``P11_DISK_CAP_GB``
+  (hard disk stop). A cap is never silently crossed.
+* Offline honesty: with no network and an empty lake, every consumer
+  reports "no lake data" — never fabricated bars.
+
+Sources (binance public data, keyless):
+  spot  monthly klines : data.binance.vision/data/spot/monthly/klines/…
+  fut UM monthly       : …/futures/um/monthly/{klines,fundingRate,
+                         indexPriceKlines}/…
+  fut UM daily metrics : …/futures/um/daily/metrics/…  (OI / long-short)
+  tail gap-fill        : data-api.binance.vision/api/v3/klines (limit
+                         1000, 10 s timeout, 429 backoff), with the
+                         app.venues probe ladder as fallback on 451 or
+                         transport errors.
+"""
+from __future__ import annotations
+
+import csv
+import gzip
+import hashlib
+import io
+import itertools
+import json
+import os
+import sqlite3
+import threading
+import time
+import zipfile
+from collections.abc import Iterable
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LAKE_DIR = os.path.join(ROOT, "data", "market_store")
+DB_NAME = "lake.db"
+
+# ── symbols / intervals (the mandate's exact set) ─────────────────────
+LAKE_SYMBOLS = ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "PAXGUSDT")
+# PAXGUSDT has no USDⓈ-M future — the futures rungs must skip it "n/a"
+FUTURES_UNLISTED = {"PAXGUSDT"}
+SPOT_INTERVALS = ("1m", "5m", "15m", "1h")
+FUT_KLINES = ("1m", "5m", "15m", "1h")
+FUT_SERIES = ("klines", "fundingRate", "indexPriceKlines")
+
+SPOT_BASE = "https://data.binance.vision/data/spot/monthly"
+FUT_BASE = "https://data.binance.vision/data/futures/um"
+REST_KLINES = "https://data-api.binance.vision/api/v3/klines"
+REST_LIMIT = 1000
+REST_TIMEOUT_S = 10.0
+REST_BACKOFF_S = (1.0, 2.0, 4.0)      # 429 / transient
+
+PROFILE_MONTHS = {"standard": 3, "deep": 12, "max": 36}
+PROFILE_DAILY = {"standard": 7, "deep": 30, "max": 90}
+
+_WRITE_LOCK = threading.RLock()
+
+
+# ── env caps ──────────────────────────────────────────────────────────
+def max_hist_months(profile: str = "standard") -> int:
+    raw = os.environ.get("P11_MAX_HIST_MONTHS", "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return PROFILE_MONTHS.get(profile, 3)
+
+
+def max_hist_days(profile: str = "standard") -> int:
+    return PROFILE_DAILY.get(profile, 7)
+
+
+def disk_cap_bytes() -> int:
+    raw = os.environ.get("P11_DISK_CAP_GB", "").strip()
+    try:
+        gb = float(raw) if raw else 2.0
+    except ValueError:
+        gb = 2.0
+    # floor 64 MB — a nonsense tiny value must not disable the cap logic
+    return max(64 * 1024 * 1024, int(gb * (1024 ** 3)))
+
+
+def lake_dir() -> str:
+    os.makedirs(LAKE_DIR, exist_ok=True)
+    return LAKE_DIR
+
+
+def db_path() -> str:
+    return os.path.join(lake_dir(), DB_NAME)
+
+
+def disk_bytes() -> int:
+    total = 0
+    for base, _dirs, files in os.walk(lake_dir()):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(base, name))
+            except OSError:
+                pass
+    return total
+
+
+def cap_ok(extra_bytes: int = 0) -> bool:
+    """True when the lake can take ``extra_bytes`` more without crossing
+    the disk cap. A cap is a STOP, not a warning."""
+    return disk_bytes() + int(extra_bytes) <= disk_cap_bytes()
+
+
+# ── schema ────────────────────────────────────────────────────────────
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS bars (
+    symbol           TEXT    NOT NULL,
+    market           TEXT    NOT NULL,
+    interval         TEXT    NOT NULL,
+    open_time_ms     INTEGER NOT NULL,
+    open             REAL,
+    high             REAL,
+    low              REAL,
+    close            REAL,
+    volume           REAL,
+    close_time_ms    INTEGER,
+    quote_volume     REAL,
+    trades           INTEGER,
+    taker_buy_base   REAL,
+    taker_buy_quote  REAL,
+    PRIMARY KEY (symbol, market, interval, open_time_ms)
+);
+CREATE INDEX IF NOT EXISTS bars_open_time
+    ON bars (symbol, market, interval, open_time_ms);
+
+CREATE TABLE IF NOT EXISTS funding (
+    symbol        TEXT    NOT NULL,
+    market        TEXT    NOT NULL,
+    open_time_ms  INTEGER NOT NULL,
+    funding_rate  REAL,
+    mark_price    REAL,
+    index_price   REAL,
+    PRIMARY KEY (symbol, market, open_time_ms)
+);
+
+CREATE TABLE IF NOT EXISTS metrics_daily (
+    symbol      TEXT    NOT NULL,
+    market      TEXT    NOT NULL,
+    day_ms      INTEGER NOT NULL,
+    oi_usd      REAL,
+    long_short  REAL,
+    source      TEXT,
+    PRIMARY KEY (symbol, market, day_ms)
+);
+
+CREATE TABLE IF NOT EXISTS manifest (
+    id          INTEGER PRIMARY KEY,
+    symbol      TEXT    NOT NULL,
+    market      TEXT    NOT NULL,
+    interval    TEXT,
+    kind        TEXT    NOT NULL,
+    period      TEXT    NOT NULL,
+    source      TEXT,
+    checksum    TEXT,
+    rows_total  INTEGER DEFAULT 0,
+    rows_new    INTEGER DEFAULT 0,
+    first_ms    INTEGER,
+    last_ms     INTEGER,
+    gaps        TEXT,
+    status      TEXT    NOT NULL,
+    note        TEXT,
+    fetched_at  REAL
+);
+
+CREATE TABLE IF NOT EXISTS gaps (
+    id          INTEGER PRIMARY KEY,
+    symbol      TEXT    NOT NULL,
+    market      TEXT    NOT NULL,
+    interval    TEXT    NOT NULL,
+    start_ms    INTEGER NOT NULL,
+    end_ms      INTEGER NOT NULL,
+    status      TEXT    NOT NULL DEFAULT 'pending',
+    note        TEXT,
+    detected_at REAL,
+    filled_at   REAL
+);
+
+CREATE TABLE IF NOT EXISTS trade_sizes (
+    symbol     TEXT    NOT NULL,
+    market     TEXT    NOT NULL,
+    bucket_ms  INTEGER NOT NULL,
+    n_trades   INTEGER NOT NULL,
+    sum_size   REAL,
+    max_size   REAL,
+    PRIMARY KEY (symbol, market, bucket_ms)
+);
+"""
+
+
+def connect(path: str | None = None) -> sqlite3.Connection:
+    """WAL-mode connection (the lake is read by HTTP handlers while the
+    ingest worker writes — WAL keeps both honest)."""
+    p = path or db_path()
+    if p != ":memory:":
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+    conn = sqlite3.connect(p, timeout=30.0, check_same_thread=False)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    ensure_schema(conn)
+    return conn
+
+
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA)
+    conn.commit()
+
+
+# ── checksums / resumable downloads ───────────────────────────────────
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def verify_checksum(data: bytes, checksum: str | None) -> bool | None:
+    """True/False when a checksum was published, None when it was not.
+
+    A published mismatch is a HARD failure — corrupt market data must
+    never enter the lake."""
+    if not checksum:
+        return None
+    want = checksum.strip().strip('"').lower()
+    if ":" in want:                      # "sha256:<hex>" style
+        want = want.split(":", 1)[1]
+    return sha256_hex(data) == want
+
+
+def parse_checksum_sidecar(text: str) -> str | None:
+    """A .CHECKSUM file is a checksum line for its artefact ("<hex> name"
+    or bare hex)."""
+    for line in str(text or "").splitlines():
+        token = line.strip().split()[0] if line.strip() else ""
+        if len(token) == 64 and all(c in "0123456789abcdefABCDEF"
+                                    for c in token):
+            return token.lower()
+    return None
+
+
+def resumable_download(url: str, dest: str, *, opener=None,
+                       timeout: float = 30.0) -> tuple[bool, str]:
+    """Fetch ``url`` to ``dest`` via a resumable ``.part`` + atomic
+    rename. Returns (ok, status). ``opener(url, headers, timeout)`` is
+    injectable for mocked-HTTP tests (returns a file-like .read() with
+    a ``status`` attribute)."""
+    tmp = dest + ".part"
+    opener = opener or _urllib_opener
+    have = os.path.getsize(tmp) if os.path.exists(tmp) else 0
+    headers = {"Range": f"bytes={have}-"} if have else {}
+    try:
+        fh = opener(url, headers, timeout)
+        status = int(getattr(fh, "status", 200) or 200)
+        body = fh.read()
+        if status == 206 and have:
+            data, mode = body, "ab"            # resumed chunk
+        elif status == 200:
+            data, mode = body, "wb"            # full body
+            have = 0
+        elif status == 416 and have:
+            os.replace(tmp, dest)              # part already complete
+            return True, "HTTP 416 part complete"
+        else:
+            return False, f"HTTP {status}"
+        with open(tmp, mode) as out:
+            out.write(data)
+        os.replace(tmp, dest)
+        return True, ("HTTP 206 resumed" if have else "HTTP 200")
+    except Exception as exc:                   # noqa: BLE001 — status text
+        return False, f"{type(exc).__name__}: {str(exc)[:80]}"
+
+
+def _urllib_opener(url: str, headers: dict, timeout: float):
+    import urllib.request
+
+    class _Resp:
+        def __init__(self, raw, status):
+            self._raw, self.status = raw, status
+
+        def read(self):
+            return self._raw
+
+    req = urllib.request.Request(url, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return _Resp(r.read(), int(getattr(r, "status", 200) or 200))
+    except Exception as exc:
+        code = getattr(exc, "code", None)
+        if code in (206, 416):                 # rare: error-shaped status
+            return _Resp(b"", int(code))
+        raise
+
+
+# ── parsing (stdlib streaming only) ───────────────────────────────────
+def parse_klines_csv(text: str) -> list[tuple]:
+    """binance.vision CSV klines -> the lake's bar tuples."""
+    rows: list[tuple] = []
+    for rec in csv.reader(io.StringIO(text)):
+        if not rec or str(rec[0]).strip().lower() in ("open_time", "open time"):
+            continue
+        try:
+            vals = [float(x) for x in rec[:11]]
+        except (ValueError, IndexError):
+            continue
+        rows.append((
+            int(vals[0]), vals[1], vals[2], vals[3], vals[4], vals[5],
+            int(vals[6]), vals[7], int(vals[8]), vals[9], vals[10],
+        ))
+    return rows
+
+
+def parse_klines_zip(blob: bytes) -> list[tuple]:
+    """Stream a monthly klines .zip (CSV inside) without extracting."""
+    out: list[tuple] = []
+    with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+        for name in zf.namelist():
+            if name.endswith("/"):
+                continue
+            with zf.open(name) as fh:
+                text = io.TextIOWrapper(fh, encoding="utf-8",
+                                        errors="replace")
+                out.extend(parse_klines_csv(text.read()))
+    return out
+
+
+def parse_funding_csv(text: str) -> list[tuple]:
+    rows: list[tuple] = []
+    for rec in csv.reader(io.StringIO(text)):
+        if not rec or not str(rec[0]).strip().isdigit():
+            continue
+        try:
+            rows.append((int(rec[0]), float(rec[1]),
+                         float(rec[2]) if len(rec) > 2 else None,
+                         float(rec[3]) if len(rec) > 3 else None))
+        except (ValueError, IndexError):
+            continue
+    return rows
+
+
+def parse_metrics_csv(text: str) -> list[tuple]:
+    """daily metrics: timestamp, symbol, sum_open_interest,
+    sum_open_interest_value, sum_toptrader_long_short_ratio, …"""
+    rows: list[tuple] = []
+    for rec in csv.reader(io.StringIO(text)):
+        if not rec or not str(rec[0]).strip().isdigit():
+            continue
+        try:
+            ts = int(rec[0])
+            oi = float(rec[2]) if len(rec) > 2 and rec[2] else None
+            oi_val = float(rec[3]) if len(rec) > 3 and rec[3] else None
+            ls = (float(rec[5]) if len(rec) > 5 and rec[5]
+                  else float(rec[4]) if len(rec) > 4 and rec[4] else None)
+            rows.append((ts, oi, oi_val, ls))
+        except (ValueError, IndexError):
+            continue
+    return rows
+
+
+def _gz_text(blob: bytes) -> str:
+    """Daily metrics ship as .csv.gz — gzip is stdlib."""
+    if blob[:2] == b"\x1f\x8b":
+        return gzip.decompress(blob).decode("utf-8", "replace")
+    return blob.decode("utf-8", "replace")
+
+
+# ── ingestion (idempotent) ────────────────────────────────────────────
+def ingest_klines(conn: sqlite3.Connection, *, symbol: str, market: str,
+                  interval: str, rows: Iterable[tuple], source: str,
+                  period: str, checksum: str | None = None,
+                  kind: str = "klines_monthly",
+                  status: str = "ok") -> dict:
+    """Insert kline rows idempotently + one manifest row."""
+    rows = list(rows)
+    with _WRITE_LOCK:
+        cur = conn.executemany(
+            "INSERT OR IGNORE INTO bars (open_time_ms, open, high, low,"
+            " close, volume, close_time_ms, quote_volume, trades,"
+            " taker_buy_base, taker_buy_quote, symbol, market, interval)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8],
+              r[9], r[10], symbol, market, interval) for r in rows])
+        new = int(cur.rowcount or 0)
+        first_ms = min((r[0] for r in rows), default=None)
+        last_ms = max((r[0] for r in rows), default=None)
+        conn.execute(
+            "INSERT INTO manifest (symbol, market, interval, kind, period,"
+            " source, checksum, rows_total, rows_new, first_ms, last_ms,"
+            " gaps, status, fetched_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (symbol, market, interval, kind, period, source, checksum,
+             len(rows), new, first_ms, last_ms, None, status, time.time()))
+        conn.commit()
+    return {"rows_total": len(rows), "rows_new": new,
+            "first_ms": first_ms, "last_ms": last_ms}
+
+
+def ingest_funding(conn: sqlite3.Connection, *, symbol: str,
+                   rows: Iterable[tuple], source: str,
+                   period: str, checksum: str | None = None) -> dict:
+    rows = list(rows)
+    with _WRITE_LOCK:
+        cur = conn.executemany(
+            "INSERT OR IGNORE INTO funding (open_time_ms, funding_rate,"
+            " mark_price, index_price, symbol, market)"
+            " VALUES (?,?,?,?,?, 'futures_um')",
+            [(r[0], r[1], r[2], r[3], symbol) for r in rows])
+        new = int(cur.rowcount or 0)
+        conn.execute(
+            "INSERT INTO manifest (symbol, market, interval, kind, period,"
+            " source, checksum, rows_total, rows_new, first_ms, last_ms,"
+            " status, fetched_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (symbol, "futures_um", None, "fundingRate", period, source,
+             checksum, len(rows), new,
+             min((r[0] for r in rows), default=None),
+             max((r[0] for r in rows), default=None), "ok", time.time()))
+        conn.commit()
+    return {"rows_total": len(rows), "rows_new": new}
+
+
+def ingest_metrics(conn: sqlite3.Connection, *, symbol: str,
+                   rows: Iterable[tuple], source: str,
+                   period: str, checksum: str | None = None) -> dict:
+    rows = list(rows)
+    with _WRITE_LOCK:
+        cur = conn.executemany(
+            "INSERT OR IGNORE INTO metrics_daily (day_ms, oi_usd,"
+            " long_short, symbol, market, source)"
+            " VALUES (?,?,?,?, 'futures_um', ?)",
+            [(r[0], r[3], r[3], symbol, source) for r in rows])
+        new = int(cur.rowcount or 0)
+        conn.execute(
+            "INSERT INTO manifest (symbol, market, interval, kind, period,"
+            " source, checksum, rows_total, rows_new, first_ms, last_ms,"
+            " status, fetched_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (symbol, "futures_um", None, "metrics_daily", period, source,
+             checksum, len(rows), new,
+             min((r[0] for r in rows), default=None),
+             max((r[0] for r in rows), default=None), "ok", time.time()))
+        conn.commit()
+    return {"rows_total": len(rows), "rows_new": new}
+
+
+def skip_manifest(conn: sqlite3.Connection, *, symbol: str, market: str,
+                  kind: str, period: str, note: str) -> None:
+    """An explicit 'n/a' — e.g. PAXGUSDT has no USDⓈ-M future. Skips are
+    RECORDED, never silently omitted."""
+    with _WRITE_LOCK:
+        conn.execute(
+            "INSERT INTO manifest (symbol, market, interval, kind, period,"
+            " source, status, note, fetched_at)"
+            " VALUES (?,?,?,?,?, 'n/a', 'skipped', ?, ?)",
+            (symbol, market, None, kind, period, note, time.time()))
+        conn.commit()
+
+
+# ── gaps + tail fill ──────────────────────────────────────────────────
+def interval_ms(interval: str) -> int:
+    unit = interval[-1]
+    n = int(interval[:-1])
+    return n * {"m": 60_000, "h": 3_600_000, "d": 86_400_000}[unit]
+
+
+def detect_gaps(conn: sqlite3.Connection, *, symbol: str, market: str,
+                interval: str) -> list[dict]:
+    """Contiguous missing stretches of the stored timeline."""
+    step = interval_ms(interval)
+    cur = conn.execute(
+        "SELECT open_time_ms FROM bars"
+        " WHERE symbol=? AND market=? AND interval=? ORDER BY open_time_ms",
+        (symbol, market, interval))
+    times = [r[0] for r in cur.fetchall()]
+    out: list[dict] = []
+    for a, b in itertools.pairwise(times):
+        if b - a > step:
+            out.append({"start_ms": a + step, "end_ms": b - step,
+                        "minutes": round((b - a - step) / 60000)})
+    return out
+
+
+def record_gaps(conn: sqlite3.Connection, *, symbol: str, market: str,
+                interval: str, gaps: list[dict]) -> int:
+    n = 0
+    with _WRITE_LOCK:
+        for g in gaps:
+            conn.execute(
+                "INSERT INTO gaps (symbol, market, interval, start_ms,"
+                " end_ms, status, note, detected_at)"
+                " VALUES (?,?,?,?,?, 'pending', ?, ?)",
+                (symbol, market, interval, int(g["start_ms"]),
+                 int(g["end_ms"]), g.get("note"), time.time()))
+            n += 1
+        conn.commit()
+    return n
+
+
+def fill_gaps_rest(conn: sqlite3.Connection, *, symbol: str,
+                   market: str, interval: str,
+                   fetch=None, sleep=time.sleep) -> dict:
+    """Tail gap-fill from the public REST klines endpoint.
+
+    limit=1000, 10 s timeout, 429 backoff; on 451/transport errors the
+    app.venues probe ladder picks a working venue. ``fetch(symbol,
+    interval, start_ms, end_ms, limit) -> (status, rows)`` is injectable
+    for mocked tests."""
+    fetch = fetch or _rest_fetch
+    filled = failed = 0
+    cur = conn.execute(
+        "SELECT id, start_ms, end_ms FROM gaps"
+        " WHERE symbol=? AND market=? AND interval=? AND status='pending'"
+        " ORDER BY start_ms", (symbol, market, interval))
+    for gid, start_ms, end_ms in cur.fetchall():
+        got = 0
+        cursor = start_ms
+        ok = True
+        while cursor <= end_ms:
+            status, rows = fetch(symbol, interval, cursor, end_ms,
+                                 REST_LIMIT)
+            if status == 429:
+                for backoff in REST_BACKOFF_S:
+                    sleep(backoff)
+                    status, rows = fetch(symbol, interval, cursor,
+                                         end_ms, REST_LIMIT)
+                    if status != 429:
+                        break
+            if status != 200 or not rows:
+                ok = False
+                break
+            res = ingest_klines(
+                conn, symbol=symbol, market=market, interval=interval,
+                rows=rows, source="rest-tail-fill", period="live",
+                kind="klines_rest")
+            got += res["rows_new"]
+            cursor = rows[-1][0] + interval_ms(interval)
+            if len(rows) < REST_LIMIT:
+                break
+        with _WRITE_LOCK:
+            conn.execute(
+                "UPDATE gaps SET status=?, note=?, filled_at=? WHERE id=?",
+                ("filled" if ok else "failed",
+                 f"rest rows={got}", time.time() if ok else None, gid))
+            conn.commit()
+        filled += 1 if ok else 0
+        failed += 0 if ok else 1
+    return {"filled": filled, "failed": failed}
+
+
+def _rest_fetch(symbol: str, interval: str, start_ms: int,
+                end_ms: int, limit: int) -> tuple[int, list[tuple]]:
+    """One REST call, 10 s timeout, venues fallback on 451/errors."""
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    params = urllib.parse.urlencode({
+        "symbol": symbol, "interval": interval,
+        "startTime": int(start_ms), "endTime": int(end_ms),
+        "limit": int(limit)})
+    urls = [f"{REST_KLINES}?{params}"]
+    import contextlib
+    with contextlib.suppress(Exception):
+        from . import venues
+        for _n, v in getattr(venues, "VENUES", {}).items():
+            if "binance" in _n and "/api/v3/ping" in v:
+                urls.append(v.replace("/api/v3/ping",
+                                      "/api/v3/klines") + "?" + params)
+    last_status = 0
+    for url in urls:
+        try:
+            req = urllib.request.Request(url)
+            with urllib.request.urlopen(
+                    req, timeout=REST_TIMEOUT_S) as r:
+                payload = json.loads(r.read().decode("utf-8", "replace"))
+            rows = []
+            for rec in payload:
+                try:
+                    rows.append((int(rec[0]), float(rec[1]), float(rec[2]),
+                                 float(rec[3]), float(rec[4]), float(rec[5]),
+                                 int(rec[6]), float(rec[7]), int(rec[8]),
+                                 float(rec[9]), float(rec[10])))
+                except (ValueError, IndexError, TypeError):
+                    continue
+            return 200, rows
+        except urllib.error.HTTPError as exc:
+            last_status = int(exc.code or 0)
+            if last_status in (451, 403, 404):
+                continue        # try the next venue rung
+            return last_status, []
+        except Exception:                      # noqa: BLE001 — next rung
+            last_status = 599
+            continue
+    return last_status or 599, []
+
+
+# ── consumers: hot window + status + batched bar sink ─────────────────
+def hot_window(conn: sqlite3.Connection, *, symbol: str,
+               interval: str = "1m", n: int = 20000) -> list[tuple]:
+    """Newest ``n`` bars for the RAM hot window (10k–20k 1m bars)."""
+    n = max(1000, min(int(n), 20000))
+    cur = conn.execute(
+        "SELECT open_time_ms, open, high, low, close, volume FROM bars"
+        " WHERE symbol=? AND market='spot' AND interval=?"
+        " ORDER BY open_time_ms DESC LIMIT ?",
+        (symbol, interval, n))
+    return list(reversed(cur.fetchall()))
+
+
+def write_bar_batch(conn: sqlite3.Connection, rows: list[tuple]) -> int:
+    """engine_ws batched writer: (symbol, market, interval, otime, o, h,
+    l, c, v, ctime, qv, ntrades, tbb, tbq). Idempotent."""
+    if not rows:
+        return 0
+    with _WRITE_LOCK:
+        cur = conn.executemany(
+            "INSERT OR IGNORE INTO bars (symbol, market, interval,"
+            " open_time_ms, open, high, low, close, volume, close_time_ms,"
+            " quote_volume, trades, taker_buy_base, taker_buy_quote)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        conn.commit()
+        return int(cur.rowcount or 0)
+
+
+def record_trade_bucket(conn: sqlite3.Connection, *, symbol: str,
+                        market: str, bucket_ms: int, n_trades: int,
+                        sum_size: float, max_size: float) -> None:
+    """Persisted aggTrade size summary (E10's whale-vs-retail evidence)."""
+    with _WRITE_LOCK:
+        conn.execute(
+            "INSERT OR REPLACE INTO trade_sizes (symbol, market,"
+            " bucket_ms, n_trades, sum_size, max_size)"
+            " VALUES (?,?,?,?,?,?)",
+            (symbol, market, int(bucket_ms), int(n_trades),
+             float(sum_size), float(max_size)))
+        conn.commit()
+
+
+def coverage(conn: sqlite3.Connection) -> list[dict]:
+    """Per (symbol, market, interval) coverage for the DATA STORE card."""
+    out: list[dict] = []
+    cur = conn.execute(
+        "SELECT symbol, market, interval, COUNT(*),"
+        " MIN(open_time_ms), MAX(open_time_ms) FROM bars"
+        " GROUP BY symbol, market, interval"
+        " ORDER BY symbol, market, interval")
+    for sym, market, iv, n, first_ms, last_ms in cur.fetchall():
+        out.append({"symbol": sym, "market": market, "interval": iv,
+                    "bars": int(n),
+                    "oldest_utc": _iso(first_ms),
+                    "newest_utc": _iso(last_ms),
+                    "gaps": len(detect_gaps(conn, symbol=sym, market=market,
+                                            interval=iv))})
+    return out
+
+
+def _iso(ms: int | None) -> str:
+    if not ms:
+        return ""
+    return time.strftime("%Y-%m-%d %H:%M", time.gmtime(ms / 1000))
+
+
+def status_payload(conn: sqlite3.Connection | None = None) -> dict:
+    """GET /api/data/status + the DATA STORE card, one honest picture."""
+    own = conn is None
+    if own:
+        try:
+            conn = connect()
+        except Exception as exc:               # noqa: BLE001
+            return {"ok": False, "error": f"lake unavailable: {exc}"}
+    try:
+        rows = conn.execute("SELECT COUNT(*) FROM bars").fetchone()[0]
+        fund = conn.execute("SELECT COUNT(*) FROM funding").fetchone()[0]
+        met = conn.execute("SELECT COUNT(*) FROM metrics_daily").fetchone()[0]
+        pend = conn.execute(
+            "SELECT COUNT(*) FROM gaps WHERE status='pending'"
+        ).fetchone()[0]
+        man = conn.execute(
+            "SELECT COUNT(*), SUM(CASE WHEN status='skipped' THEN 1"
+            " ELSE 0 END) FROM manifest").fetchone()
+        return {
+            "ok": True,
+            "db": db_path(),
+            "bars": int(rows),
+            "funding_rows": int(fund),
+            "metrics_rows": int(met),
+            "manifest_rows": int(man[0] or 0),
+            "manifest_skipped": int(man[1] or 0),
+            "pending_gaps": int(pend),
+            "disk_mb": round(disk_bytes() / 1e6, 2),
+            "disk_cap_mb": round(disk_cap_bytes() / 1e6, 0),
+            "cap_ok": cap_ok(),
+            "coverage": coverage(conn),
+            "data_mode_hint": ("LAKE" if rows else
+                               "no lake data — backtest/cache fallback "
+                               "stamped CACHED_ARCHIVE"),
+        }
+    finally:
+        if own:
+            conn.close()

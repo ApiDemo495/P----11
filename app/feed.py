@@ -28,6 +28,7 @@ from pathlib import Path
 
 import httpx
 
+from . import engine_ws as _ews
 from .config import (
     BACKFILL_BARS,
     BINANCE_REST,
@@ -1110,7 +1111,32 @@ class MarketFeed:
         for sym in SYMBOL_ORDER:
             bars: list[tuple] = []
             gran = ""
-            # 1) the Block-2 data lake (1m), 2) repo cache 1m, 3) cache 1h
+            # 1) the Block-2 data lake (SQLite hot window: 10k-20k 1m
+            #    bars, 2026-12 mandate), 2) market_store CSV,
+            #    3) repo cache 1m, 4) cache 1h
+            try:
+                from . import data_lake as _dl
+                _conn = _dl.connect()
+                try:
+                    hot = _dl.hot_window(
+                        _conn, symbol=SYMBOLS.get(sym, sym),
+                        interval="1m", n=20000)
+                finally:
+                    _conn.close()
+                if hot:
+                    out_hot = [(int(t) // 1000, o, h, l, c, v,
+                                "market-store")
+                               for (t, o, h, l, c, v) in hot]
+                    out_hot = [row for row in out_hot if _valid_ohlcv(
+                        row[0], row[1], row[2], row[3], row[4], row[5],
+                        require_minute_boundary=False)]
+                    if out_hot:
+                        out_hot.sort()
+                        bars = out_hot[-BACKFILL_BARS:]
+                        gran = "1m"
+                        gran_used.add("1m")
+            except Exception as exc:       # noqa: BLE001 — lake is optional
+                log.debug("lake hot-window unavailable for %s: %s", sym, exc)
             lake = os.path.join(store, f"{sym}_1m.csv")
             cand = [(lake, "1m", "market-store")]
             for interval, gran_lbl in (("1m", "1m"), ("1h", "1h")):
@@ -1119,7 +1145,7 @@ class MarketFeed:
                     gran_lbl, "backtest-cache"))
                 cand.append((os.path.join(cache, f"{sym}_{interval}.csv"),
                              gran_lbl, "backtest-cache"))
-            for path, gran_lbl, src_tag in cand:
+            for path, gran_lbl, src_tag in (cand if not bars else ()):
                 if not os.path.isfile(path):
                     continue
                 try:
@@ -1693,6 +1719,11 @@ class MarketFeed:
                                         int(data.get("T") or 0),
                                         float(data.get("q") or 0),
                                         bool(data.get("m")))
+                                    # data-lake bridge (engine_ws): the
+                                    # E10 whale-vs-retail size ring —
+                                    # real when LIVE, honest empty offline
+                                    _ews.note_aggtrade(
+                                        _sym, float(data.get("q") or 0))
                                 except Exception:
                                     pass
                                 # Block 2: the venue's per-symbol trade id
@@ -1730,6 +1761,16 @@ class MarketFeed:
                             float(k["o"]), float(k["h"]), float(k["l"]),
                             source="binance-ws",
                         )
+                        if k.get("x"):
+                            # data-lake bridge (engine_ws): ONE CLOSED
+                            # 1m bar -> batched async SQLite writes
+                            _ews.note_closed_bar(
+                                sym, "spot", "1m", int(k["t"]),
+                                float(k["o"]), float(k["h"]), float(k["l"]),
+                                float(k["c"]), float(k["v"]),
+                                int(k.get("T") or 0),
+                                float(k.get("q") or 0), int(k.get("n") or 0),
+                                float(k.get("V") or 0), float(k.get("Q") or 0))
                         await self._emit_tick(sym, price, float(k["v"]),
                                               source="binance-ws")
             except asyncio.CancelledError:

@@ -19,7 +19,8 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 # ── warm-window learner fan-out ───────────────────────────────────────
-def test_warm_history_fans_graded_windows_into_live_learners(monkeypatch):
+def test_warm_history_fans_graded_windows_into_live_learners(
+        monkeypatch, tmp_path):
     import app.brain as B
     import app.learning as L
     from app.warmup import warm_history
@@ -27,6 +28,20 @@ def test_warm_history_fans_graded_windows_into_live_learners(monkeypatch):
 
     # opt in: the fan-out is hermetic under pytest by default
     monkeypatch.setenv("P11_LEARNER_FANOUT", "1")
+    # a FRESH lock file: the session-shared PRED_LOCKS_PATH carries locks
+    # from earlier tests and the boot settles them — inherited-settle
+    # fan-out calls would blur the equality below (conftest warns of
+    # exactly this leak)
+    monkeypatch.setenv("PRED_LOCKS_PATH", str(tmp_path / "locks.json"))
+    # a fresh ledger FILE: SettlementLedger's pytest default is per-PID,
+    # so an earlier engine's replay rows make THIS engine's identical
+    # warm-v2 record ids land ``_duplicate`` → graded == 0 (the equality
+    # below becomes vacuous in batch order)
+    import app.ledger as _led
+    _orig_sl = _led.SettlementLedger
+    monkeypatch.setattr(
+        _led, "SettlementLedger",
+        lambda path=None: _orig_sl(path or str(tmp_path / "ledger.json")))
     # the persistent fanned-id list must not decide this count (a prior
     # run's ids would silently skip the fan-out and flake the equality)
     import app.warmup as WU
@@ -43,7 +58,32 @@ def test_warm_history_fans_graded_windows_into_live_learners(monkeypatch):
         lambda **kw: mut_calls.append(kw) or {"ok": True})
 
     eng, _f, _e = make_engine()
-    run(_boot(eng))
+    # FLAKE FIX: freeze the wall clock across boot + cancel the engine
+    # tasks in the same turn (the live_engine fixture's recipe) — a boot
+    # straddling a window boundary under batch load lets the ENGINE's own
+    # settle path fan out extra nn calls and blur the equality below.
+    import asyncio
+    import time as _time
+    _real_t = _time.time
+    _frozen_t = _real_t()
+    _time.time = lambda: _frozen_t
+
+    async def _frozen_boot():
+        try:
+            await _boot(eng)
+        finally:
+            _time.time = _real_t
+        for t in list(eng._tasks):
+            t.cancel()
+        await asyncio.gather(*eng._tasks, return_exceptions=True)
+        eng._tasks.clear()
+
+    run(_frozen_boot())
+    # make_engine() anchors the tape with SECOND precision, so no bar
+    # lands on warm_history's epoch grid and the scan finds 0 windows
+    # (the equality below was vacuous). Minute-align the tape.
+    for _st in eng.feed.states.values():
+        _st.times[:] = [int(t // 60) * 60 for t in _st.times]
     # SIM QUARANTINE (2026-12): the harness tape is synthetic, and a
     # synthetic grade must NOT teach the live learners. Relabel the tape
     # as REAL exchange bars so this test keeps proving the FAN-OUT
@@ -52,8 +92,11 @@ def test_warm_history_fans_graded_windows_into_live_learners(monkeypatch):
     for _st in eng.feed.states.values():
         _st.sources[:] = ["binance-rest"] * len(_st.sources)
     eng.feed.mode = "binance"
-    info = warm_history(eng, hours=2)
+    info = warm_history(eng, hours=24)
     graded = int(info.get("graded") or 0)
+    assert graded > 0, (
+        "the aligned harness tape must produce REAL graded windows — "
+        "graded == 0 makes the fan-out equality vacuous")
     ff = info.get("learner_fanout") or {}
     if graded == 0:
         # nothing settled in this tape — the fan-out must then be silent
