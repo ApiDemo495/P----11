@@ -420,7 +420,7 @@ def _assumptions(res: dict, store: dict, comp: dict) -> list[dict]:
     add("no two sources are secretly the same source", True,
         "sources are counted independently here, but correlation is not "
         f"re-estimated: above \u03c1\u2248{CIRCULAR_RHO} two 'independent' "
-        "readings can be one and the same source.")
+        "readings can actually measure the same move.")
 
     em = (store.get("emotions") or {}).get(res.get("_tf") or "") or \
         (res.get("emotion") or {})
@@ -579,6 +579,9 @@ def think(*, symbol: str, tf: str, res: dict, store: dict,
     direction = int(_num(res.get("direction")) or 0)
     signal = "BUY" if direction > 0 else "SELL" if direction < 0 else "FLAT"
     note = ((res.get("emotion") or {}).get("narrative") or "").strip()
+    if len(note) > 220:
+        _cut = note[:220].rsplit(" ", 1)[0] or note[:220]
+        note = _cut.rstrip(" .;,") + "\u2026"
     failing = sum(1 for a in assum if a["holds"] is False)
     # LIVE fly-connectome readiness (2026-12 order): Step 4 CHECK reads
     # the current FlyWire state from this window's payload instead of
@@ -605,7 +608,7 @@ def think(*, symbol: str, tf: str, res: dict, store: dict,
               (f"{symbol} \u00b7 {tf} \u00b7 confidence {conf_txt} \u00b7 call {signal}"
                + (f" \u00b7 verdict {res.get('verdict')}"
                   if res.get("verdict") else "")
-               + (f" \u00b7 {note[:180]}" if note else "")),
+               + (f" \u00b7 {note}" if note else "")),
               cites=["engine.compute_asset", "emotion.compute"],
               data={"signal": signal, "confidence": conf}),
         _step("recall", "What already reached this decision",

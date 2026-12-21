@@ -221,13 +221,13 @@ def fallback(view: str, symbol: str, tf: str, ctx: dict) -> str:
         top = (ctx.get("top") or [])[:5]
         zeros = (ctx.get("zero_reasons") or {})
         parts = [
-            head + f"CCI {_fmt(ctx.get('cci_adjusted'))} "
-            f"(raw {_fmt(ctx.get('cci_raw'))}), direction "
-            f"{ctx.get('direction_label', '—')}, confidence "
-            f"{_fmt(ctx.get('confidence'))}.",
-            "WHAT IT MEANS: CCI is the weighted sum of every core formula "
-            "outputs (ω × F adjusted); its sign is the lean, |CCI| vs the "
-            "noise floor decides if the lean is real.",
+            (head + f"CCI {_fmt(ctx.get('cci_adjusted'))} "
+             f"(raw {_fmt(ctx.get('cci_raw'))}), direction "
+             f"{ctx.get('direction_label', '—')}, confidence "
+             f"{_fmt(ctx.get('confidence'))}."),
+            ("WHAT IT MEANS: CCI is the weighted sum of every core formula "
+             "outputs (ω × F adjusted); its sign is the lean, |CCI| vs the "
+             "noise floor decides if the lean is real."),
             "TOP CONTRIBUTORS (why this value): " +
             ("; ".join(f"{c.get('name')} {_fmt(c.get('contribution'))} "
                        f"(ω {_fmt(c.get('weight'), 3)} × "
@@ -242,12 +242,13 @@ def fallback(view: str, symbol: str, tf: str, ctx: dict) -> str:
         parts.append(_tp_sl_block(ctx))
         return "\n".join(parts)
     if v == "emotion":
+        _flow = str(ctx.get("flow") or "").strip().rstrip(".")
         return "\n".join([
-            head + f"CERC {_fmt(ctx.get('cerc'))} (aggregate "
-            f"{_fmt(ctx.get('aggregate'))}), {ctx.get('flow', '')}.",
-            "WHAT IT MEANS: CERC is the net emotion flow — positive = "
-            "greed/fomo side in control, negative = fear side. It "
-            "modulates confidence ±15% and NEVER sets the direction.",
+            (head + f"CERC {_fmt(ctx.get('cerc'))} (aggregate "
+             f"{_fmt(ctx.get('aggregate'))}), {_flow}."),
+            ("WHAT IT MEANS: CERC is the net emotion flow — positive = "
+             "greed/fomo side in control, negative = fear side. It "
+             "modulates confidence ±15% and NEVER sets the direction."),
             "HONEST ZEROS: " + ("; ".join(
                 f"E{k}: {_clip(val, 160)}" for k, val in
                 list((ctx.get('zero_reasons') or {}).items())[:4])
@@ -264,21 +265,31 @@ def fallback(view: str, symbol: str, tf: str, ctx: dict) -> str:
             f"steps 5-7).",
             f"WHAT IT MEANS: physics never sets direction — it scales "
             f"confidence. {len(active)}/21 mechanisms active this "
-            f"window: " + (", ".join(str(m.get('name', ''))[:22]
+            f"window: " + (", ".join(_clip(m.get('name', ''), 36)
                                      for m in active[:6]) or "none"),
             "INACTIVE WITH REASONS: " + ("; ".join(
-                f"P{m.get('id')} {str(m.get('why', ''))[:70]}"
+                f"P{m.get('id')} {_clip(m.get('why', ''), 96)}"
                 for m in inactive[:4]) or "none"),
             _tp_sl_block(ctx),
         ])
     if v == "news":
+        _cnt = int(ctx.get("count") or 0)
+        _cov = str(ctx.get("coverage") or "").strip()
+        _src = str(ctx.get("news_source") or "").strip().lower()
+        if _cnt == 0 and (_src == "sim" or "synthetic" in _cov.lower()
+                          or not _cov or _cov.lower() == "none"):
+            _nline = (f"SIM mode: synthetic news excluded from scoring "
+                      f"(0 scored) · news value {_fmt(ctx.get('value'))}, "
+                      f"polarity {_fmt(ctx.get('polarity'))}.")
+        else:
+            _nline = (f"news value {_fmt(ctx.get('value'))}, polarity "
+                      f"{_fmt(ctx.get('polarity'))}, {_cnt} live "
+                      f"items, coverage: {_clip(_cov or 'none', 140)}.")
         return "\n".join([
-            head + f"news value {_fmt(ctx.get('value'))}, polarity "
-            f"{_fmt(ctx.get('polarity'))}, {ctx.get('count', 0)} live "
-            f"items, coverage: {str(ctx.get('coverage', ''))[:140]}.",
-            "WHAT IT MEANS: each headline is scored for relevance/"
-            "sentiment/impact; the aggregate enters as a subsystem vote "
-            "and a theme prior — it never overrides the tape.",
+            (head + _nline),
+            ("WHAT IT MEANS: each headline is scored for relevance/"
+             "sentiment/impact; the aggregate enters as a subsystem vote "
+             "and a theme prior — it never overrides the tape."),
             _tp_sl_block(ctx),
         ])
     # dashboard (default)
