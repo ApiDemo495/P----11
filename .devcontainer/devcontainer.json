@@ -20,7 +20,10 @@
         "shd101wyy.markdown-preview-enhanced",
         "yzhang.markdown-all-in-one",
         "DavidAnson.vscode-markdownlint"
-      ]
+      ],
+      "settings": {
+        "task.allowAutomaticTasks": "on"
+      }
     }
   },
   "hostRequirements": {

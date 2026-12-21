@@ -2,6 +2,24 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Auto-start app + markdown preview fix",
+      "detail": "Runs automatically when the folder opens — local VS Code never fires devcontainer hooks. start.py --detach is idempotent (hooks + this task can never double-boot) and its editor_extras thread installs Markdown Preview Enhanced and remaps Ctrl+Shift+V.",
+      "type": "shell",
+      "command": "python3 start.py --detach",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "runOptions": {
+        "runOn": "folderOpen",
+        "instanceLimit": 1
+      },
+      "presentation": {
+        "reveal": "silent",
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
+    },
+    {
       "label": "Fix Markdown Preview (permanent)",
       "detail": "Installs Markdown Preview Enhanced and remaps Ctrl+Shift+V / Ctrl+K V to it in the real user keybindings file for this editor.",
       "type": "shell",

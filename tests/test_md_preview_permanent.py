@@ -54,16 +54,31 @@ def test_keybindings_never_clobber_existing():
                for x in arr)                   # ours added alongside
 
 
-def test_autostart_is_devcontainer_hooks_not_a_task():
-    # the folderOpen task made VS Code show a trust popup in every
-    # new Codespace; start.py via devcontainer hooks replaced it
+def test_autostart_is_folderopen_task_plus_devcontainer_hooks():
+    # Local VS Code never fires devcontainer hooks — auto-start must ALSO
+    # live in a folderOpen task so the app and the markdown-preview fix
+    # (start.py editor_extras: MPE install + keybinding remap) come up on
+    # every folder open. start.py --detach is idempotent (health check +
+    # atomic start lock), so hooks and the task can never double-boot.
+    # The old folderOpen task showed an "Allow automatic tasks?" popup in
+    # every new Codespace; the devcontainer machine settings now pre-allow
+    # automatic tasks there, so the popup is gone by construction.
     tasks = json.loads((ROOT / ".vscode" / "tasks.json").read_text())
     auto = [t for t in tasks["tasks"]
             if t.get("runOptions", {}).get("runOn") == "folderOpen"]
-    assert not auto
+    assert len(auto) == 1, "exactly one folderOpen auto-start task"
+    cmd = auto[0].get("command", "")
+    assert "start.py" in cmd and "--detach" in cmd, \
+        "the auto-start task runs the one-file boot (idempotent)"
+    assert auto[0].get("runOptions", {}).get("instanceLimit") == 1
     fix = [t for t in tasks["tasks"]
            if "fix_markdown_preview.sh" in t.get("command", "")]
     assert fix, "a one-click Fix Markdown Preview task must exist"
+    # Codespaces must never show the automatic-tasks prompt
+    cfg = json.loads((ROOT / ".devcontainer" / "devcontainer.json").read_text())
+    settings = cfg["customizations"]["vscode"].get("settings") or {}
+    assert settings.get("task.allowAutomaticTasks") == "on", \
+        "devcontainer machine settings pre-allow automatic tasks (no popup)"
 
 
 def test_devcontainer_hooks_cover_attach_and_start():
