@@ -116,9 +116,30 @@ def test_devcontainer_hooks_are_start_py_only():
 
 
 def test_no_folderopen_task_popup():
+    """A folderOpen task must never POP UP a dialog.
+
+    Standing contract (user correction): md-preview auto-start = the
+    folderOpen task REQUIRED + devcontainer hooks +
+    ``task.allowAutomaticTasks:"on"``. Popup-freedom comes from
+    ``presentation.reveal: "silent"`` + ``instanceLimit: 1`` + the
+    allowAutomaticTasks setting — NOT from banning the task itself (an
+    earlier rewrite of this test banned the task and broke the contract).
+    """
     tasks = json.loads((ROOT / ".vscode" / "tasks.json").read_text())
-    assert not any(t.get("runOptions", {}).get("runOn") == "folderOpen"
-                   for t in tasks["tasks"])
+    folder = [t for t in tasks["tasks"]
+              if t.get("runOptions", {}).get("runOn") == "folderOpen"]
+    assert folder, "the auto-start folderOpen task is REQUIRED (contract)"
+    for t in folder:
+        assert t.get("presentation", {}).get("reveal") == "silent", (
+            "a folderOpen task must never reveal/popup a dialog")
+        assert t.get("runOptions", {}).get("instanceLimit") == 1, (
+            "auto-start must be idempotent (one instance)")
+    # the setting that suppresses the automatic-task dialog is required
+    raw = (ROOT / ".vscode" / "settings.json").read_text()
+    stripped = "\n".join(line for line in raw.splitlines()
+                         if not line.lstrip().startswith("//"))
+    settings = json.loads(stripped)
+    assert settings.get("task.allowAutomaticTasks") == "on"
 
 
 def test_health_reports_commit_and_client_reloads():
