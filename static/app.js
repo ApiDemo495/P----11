@@ -1651,6 +1651,10 @@ function _pTag(cyc, res) {
 }
 /* slot-status CSS classes are a fixed vocabulary; the status STRINGS are not
    (a stored-but-untested key must not render as the same grey as "no key"). */
+// Block 4: the SETUP flow the panel documents — one constant so the copy can
+// never drift between the banner, the hints and the tests:
+//   Keys -> paste FREE LLM key -> TEST CONNECTION -> Save
+const SETUP_FLOW = "Keys -> paste FREE LLM key -> TEST CONNECTION -> Save";
 function _slotCls(st) {
   const t = String(st || "").toLowerCase();
   if (t === "connected") return "connected";
@@ -5565,7 +5569,8 @@ async function loadAgents() {
           </div>
           <div class="dim" style="font-size:11px;margin-top:6px"><a href="${pk.setup}" target="_blank" rel="noopener">get API key ↗</a></div>
         </div>`).join("")}
-      </div>`;
+      </div>
+      <div class="hint" style="margin-top:10px"><b>SETUP</b>: <code>${esc(SETUP_FLOW)}</code> — TEST CONNECTION sends a minimal-token probe (max_tokens=1), never a <code>/models</code> sweep; 401/429 are reported verbatim.</div>`;
     const autoBtn = $("#ag-auto-btn");
     if (autoBtn) autoBtn.addEventListener("click", async () => {
       try {
@@ -5600,6 +5605,7 @@ async function loadAgents() {
         <div class="kv-row">
           <div class="kv"><span>key</span><b>${esc(s.key || "(none)")}</b></div>
           <div class="kv"><span>calls / h</span><b>${s.usage ?? 0} / ${s.limit ?? "—"}</b></div>
+          <div class="kv"><span>test latency</span><b>${s.latency_ms != null ? esc(String(s.latency_ms)) + " ms" : "—"}</b></div>
         </div>
         ${s.reason ? `<div class="hint acc-warn">last error: ${esc(s.reason)} — press test to re-check</div>` : ""}
         ${s.status === "key stored · untested" ? `<div class="hint">the key is saved; nothing has asked it a question yet. press <b>test</b>.</div>` : ""}

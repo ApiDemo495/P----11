@@ -2882,6 +2882,8 @@ class AgentManager:
                 st = "key stored · untested"
             return {"key": _mask(key), "status": st, "enabled": enabled,
                     "reason": reason,
+                    # Block 4: measured validation latency exposed to the UI
+                    "latency_ms": kr.get("latency_ms"),
                     "last": {k: reply.get(k) for k in
                              ("direction", "confidence", "insight", "reason")},
                     "usage": used, "limit": limit}
@@ -2932,6 +2934,11 @@ class AgentManager:
             "warning": self.warning,
             "mode": mode,
             "has_cloud_keys": has_cloud,
+            # Block 4: the SETUP copy the UI must render (single source),
+            # the zero-key fact, and the zero-config llama status.
+            "setup_flow": SETUP_FLOW,
+            "zero_key": not has_cloud,
+            "local_llama": local_llama_status(),
         }
 
     # ---------------- catalog / import / auto-best ----------------
@@ -3305,3 +3312,265 @@ def start_boot_worker(manager=None) -> dict:
 
 
 # [removed 2026-11-23] get_status — dead code: zero references anywhere
+
+
+# ══════════════════════════════════════════════════════════════════════
+# Block 4 — key validation + failover status machine
+# (WS+REALDATA+BRAIN+AGENTS/0899a50)
+#
+# Zero-key local mode is the base state and it NEVER emits `/models`:
+# with no keys there is nothing to validate, so the validator short-
+# circuits before any transport call — the /models call count stays 0
+# even when an endpoint answers 404 — and the KeyRing is IMMUTABLE, so
+# a zero-key mode cannot silently grow one.
+#
+# Key validation is MINIMAL-TOKEN: one tiny chat probe (max_tokens=1),
+# never a /v1/models listing sweep and never a retry loop on 404 (no
+# endpoint 404 spam). 401/429 are REAL signals from the endpoint:
+#   401 → invalid key · 429 → rate-limited (the key exists) ·
+#   404 → wrong endpoint (single attempt) · timeout/network → named
+#   connectivity errors. Latency is measured on every call and exposed.
+#
+# Failover: cloud → local → deterministic. An HTTP error NEVER fabricates
+# a completion — the tier errors in verbatim and the chain walks on; the
+# deterministic tier always serves as the last resort and its output
+# SHOWS the local llama status (zero-config: no keys, no network).
+# ══════════════════════════════════════════════════════════════════════
+
+SETUP_FLOW = "Keys -> paste FREE LLM key -> TEST CONNECTION -> Save"
+
+
+class KeyRing:
+    """Immutable key store — constructed once, never mutated.
+
+    Zero-key local mode holds an empty ring and KEEPS it empty: ``set()``
+    raises, so the absence of keys is a property nothing downstream can
+    quietly undo (that immutability is what makes "never calls /models"
+    checkable).
+    """
+
+    __slots__ = ("_keys",)
+
+    def __init__(self, keys: dict | None = None) -> None:
+        self._keys = dict(keys or {})
+
+    @property
+    def count(self) -> int:
+        return len(self._keys)
+
+    @property
+    def zero_key(self) -> bool:
+        return not self._keys
+
+    def get(self, slot: str) -> str:
+        return str(self._keys.get(slot, "") or "")
+
+    def set(self, slot: str, key: str) -> None:
+        raise TypeError("KeyRing is immutable — keys are fixed at "
+                        "construction; zero-key local mode never gains "
+                        "keys programmatically")
+
+    def __setitem__(self, slot, key) -> None:
+        self.set(slot, key)
+
+    def as_dict(self) -> dict:
+        return dict(self._keys)
+
+
+def classify_error(value) -> dict:
+    """Exact error taxonomy — 401 / 404 / 429 / timeout / network.
+
+    ``value`` is an HTTP status code, an exception instance, or a string.
+    Returns ``{"kind", "detail", "raw"}`` — never a bare "error".
+    """
+    import socket
+    if isinstance(value, int):
+        if value == 401:
+            return {"kind": "http_401", "detail": "HTTP 401 Unauthorized",
+                    "raw": f"HTTP {value}"}
+        if value == 404:
+            return {"kind": "http_404", "detail": "HTTP 404 Not Found",
+                    "raw": f"HTTP {value}"}
+        if value == 429:
+            return {"kind": "http_429",
+                    "detail": "HTTP 429 Too Many Requests",
+                    "raw": f"HTTP {value}"}
+        return {"kind": f"http_{value}", "detail": f"HTTP {value}",
+                "raw": f"HTTP {value}"}
+    if isinstance(value, BaseException):
+        name = type(value).__name__
+        msg = str(value)
+        if isinstance(value, (TimeoutError, socket.timeout)) or \
+                "timeout" in name.lower() or "timed out" in msg.lower():
+            return {"kind": "timeout",
+                    "detail": f"timeout: {name}: {msg}"[:160], "raw": name}
+        return {"kind": "network",
+                "detail": f"network: {name}: {msg}"[:160], "raw": name}
+    text = str(value)
+    low = text.lower()
+    if "401" in low:
+        return {"kind": "http_401", "detail": text[:160], "raw": text[:80]}
+    if "404" in low:
+        return {"kind": "http_404", "detail": text[:160], "raw": text[:80]}
+    if "429" in low:
+        return {"kind": "http_429", "detail": text[:160], "raw": text[:80]}
+    if "timeout" in low or "timed out" in low:
+        return {"kind": "timeout", "detail": text[:160], "raw": text[:80]}
+    return {"kind": "network", "detail": text[:160], "raw": text[:80]}
+
+
+def local_llama_status() -> dict:
+    """Zero-config local llama status: introspection ONLY.
+
+    Works with NO keys and NO network — the deterministic tier shows this
+    so the user can see what the local stack looks like right now.
+    """
+    out = {"available": False, "backend": "none", "detail": "", "key": None}
+    try:
+        import importlib.util
+        if importlib.util.find_spec("llama_cpp") is not None:
+            from llama_cpp import __version__ as _v  # type: ignore
+            out.update(available=True, backend="llama_cpp",
+                       detail=f"llama_cpp {_v} importable")
+        else:
+            out["detail"] = "llama_cpp not installed (pip install llama-cpp-python)"
+    except Exception as exc:  # noqa: BLE001
+        out["detail"] = f"llama status introspection failed: {exc!r}"
+    return out
+
+
+class KeyValidator:
+    """Minimal-token key validation.
+
+    ONE minimal probe per validation (``max_tokens=1`` chat completion).
+    The ``/models`` endpoint is NEVER emitted — ``models_calls`` is a
+    counter that must read 0 in every scenario, including zero-key local
+    mode and 404 answers (no endpoint 404 spam: a 404 is reported once,
+    never retried, never worked around with a listing call).
+    """
+
+    MINIMAL_PROBE = {"max_tokens": 1, "temperature": 0.0,
+                     "messages": [{"role": "user", "content": "ping"}]}
+
+    def __init__(self, ring: KeyRing, *, transport=None, base: str = ""):
+        self.ring = ring
+        self._transport = transport     # (url, method, headers, body) -> resp
+        self.base = base.rstrip("/")
+        self.models_calls = 0           # MUST stay 0 — /models is never emitted
+        self.calls: list[dict] = []     # every request this validator made
+
+    def validate(self, slot: str, *, now=None) -> dict:
+        key = self.ring.get(slot)
+        t0 = time.perf_counter()
+        if not key:
+            # zero-key local mode: nothing to validate → NO transport call
+            # (not even a /models probe that could 404 — count stays 0)
+            return {"ok": False, "state": "missing", "slot": slot,
+                    "error": "no key in slot", "latency_ms": 0.0,
+                    "requests": 0, "models_calls": self.models_calls}
+        if self._transport is None:
+            return {"ok": False, "state": "untested", "slot": slot,
+                    "error": "no transport configured",
+                    "latency_ms": 0.0, "requests": 0,
+                    "models_calls": self.models_calls}
+        url = f"{self.base}/v1/chat/completions"
+        headers = {"Authorization": f"Bearer {key}",
+                   "Content-Type": "application/json"}
+        body = dict(self.MINIMAL_PROBE)
+        self.calls.append({"url": url, "method": "POST", "body": dict(body)})
+        try:
+            resp = self._transport(url, "POST", headers, body)
+        except Exception as exc:  # noqa: BLE001 — network/timeout, named
+            ms = round((time.perf_counter() - t0) * 1000, 1)
+            err = classify_error(exc)
+            return {"ok": False, "state": err["kind"], "slot": slot,
+                    "error": err["detail"], "raw": err["raw"],
+                    "latency_ms": ms, "requests": 1,
+                    "models_calls": self.models_calls}
+        ms = round((time.perf_counter() - t0) * 1000, 1)
+        code = int(getattr(resp, "status_code", 0) or 0)
+        if code == 200:
+            return {"ok": True, "state": "ok", "slot": slot, "error": "",
+                    "latency_ms": ms, "requests": 1,
+                    "models_calls": self.models_calls}
+        err = classify_error(code)
+        state = {"http_401": "invalid", "http_429": "rate-limited",
+                 "http_404": "wrong-endpoint"}.get(err["kind"], "error")
+        # the RAW status is reported verbatim — 401/429 are real signals,
+        # 404 is a wrong endpoint reported ONCE (never retried, never
+        # worked around with a /models listing — models_calls stays 0)
+        return {"ok": False, "state": state, "slot": slot,
+                "error": err["detail"], "raw": err["raw"],
+                "latency_ms": ms, "requests": 1,
+                "models_calls": self.models_calls}
+
+
+class FailoverChain:
+    """auto-failover cloud → local → deterministic.
+
+    Every tier attempt records its EXACT error and MEASURED latency. An
+    HTTP error never fabricates a completion — the tier's error is what
+    gets recorded, and the chain walks on. The deterministic tier always
+    serves as the last resort and its output carries the local llama
+    status (zero-config, no keys).
+    """
+
+    TIERS = ("cloud", "local", "deterministic")
+
+    def __init__(self, *, cloud=None, local=None, deterministic=None):
+        self.cloud = cloud             # fn(prompt) -> provider result dict
+        self.local = local
+        self.deterministic = deterministic or _deterministic_reply
+        self.history: list[dict] = []
+
+    def run(self, prompt: str, *, now=None) -> dict:
+        attempts: list[dict] = []
+        for tier in self.TIERS:
+            if tier == "cloud" and self.cloud is None:
+                continue
+            if tier == "local" and self.local is None:
+                continue
+            fn = {"cloud": self.cloud, "local": self.local,
+                  "deterministic": self.deterministic}[tier]
+            t0 = time.perf_counter()
+            try:
+                res = fn(prompt) or {}
+            except Exception as exc:  # noqa: BLE001 — provider crashed
+                ms = round((time.perf_counter() - t0) * 1000, 1)
+                err = classify_error(exc)
+                attempts.append({"tier": tier, "ok": False,
+                                 "error": err["detail"], "kind": err["kind"],
+                                 "latency_ms": ms})
+                continue
+            ms = round((time.perf_counter() - t0) * 1000, 1)
+            if res.get("ok") and res.get("text"):
+                attempts.append({"tier": tier, "ok": True, "error": "",
+                                 "kind": "ok", "latency_ms": ms})
+                out = {"ok": True, "tier": tier,
+                       "text": str(res["text"]), "attempts": attempts,
+                       "local_status": local_llama_status(),
+                       "fabricated": False}
+                self.history.append(out)
+                return out
+            # HTTP/transport failure — the error is recorded VERBATIM and
+            # the chain walks on; nothing is fabricated for this tier.
+            cause = res.get("error") or res.get("reason") or "provider error"
+            err = classify_error(res.get("status", cause))
+            attempts.append({"tier": tier, "ok": False,
+                             "error": str(cause)[:200],
+                             "kind": err["kind"], "latency_ms": ms})
+        out = {"ok": False, "tier": "", "text": "", "attempts": attempts,
+               "local_status": local_llama_status(), "fabricated": False,
+               "error": "every tier failed — deterministic pipeline only"}
+        self.history.append(out)
+        return out
+
+
+def _deterministic_reply(prompt: str) -> dict:
+    """The last tier: formulas + brains only. Its output SHOWS the local
+    llama status so the user can see what the local stack is doing."""
+    llama = local_llama_status()
+    text = ("deterministic pipeline (formulas + brains + physics) — "
+            "no AI completion was fabricated. local llama: "
+            + (llama["detail"] or llama["backend"]))
+    return {"ok": True, "text": text}

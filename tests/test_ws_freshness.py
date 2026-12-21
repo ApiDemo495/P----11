@@ -25,7 +25,6 @@ from app.engine_ws import (
     MAX_MSGS_PER_SEC,
     PONG_TIMEOUT_S,
     STALE_AFTER_S,
-    SymbolChannel,
     WsFreshness,
 )
 from app.feed import MarketFeed
