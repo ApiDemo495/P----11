@@ -9272,6 +9272,46 @@ for _mod, _names in ((_ef, _EF_METHODS), (_et, _ET_METHODS),
                      (_ec, _EC_METHODS)):
     for _n in _names:
         setattr(PredictionEngine, _n, getattr(_mod, _n))
+
+# ── LockSnapshot ≡ analyse-lock identity (Phase-3 "ONE snapshot") ─────
+# The card's LockSnapshot and the four WHY views must print the SAME
+# (lock_id, side, entry, tp, sl, ratio). The views read the newest
+# journal row via _explain_lock_overlay ("levels as sealed" whatever the
+# row's status); before this hook the card snapshot was built from the
+# press's own levels and locked_call.lock_id (always None), so a re-press
+# inside an already-locked window showed a second, unsealed pair beside
+# the panels' sealed one. Reconcile the snapshot at the single "final"
+# stage choke point — after every seal/re-seal path has run — from the
+# SAME overlay the panels read. A refused seal with no journal row keeps
+# the call's own snapshot (the panels then label it "periodic preview").
+_emit_stage_locked = PredictionEngine._emit_stage
+
+
+async def _emit_stage_snap(self, job: dict, stage: str, status: str,
+                           t0: float, t1: float, summary: str,
+                           data: dict | None = None) -> None:
+    if stage == "final" and isinstance(data, dict) \
+            and data.get("lock_snapshot") is not None:
+        try:
+            _ov = self._explain_lock_overlay(str(job.get("symbol") or ""),
+                                             str(job.get("tf")
+                                                 or job.get("timeframe") or ""))
+            if _ov.get("source") == "analyse lock" and _ov.get("entry"):
+                from .lock_snapshot import LockSnapshot as _LSnapR
+                _snap_r = _LSnapR.build(
+                    lock_id=_ov.get("lock_id"), side=_ov.get("signal"),
+                    entry=_ov.get("entry"), tp=_ov.get("tp"),
+                    sl=_ov.get("sl"))
+                if _snap_r is not None:
+                    _prev = data.get("lock_snapshot") or {}
+                    data["lock_snapshot"] = _snap_r.to_dict(
+                        spot=_prev.get("spot"))
+        except Exception:
+            log.exception("lock snapshot reconcile failed for %s",
+                          job.get("symbol"))
+    await _emit_stage_locked(self, job, stage, status, t0, t1, summary, data)
+
+PredictionEngine._emit_stage = _emit_stage_snap
 # class-body constants that sat inside an extracted range (they were
 # dedented into the module — put them back on the class)
 PredictionEngine.ANALYSE_STAGES = _et.ANALYSE_STAGES

@@ -107,3 +107,58 @@ def test_positive_or_unmeasured_ev_keeps_normal_label():
 def test_theoretical_ratio_in_label_follows_geometry():
     w = _worth(exp_bps=-3.0, exp_n=30, ratio=1.61)
     assert w["label"].endswith("theoretical 1.61:1 only")
+
+
+# ── card LockSnapshot ≡ the four WHY views (final-gate item a) ─────────
+def test_final_stage_reconciles_lock_snapshot_to_the_journal_lock(tmp_path):
+    """The "final" stage snapshot must carry the SAME (lock_id, side,
+    entry, tp, sl, ratio) the WHY panels print from the journal — even
+    when the press's own levels differ from the sealed lock (a re-press
+    inside an already-locked window: "levels as sealed" everywhere)."""
+    from app.predlock import PredictionJournal
+    from tests.test_engine import make_engine, run
+
+    engine, _feed, _e = make_engine()
+    engine.predlocks = PredictionJournal(path=str(tmp_path / "pl.json"))
+    engine.predlocks.rows = [{
+        "id": "pl-7bdeae71b439", "symbol": "BTC", "tf": "tf2",
+        "minutes": 120, "direction": -1,
+        "entry": 72630.021423, "tp": 70617.139424, "sl": 73636.462422,
+        "confidence": 0.7, "status": "lost", "created_at": 1797826436.34,
+    }]
+    # the press's OWN unsealed pair (a later re-press in the same window)
+    unsealed = LockSnapshot.build(lock_id=None, side="SELL",
+                                  entry=73718.368621, tp=71786.283899,
+                                  sl=74684.410982)
+    assert unsealed is not None
+    final = {"lock_snapshot": unsealed.to_dict(spot=74198.66)}
+    job = {"stages": [], "symbol": "BTC", "tf": "tf2",
+           "request_id": "req-1"}
+    run(engine._emit_stage(job, "final", "done", 0.0, 0.1, "x", final))
+    snap = final["lock_snapshot"]
+    # identical to what the four WHY views print (the overlay row)
+    assert snap["lock_id"] == "pl-7bdeae71b439"
+    assert snap["side"] == "SELL"
+    assert abs(snap["entry"] - 72630.021423) < 1e-6
+    assert abs(snap["tp"] - 70617.139424) < 1e-6
+    assert abs(snap["sl"] - 73636.462422) < 1e-6
+    assert abs(snap["ratio"] - 2.0) < 0.01
+    # the unsealed re-press pair is gone from the snapshot
+    assert snap["entry"] != 73718.368621
+
+
+def test_final_stage_keeps_call_snapshot_when_no_journal_lock(tmp_path):
+    from app.predlock import PredictionJournal
+    from tests.test_engine import make_engine, run
+
+    engine, _feed, _e = make_engine()
+    engine.predlocks = PredictionJournal(path=str(tmp_path / "pl.json"))
+    engine.predlocks.rows = []
+    own = LockSnapshot.build(lock_id=None, side="SELL",
+                             entry=100.0, tp=98.0, sl=101.0)
+    final = {"lock_snapshot": own.to_dict()}
+    job = {"stages": [], "symbol": "BTC", "tf": "tf2",
+           "request_id": "req-2"}
+    run(engine._emit_stage(job, "final", "done", 0.0, 0.1, "x", final))
+    # no journal row → the press's own snapshot stands (labelled periodic)
+    assert final["lock_snapshot"] == own.to_dict()
