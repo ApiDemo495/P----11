@@ -293,6 +293,17 @@ after doc changes with <code>python3 scripts/make_docs_html.py</code></div>
 <p>+30.0 bp net after fees (54.3 % / +69.4 @1.5:1, 54.2 % /</p>
 <p>+103.2 @2:1), 1025 slots, 0 abstentions.** Full precision and</p>
 <p>per-variant train/test detail: <code>backtest/results/wr_matrix.{md,json}</code>.</p>
+<h4>Verification pass — Blocks 1–5 (2026-12-20, branch <code>arena/cd3d9df2-p-11</code>)</h4>
+<p>Handoff items 1–5 verified and pushed <b>directly to the branch</b> (4 block commits <code>e2cfa6e</code> → <code>30f186d</code> → <code>686fc62</code> → <code>94a3cf0</code>, docs commit after; <b>no PR opened</b>, per the mandate). Evidence manifest: <code>docs/reviews/final_artifacts_editable.yml</code>.</p>
+<ul>
+<li><b>Block 1 — chart/copy/PA polish:</b> p(complete)/post-WR decimals normalized to the 1-dp percent form; resolvedTxt says <i>“a recorded touch on the <b>simulated tape</b> (not live-price verified)”</i>; <code>[SESSION]</code> card renders as a full-row wrapping <code>.kv-session</code> cell at 390×844 (0 horizontally-overflowing <code>.kv</code> in the probe); MIND step pills never truncate.</li>
+<li><b>Block 2 — CCSV2 saturation:</b> <code>ccsv2 = tanh(bal·(1+lh_n))</code>, <code>bal = 2(a−v)/(|a|+|v|+1e-9)</code>, <code>lh_n = max(0, lh/(1+|lh|))</code> — strictly inside (−1, 1), never ±1.0000 at any imbalance (pinned in <code>tests/test_flywire_brain.py</code>). SIDE CHAIN header names the decided side in both branches; MIND assumption line says <i>“one and the same source”</i>.</li>
+<li><b>Block 3 — replay-seeded grading buckets:</b> <code>ForwardTables.rows_replay</code> (separate store; <code>record_replay()</code>, idempotent <code>rep:{sym}:{tf}:{t0}</code> ids) + <code>seed_replay_buckets()</code> walk-forward over the hydrated 1h cache (no-future-leakage context, interpolated bracketing-close settle, tf2/3/4/5 horizons of 60/130/247/360 min), boot-hooked under <code>PYTEST_CURRENT_TEST</code>. Live run: <b>780 <code>buckets_rep</code> groups / 205,140 graded counts, all tagged <code>replay-seeded</code></b>; FORMULA LAB cells show the <code>· replay-seeded</code> fallback (“not live-settled”) and a <code>replay-seeded reference n=… (not counted here)</code> note beside live cells (390×844 evidence captured). Three stale tests corrected to the real contracts (branch_stats anchor, lock-anchored <code>_tpB</code>, Phase-5-A “PA pattern badges belong in the PA panel, not the cone”).</li>
+<li><b>Block 3 flake — <code>test_tp4_locked_and_tp23_pending_at_lock</code>:</b> root cause = wall-clock/boot-to-freeze races (GRC-grid alignment, tick-settle in the event-loop gap). <code>live_engine</code> now freezes <code>time.time()</code> across boot and cancels engine tasks in the same coroutine. <b>Proof: 10× repeat all green + 12× green under 5-spinner CPU load + full <code>test_engine.py</code> 17/17.</b></li>
+<li><b>Block 4 — p19 top-5:</b> <code>compute_all(only=)</code> + <code>physics.py</code> top-5 shortcut with TypeError fallback — identical per-fid values (2 equivalence pins in <code>tests/test_part3.py</code>), ~2.7 s of the 14.7 s <code>compute_asset</code> pass saved.</li>
+<li><b>Block 5 — final gate:</b> full pytest <b>1741 passed / 0 failed / 6 skipped</b> (1271 s; the earlier 1726p/9f baseline&#x27;s 9 failures were 6 mid-run-edit artifacts + 3 stale tests, now all resolved; +1 order-dependent audit test fixed via an autouse identity-damp fixture and a sign assert aligned to the documented <i>never-cross-zero</i> contract). <code>ruff check .</code> = <b>1,659</b> (≤ 1,660 pristine-HEAD on ruff 0.17.8 — zero new findings; one pre-existing finding removed). <code>node --check</code> clean on <code>static/app.js</code> + <code>static/LineChart.js</code>. <code>p5_live_verify</code> <b>14/14</b>. 11-tab 390×844 Chromium pass: <b>0 clipped, 0 stuck-loading, 0 page/console errors</b>.</li>
+<li><b>wr_matrix (WR_WORKERS=2, output strictly in gitignored <code>backtest/out/hydrated/</code>, <code>backtest/results/</code> untouched):</b> captured <b>2,550 decision points</b>, harness-reported <b>ALL25 54.8% WR @1:1 / 53.9% @1.5:1 / 53.8% @2:1, NetEV +126.0 / +180.5 / +225.1 bp, 1,025 OOS slots, 0 abstentions</b>. <b>Exact input mismatch recorded:</b> the harness reads its TF windows as <i>bar counts</i> (tf1=40 … tf5=360 bars ≡ the app&#x27;s minute lengths on a 1-minute tape) but the only GitHub-mirror tape covering all five symbols is <b>1-hour bars</b> (<code>per_tf_real.load_bars</code> documents “the mirror is 1h-only … the whole harness is 1m-ready via <code>WR_INTERVAL=1m</code>”), so each decision horizon here spans 40–360 <b>hours</b>. The run is internally consistent and reproducible but not commensurate with the live engine&#x27;s minute-scale TF windows; a 1-minute tape would be needed for that comparison.</li>
+</ul>
 <h4>Start the app</h4>
 <pre><code>
 python3 start.py
@@ -476,7 +487,21 @@ node --check static/app.js
 <li><code>/api/snapshot</code> serves the last completed snapshot immediately and rebuilds in the background; staleness is reported in the <code>X-Snapshot-Stale</code> and <code>X-Snapshot-Age-S</code> headers.</li>
 <li>Stage 8 AI: cloud keys are synchronous (15 s, exact reasons); the local model is queued after Stage 10 and its card shows <code>pending (Ns)</code> then <code>done</code>/<code>error</code>.</li>
 <li><code>/api/think</code> no longer blocks the event loop (cached, engine pool).</li>
-</ul></article><article><h1 class="doc-title">API_SETUP.md</h1><h3>API Setup Guide</h3>
+</ul>
+<h4>Final consolidation receipt — 2026-12-21 (branch <code>arena/cd3d9df2-p-11</code>)</h4>
+<p>This branch absorbed the three sibling branches (<code>arena/e6aa7f00-p-11</code>, <code>arena/80ce9849-p-11</code>, <code>arena/83d34e39-p-11</code>) surgically — only audited items, no sibling README/docs were copied. Sibling work that would have reverted this branch&#x27;s earlier fixes was kept out; each rejected hunk is named below.</p>
+<p>Commits on top of the Block-1…5 base (<code>d9b07fd</code>):</p>
+<table>
+<tr><td>Commit</td><td>Step</td><td>Contents</td></tr>
+<tr><td>`577b4a9`</td><td>1 · e6aa</td><td>`app/news.py` expiry truth + PAXG terms + `_expired()` zero-impact semantics; `tests/test_news_docs11.py`; `tests/test_explain_lock_source.py` (+1 test); engine `explain_ctx` reads the tab's published `display_systems` pass; adapted P19 gauge tests in `tests/test_phase2c_perf.py`</td></tr>
+<tr><td>`0428f95`</td><td>2 · 80ce</td><td>`app/cognition.py` measurement wording + 220-word note truncation; `app/explainer.py` ISC004 wraps, `_flow` trailing-period strip, `_clip` helpers, NEWS SIM-mode line when 0 live scored</td></tr>
+<tr><td>`e8f8037`</td><td>3 · 83d3</td><td>explainer TOP-CONTRIBUTORS fallback text; engine `bd` fallback to `disp.breakdown`; `static/LineChart.js` (overlap/label fixes incl. the mandatory line-713 audit fix)</td></tr>
+<tr><td>`3d5ce24`</td><td>4 · UI</td><td>surgical static/ ports from all three siblings: NO LIVE VENUE banner, Top-7 stable dedupe + zero-trigger `—`, boot-pill gating + terminal WS clear, cross-TF direction, wiring-probe `pending`, Mind-withheld chip sync, vibrate gating, Settings η gutter, 390 px correlation fit, cls-name 1-char wrap</td></tr>
+<tr><td>`e9f5b81`</td><td>5 fix</td><td>Top-7 dedupe block tightened so `pa7-name` stays inside the 9000-char `PA7_TF` window `tests/test_phase3_top7_deck.py` asserts</td></tr>
+<tr><td>`84ec5d5`</td><td>5 fix</td><td>card `LockSnapshot` reconciled to the journal lock at the final-stage choke point — card and all four `POST /api/explain` views print one identical `(lock_id, side, entry, tp, sl, ratio)`; +2 regression tests</td></tr>
+</table>
+<p><b>Rejected / skipped (kept this branch&#x27;s behavior):</b> 83d3 engine Hunk 1 (would drop <code>only=only</code> from <code>_recompute</code>, undoing the P19 selected-pass speedup); e6aa <code>compute_selected</code>/<code>_compute_ids</code> refactor across <code>app/formulas/__init__.py</code>, <code>app/physics.py</code>, <code>app/warmup.py</code>, <code>app/engine_analyse.py</code> (duplicates the top-5 <code>only=</code> optimization); e6aa flywire CCSv2 (this branch keeps the signed <code>tanh(bal·(1+lh_n))</code> brain contrast, pinned in <code>tests/test_flywire_brain.py</code>); raw sibling README/docs.html (regenerated below); unnamed sibling UI hunks (simTape <code>simulated</code> flag, boot-chip <code>--tabs-h</code> offset, index.html TF-copy rewording).</p>
+<p>Final gate on this tree (2026-12-21): pytest <b>1,748 passed / 0 failed / 6 skipped</b> (1,305 s); <code>ruff check .</code> <b>1,651</b> legacy findings (debt-budgeted, exit 1 by design); <code>node --check</code> on <code>static/app.js</code> + <code>static/LineChart.js</code> clean; <code>git diff --check</code> clean; fast-core ctypes parity + batch <b>23/23</b>; solo <code>:8000</code> reboot with <b>0</b> <code>/v1/models</code> 404 lines in the boot log; <code>scripts/p5_live_verify.py</code> <b>14/14</b> after the 2160 h warm replay; live lock identity verified on card + 4 explain views (identical <code>(pl-…, SELL, entry, TP, SL, 2.00:1)</code>); NEWS SIM-mode line and TOP CONTRIBUTORS present; <code>scripts/browser_check.mjs</code> 11 tabs at 390×844 with zero clipped elements, zero stuck loaders and zero page errors, screenshots visually inspected (DASH, PA, FORMULAS WHY, NEWS, MIND, DB BRAIN). The PAXG/BTC/ETH/BNB hourly tapes under <code>backtest/cache/</code> are gitignored and rehydrated with <code>scripts/fetch_binance_mirror.py</code> (GitHub mirror) whenever the workspace is rebuilt.</p></article><article><h1 class="doc-title">API_SETUP.md</h1><h3>API Setup Guide</h3>
 <h4>1. Gemini API (Primary Agent)</h4>
 <p>1. Go to https://aistudio.google.com/app/apikey</p>
 <p>2. Click &quot;Create API Key&quot;</p>
@@ -532,6 +557,7 @@ node --check static/app.js
 <li>Backup 2: CoinGecko News API (https://www.coingecko.com/en/api) — free, no key required, limited to crypto news</li>
 <li>Backup 3: RSS feed aggregation (the app parses RSS feeds from CoinDesk, CoinTelegraph, and The Block directly, no API key needed, but less structured data)</li>
 </ul>
+<p><b>News lifecycle contract.</b> Each ingested item receives its category lifetime. After that lifetime it remains in the audit table with zero impact, but it cannot contribute to aggregate impact, NIV, timeframe impact, a critical-event trigger, or evaluation. Synthetic/seed items are always display-only. PAXG relevance includes PAXG, gold, bullion, and XAU terms. <code>/api/news/{symbol}</code> and the NEWS WHY card use the same published subsystem pass.</p>
 <h4>4. Price Data API (Live Market Data)</h4>
 <p>The app uses the Binance public API for real-time price and volume data. No API key is required for public market data endpoints.</p>
 <p>Endpoints used:</p>
@@ -586,6 +612,8 @@ bash scripts/setup_local_llm.sh --status # check daemon + model
 <tr><td>`NEUPRINT_URL` / `NEUPRINT_TOKEN`</td><td>optional extra brain queries (memory only)</td></tr>
 <tr><td>`GEMINI_API_KEY`</td><td>primary agent</td></tr>
 <tr><td>`NEWSAPI_KEY`</td><td>live news (falls back to seeded stream)</td></tr>
+<tr><td>`PREDICT_SKIP_WARMUP=1`</td><td>verification only: skip the optional 90-day warm-history replay</td></tr>
+<tr><td>`PREDICT_NO_AUTO_AGENT=1`</td><td>verification only: disable automatic local-agent download attempts</td></tr>
 </table>
 <h4>7. Market-data bridges, mirrors and the hydrate workflow (optional)</h4>
 <p><b>Venue status.</b> <code>/api/health</code> → <code>market_venues</code> lists every public venue</p>
@@ -644,4 +672,23 @@ export P11_MARKET_PROXY_URL=&quot;https://your-relay.example.workers.dev/fetch&q
 <li>While the embedded model is serving, the Ollama <code>:11434</code> row and the C/C++ compiler row are hidden from the Agents panel.</li>
 <li>The <code>local model</code> chip reads <code>loading model...</code> until the first load attempt finishes, then <code>local ON</code> or <code>local error</code>.</li>
 <li><code>/api/think</code> is served from a 15 s cache with <code>X-Think-Stale</code> / <code>X-Think-Age-S</code> headers; a rebuild runs on the engine pool, never on the event loop.</li>
-</ul></article></body></html>
+</ul>
+<h4>Operations and acceptance checks</h4>
+<p>Start the normal development server with:</p>
+<pre><code>
+.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+</code></pre>
+<p>For an isolated scheduled-GRC probe, the optional warm replay and agent downloader can be disabled without changing prediction math:</p>
+<pre><code>
+PREDICT_SKIP_WARMUP=1 PREDICT_NO_AUTO_AGENT=1 \
+  .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+</code></pre>
+<p><code>GET /api/health</code> is the operational source of truth. Watch <code>busy</code>, <code>clock.fired_count</code>, <code>clock.handler_ms</code>, <code>grc_ms</code>, <code>grc_profile</code>, and <code>loop_lag_s</code>. A nonzero lag is not hidden: ≥1.5 s emits a stack dump in the server log; treat that warning as real.</p>
+<p>Useful offline gates:</p>
+<pre><code>
+.venv/bin/python -m pytest -q
+.venv/bin/ruff check .                    # debt-budgeted; nonzero until legacy findings are removed
+node --check static/app.js
+node --check static/LineChart.js
+</code></pre>
+<p>The P19 gauge regressions live in <code>tests/test_phase2c_perf.py</code>. Each registered formula is compared independently with a full formula pass under shift, scale, and numeraire transformations, and the selected-subset recompute (<code>compute_all(only=...)</code>, the fast path used by live compute) is checked identical to a full recompute. Callers that provide only the original full callback remain supported.</p></article></body></html>

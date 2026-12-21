@@ -512,3 +512,22 @@ Code at `4b555b8` (plus the footer-format commit that follows it, which touched 
 - `/api/snapshot` serves the last completed snapshot immediately and rebuilds in the background; staleness is reported in the `X-Snapshot-Stale` and `X-Snapshot-Age-S` headers.
 - Stage 8 AI: cloud keys are synchronous (15 s, exact reasons); the local model is queued after Stage 10 and its card shows `pending (Ns)` then `done`/`error`.
 - `/api/think` no longer blocks the event loop (cached, engine pool).
+
+## Final consolidation receipt — 2026-12-21 (branch `arena/cd3d9df2-p-11`)
+
+This branch absorbed the three sibling branches (`arena/e6aa7f00-p-11`, `arena/80ce9849-p-11`, `arena/83d34e39-p-11`) surgically — only audited items, no sibling README/docs were copied. Sibling work that would have reverted this branch's earlier fixes was kept out; each rejected hunk is named below.
+
+Commits on top of the Block-1…5 base (`d9b07fd`):
+
+| Commit | Step | Contents |
+|---|---|---|
+| `577b4a9` | 1 · e6aa | `app/news.py` expiry truth + PAXG terms + `_expired()` zero-impact semantics; `tests/test_news_docs11.py`; `tests/test_explain_lock_source.py` (+1 test); engine `explain_ctx` reads the tab's published `display_systems` pass; adapted P19 gauge tests in `tests/test_phase2c_perf.py` |
+| `0428f95` | 2 · 80ce | `app/cognition.py` measurement wording + 220-word note truncation; `app/explainer.py` ISC004 wraps, `_flow` trailing-period strip, `_clip` helpers, NEWS SIM-mode line when 0 live scored |
+| `e8f8037` | 3 · 83d3 | explainer TOP-CONTRIBUTORS fallback text; engine `bd` fallback to `disp.breakdown`; `static/LineChart.js` (overlap/label fixes incl. the mandatory line-713 audit fix) |
+| `3d5ce24` | 4 · UI | surgical static/ ports from all three siblings: NO LIVE VENUE banner, Top-7 stable dedupe + zero-trigger `—`, boot-pill gating + terminal WS clear, cross-TF direction, wiring-probe `pending`, Mind-withheld chip sync, vibrate gating, Settings η gutter, 390 px correlation fit, cls-name 1-char wrap |
+| `e9f5b81` | 5 fix | Top-7 dedupe block tightened so `pa7-name` stays inside the 9000-char `PA7_TF` window `tests/test_phase3_top7_deck.py` asserts |
+| `84ec5d5` | 5 fix | card `LockSnapshot` reconciled to the journal lock at the final-stage choke point — card and all four `POST /api/explain` views print one identical `(lock_id, side, entry, tp, sl, ratio)`; +2 regression tests |
+
+**Rejected / skipped (kept this branch's behavior):** 83d3 engine Hunk 1 (would drop `only=only` from `_recompute`, undoing the P19 selected-pass speedup); e6aa `compute_selected`/`_compute_ids` refactor across `app/formulas/__init__.py`, `app/physics.py`, `app/warmup.py`, `app/engine_analyse.py` (duplicates the top-5 `only=` optimization); e6aa flywire CCSv2 (this branch keeps the signed `tanh(bal·(1+lh_n))` brain contrast, pinned in `tests/test_flywire_brain.py`); raw sibling README/docs.html (regenerated below); unnamed sibling UI hunks (simTape `simulated` flag, boot-chip `--tabs-h` offset, index.html TF-copy rewording).
+
+Final gate on this tree (2026-12-21): pytest **1,748 passed / 0 failed / 6 skipped** (1,305 s); `ruff check .` **1,651** legacy findings (debt-budgeted, exit 1 by design); `node --check` on `static/app.js` + `static/LineChart.js` clean; `git diff --check` clean; fast-core ctypes parity + batch **23/23**; solo `:8000` reboot with **0** `/v1/models` 404 lines in the boot log; `scripts/p5_live_verify.py` **14/14** after the 2160 h warm replay; live lock identity verified on card + 4 explain views (identical `(pl-…, SELL, entry, TP, SL, 2.00:1)`); NEWS SIM-mode line and TOP CONTRIBUTORS present; `scripts/browser_check.mjs` 11 tabs at 390×844 with zero clipped elements, zero stuck loaders and zero page errors, screenshots visually inspected (DASH, PA, FORMULAS WHY, NEWS, MIND, DB BRAIN). The PAXG/BTC/ETH/BNB hourly tapes under `backtest/cache/` are gitignored and rehydrated with `scripts/fetch_binance_mirror.py` (GitHub mirror) whenever the workspace is rebuilt.

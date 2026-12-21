@@ -59,6 +59,8 @@ Backup options for news:
 - Backup 2: CoinGecko News API (https://www.coingecko.com/en/api) — free, no key required, limited to crypto news
 - Backup 3: RSS feed aggregation (the app parses RSS feeds from CoinDesk, CoinTelegraph, and The Block directly, no API key needed, but less structured data)
 
+**News lifecycle contract.** Each ingested item receives its category lifetime. After that lifetime it remains in the audit table with zero impact, but it cannot contribute to aggregate impact, NIV, timeframe impact, a critical-event trigger, or evaluation. Synthetic/seed items are always display-only. PAXG relevance includes PAXG, gold, bullion, and XAU terms. `/api/news/{symbol}` and the NEWS WHY card use the same published subsystem pass.
+
 ## 4. Price Data API (Live Market Data)
 
 The app uses the Binance public API for real-time price and volume data. No API key is required for public market data endpoints.
@@ -125,6 +127,8 @@ a tab is never blank. Model/env overrides: `OLLAMA_URL` (default
 | `NEUPRINT_URL` / `NEUPRINT_TOKEN` | optional extra brain queries (memory only) |
 | `GEMINI_API_KEY` | primary agent |
 | `NEWSAPI_KEY` | live news (falls back to seeded stream) |
+| `PREDICT_SKIP_WARMUP=1` | verification only: skip the optional 90-day warm-history replay |
+| `PREDICT_NO_AUTO_AGENT=1` | verification only: disable automatic local-agent download attempts |
 
 ## 7. Market-data bridges, mirrors and the hydrate workflow (optional)
 
@@ -193,3 +197,31 @@ it appears under *Actions → Run workflow*.
 - While the embedded model is serving, the Ollama `:11434` row and the C/C++ compiler row are hidden from the Agents panel.
 - The `local model` chip reads `loading model...` until the first load attempt finishes, then `local ON` or `local error`.
 - `/api/think` is served from a 15 s cache with `X-Think-Stale` / `X-Think-Age-S` headers; a rebuild runs on the engine pool, never on the event loop.
+
+## Operations and acceptance checks
+
+Start the normal development server with:
+
+```bash
+.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+For an isolated scheduled-GRC probe, the optional warm replay and agent downloader can be disabled without changing prediction math:
+
+```bash
+PREDICT_SKIP_WARMUP=1 PREDICT_NO_AUTO_AGENT=1 \
+  .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+`GET /api/health` is the operational source of truth. Watch `busy`, `clock.fired_count`, `clock.handler_ms`, `grc_ms`, `grc_profile`, and `loop_lag_s`. A nonzero lag is not hidden: ≥1.5 s emits a stack dump in the server log; treat that warning as real.
+
+Useful offline gates:
+
+```bash
+.venv/bin/python -m pytest -q
+.venv/bin/ruff check .                    # debt-budgeted; nonzero until legacy findings are removed
+node --check static/app.js
+node --check static/LineChart.js
+```
+
+The P19 gauge regressions live in `tests/test_phase2c_perf.py`. Each registered formula is compared independently with a full formula pass under shift, scale, and numeraire transformations, and the selected-subset recompute (`compute_all(only=...)`, the fast path used by live compute) is checked identical to a full recompute. Callers that provide only the original full callback remain supported.
