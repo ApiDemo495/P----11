@@ -10,14 +10,23 @@ from __future__ import annotations
 def ops_status(self) -> dict:
     """§12 ops row: degradation, vault last write, watchdog, uptime,
     build id vs remote."""
-    if not self.build_id:
+    now = time.time()
+    # Live build id: re-read `git rev-parse --short HEAD` on a short TTL
+    # so the SYSTEM → CODE row / watchdog ops panel can never show a stale
+    # commit after a git pull (kept last-good on transient git failures).
+    if (not self.build_id
+            or now - float(getattr(self, "_build_id_at", 0.0) or 0.0) > 15.0):
         try:
             import subprocess
-            self.build_id = subprocess.check_output(
+            _bid = subprocess.check_output(
                 ["git", "rev-parse", "--short", "HEAD"],
                 stderr=subprocess.DEVNULL, timeout=2).decode().strip()
+            if _bid:
+                self.build_id = _bid
         except Exception:
-            self.build_id = "unknown"
+            if not self.build_id:
+                self.build_id = "unknown"
+        self._build_id_at = now
     wd = getattr(self, "_watchdog", {}) or {}
     return {
         "degrade": self.degrade_status(),

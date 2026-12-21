@@ -515,16 +515,27 @@ async def _on_feed_tick(symbol: str, price: float, volume: float) -> None:
 # HTTP
 # ---------------------------------------------------------------------------
 def _git_commit() -> str:
+    """Live `git rev-parse --short HEAD`, TTL-cached (15 s) so a running
+    server can never display a stale commit after a git pull — never a
+    hardcoded or frozen string."""
+    now = time.time()
+    if _COMMIT_CACHE["v"] and now - _COMMIT_CACHE["at"] < 15.0:
+        return _COMMIT_CACHE["v"]
+    v = _COMMIT_CACHE["v"]
     try:
         import subprocess as _sp
         from pathlib import Path as _P
-        return _sp.run(["git", "rev-parse", "--short", "HEAD"],
-                       cwd=str(_P(__file__).parent.parent),
-                       capture_output=True, text=True, timeout=5).stdout.strip() or "?"
+        v = (_sp.run(["git", "rev-parse", "--short", "HEAD"],
+                     cwd=str(_P(__file__).parent.parent),
+                     capture_output=True, text=True,
+                     timeout=5).stdout.strip() or v or "?")
     except Exception:
-        return "?"
+        v = v or "?"
+    _COMMIT_CACHE["v"], _COMMIT_CACHE["at"] = v, now
+    return v
 
 
+_COMMIT_CACHE: dict = {"v": None, "at": 0.0}
 _COMMIT = _git_commit()
 
 
