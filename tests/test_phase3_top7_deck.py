@@ -46,7 +46,9 @@ def test_top7_deck_mount_and_headline() -> None:
 def test_top7_cards_carry_anatomy_direction_tf_tags_pill_and_bps() -> None:
     js = _read("static/app.js")
     i = js.index("const PA7_TF")
-    body = js[i:i + 9000]
+    # anchor-based slice: the renderer grew past the old fixed 9000-char
+    # window (2026-12 direction/PDL/neutral fixes) — cut at the next fn
+    body = js[i:js.index("async function loadPriceAction", i)]
     # inline SVG anatomy, one schematic per formation family
     assert "function paAnatomySvg" in js
     assert 'class="pa7-svg"' in body

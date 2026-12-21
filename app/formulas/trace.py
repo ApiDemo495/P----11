@@ -157,8 +157,9 @@ def zero_reason(fid: int, value: float, w_eff: int, hit_exception: bool = False)
 
 # Cause buckets the user asks about for every 0.00: is it a miscalc/
 # error, both sides equal, missing input, too little history, a
-# materiality gate, or an honestly-flat reading?
+# materiality gate, an event-gate abstention, or an honestly-flat reading?
 CAUSE_LABELS = {
+    "abstained": "abstained (event gate / no input)",
     "error": "error (exception/failed)",
     "equal": "both sides equal",
     "input": "input missing/thin",
@@ -177,6 +178,13 @@ def classify_zero(reason: str | None) -> str | None:
     if not reason:
         return None
     r = reason.lower()
+    # an explicit abstention is never an error — E13's "failed-breakout
+    # trap" channel name must not read as a computation failure (2026-12
+    # mandate: E13 shows "abstained", never "× error")
+    if "abstain" in r:
+        return "abstained"
+    if "failed-breakout" in r or "failed breakout" in r:
+        return "abstained"     # the trap's NAME, not a failure
     if any(k in r for k in ("exception", "failed", "nan", "mismatch",
                             "error")):
         return "error"

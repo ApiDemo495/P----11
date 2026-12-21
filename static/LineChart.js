@@ -190,16 +190,21 @@ class PriceChart {
     this.cv.addEventListener("pointermove", upd);
     this.cv.addEventListener("pointerdown", upd);
     this.cv.addEventListener("pointerleave", () => {
-      this.cross = null; this.hoverBadge = null; this.draw();
+      this.cross = null; this.hoverBadge = null; this.moreHot = false; this.draw();
     });
   }
 
   /* hover/tap hit-test over the placed badge pills: the FIRST badge
      whose rect contains the point becomes the tooltip (full detail) */
   _badgeHover(e) {
-    if (!this.badges || !this.badges.length) { this.hoverBadge = null; return; }
     const r = this.cv.getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;
+    // "+N more" edge pill: hover/tap unfolds the folded level tags
+    const m = this._moreRect;
+    this.moreHot = !!m
+      && x >= m.x - 6 && x <= m.x + m.w + 6
+      && y >= m.y - 8 && y <= m.y + m.h + 8;
+    if (!this.badges || !this.badges.length) { this.hoverBadge = null; return; }
     let hit = null;
     for (const b of this.badges) {
       if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
@@ -464,8 +469,12 @@ class PriceChart {
         g.strokeRect(xa, zt, xb - xa, zh);
         g.setLineDash([]);
         if (!spark) {
-          const mins = Math.max(
-            0, Math.round((Number(tz.t1) - Date.now()) / 60000));
+          // t-axis values are epoch SECONDS (server tape) while Date.now()
+          // is milliseconds — the old subtraction clamped to a frozen
+          // "TRIGGER ZONE · 0m". Normalise to ms so Xm is the real
+          // first-passage countdown (2026-12 mandate).
+          const t1ms = Number(tz.t1) < 1e12 ? Number(tz.t1) * 1000 : Number(tz.t1);
+          const mins = Math.max(0, Math.round((t1ms - Date.now()) / 60000));
           g.fillStyle = "rgba(150,160,255,.95)";
           g.font = "bold 9px ui-monospace,monospace";
           // keep the countdown inside the plot's X extent (it used to run
@@ -573,6 +582,20 @@ class PriceChart {
       }
     }
     const narrow = (W || 0) < 380;
+    // ── bbox collision manager (2026-12 mandate): the right edge shows
+    //    at most 3 level tags — contract levels first, then proximity to
+    //    the last price. The rest fold into a "+N more" pill that the
+    //    hover/tap machinery unfolds (this.moreHot). ──
+    const MAX_EDGE_TAGS = 3;
+    const _lastP = main.pts[main.pts.length - 1].p;
+    const _edgeAll = levels
+      .filter(L => L.p >= lo && L.p <= hi && !spark && L.label);
+    _edgeAll.sort((a, b) => (a.contract ? 0 : 1) - (b.contract ? 0 : 1)
+      || Math.abs(a.p - _lastP) - Math.abs(b.p - _lastP));
+    const _edgeN = Math.max(0, _edgeAll.length - MAX_EDGE_TAGS);
+    const _edgeOpen = _edgeN > 0 && !!this.moreHot;
+    const _edgeShow = (_edgeN > 0 && !_edgeOpen)
+      ? new Set(_edgeAll.slice(0, MAX_EDGE_TAGS)) : new Set(_edgeAll);
     // right-edge level-tag rows are recorded so overlay labels drawn later
     // can step around them ("PROPULSION · pend 0%" used to end under the
     // axis pill at the same height and print across it)
@@ -584,7 +607,7 @@ class PriceChart {
       g.setLineDash(L.dash ? [6, 4] : []);
       g.beginPath(); g.moveTo(padL, y); g.lineTo(padL + plotW, y); g.stroke();
       g.setLineDash([]); g.globalAlpha = 1;
-      if (!spark && L.label) {
+      if (!spark && L.label && _edgeShow.has(L)) {
         const ty = tagY.get(L) ?? y;
         tagRows.push({ y: ty, x: padL + plotW });
         g.font = "bold 9px ui-monospace,monospace";
@@ -600,6 +623,23 @@ class PriceChart {
         if (!compact && !narrow && !crowded(L)) { g.fillStyle = L.color; g.fillText(`${L.label} ${pcFmt(L.p, dec)}`, padL + 4, y - 3); }
         g.font = "11px ui-monospace,monospace";
       }
+    }
+    // "+N more" pill — the honest summary of folded tags, tappable/hoverable
+    this._moreRect = null;
+    if (_edgeN > 0 && !_edgeOpen) {
+      const shownYs = [..._edgeShow].map(L => tagY.get(L) ?? Y(L.p));
+      const yBase = Math.min(padT + priceH - 12,
+        (shownYs.length ? Math.max(...shownYs) : padT + 12) + 14);
+      g.font = "bold 9px ui-monospace,monospace";
+      const t = `+${_edgeN} more`;
+      const tw = Math.min(padR - 3, g.measureText(t).width + 10);
+      const tx = padL + plotW + 1;
+      g.fillStyle = "rgba(30,41,59,.95)";
+      g.fillRect(tx, yBase - 8, tw, 15);
+      g.fillStyle = "#e2e8f0";
+      g.fillText(t, tx + 4, yBase + 3);
+      g.font = "11px ui-monospace,monospace";
+      this._moreRect = { x: tx, y: yBase - 8, w: tw, h: 15 };
     }
 
     /* ── series: subtle area, then the hero stroke; gaps break the path ── */

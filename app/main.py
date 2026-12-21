@@ -27,6 +27,7 @@ from .clock import MasterClock, seconds_to_next_grc
 from .config import BACKFILL_BARS, SYMBOL_ORDER, SYMBOLS, TF_ORDER, TIMEFRAMES
 from .engine import PredictionEngine
 from .feed import MarketFeed, _family
+from .formulas import FORMULA_NAMES
 from .ledger import is_sim_row as ledger_is_sim
 
 logging.basicConfig(
@@ -1075,8 +1076,11 @@ def system_status() -> JSONResponse:
                 if isinstance(t, dict) and "value" in t]
         nz = sum(1 for t in vals if abs(t.get("value") or 0) > 1e-9)
         us = tr.get("_pass_us")
+        # 2026-12 mandate: the denominator is the REGISTRY length (F1–F44),
+        # never the shape of whatever trace this particular window produced
+        _nf = len(FORMULA_NAMES)
         row("formulas", nz > 0,
-            f"{nz}/{len(vals)} non-zero this pass"
+            f"{nz}/{_nf} non-zero this pass · F1–F{_nf}"
             + (f" · {us} µs" if us else ""),
             "ok" if nz else "warn")
     except Exception as exc:

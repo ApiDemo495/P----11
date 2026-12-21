@@ -1243,8 +1243,11 @@ class EmotionSystem:
         else:
             emos[13] = CHANNELS[13][3]
             dirs[13] = 0
+            # 2026-12 mandate: this abstention must read "abstained"/"n/a",
+            # NEVER "× error" — "failed-breakout trap" is the channel's
+            # NAME, not a computation failure.
             zero_reasons["13"] = ("no range-pierce attempt in this window — "
-                                  "failed-breakout trap not measurable")
+                                  "channel abstains (trap not measurable)")
 
         # ── E14 NEWS-PRICE CONFIRMATION vs DIVERGENCE (state) ─────────
         pol = float(news_agg.get("polarity", 0) or 0) if news_agg else 0.0
@@ -1663,6 +1666,17 @@ class EmotionSystem:
             "model": dict(MODEL),
             "dominant": dominant,
             "emotions": emos,
+            # 2026-12 mandate: the COMPARABLE reading — signed deviation
+            # from the channel's OWN neutral, span-normalized (state
+            # channels can only move ±0.5, event channels ±1.0). Same
+            # scale ``dominant.intensity`` ranks on; the UI prints THIS,
+            # so an EXTREME/ELEVATED tag can never contradict its number.
+            "emotions_dev": {
+                eid: round(
+                    (float(emos[eid]) - CHANNELS[eid][3])
+                    / ((1.0 - CHANNELS[eid][3])
+                       if CHANNELS[eid][3] == 0.0 else 0.5), 5)
+                for eid in EMO_IDS},
             "zero_reasons": zero_reasons,
             "zero_causes": _causes(zero_reasons),
             "unmeasured": sorted(unmeasured),
@@ -1790,6 +1804,7 @@ class EmotionSystem:
             "model": dict(MODEL),
             "dominant": None,
             "emotions": neutral,
+            "emotions_dev": {eid: 0.0 for eid in EMO_IDS},
             "zero_reasons": zr,
             "zero_causes": _causes(zr),
             "directions": {eid: 0 for eid in EMO_IDS},

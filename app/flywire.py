@@ -894,7 +894,9 @@ class FlyWireBrain:
         step("flywire", fly_ok, detail,
              self.load_ms or round((time.perf_counter() - t0) * 1000, 1))
         absent = not fly_ok
-        step("absent", True if not absent else True,
+        # 2026-12 mandate: the row LABEL is STATUS (the row reports the
+        # brain's state); "ABSENT" duplicated the detail it labels.
+        step("status", True if not absent else True,
              ("BRAIN ABSENT — vote withheld, retrying in 60 s"
               if absent else "connectome loaded — vote live"))
         self.steps = steps

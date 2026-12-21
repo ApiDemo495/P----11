@@ -264,18 +264,25 @@ def test_sim_route_never_fetches_a_real_quote_for_the_delta():
 
 
 # ── Phase-2A: WHY TP/SL MATH from the active call's own tuple ────────────
-def test_tp_sl_block_buy_invariant_prints_actual_ratio():
+def test_tp_sl_block_buy_invariant_prints_contract_ratio():
     from app.explainer import _tp_sl_block
 
     block = _tp_sl_block({
         "direction": 1, "entry": 100.0, "price": 100.0, "atr": 2.0,
         "confidence": 0.5,
-        "tps": [{"k": 1, "minutes": 5, "level": 110.0}],
+        "tps": [{"k": 1, "minutes": 10, "level": 105.0},
+                {"k": 2, "minutes": 20, "level": 107.0},
+                {"k": 3, "minutes": 30, "level": 109.0},
+                {"k": 4, "minutes": 40, "level": 110.0}],
         "sl": 95.0, "ratio": 2.0,
     })
-    # (110-100)/(100-95) = 2.00 — computed, not the claimed 2.0
-    assert "ACTUAL ratio TP:SL = 2.00" in block
+    # (110-100)/(100-95) = 2.00 — computed from the sealed pair, not the
+    # claimed 2.0; named for the contract's horizon rung (TP4 · 40m)
+    assert "CONTRACT ratio TP4 (40m):SL = 2.00" in block
     assert "claimed number" in block
+    # interim R at the first tracked rung: (105-100)/(100-95) = 1.00
+    assert "TP1 (10m) interim R = 1.00" in block
+    assert "ACTUAL ratio" not in block
 
 
 def test_tp_sl_block_sell_invariant():
@@ -284,10 +291,14 @@ def test_tp_sl_block_sell_invariant():
     block = _tp_sl_block({
         "direction": -1, "entry": 100.0, "price": 100.0, "atr": 2.0,
         "confidence": 0.5,
-        "tps": [{"k": 1, "minutes": 5, "level": 90.0}],
+        "tps": [{"k": 1, "minutes": 10, "level": 95.0},
+                {"k": 2, "minutes": 20, "level": 93.0},
+                {"k": 3, "minutes": 30, "level": 91.0},
+                {"k": 4, "minutes": 40, "level": 90.0}],
         "sl": 105.0,
     })
-    assert "ACTUAL ratio TP:SL = 2.00" in block   # 10 / 5
+    assert "CONTRACT ratio TP4 (40m):SL = 2.00" in block   # 10 / 5
+    assert "TP1 (10m) interim R = 1.00" in block
 
 
 def test_tp_sl_block_refuses_a_pair_that_does_not_bracket_entry():
@@ -297,12 +308,16 @@ def test_tp_sl_block_refuses_a_pair_that_does_not_bracket_entry():
     block = _tp_sl_block({
         "direction": 1, "entry": 68_000.0, "price": 68_000.0, "atr": 500.0,
         "confidence": 0.6,
-        "tps": [{"k": 1, "minutes": 5, "level": 68_400.0}],
+        "tps": [{"k": 1, "minutes": 10, "level": 68_200.0},
+                {"k": 2, "minutes": 20, "level": 68_300.0},
+                {"k": 3, "minutes": 30, "level": 68_350.0},
+                {"k": 4, "minutes": 40, "level": 68_400.0}],
         "sl": 284_272.32,
     })
     assert "no ratio printed" in block
     assert "do not bracket entry" in block
-    assert "ACTUAL ratio" not in block
+    assert "CONTRACT ratio" not in block
+    assert "interim R" not in block
 
 
 def test_explain_ctx_uses_one_tuple_from_the_active_call():

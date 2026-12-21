@@ -122,8 +122,8 @@
       <div id="an-result" class="an-result"></div>
     </div>
     <!-- HOLD POLICY — 5 assets × 5 timeframes = 25 cells.
-         One ▶ ANALYSE click arms THAT cell's tf-minute timer (22/44/
-         130/247 min); while it counts down this cell refuses new
+         One ▶ ANALYSE click arms THAT cell's tf-minute timer (40/60/
+         130/247/360 min); while it counts down this cell refuses new
          predictions and every other cell stays free.  Each card shows
          the certified tier, the measured every-window win rate, the
          Wilson confidence bound, the held side + era position with
@@ -139,7 +139,7 @@
     <!-- PART-1: 25-cell continuous non-abstaining WR matrix heatmap —
          walk-forward OOS from /api/continuous-matrix; every cell is a
          button that switches the dashboard to that asset + TF. -->
-    <div class="panel-h" style="margin:10px 2px 6px">CONTINUOUS WR MATRIX — 25 cells
+    <div class="panel-h" style="margin:10px 2px 6px">CONTINUOUS WR MATRIX (1h) — 25 cells
       <span class="dim" id="cm-dash-meta">loading matrix…</span></div>
     <div class="panel" style="padding:8px 10px">
       <div id="cm-dash" class="cm-wrap"><span class="dim">loading continuous matrix…</span></div>
@@ -199,7 +199,7 @@
       <div id="link-panel"><div class="dim pad">measuring…</div></div>
     </div>
     <div class="panel">
-      <div class="panel-h">BACKTEST — intraday ladder · real win rates <span class="dim" id="bt-meta"></span>
+      <div class="panel-h">BACKTEST — INTRADAY LADDER (15m) · real win rates <span class="dim" id="bt-meta"></span>
         <span class="dim" style="color:var(--red);font-size:10px">after-cost EV measured NEGATIVE (audit LEDGER.md) — informational, not an edge</span></div>
       <div id="bt-panel"><div class="dim pad">no real backtest yet — runs automatically where Binance is reachable</div></div>
     </div>
@@ -268,7 +268,7 @@
 
   <!-- ═══ VIEW: EMOTION ═══ -->
   <section class="view" id="view-emotion">
-    <div class="tab-head"><div class="tab-title">EMOTION ENGINE — 22 channels <span class="dim" id="em-scope"></span></div><span id="em-live" class="live-dot">○ LIVE</span></div>
+    <div class="tab-head"><div class="tab-title">EMOTION ENGINE — 21 scored + E22 composite <span class="dim" id="em-scope"></span></div><span id="em-live" class="live-dot">○ LIVE</span></div>
     <div class="panel" id="em-dom-panel">
       <div class="panel-h">DOMINANT NOW — biggest channel on this window</div>
       <div id="em-age" class="dim" style="font-size:11px;margin:2px 0 4px"></div>
@@ -286,7 +286,7 @@
 
   <!-- ═══ VIEW: PHYSICS ═══ -->
   <section class="view" id="view-physics">
-    <div class="tab-head"><div class="tab-title">PHYSICS ENGINE — P1–P21 + P22 <span class="dim" id="ph-scope"></span></div><span id="ph-live" class="live-dot">○ LIVE</span></div>
+    <div class="tab-head"><div class="tab-title">PHYSICS ENGINE — P1–P22 (P22 UFP) <span class="dim" id="ph-scope"></span></div><span id="ph-live" class="live-dot">○ LIVE</span></div>
     <div class="panel">
       <div class="panel-h">Confidence multipliers (feed the 0.35 floor)</div>
       <div id="ph-mult" class="kv-row"></div>
@@ -420,7 +420,7 @@
       <div id="br-anatomy"><div class="dim">loading…</div></div>
       <div class="panel-h" style="margin-top:10px">LATEST READ-OUT — the pass the engine used</div>
       <div id="br-readout"><div class="dim">loading…</div></div>
-      <div class="panel-h" style="margin-top:10px">STRONGEST POPULATION PATHWAYS — signed |W| sums</div>
+      <div class="panel-h" style="margin-top:10px">STRONGEST POPULATION PATHWAYS — signed ΣW sums</div>
       <div id="br-pathways"><div class="dim">loading…</div></div>
       <div class="panel-h" style="margin-top:10px">FORMULA CHANNELS × POPULATIONS — net drive (ON − OFF at x=+1)</div>
       <div id="br-chan-matrix"><div class="dim">loading…</div></div>
@@ -532,7 +532,7 @@
     <div class="panel" id="seed-banner"><div class="dim pad">24h warm-history seed: checking…</div></div>
     <!-- PART-1: the same 25-cell matrix in History — W/L, net bp and
          max-losing-streak heatmaps beside the Dashboard's WR% grid. -->
-    <div class="panel-h" style="margin:10px 2px 6px">CONTINUOUS MATRIX — W/L · net bp · streak
+    <div class="panel-h" style="margin:10px 2px 6px">CONTINUOUS MATRIX (1h) — W/L · net bp · streak
       <span class="dim" id="cm-hist-meta">walk-forward OOS · abstention OFF</span></div>
     <div class="panel" style="padding:8px 10px">
       <div id="cm-hist" class="cm-wrap"><span class="dim">loading continuous matrix…</span></div>
@@ -554,7 +554,7 @@
       <div class="panel-h">SETTLEMENT LEDGER — completed-bar outcomes · ambiguous excluded · realized prediction-lock accuracy
         <span class="dim" id="led-live" style="float:right"></span></div>
       <div id="ledger-panel"><div class="dim">loading…</div></div>
-      <div class="panel-h" style="margin-top:14px">HINDSIGHT RE-GRADING · cadence 4h (22/44 min) · daily (130/247/360 min)</div>
+      <div class="panel-h" style="margin-top:14px">HINDSIGHT RE-GRADING · cadence 4h (40/60 min) · daily (130/247/360 min)</div>
       <div id="hindsight-panel"><div class="dim">loading…</div></div>
       <div class="panel-h" style="margin-top:14px">META-COMBINER · UNIFIED EVIDENCE LEDGER · PREDICTABILITY</div>
       <div id="meta-panel"><div class="dim">loading…</div></div>

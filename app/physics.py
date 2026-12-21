@@ -651,7 +651,10 @@ def p04_qtpb(sc: Scene) -> tuple[float, dict]:
     q_down = tunnel(down)
     value = q_up - q_down
     return value, {"q_up": round(q_up, 4), "q_down": round(q_down, 4),
-                   "barrier_up": up, "barrier_down": down,
+                   # published barrier levels carry 2–4 decimals (2026-12)
+                   "barrier_up": (round(up, 4) if up is not None else None),
+                   "barrier_down": (round(down, 4)
+                                    if down is not None else None),
                    "energy": round(e_current, 6)}
 
 

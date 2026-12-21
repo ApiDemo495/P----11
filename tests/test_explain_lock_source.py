@@ -23,13 +23,13 @@ def _engine_with(lock_rows: list[dict], tmp_path):
     engine.last_result[("BTC", "tf2")] = {
         "direction": 1, "entry": 59446.76, "sl": 59410.35, "tp": 59930.0,
         "atr": 36.0, "confidence": 0.55,
-        "tps": [{"k": 1, "minutes": 120, "level": 59930.0}],
+        "tps": [{"k": 1, "minutes": 60, "level": 59930.0}],
     }
     return engine
 
 
 SELL_LOCK = {
-    "id": "pl-50dd1099eab4", "symbol": "BTC", "tf": "tf2", "minutes": 120,
+    "id": "pl-50dd1099eab4", "symbol": "BTC", "tf": "tf2", "minutes": 60,
     "direction": -1, "entry": 59453.28105, "sl": 60277.130726,
     "tp": 57805.581699, "confidence": 0.7248, "status": "open",
     "created_at": 1797682474.9,
@@ -59,8 +59,10 @@ def test_lock_overrides_periodic_card_in_all_four_why_blocks(tmp_path):
         assert "57805.58" in block, view          # TP
         assert "59446.76" not in block, view      # periodic entry gone
         assert "59410.35" not in block, view      # periodic SL gone
-        m = re.search(r"ACTUAL ratio TP:SL = ([\d.]+)", block)
-        assert m and abs(float(m.group(1)) - 2.0) < 0.01, view
+        m = re.search(r"CONTRACT ratio TP4 \((\d+)m\):SL = ([\d.]+)", block)
+        assert m and abs(float(m.group(2)) - 2.0) < 0.01, view
+        assert int(m.group(1)) in (40, 60, 130, 247, 360), view   # real horizon
+        assert re.search(r"TP1 \(\d+m\) interim R = -?[\d.]+", block), view
 
 
 def test_no_open_lock_falls_back_to_labelled_periodic_card(tmp_path):

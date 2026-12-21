@@ -5,6 +5,8 @@ equal the explainer's ratio and the snapshot's own label for BUY and SELL.
 """
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from app.lock_snapshot import LockSnapshot, tp_warnings
@@ -45,7 +47,12 @@ def test_explainer_ratio_equals_snapshot_ratio(pair):
            "entry": pair["entry"], "tp": pair["tp"], "sl": pair["sl"],
            "tps": [{"k": 1, "minutes": 60, "level": pair["tp"]}]}
     text = _tp_sl_block(ctx)
-    assert f"ACTUAL ratio TP:SL = {snap.ratio():.2f}" in text
+    # the CONTRACT pair's measured ratio, named for the horizon rung
+    assert f"CONTRACT ratio TP4 (60m):SL = {snap.ratio():.2f}" in text
+    assert "ACTUAL ratio" not in text
+    # and the first tracked rung's interim R (derived from the sealed pair)
+    m = re.search(r"TP1 \((\d+)m\) interim R = (-?[\d.]+)", text)
+    assert m and int(m.group(1)) > 0, text
 
 
 # ── 2. locked vs live R:R, drift warning, 0.01 BTC preview ─────────────

@@ -136,8 +136,16 @@ def _tp_sl_block(ctx: dict) -> str:
     and print the cycle's claimed ratio — "SL 284272.32 on side long",
     "ratio 2.0" over an actual ≈0.10. Now the numbers come from one
     tuple, the side invariant is asserted (SL < entry < TP for BUY,
-    TP < entry < SL for SELL), and only the ACTUAL ratio is printed —
-    an inconsistent pair prints no ratio at all rather than a fiction.
+    TP < entry < SL for SELL), and only the sealed CONTRACT pair's own
+    measured ratio is printed — an inconsistent pair prints no ratio at
+    all rather than a fiction.
+
+    Naming (2026-12 mandate): the line is the CONTRACT ratio of the
+    horizon rung against the stop — ``CONTRACT ratio TP4 (40m):SL = X.XX``
+    — plus the first tracked rung's interim R — ``TP1 (10m) interim R =
+    Y.YY``. Both numbers come from one ``LockSnapshot`` built from
+    (lock_id, side, entry, tp, sl) — same number as the card header and
+    the chart. The old "ACTUAL ratio TP:SL" wording is gone.
 
     Source (2026-12): when an analyse lock exists for the asset/tf,
     ctx carries the newest analyse lock's sealed levels (source == "analyse lock")
@@ -159,7 +167,7 @@ def _tp_sl_block(ctx: dict) -> str:
             f"({ctx.get('lock_status') or 'status n/a'}): "
             f"side {side}, sealed entry {_fmt(entry, 2)}, "
             f"TP {_fmt(ctx.get('tp'), 2)}, SL {_fmt(sl, 2)} "
-            f"(levels as sealed; ratio below is the actual TP:SL)")
+            f"(levels as sealed; ratio below is the sealed CONTRACT pair)")
     elif atr and entry and tps:
         lines.append(
             f"TP/SL MATH — side {side}: every sub-target is "
@@ -174,32 +182,56 @@ def _tp_sl_block(ctx: dict) -> str:
             try:
                 sl_f = float(sl)
                 entry_f = float(entry)
-                tp_f = float(tps[0].get("level") or ctx.get("tp") or 0.0)
-            except (TypeError, ValueError):
+                tp_f = float(tps[-1].get("level") or ctx.get("tp") or 0.0)
+            except (TypeError, ValueError, IndexError):
                 sl_f = entry_f = tp_f = 0.0
             # Phase-3 (1): on a locked card the TP is the LOCK's own TP, not
-            # the first sub-target; the ratio comes from one LockSnapshot
-            # built from (lock_id, side, entry, tp, sl) — same number as
-            # the card header and the chart.
+            # a sub-target; the ratio comes from one LockSnapshot built from
+            # (lock_id, side, entry, tp, sl) — same number as the card
+            # header and the chart.
             if from_lock and ctx.get("tp"):
                 tp_f = float(ctx.get("tp"))
+            # horizon-window label minutes (40/60/130/247/360): the lock's
+            # own window, else the ladder's horizon rung
+            mins_h = None
+            try:
+                if from_lock and tps:
+                    mins_h = int(tps[0].get("minutes") or 0) or None
+                elif tps:
+                    mins_h = int(tps[-1].get("minutes") or 0) or None
+            except (TypeError, ValueError):
+                mins_h = None
             from app.lock_snapshot import LockSnapshot as _LS
             _snap = _LS.build(lock_id=ctx.get("lock_id"),
                               side=("BUY" if direction > 0 else "SELL"),
-                              entry=entry_f, tp=tp_f, sl=sl_f) \
-                if direction else None
+                              entry=entry_f, tp=tp_f, sl=sl_f,
+                              minutes=mins_h) if direction else None
             ordered = (sl_f < entry_f < tp_f if direction > 0
                        else tp_f < entry_f < sl_f if direction < 0
                        else None)
             if ordered and _snap is not None:
-                actual = _snap.ratio()
                 tail = ("from the active lock's sealed levels" if from_lock
                         else "from this call's own entry/TP/SL")
+                # TP1 interim R: from the projected ladder when the card
+                # carries one (preview), else re-derived through the
+                # contract ladder from the sealed pair (lock cards).
+                _interim = ""
+                try:
+                    if (not from_lock) and len(tps) >= 2:
+                        _interim = _snap.interim_r_text(
+                            tp1_level=float(tps[0].get("level") or 0),
+                            tp1_minutes=int(tps[0].get("minutes") or 0))
+                    else:
+                        _interim = _snap.interim_r_text()
+                except (TypeError, ValueError):
+                    _interim = ""
                 lines.append(
                     f"  SL → {_fmt(sl_f, 2)}  (1 × ATR from entry, "
                     f"tightened by dynamic level placement when a "
-                    f"fractal boundary sits closer) — ACTUAL ratio "
-                    f"TP:SL = {actual:.2f} {tail} (not a claimed number)")
+                    f"fractal boundary sits closer) — "
+                    f"{_snap.contract_ratio_text()} {tail} "
+                    f"(not a claimed number)"
+                    + (f"; {_interim}" if _interim else ""))
             else:
                 lines.append(
                     f"  ⚠ levels do not bracket entry for side {side} "
@@ -243,10 +275,16 @@ def fallback(view: str, symbol: str, tf: str, ctx: dict) -> str:
         parts.append(_tp_sl_block(ctx))
         return "\n".join(parts)
     if v == "emotion":
-        _flow = str(ctx.get("flow") or "").strip().rstrip(".")
+        # REASONING dedup (2026-12): the emotion narrative (ctx.flow ==
+        # em.narrative) is printed VERBATIM by the EMOTION tab's Reasoning
+        # panel — repeating it here made the user read every sentence
+        # twice. The WHY view keeps the numbers + the interpretation and
+        # points at the Reasoning panel for the narrative itself.
         return "\n".join([
             (head + f"CERC {_fmt(ctx.get('cerc'))} (aggregate "
-             f"{_fmt(ctx.get('aggregate'))}), {_flow}."),
+             f"{_fmt(ctx.get('aggregate'))})."),
+            ("REASONING: the emotion narrative is in the EMOTION tab's "
+             "Reasoning panel (not repeated here)."),
             ("WHAT IT MEANS: CERC is the net emotion flow — positive = "
              "greed/fomo side in control, negative = fear side. It "
              "modulates confidence ±15% and NEVER sets the direction."),

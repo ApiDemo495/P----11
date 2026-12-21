@@ -132,6 +132,7 @@ const fmtSig = (v) => {
    significant digit — up to 6 decimals, then exponent. True zero prints
    0.00. Use for every human-facing near-zero. */
 const ZCAUSE = {
+  abstained: "abstained",
   error: "✗ error", equal: "＝ both sides equal", input: "input missing",
   history: "needs history", materiality: "materiality gate",
   flat: "computed flat",
@@ -232,9 +233,16 @@ document.addEventListener("DOMContentLoaded", () => {
       $("#boot-overlay")?.classList.add("gone");
       // Only an active, non-terminal analysis earns a floating pill.
       // A late timer must never resurrect it after phase=live.
-      const active = S.snap?.phase === "analysis"
-        && Number(S.snap?.analysis?.remaining_s ?? 0) > 0;
-      $("#boot-chip")?.classList.toggle("hidden", !active);
+      const _rem = Number(S.snap?.analysis?.remaining_s ?? 0);
+      const active = S.snap?.phase === "analysis" && _rem > 0;
+      const _chip = $("#boot-chip");
+      if (_chip) {
+        _chip.classList.toggle("hidden", !active);
+        // never show the frozen "⏳ analysis …" placeholder — the pill
+        // carries the same live countdown as the boot card
+        if (active) _chip.textContent =
+          `⏳ analysis ${Math.floor(_rem / 60)}:${String(Math.floor(_rem % 60)).padStart(2, "0")} — details`;
+      }
     }
   }, 15000);
   $("#boot-dismiss")?.addEventListener("click", () => {
@@ -1308,9 +1316,12 @@ async function loadExplain(view, force) {
     });
     box.textContent = out.text || "(no explanation)";
     const src = $("#ex-src-" + view);
+    // 2026-12 mandate: when the text is the deterministic fallback the
+    // banner says exactly that — never "PULLING MODEL…" (a pull in
+    // progress does not make THIS text an LLM output)
     if (src) src.textContent = (out.cached ? "cached · " : "") +
       (out.source === "qwen2.5-coder" ? "🧠 qwen2.5-coder:3b (local)" :
-       "local fallback · model: " + (out.model_status || "starting…"));
+       "LOCAL DETERMINISTIC (no LLM active)");
     return out;
   } catch (e) {
     box.textContent = "explain failed: " + e.message;
@@ -1931,6 +1942,12 @@ function lockRrRows(res, a) {
   const risk = Math.abs(s.entry - s.sl);
   if (!(risk > 0)) return "";
   const ratio = Math.abs(s.tp - s.entry) / risk;
+  // CONTRACT wording (2026-12 mandate): the card names the pair for the
+  // contract's horizon rung and shows the first rung's interim R — both
+  // strings come from the server's ONE LockSnapshot, never typed here.
+  const contractRow = (s.contract_ratio_text || s.interim_r_text)
+    ? `<div class="kv"><span>contract pair</span><b>${esc(s.contract_ratio_text || "")}${s.interim_r_text ? ` <span class="dim" style="font-size:11px">· ${esc(s.interim_r_text)}</span>` : ""}</b></div>`
+    : "";
   const spot = a && Number(a.price) > 0 ? Number(a.price) : null;
   const rLive = spot != null ? sign * (s.tp - spot) / (sign * (spot - s.sl)) : null;
   const QTY = 0.01;
@@ -1947,7 +1964,8 @@ function lockRrRows(res, a) {
   const stale = res.levels_trusted === false
     ? ` <span class="acc-warn" style="font-size:11px">⚠ STALE levels — re-analyse before acting</span>` : "";
   const toggle = `<label class="dim" style="font-size:11px"><input type="checkbox" id="tp1-warn-toggle" ${tp1WarnOn() ? "checked" : ""}> warn when TP1 &lt; 1.0R</label>`;
-  return `<div class="kv"><span>R:R — locked vs live</span><b>TF-TP · ${ratio.toFixed(2)}R full `
+  return contractRow
+    + `<div class="kv"><span>R:R — locked vs live</span><b>TF-TP · ${ratio.toFixed(2)}R full `
     + `<span class="dim" style="font-size:11px">locked entry ${px(s.entry)}</span>`
     + ` · ${rLive != null ? `<span title="live spot ${px(spot)}">${rLive.toFixed(2)}R live</span>` : "live —"}`
     + `${warn}${stale}</b></div>`
@@ -3607,6 +3625,13 @@ function renderRail() {
     }
     led("#led-brain", bc.kind === "ok", bc.kind === "build");
     if (bc.kind === "absent") led("#led-brain", false, false);
+    // rail LED tooltip: FlyWire-live vs Mind-withheld must be tellable
+    // apart from the LED alone (2026-12 mandate)
+    const _bled = $("#led-brain");
+    if (_bled) _bled.title = _brainWithheldFlag && (lb?.ready || bc.kind === "ok")
+      ? "FlyWire live · withheld from Mind working memory"
+      : bc.kind === "ok" ? "FlyWire live"
+      : bc.text;
     const bchip = $("#brain-chip");
     if (bchip) {
       bchip.textContent = "🧠 " + bc.text;
@@ -3763,7 +3788,7 @@ function renderWhy() {
         <span class="vote ${cnt(tk.physics).startsWith("0/") ? "" : "pos"}" title="physics mechanisms with coverage">physics ${cnt(tk.physics)}</span>
         <span class="vote ${cnt(tk.hedge).startsWith("0/") ? "" : "pos"}" title="hedge legs non-zero">hedge ${cnt(tk.hedge)}</span>
         <span class="vote ${tk.news?.aggregate?.on ? "pos" : ""}" title="news aggregate this window">news ${tk.news?.aggregate?.on ? "✓ on" : "○ off"}</span>
-        <span class="vote ${tk.brain?.flywire?.on ? "pos" : ""}" title="FlyWire connectome vote">brain ${tk.brain?.flywire?.ready ? (tk.brain.flywire.on ? "✓ on" : "○ flat") : "absent"}</span>
+        <span class="vote ${tk.brain?.flywire?.on ? "pos" : ""}" title="${tk.brain?.flywire?.ready ? ((S.lastThink?.working_memory?.withheld || []).some(w => String(w?.source || "") === "brain") ? "FlyWire live · withheld from Mind working memory" : (tk.brain.flywire.on ? "FlyWire live · vote live this window" : "FlyWire live · flat this window (no opinion)")) : "FlyWire not ready — vote absent"}">brain ${tk.brain?.flywire?.ready ? (tk.brain.flywire.on ? "✓ on" : "○ flat") : "absent"}</span>
       </div>
       <div class="dim">formulas ✗ this window: ${esc(offF)} — per-item ticks live in FORMULAS / EMOTION / PHYSICS.</div>
     </div>` : "";
@@ -4321,6 +4346,24 @@ async function loadFormulas() {
       <div class="kv"><span>CCI adjusted</span><b>${fmt(s.cci_adjusted, 4)}</b></div>
       <div class="kv"><span>base confidence</span><b>${fmt(bd.base_confidence, 4)}</b></div>
       <div class="kv"><span>final confidence</span><b>${fmt(s.confidence, 4)} ${s.confidence > 0.35 ? "✓" : ""}</b></div>
+      ${(() => {
+        // 2026-12 mandate: a BASE→FINAL jump like 0.0572 → 0.8422 (14.7×)
+        // must be TRACEABLE on the card — print the published chain step
+        // by step (and every later rescale) instead of two bare numbers.
+        const b0 = bd.base_confidence ?? s.confidence_base_snr;
+        const f0 = s.confidence;
+        const ratio = (b0 > 0 && f0 != null) ? f0 / b0 : null;
+        const chain = s.published_chain || s.confidence_chain || [];
+        const steps = chain.map(st =>
+          `<div class="kv"><span>S${st.step} ${esc(st.label || "")}</span><b>${fmt(st.value, 4)} <span class="dim" style="font-size:10px">${esc(st.detail || "")}</span></b></div>`).join("");
+        const rescale = [
+          s.adv_conf_mult != null ? `<div class="kv"><span>advanced-layer rescale</span><b>×${fmt(s.adv_conf_mult, 4)} <span class="dim" style="font-size:10px">${esc(s.adv_conf_mult_rule || "")}</span></b></div>` : "",
+          s.confidence_modulator != null ? `<div class="kv"><span>modulator (bounded)</span><b>${fmt(s.confidence_modulator, 4)}</b></div>` : "",
+        ].join("");
+        return (ratio != null && (ratio > 1.5 || ratio < 0.67))
+          ? `<div class="kv"><span>base → final</span><b class="acc-warn">×${fmt(ratio, 2)} — every factor below</b></div>${steps}${rescale}`
+          : (steps ? `${steps}${rescale}` : "");
+      })()}
       <div class="kv"><span>direction</span><b>${s.direction > 0 ? "▲ BULL" : s.direction < 0 ? "▼ BEAR" : "● FLAT"}</b></div>
       <div class="kv"><span>verdict</span><b>${verdictOf(s, bd)}</b></div>`;
     const contribs = {};
@@ -4351,9 +4394,13 @@ async function loadFormulas() {
       const _flatWhy = (raw === 0 && hist.length > 2
         && hist.every(v => Math.abs(v - hist[0]) < 1e-12))
         ? `reading identical across the last ${hist.length} passes — the tape feature this formula reads did not change (flat input, not a dead formula)` : "";
-      const zeroChip = (ft?.zero_reason || _flatWhy)
-        ? `<span class="chip chip-warn" title="why it is 0">${ft?.zero_cause ? (ZCAUSE[ft.zero_cause] || ft.zero_cause) + " · " : ""}0 · ${ft?.zero_reason || _flatWhy}</span>` : "";
-      const tickOn = contribs[fid] ? Math.abs(contribs[fid].contribution) >= 1e-5 : null;
+      // 2026-12 mandate: the 0.000 treatment is IDENTICAL for every
+      // formula (F43 used to show nothing while F18/F32–35/F41 showed a
+      // chip) — an exact 0.000 ALWAYS carries a chip + reason.
+      const zeroChip = (raw === 0 || ft?.zero_reason || _flatWhy)
+        ? `<span class="chip chip-warn" title="why it is 0">${ft?.zero_cause ? (ZCAUSE[ft.zero_cause] || ft.zero_cause) + " · " : ""}0 · ${ft?.zero_reason || _flatWhy || "computed — exactly 0.000 this window (abstains from the CCI sum)"}</span>` : "";
+      const tickOn = contrib != null ? Math.abs(contrib) >= 1e-5
+        : (raw === 0 ? false : null);
       const tickChip = tickOn === null ? "" :
         `<span class="chip ${tickOn ? "chip-ok" : "chip-err"}" title="${tickOn ? "contributed to this window's CCI" : "did not contribute (flat or zero this window)"}">${tickOn ? "✓ tick" : "✗ no tick"}</span>`;
       const dc = ft?.double_check;
@@ -4429,13 +4476,21 @@ async function loadFormulas() {
               + `<span class="dim"> n${est.n}${est.exact ? "" : est.smoothed ? " · thin" : " · ±" + est.span}</span></td>`;
           }).join("");
           const cur = (fv.raw?.[fid] ?? core[fid]);
-          const tOn = contribs[fid] ? Math.abs(contribs[fid].contribution) >= 1e-5 : null;
+          // 2026-12 mandate: the ✓/✗ on 0.000 is IDENTICAL for every
+          // formula — a zero reading is a uniform "✗" (abstained), never
+          // a missing mark that reads as different treatment
+          const _c = contribs[fid]?.contribution;
+          const tOn = _c != null ? Math.abs(_c) >= 1e-5
+            : (cur === 0 ? false : null);
           const tk = tOn === null ? "–" : tOn ? "✓" : "✗";
           return `<tr><td title="${tOn ? "contributed this window" : tOn === null ? "no reading" : "did not contribute"}">${tk} F${fid} ${(fv.names?.[fid] || "")}</td><td>${fx(cur, 3)}</td>${tds}</tr>`;
         }).join("");
+        const _fwdEmpty = !(fwd.buckets && Object.keys(fwd.buckets).length)
+          && !(fwd.buckets_rep && Object.keys(fwd.buckets_rep).length);
         fwEl.innerHTML = `<table class="fwd-table"><thead><tr><th>formula ✓/✗</th><th>now</th>
           ${TF.map(tf => `<th>${tf} P(up)</th>`).join("")}</tr></thead>
           <tbody>${rows}</tbody></table>
+          ${_fwdEmpty ? `<div class="hint acc-warn">tf1–tf5 P(up) are empty — no settled or replay-seeded windows yet. Hydrate the ledger first: <code>python scripts/ingest_massive_history.py --profile standard</code> (or <b>DATA STORE → Ingest</b>), then <code>python backtest/wr_matrix.py --out-dir backtest/out/hydrated</code> — the next boot seeds the replay buckets and these columns fill (tagged <b>replay-seeded</b>, never mixed into live counts).</div>` : ""}
           <div class="hint">Forward P(up) is a walked-forward frequency from this ledger. n≥30 in the exact reading bucket → plain %; below that the reading is POOLED with neighbouring buckets (±0.5 then ±1.0) and marked, and if the whole table is still thin the cell shows a Laplace-smoothed (up+1)/(n+2) frequency tagged <b>thin</b> — never an unexplained dash. Cells with no live-settled rows fall back to grading buckets seeded from the hydrated 1h cache, tagged <b>replay-seeded</b> (separate rows — never mixed into live-settled counts). Current value beside it: superposition (§2.8).</div>`;
       }
     } catch (e) { console.warn("forward/flat:", e); }
@@ -4682,7 +4737,7 @@ async function loadEmotion() {
       </div>
       ${em.features ? `<div class="kv-row"><div class="kv"><span>measured features (tape only — never the signal, G-3)</span>
         <b>samples ${em.features.samples ?? "—"} · vol-z ${fmt(em.features.vol_z, 3)} · climax ×${fmt(em.features.climax_ratio, 2)} · violence gate ${fmt(em.features.violence_gate, 2)} · streak ${em.features.window_streak ?? "—"}</b></div></div>` : ""}
-      <div class="hint">21 model channels feed the CERC composite (E22). <b>Net emotion</b> is the sign-weighted mean of the channels that express a direction (Σ wᵢeᵢdᵢ / Σ wᵢeᵢ, ∈ −1…+1): a split crowd reads near zero while the breadth line shows the split. The spec's raw CERC agreement sum is shown beside it unchanged and drives the ±15 % confidence modulator (never the direction, advice §5.1). Circles: conic ring = |value − that channel's own neutral|, border = direction; hover a circle for its citation.</div>
+      <div class="hint">21 scored + E22 composite. <b>Net emotion</b> is the sign-weighted mean of the channels that express a direction (Σ wᵢeᵢdᵢ / Σ wᵢeᵢ, ∈ −1…+1): a split crowd reads near zero while the breadth line shows the split. The spec's raw CERC agreement sum is shown beside it unchanged and drives the ±15 % confidence modulator (never the direction, advice §5.1). Circles: the ring value is the signed deviation from that channel's OWN neutral (span-normalized — state channels can only move ±0.5), so the number and the EXTREME/ELEVATED tag always agree; border = direction; hover a circle for its citation.</div>
       <div class="kv-grid" style="margin:8px 0">
         <div class="kv"><span>RETAIL emotion (herd/crowd/news channels)</span><b>${em.retail ? `${em.retail.score >= 0 ? "+" : ""}${fmt(em.retail.score, 3)} · ${esc(em.retail.label)}` : "—"}</b></div>
         <div class="kv"><span>HEDGE / smart-money emotion (absorption/divergence)</span><b>${em.hedge ? `${em.hedge.score >= 0 ? "+" : ""}${fmt(em.hedge.score, 3)} · ${esc(em.hedge.label)}` : "—"}</b></div>
@@ -4699,16 +4754,33 @@ async function loadEmotion() {
       }
     }
     const channelMeta = em.model?.channels || null;
+    // state channels sit at a 0.5 neutral (event channels at 0.0) — the
+    // fallback MUST mirror app/emotion.py CHANNELS or a cached payload
+    // measures E6–E11 against the wrong zero
+    const _STATE_IDS = new Set([2, 6, 7, 8, 9, 10, 11, 14, 17, 18, 19]);
     for (let i = 1; i <= 22; i++) {
-      const v = em.emotions?.[i] ?? 0;
-      const dir = em.directions?.[i] ?? 0;
+      // E22 is the CERC composite — it prints the SAME number as the CERC
+      // row (2026-12: "21 scored + E22 composite"), never a phantom 22nd
+      // channel reading
+      const _composite = i === 22;
+      const v = _composite ? (em.cerc ?? 0) : (em.emotions?.[i] ?? 0);
+      const dir = _composite ? Math.sign(v) : (em.directions?.[i] ?? 0);
       const cell = $("#ec-" + i);
       const meta = channelMeta?.[String(i)];
       // channels do NOT share a neutral point: the Ekman basics sit at 0.0,
       // the affect/state channels at 0.5. Everything below is measured
       // against the channel's OWN neutral (server-sent).
-      const neutral = meta?.neutral ?? (i >= 6 && i <= 11 ? 0.0 : 0.5);
-      const dev = Math.abs(v - neutral);
+      const neutral = _composite ? 0.0
+        : (meta?.neutral ?? (_STATE_IDS.has(i) ? 0.5 : 0.0));
+      // 2026-12 mandate: the COMPARABLE reading — signed, span-normalized
+      // deviation from the channel's own neutral (server-sent
+      // ``emotions_dev``). E11 raw +0.14 sits −0.72 off its 0.5 neutral
+      // while E18 raw +0.77 sits only +0.54 off — printing raw states made
+      // the EXTREME tag look arbitrary ("+0.14 EXTREME beside +0.77
+      // ELEVATED"). The ring prints the deviation the tag measures.
+      const dv = _composite ? v
+        : (em.emotions_dev?.[i] ?? (v - neutral) / (neutral === 0.0 ? 1.0 : 0.5));
+      const dev = Math.abs(dv);
       cell.className = "em-cell " + (dir > 0 ? "bullish" : dir < 0 ? "bearish" : "");
       // an exact 0.00 is an EVENT gate, not a dead channel — say why
       const zr = em.zero_reasons?.[String(i)] || em.zero_reasons?.[i];
@@ -4734,11 +4806,14 @@ async function loadEmotion() {
       const ring = $(".em-ring", cell);
       ring.style.setProperty("--p", `${clamp(dev * 100, 0, 100)}%`);
       const _unm = (em.unmeasured || []).map(String).includes(String(i));
-      $("i", ring).textContent = _unm ? "n/a" : (v >= 0 ? "+" : "") +
-        (v === 0 ? "0.00" : fx(v, 2));   //0.004 must print0.004, not 0.00
+      $("i", ring).textContent = _unm ? "n/a" : (dv >= 0 ? "+" : "") +
+        (dv === 0 ? "0.00" : fx(dv, 2));   //0.004 must print0.004, not 0.00
       const tag = $(".em-tag", cell);
       let label = "NEUTRAL";
-      if (Math.abs(v) < 0.05) label = "NEUTRAL";   // Phase-4: |v|<0.05 is never EXTREME/ELEVATED
+      // thresholds on the SAME signed deviation the ring prints — a tag
+      // can never contradict its own number (Phase-4: |dev|<0.05 is never
+      // EXTREME/ELEVATED)
+      if (dev < 0.05) label = "NEUTRAL";
       else if (dev > 0.35) label = "EXTREME"; else if (dev > 0.15) label = "ELEVATED";
       if (_unm) label = "n/a";
       tag.textContent = label; tag.className = "em-tag " + label;
@@ -4798,7 +4873,7 @@ async function loadPhysics() {
         const e = est[k];
         const nums = Object.entries(e).filter(([kk, vv]) => kk !== "derivation" && !(["D2", "d1_slope", "kyle_lambda"].includes(kk) && Object.keys(e).some(x => x.endsWith("_bps"))))
           .map(([kk, vv]) => `${kk} ${Array.isArray(vv)
-            ? vv.map(x => x == null ? "—" : typeof x === "boolean" ? (x ? "✓" : "✗") : typeof x === "string" ? esc(x) : fmt(x, 5)).join(",")
+            ? vv.map(x => x == null ? "—" : typeof x === "boolean" ? (x ? "✓" : "✗") : typeof x === "string" ? esc(x) : fmt(x, 5)).join(", ")
             : (vv == null ? "—" : typeof vv === "string" ? esc(vv) : typeof vv === "boolean" ? (vv ? "✓" : "✗") : fmt(vv, 5))}`)
           .join(" · ");
         const _lam0 = k === "maxent" && e.lambda1 === 0 && e.lambda2 === 0;
@@ -4815,6 +4890,11 @@ async function loadPhysics() {
       card.className = "card";
       let extra = "";
       if (p === 1 && det.p1) extra = `<div class="logic">predicted ${px(det.p1.p_predicted)} · σ ${fmt(det.p1.sigma_q, 1)} · Q ${fmt(det.p1.confidence_q, 2)}</div>`;
+      if (p === 4 && det.p4) {
+        // barrier levels print at 2–4 decimals (2026-12 mandate)
+        const d4 = det.p4;
+        extra = `<div class="logic">Q↑ ${fmt(d4.q_up, 4)} · Q↓ ${fmt(d4.q_down, 4)} · barrier↑ ${d4.barrier_up != null ? fmt(d4.barrier_up, 3) : "—"} · barrier↓ ${d4.barrier_down != null ? fmt(d4.barrier_down, 3) : "—"}</div>`;
+      }
       if (p === 15 && det.p15) {
         const d15 = det.p15;
         extra = `<div class="logic">Doppler ${fmt(d15.doppler, 3)} · β ${fmt(d15.beta, 4)} · leader ${esc(String(d15.leader || "—"))} · momentum ${fmt(d15.momentum_raw, 3)} · ${d15.blueshift ? "blueshift (approaching)" : "redshift (receding)"}</div>`;
@@ -4913,11 +4993,22 @@ async function loadNews() {
       if (liveNiv !== undefined) pushNiv(liveNiv);
       else if (h1 && h1.niv !== undefined) pushNiv(h1.niv);
     } catch (e) { /* status optional */ }
-    const _nwItems = `${S.symbol} · ${d.source || ""} · ${d.count ?? (d.items || []).length} items`
-      + ((d.items_scored ?? null) === 0
-        ? " · SIM mode: synthetic news excluded from scoring (0 scored)"
-        : (d.items_scored != null
-          ? ` · ${d.items_scored} scored${d.simulated_items ? ` · ${d.simulated_items} synthetic listed, never scored` : ""}` : ""));
+    // 2026-12 mandate: the header counts the ORIGINS exactly — synthetic
+    // items are labelled sim/seed (never "live"), and a synthetic-only
+    // feed reads `0 live · X BTC sim · Y seed total`.
+    const _items = d.items || [];
+    const _liveN = _items.filter(x => !x.synthetic
+      && !["sim", "seed"].includes(String(x.source || ""))).length;
+    const _simN = _items.filter(x => String(x.source) === "sim").length;
+    const _seedN = _items.filter(x => String(x.source) === "seed").length;
+    const _synthOnly = _liveN === 0 && (_simN + _seedN) > 0;
+    const _nwItems = _synthOnly
+      ? `0 live · ${_simN} ${S.symbol} sim · ${_items.length - _liveN} seed total`
+      : `${S.symbol} · ${d.source || ""} · ${d.count ?? _items.length} items`
+        + ((d.items_scored ?? null) === 0
+          ? " · SIM mode: synthetic news excluded from scoring (0 scored)"
+          : (d.items_scored != null
+            ? ` · ${d.items_scored} scored${d.simulated_items ? ` · ${d.simulated_items} synthetic listed, never scored` : ""}` : ""));
     $("#nw-scope").textContent = _nwItems;
     const cats = d.categories || {};
     // §5.1 the AGGREGATE row is the horizon-weighted mean of the four TF
@@ -4929,9 +5020,9 @@ async function loadNews() {
     }).join("") +
       `<div class="kv"><span>aggregate <span class="dim">h-weighted</span></span>` +
       `<b style="color:${aggImp >= 0 ? "var(--green)" : "var(--red)"}">${fmt(aggImp, 4)}</b></div>
-      <div class="kv"><span>polarity <span class="dim">live${d.as_of ? " " + new Date(d.as_of * 1000).toLocaleTimeString() : ""}</span></span><b>${fmt(d.polarity, 4)}</b></div>
+      <div class="kv"><span>polarity <span class="dim">${_synthOnly ? "sim" : "live"}${d.as_of ? " " + new Date(d.as_of * 1000).toLocaleTimeString() : ""}</span></span><b>${fmt(d.polarity, 4)}</b></div>
       ${d.pass_snapshot ? `<div class="kv"><span>polarity <span class="dim">last analysis pass${d.pass_snapshot.as_of ? " " + new Date(d.pass_snapshot.as_of * 1000).toLocaleTimeString() : ""}</span></span><b>${fmt(d.pass_snapshot.polarity, 4)}</b></div>` : ""}
-      <div class="kv"><span>NIV live <span class="dim">decayed</span></span>` +
+      <div class="kv"><span>NIV ${_synthOnly ? "sim" : "live"} <span class="dim">decayed</span></span>` +
       `<b>${fmt((d.live || {}).niv_live ?? d.niv, 4)}` +
       ` <span class="dim">base ${fmt((d.live || {}).niv_base ?? d.niv, 4)}</span></b></div>`;
     const tb = $("#nw-table tbody"); tb.innerHTML = "";
@@ -4943,7 +5034,7 @@ async function loadNews() {
       const tr = document.createElement("tr");
       tr.innerHTML = `
         <td>${new Date((it.ts || 0) * 1000).toLocaleTimeString()}</td>
-        <td style="font-family:inherit">${esc(it.headline)}</td>
+        <td style="font-family:inherit">${it.synthetic ? `<span class="chip ${it.source === "seed" ? "chip-warn" : "chip-err"}" title="synthetic item — never scored as live">${it.source === "seed" ? "seed" : it.source === "sim" ? "sim" : "offline"}</span> ` : ""}${esc(it.headline)}</td>
         <td class="tier-${tier}">${tier} ${fmt(it.reliability, 2)}</td>
         <td>${it.category}${cat.weight != null ? ` <span class="dim">×${fmt(cat.weight, 2)}</span>` : ""}</td>
         <td style="color:${it.sentiment >= 0 ? "var(--green)" : "var(--red)"}">${it.sentiment >= 0 ? "+" : ""}${fmt(it.sentiment, 2)}</td>
@@ -5289,7 +5380,7 @@ async function loadBrains() {
               ${Object.entries(an.sides || {}).filter(([k]) => k && k !== "?").slice(0, 3)
                 .map(([k, n]) => `<div class="kv"><span>side ${esc(k)}</span><b>${n.toLocaleString()}</b></div>`).join("")}
             </div>
-            <div class="hint">cell_class × cell_class summed |W| (log colour) — ${S.dbShowAll ? "all non-zero classes" : "top 10 classes"} · ALPN reach: ${["Kenyon_Cell", "CX"].map(k => `${esc(k)} ${an.alpn_reach?.[k] ? `${an.alpn_reach[k].pct}% of ${an.alpn_reach[k].n.toLocaleString()} neurons` : "n/a"}`).join(" · ")} · <button type="button" id="db-show-all" class="feed-chip" style="cursor:pointer">${S.dbShowAll ? "show top 10" : "show all"}</button></div>
+            <div class="hint">cell_class × cell_class SUMMED |W| (log colour) — ${S.dbShowAll ? "all non-zero classes" : "top 10 classes"} · ALPN reach: ${["Kenyon_Cell", "CX"].map(k => `${esc(k)} ${an.alpn_reach?.[k] ? `${an.alpn_reach[k].pct}% of ${an.alpn_reach[k].n.toLocaleString()} neurons` : "n/a"}`).join(" · ")} · <button type="button" id="db-show-all" class="feed-chip" style="cursor:pointer">${S.dbShowAll ? "show top 10" : "show all"}</button></div>
             <div style="overflow-x:auto"><table class="blk-matrix"><tr><th></th>${keep.map(c => `<th class="cls-name" title="${esc(c)}">${esc(c)}</th>`).join("")}</tr>
               ${matrix.map((row, r) => `<tr><th class="cls-name" title="${esc(keep[r])}">${esc(keep[r])}</th>${row.map(cellv).join("")}</tr>`).join("")}
             </table></div>
@@ -7079,9 +7170,11 @@ const PA7_TF = {
 function paAnatomySvg(ev) {
   // One schematic per formation family — never a stock icon: the card
   // must show WHAT the pattern is (gap, break, wedge, sweep…).
-  const bull = (ev.direction || 0) >= 0;
-  const up = bull ? "#22c55e" : "#ef4444";
-  const dim = bull ? "#14532d" : "#7f1d1d";
+  // direction 0 is NEUTRAL (grey) — never BULL-green (2026-12 mandate).
+  const d0 = Number(ev.direction || 0);
+  const bull = d0 > 0;
+  const up = d0 > 0 ? "#22c55e" : d0 < 0 ? "#ef4444" : "#94a3b8";
+  const dim = d0 > 0 ? "#14532d" : d0 < 0 ? "#7f1d1d" : "#1e293b";
   const t = String(ev.type || "").toUpperCase();
   const pat = String(ev.pattern || ev.detail || "").toLowerCase();
   const g = (children) =>
@@ -7106,9 +7199,9 @@ function paAnatomySvg(ev) {
     // swing path breaking a level
     return g(`
       <line x1="10" y1="34" x2="122" y2="34" stroke="#64748b" stroke-dasharray="4 3"/>
-      <polyline points="10,52 34,44 52,50 74,36 92,${bull ? 18 : 46} 122,${bull ? 12 : 52}"
+      <polyline points="10,52 34,44 52,50 74,36 92,${d0 > 0 ? 18 : 46} 122,${d0 > 0 ? 12 : 52}"
         fill="none" stroke="${up}" stroke-width="2"/>
-      <circle cx="92" cy="${bull ? 18 : 46}" r="3.5" fill="${up}"/>
+      <circle cx="92" cy="${d0 > 0 ? 18 : 46}" r="3.5" fill="${up}"/>
       <text x="66" y="14" fill="${up}" font-size="9" text-anchor="middle">BOS</text>`);
   }
   if (t === "TRENDLINE" || /wedge|triangle|channel|pennant|flag/.test(pat)) {
@@ -7142,7 +7235,7 @@ function paAnatomySvg(ev) {
     <rect x="77" y="18" width="6" height="46" fill="${up}"/>
     <line x1="10" y1="58" x2="122" y2="58" stroke="#334155"/>
     <text x="66" y="12" fill="${up}" font-size="9" text-anchor="middle">${
-      bull ? "BULL" : "BEAR"}</text>`);
+      d0 > 0 ? "BULL" : d0 < 0 ? "BEAR" : "NEUTRAL"}</text>`);
 }
 
 // Readable form of sources.agreement — a map of source label to
@@ -7218,7 +7311,17 @@ function renderPaTop7(r) {
   }
   const tfm = PA7_TF[r.tf] || { binance: r.tf, tv: r.tf };
   box.innerHTML = top.map((e, i) => {
-    const bull = (e.direction || 0) >= 0;
+    // 2026-12 mandate: direction 0 (PDL/PDH/equal pools) is NEUTRAL and
+    // must NEVER take the BULL colour — and a prior-day low that price
+    // has fallen below is overhead resistance: its title reads
+    // "broken PDL (overhead)", never "▲ BULL prior-day low".
+    const dir0 = Number(e.direction || 0);
+    const _nmAll = `${e.kind || ""} ${e.pattern || ""} ${e.detail || ""}`;
+    const isPdl = /prior-day low/i.test(_nmAll) && !/sweep/i.test(_nmAll);
+    const lvl0 = Number(e.level);
+    const brokenPdl = isPdl && cur != null && lvl0 > 0 && cur < lvl0;
+    const bull = dir0 > 0 && !brokenPdl;
+    const bear = dir0 < 0;
     const pill = (e.step2_ok || (e.status || "").startsWith("VERIFIED"))
       ? `<span class="pa7-pill ok">VERIFIED (2/2)</span>`
       : `<span class="pa7-pill forming">FORMING (1/2)</span>`;
@@ -7231,11 +7334,11 @@ function renderPaTop7(r) {
       dist = `${((trig - cur) / cur * 10000).toFixed(1)} bps`;
     }
     const stamp = e.confirmed_utc || e.created_utc || "—";
-    return `<div class="pa7-card ${bull ? "bull" : "bear"}" ` +
+    return `<div class="pa7-card ${bull ? "bull" : bear ? "bear" : "flat"}" ` +
       `data-sym="${r.symbol}" data-tf="${r.tf}">` +
       `<div class="pa7-top">` +
       `<span class="pa7-idx">#${i + 1}</span>` +
-      `<span class="pa7-dir">${bull ? "▲ BULL" : "▼ BEAR"}</span>` +
+      `<span class="pa7-dir">${brokenPdl ? "broken PDL (overhead)" : bull ? "▲ BULL" : bear ? "▼ BEAR" : "● NEUTRAL"}</span>` +
       `<span class="pa7-badge">Binance ${tfm.binance} · TradingView ${tfm.tv}</span>` +
       `</div>` +
       `<div class="pa7-body">${paAnatomySvg(e)}` +
@@ -7382,9 +7485,15 @@ async function loadPriceAction() {
       `<span class="kv">total ${c.total || 0}</span>` +
       `<span class="kv">generated ${r.generated_at ? new Date(r.generated_at * 1000).toLocaleTimeString() : ""}</span>`;
     const src = r.sources || {};
-    $("#pa-src").textContent =
-      `sources: ${src.a || ""} · ${src.b || ""}` +
-      (src.agreement ? ` · ${paAgreementText(src.agreement)}` : "");
+    // 2026-12 mandate: the sources line never implies live venues when
+    // data_mode is not LIVE — non-live reads its own honest text.
+    const _dm = S.snap?.feed?.data_mode
+      || (S.feedSimulated || (r.tape && r.tape.simulated) ? "SIM_OPT_IN" : "LIVE");
+    const _paSrc = document.getElementById("pa-src");
+    if (_paSrc) _paSrc.textContent = _dm === "LIVE"
+      ? `sources: ${src.a || ""} · ${src.b || ""}` +
+        (src.agreement ? ` · ${paAgreementText(src.agreement)}` : "")
+      : `data mode ${_dm} — computed on the ${_dm === "SIM_OPT_IN" ? "simulated" : _dm === "CACHED_ARCHIVE" ? "cached-archive" : "non-live"} tape, not live venues`;
     drawPaChart(r);
     drawPaStructChart(r, sym, tf);   // Part 6: OB/FVG/swings/sweep/trigger overlays
   } catch (e) {
@@ -7442,12 +7551,18 @@ function renderBoot(snap) {
   }
   // Finished (countdown at 0) or no longer analysing: the pill must clear
   // at once instead of showing "⏳ analysis 0:00" until the next phase flip.
-  const _remDone = Number(snap.analysis?.remaining_s ?? 0) <= 0;
+  const _rem = Number(snap.analysis?.remaining_s ?? 0);
+  const _remDone = _rem <= 0;
   if (S.bootDismissed) {          // user chose the dashboard; never re-block
     ov.classList.add("gone");
     if (chip) {
       if (_remDone) chip.classList.add("hidden");
-      else { chip.classList.remove("hidden"); chip.textContent = `⏳ analysis ${$("#boot-clock")?.textContent || ""} — details`; }
+      // the pill countdown comes from THIS snapshot, never from a stale
+      // #boot-clock node (frozen-text bug)
+      else {
+        chip.classList.remove("hidden");
+        chip.textContent = `⏳ analysis ${Math.floor(_rem / 60)}:${String(Math.floor(_rem % 60)).padStart(2, "0")} — details`;
+      }
     }
     return;
   }

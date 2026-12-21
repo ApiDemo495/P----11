@@ -349,8 +349,9 @@ def test_visibility_sync_and_flat_fixes():
     # robust chart range (percentile) + clamped labels
     lc = (ROOT / "static" / "LineChart.js").read_text()
     assert "q90" in js and "padR = spark ? 2 : 62" in lc  # empirical fan quantiles (p10–p90) + right price axis
-    # emotion cells print small-but-real values (0.004 ≠ 0.00)
-    assert "fx(v, 2)" in js
+    # emotion cells print small-but-real values (0.004 ≠ 0.00) — the ring
+    # prints the span-normalized deviation (dv) via the same fx() formatter
+    assert "fx(dv, 2)" in js and "0.004 must print" in js
     # physics strip: cause tag + why in title/hint
     assert "m.cause" in js and "[${esc(m.cause)}]" in js
     # depth pass exists (flatty fix)

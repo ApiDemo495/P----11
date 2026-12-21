@@ -44,10 +44,14 @@ class LockSnapshot:
     entry: float
     tp: float
     sl: float
+    #: horizon (contract TP4) window length in minutes — 40/60/130/247/360;
+    #: None when the caller has no timeframe. Labels only, never math.
+    minutes: int | None = None
 
     # ── construction ────────────────────────────────────────────────
     @classmethod
-    def build(cls, *, lock_id, side, entry, tp, sl) -> LockSnapshot | None:
+    def build(cls, *, lock_id, side, entry, tp, sl,
+              minutes=None) -> LockSnapshot | None:
         """Return a snapshot, or None when the levels do not form a valid
         trade (wrong side ordering, non-positive prices, zero risk)."""
         sign = _side_sign(side)
@@ -58,9 +62,13 @@ class LockSnapshot:
             return None
         if sign < 0 and not (s > e > t):
             return None
+        try:
+            m = int(minutes) if minutes else None
+        except (TypeError, ValueError):
+            m = None
         return cls(lock_id=(str(lock_id) if lock_id else None),
                    side="BUY" if sign > 0 else "SELL",
-                   entry=e, tp=t, sl=s)
+                   entry=e, tp=t, sl=s, minutes=m)
 
     # ── geometry (always from the three prices) ─────────────────────
     @property
@@ -78,6 +86,66 @@ class LockSnapshot:
     def ratio_label(self) -> str:
         """e.g. ``2.00:1`` — derived, never typed in."""
         return f"{self.ratio():.2f}:1"
+
+    # ── contract wording (labels only; numbers stay derived) ─────────
+    def contract_label(self) -> str:
+        """``TP4 (40m)`` — the contract's horizon rung. Every timeframe
+        carries 4 targets (TIMEFRAMES[*]["targets"]), so the sealed
+        (entry, tp, sl) pair is always the TP4 trade; ``minutes`` names
+        the horizon window (40/60/130/247/360)."""
+        return f"TP4 ({int(self.minutes)}m)" if self.minutes else "TP4"
+
+    def contract_ratio_text(self) -> str:
+        """``CONTRACT ratio TP4 (40m):SL = 1.61`` — the sealed pair's own
+        measured ratio, named for the contract rung it belongs to."""
+        return (f"CONTRACT ratio {self.contract_label()}:SL = "
+                f"{self.ratio():.2f}")
+
+    def interim_r_text(self, tp1_level: float | None = None,
+                       tp1_minutes: int | None = None) -> str:
+        """``TP1 (10m) interim R = 0.53`` — the R multiple at the first
+        tracked rung. With no explicit rung given, the TP1 level is
+        re-derived from the sealed pair through the contract ladder
+        (``contracts.build_ladder`` — the same fractions the rungs are
+        sealed with), so the number matches the card's Rung 1 row."""
+        level = _finite_pos(tp1_level)
+        m1 = tp1_minutes
+        if level is None:
+            try:
+                from .contracts import build_ladder
+                targets = self._targets()
+                if targets and len(targets) >= 2:
+                    rungs = build_ladder(self.entry, self.sign, self.tp,
+                                         targets)
+                    if rungs:
+                        level = float(rungs[0]["level"])
+                        m1 = m1 or int(rungs[0].get("minutes") or 0)
+            except Exception:                # noqa: BLE001 — label fallback
+                level = None
+        if level is None:
+            return ""
+        if not m1:
+            try:
+                targets = self._targets()
+                m1 = int(targets[0]) if targets else None
+            except Exception:                # noqa: BLE001 — label fallback
+                m1 = None
+        tag = f"TP1 ({int(m1)}m)" if m1 else "TP1"
+        return f"{tag} interim R = {self.r_of(level):.2f}"
+
+    def _targets(self) -> list[int]:
+        """The contract's 4 target minutes for this horizon (pure lookup)."""
+        if not self.minutes:
+            return []
+        try:
+            from .config import TIMEFRAMES
+            for spec in TIMEFRAMES.values():
+                tg = list(spec.get("targets") or [])
+                if tg and int(tg[-1]) == int(self.minutes):
+                    return [int(x) for x in tg]
+        except Exception:                    # noqa: BLE001, S110 — label lookup
+            pass
+        return []
 
     def r_of(self, price: float) -> float:
         """Signed R-multiple of ``price`` against the LOCKED stop distance."""
@@ -124,7 +192,10 @@ class LockSnapshot:
     def to_dict(self, spot: float | None = None) -> dict:
         d = {"lock_id": self.lock_id, "side": self.side, "entry": self.entry,
              "tp": self.tp, "sl": self.sl, "ratio": round(self.ratio(), 4),
-             "ratio_label": self.ratio_label()}
+             "ratio_label": self.ratio_label(),
+             "minutes": self.minutes,
+             "contract_ratio_text": self.contract_ratio_text(),
+             "interim_r_text": self.interim_r_text()}
         if spot is not None:
             d["spot"] = float(spot)
             d["r_live"] = (None if self.r_live(spot) is None

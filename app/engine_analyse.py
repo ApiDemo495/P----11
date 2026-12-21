@@ -1640,7 +1640,8 @@ async def _analyse_body(self, job: dict) -> None:
                 _snap_obj = (_LSnap.build(
                     lock_id=(locked_call or {}).get("lock_id"),
                     side=("BUY" if int(direction or 0) > 0 else "SELL"),
-                    entry=entry_used, tp=_pub_tp, sl=_pub_sl)
+                    entry=entry_used, tp=_pub_tp, sl=_pub_sl,
+                    minutes=TIMEFRAMES[tf]["minutes"])
                     if int(direction or 0) in (1, -1) else None)
                 final["lock_snapshot"] = (_snap_obj.to_dict(spot=price)
                                           if _snap_obj is not None else None)

@@ -138,9 +138,9 @@ def test_five_step_verification_and_absence():
     b.last_error = "no cache"
     steps = b.verify()
     names = [s["step"] for s in steps]
-    assert "cache" in names and "flywire" in names and "absent" in names
+    assert "cache" in names and "flywire" in names and "status" in names
     assert all("ms" in s or s["step"].startswith("neuprint") or
-               s["step"] == "absent" for s in steps)
+               s["step"] == "status" for s in steps)
     chip = b.chip()
     assert chip["kind"] == "absent" and "brain offline" in chip["text"]
     # vote withheld, fusion weight 0 (engine helper)
