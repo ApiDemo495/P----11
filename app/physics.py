@@ -1827,3 +1827,6 @@ def p27_travel_time(scene: "Scene", target_bps: float) -> tuple[float, dict]:
 # thermo, elasticity, Boltzmann, potential, diffusion) lives in
 # app/physics_blocks.py and is artifact-gated by
 # backtest/results/physics_search.json — measured before it may speak.
+# Re-exported here so the engine reads one module.
+from .physics_blocks import (ARTIFACT, BLOCKS, DEFAULT_MARGIN, blocks,  # noqa: F401
+                             load_artifact, vote)  # noqa: E402,F401
