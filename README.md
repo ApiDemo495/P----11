@@ -533,3 +533,20 @@ Commits on top of the Block-1…5 base (`d9b07fd`):
 **Rejected / skipped (kept this branch's behavior):** 83d3 engine Hunk 1 (would drop `only=only` from `_recompute`, undoing the P19 selected-pass speedup); e6aa `compute_selected`/`_compute_ids` refactor across `app/formulas/__init__.py`, `app/physics.py`, `app/warmup.py`, `app/engine_analyse.py` (duplicates the top-5 `only=` optimization); e6aa flywire CCSv2 (this branch keeps the signed `tanh(bal·(1+lh_n))` brain contrast, pinned in `tests/test_flywire_brain.py`); raw sibling README/docs.html (regenerated below); unnamed sibling UI hunks (simTape `simulated` flag, boot-chip `--tabs-h` offset, index.html TF-copy rewording).
 
 Final gate on this tree (2026-12-21): pytest **1,748 passed / 0 failed / 6 skipped** (1,305 s); `ruff check .` **1,651** legacy findings (debt-budgeted, exit 1 by design); `node --check` on `static/app.js` + `static/LineChart.js` clean; `git diff --check` clean; fast-core ctypes parity + batch **23/23**; solo `:8000` reboot with **0** `/v1/models` 404 lines in the boot log; `scripts/p5_live_verify.py` **14/14** after the 2160 h warm replay; live lock identity verified on card + 4 explain views (identical `(pl-…, SELL, entry, TP, SL, 2.00:1)`); NEWS SIM-mode line and TOP CONTRIBUTORS present; `scripts/browser_check.mjs` 11 tabs at 390×844 with zero clipped elements, zero stuck loaders and zero page errors, screenshots visually inspected (DASH, PA, FORMULAS WHY, NEWS, MIND, DB BRAIN). The PAXG/BTC/ETH/BNB hourly tapes under `backtest/cache/` are gitignored and rehydrated with `scripts/fetch_binance_mirror.py` (GitHub mirror) whenever the workspace is rebuilt.
+
+## Data lake & tape honesty (2026-12)
+
+Real bars land in a local SQLite lake (`data/market_store/lake.db`, gitignored \u2014 never committed):
+
+```bash
+.venv/bin/python scripts/ingest_massive_history.py --dry-run            # print the plan, write nothing
+.venv/bin/python scripts/ingest_massive_history.py --profile standard   # 3 months spot+futures (deep 12, max 36)
+```
+
+Every artefact is checksum-verified with a manifest row; downloads resume
+and land atomically; offline runs print `SKIP` per artefact and exit 0
+without fabricating a bar. Caps: `P11_MAX_HIST_MONTHS`, `P11_DISK_CAP_GB`
+(default 2 GB). The tape state is authoritative \u2014 `LIVE` only with a
+named venue and a real tick \u226460 s old; otherwise `CONNECTING`,
+`CACHED_ARCHIVE`, opt-in `SIMULATED TAPE` (`P11_ALLOW_SIM=1`), or `OFFLINE`
+(`GET /api/data/status`). Full detail: `API_SETUP.md` \u00a78.

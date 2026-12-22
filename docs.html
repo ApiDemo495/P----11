@@ -502,7 +502,20 @@ node --check static/app.js
 <tr><td>`84ec5d5`</td><td>5 fix</td><td>card `LockSnapshot` reconciled to the journal lock at the final-stage choke point — card and all four `POST /api/explain` views print one identical `(lock_id, side, entry, tp, sl, ratio)`; +2 regression tests</td></tr>
 </table>
 <p><b>Rejected / skipped (kept this branch&#x27;s behavior):</b> 83d3 engine Hunk 1 (would drop <code>only=only</code> from <code>_recompute</code>, undoing the P19 selected-pass speedup); e6aa <code>compute_selected</code>/<code>_compute_ids</code> refactor across <code>app/formulas/__init__.py</code>, <code>app/physics.py</code>, <code>app/warmup.py</code>, <code>app/engine_analyse.py</code> (duplicates the top-5 <code>only=</code> optimization); e6aa flywire CCSv2 (this branch keeps the signed <code>tanh(bal·(1+lh_n))</code> brain contrast, pinned in <code>tests/test_flywire_brain.py</code>); raw sibling README/docs.html (regenerated below); unnamed sibling UI hunks (simTape <code>simulated</code> flag, boot-chip <code>--tabs-h</code> offset, index.html TF-copy rewording).</p>
-<p>Final gate on this tree (2026-12-21): pytest <b>1,748 passed / 0 failed / 6 skipped</b> (1,305 s); <code>ruff check .</code> <b>1,651</b> legacy findings (debt-budgeted, exit 1 by design); <code>node --check</code> on <code>static/app.js</code> + <code>static/LineChart.js</code> clean; <code>git diff --check</code> clean; fast-core ctypes parity + batch <b>23/23</b>; solo <code>:8000</code> reboot with <b>0</b> <code>/v1/models</code> 404 lines in the boot log; <code>scripts/p5_live_verify.py</code> <b>14/14</b> after the 2160 h warm replay; live lock identity verified on card + 4 explain views (identical <code>(pl-…, SELL, entry, TP, SL, 2.00:1)</code>); NEWS SIM-mode line and TOP CONTRIBUTORS present; <code>scripts/browser_check.mjs</code> 11 tabs at 390×844 with zero clipped elements, zero stuck loaders and zero page errors, screenshots visually inspected (DASH, PA, FORMULAS WHY, NEWS, MIND, DB BRAIN). The PAXG/BTC/ETH/BNB hourly tapes under <code>backtest/cache/</code> are gitignored and rehydrated with <code>scripts/fetch_binance_mirror.py</code> (GitHub mirror) whenever the workspace is rebuilt.</p></article><article><h1 class="doc-title">API_SETUP.md</h1><h3>API Setup Guide</h3>
+<p>Final gate on this tree (2026-12-21): pytest <b>1,748 passed / 0 failed / 6 skipped</b> (1,305 s); <code>ruff check .</code> <b>1,651</b> legacy findings (debt-budgeted, exit 1 by design); <code>node --check</code> on <code>static/app.js</code> + <code>static/LineChart.js</code> clean; <code>git diff --check</code> clean; fast-core ctypes parity + batch <b>23/23</b>; solo <code>:8000</code> reboot with <b>0</b> <code>/v1/models</code> 404 lines in the boot log; <code>scripts/p5_live_verify.py</code> <b>14/14</b> after the 2160 h warm replay; live lock identity verified on card + 4 explain views (identical <code>(pl-…, SELL, entry, TP, SL, 2.00:1)</code>); NEWS SIM-mode line and TOP CONTRIBUTORS present; <code>scripts/browser_check.mjs</code> 11 tabs at 390×844 with zero clipped elements, zero stuck loaders and zero page errors, screenshots visually inspected (DASH, PA, FORMULAS WHY, NEWS, MIND, DB BRAIN). The PAXG/BTC/ETH/BNB hourly tapes under <code>backtest/cache/</code> are gitignored and rehydrated with <code>scripts/fetch_binance_mirror.py</code> (GitHub mirror) whenever the workspace is rebuilt.</p>
+<h4>Data lake &amp; tape honesty (2026-12)</h4>
+<p>Real bars land in a local SQLite lake (<code>data/market_store/lake.db</code>, gitignored \u2014 never committed):</p>
+<pre><code>
+.venv/bin/python scripts/ingest_massive_history.py --dry-run            # print the plan, write nothing
+.venv/bin/python scripts/ingest_massive_history.py --profile standard   # 3 months spot+futures (deep 12, max 36)
+</code></pre>
+<p>Every artefact is checksum-verified with a manifest row; downloads resume</p>
+<p>and land atomically; offline runs print <code>SKIP</code> per artefact and exit 0</p>
+<p>without fabricating a bar. Caps: <code>P11_MAX_HIST_MONTHS</code>, <code>P11_DISK_CAP_GB</code></p>
+<p>(default 2 GB). The tape state is authoritative \u2014 <code>LIVE</code> only with a</p>
+<p>named venue and a real tick \u226460 s old; otherwise <code>CONNECTING</code>,</p>
+<p><code>CACHED_ARCHIVE</code>, opt-in <code>SIMULATED TAPE</code> (<code>P11_ALLOW_SIM=1</code>), or <code>OFFLINE</code></p>
+<p>(<code>GET /api/data/status</code>). Full detail: <code>API_SETUP.md</code> \u00a78.</p></article><article><h1 class="doc-title">API_SETUP.md</h1><h3>API Setup Guide</h3>
 <h4>1. Gemini API (Primary Agent)</h4>
 <p>1. Go to https://aistudio.google.com/app/apikey</p>
 <p>2. Click &quot;Create API Key&quot;</p>
@@ -615,6 +628,9 @@ bash scripts/setup_local_llm.sh --status # check daemon + model
 <tr><td>`NEWSAPI_KEY`</td><td>live news (falls back to seeded stream)</td></tr>
 <tr><td>`PREDICT_SKIP_WARMUP=1`</td><td>verification only: skip the optional 90-day warm-history replay</td></tr>
 <tr><td>`PREDICT_NO_AUTO_AGENT=1`</td><td>verification only: disable automatic local-agent download attempts</td></tr>
+<tr><td>`P11_ALLOW_SIM=1`</td><td>opt in to the labelled `SIMULATED TAPE` when no live venue/archive exists (never the default)</td></tr>
+<tr><td>`P11_MAX_HIST_MONTHS`</td><td>ingest cap: months of history (positive int; overrides the ingest profile)</td></tr>
+<tr><td>`P11_DISK_CAP_GB`</td><td>data-lake disk cap in GB (default `2.0`, floored at 64 MB)</td></tr>
 </table>
 <h4>7. Market-data bridges, mirrors and the hydrate workflow (optional)</h4>
 <p><b>Venue status.</b> <code>/api/health</code> → <code>market_venues</code> lists every public venue</p>
@@ -639,12 +655,13 @@ export P11_MARKET_PROXY_URL=&quot;https://your-relay.example.workers.dev/fetch&q
 <p>not implemented. <code>HTTPS_PROXY</code> / <code>HTTP_PROXY</code> apply to every</p>
 <p>venue. <code>P11_MARKET_PROXY_URL</code> is your own relay and is used for probes and the</p>
 <p>feed. The header shows <code>● LIVE · &lt;venue&gt;</code> for the first reachable venue.</p>
-<p><b>Offline (every venue blocked).</b> The app says `Offline/geo-blocked — synthetic</p>
-<p>prices (not live market)` and lists each failed code. SIM prices are anchored to</p>
-<p>the latest reachable REST snapshot, else to the last real tape, else to the</p>
-<p>hydrated 1h archive (labelled <code>ARCHIVE-ANCHORED SIM</code>), else to a static base</p>
-<p>(labelled <code>SIM · fallback</code>). The ±15 % band is enforced. Price Action shows</p>
-<p><code>SOURCE Δ = N/A (SIM)</code> on simulated tape. Nothing simulated is ever labelled live.</p>
+<p><b>Offline (every venue blocked).</b> The default is OFFLINE: the banner reads</p>
+<p><code>NO LIVE VENUE</code>, each failed venue is listed, and no bars are fabricated —</p>
+<p>cells abstain honestly. A simulated tape exists only when you opt in with</p>
+<p><code>P11_ALLOW_SIM=1</code>; it is labelled <code>SIMULATED TAPE</code> everywhere (never live),</p>
+<p>anchored to the latest reachable REST snapshot, else the last real tape,</p>
+<p>else the hydrated archive, else a static base, with the ±15 % band enforced.</p>
+<p>News tiles badge <code>sim</code>/<code>seed</code>/<code>offline</code> on synthetic items — never <code>live</code>.</p>
 <p><b>Model downloads.</b> <code>scripts/download_models.py</code> tries <code>huggingface.co</code>,</p>
 <p>then <code>hf-mirror.com</code>, then ModelScope, and prints the exact status of each.</p>
 <p>Set <code>HF_ENDPOINT</code> to force a specific Hugging Face endpoint.</p>
@@ -692,4 +709,46 @@ PREDICT_SKIP_WARMUP=1 PREDICT_NO_AUTO_AGENT=1 \
 node --check static/app.js
 node --check static/LineChart.js
 </code></pre>
-<p>The P19 gauge regressions live in <code>tests/test_phase2c_perf.py</code>. Each registered formula is compared independently with a full formula pass under shift, scale, and numeraire transformations, and the selected-subset recompute (<code>compute_all(only=...)</code>, the fast path used by live compute) is checked identical to a full recompute. Callers that provide only the original full callback remain supported.</p></article></body></html>
+<p>The P19 gauge regressions live in <code>tests/test_phase2c_perf.py</code>. Each registered formula is compared independently with a full formula pass under shift, scale, and numeraire transformations, and the selected-subset recompute (<code>compute_all(only=...)</code>, the fast path used by live compute) is checked identical to a full recompute. Callers that provide only the original full callback remain supported.</p>
+<h4>8. Data lake, ingest and FlyWire recovery (2026-12)</h4>
+<p><b>The lake.</b> Downloaded history lands in a local SQLite WAL store at</p>
+<p><code>data/market_store/lake.db</code> (gitignored; never commit it). Every artefact</p>
+<p>gets a manifest row (SHA-256, row counts, first/last UTC); downloads are</p>
+<p>resumable (<code>.part</code> + atomic rename) and checksum-verified before anything</p>
+<p>touches SQLite. <code>GET /api/data/status</code> reports bars, coverage, pending</p>
+<p>gaps and disk use against the cap.</p>
+<p><b>Ingest.</b></p>
+<pre><code>
+.venv/bin/python scripts/ingest_massive_history.py --dry-run                 # plan only, writes nothing
+.venv/bin/python scripts/ingest_massive_history.py --profile standard        # 3 mo / 7 d
+.venv/bin/python scripts/ingest_massive_history.py --profile deep --symbols BTCUSDT,ETHUSDT
+.venv/bin/python scripts/ingest_massive_history.py --profile max --intervals 1m,1h --market spot
+</code></pre>
+<p>Profiles: <code>standard</code> 3 months + 7 daily days, <code>deep</code> 12 + 30, <code>max</code> 36 + 90.</p>
+<p>Hard caps: <code>P11_MAX_HIST_MONTHS</code> (positive int, overrides the profile) and</p>
+<p><code>P11_DISK_CAP_GB</code> (default <code>2.0</code>, floored at 64 MB). <code>PAXGUSDT</code> has no</p>
+<p>USD\u24c8-M future: those rungs are recorded <code>n/a</code>, never silently omitted.</p>
+<p>Offline the ingest prints <code>SKIP</code> per artefact with the transport error,</p>
+<p>exits 0, and never fabricates a bar.</p>
+<p><b>data_mode (what the tape actually is).</b> <code>/api/data/status</code> and the feed</p>
+<p>state are authoritative:</p>
+<table>
+<tr><td>Mode</td><td>Meaning</td></tr>
+<tr><td>`LIVE`</td><td>binance mode + a named venue + a real tick \u226460 s old \u2014 the only state allowed to say "live"</td></tr>
+<tr><td>`CONNECTING`</td><td>live tape adopted but ticks stale/absent \u2014 reconnecting, never shown as live</td></tr>
+<tr><td>`CACHED_ARCHIVE`</td><td>disk archive bars (lake/cache), labelled as archive</td></tr>
+<tr><td>`SIM_OPT_IN`</td><td>`P11_ALLOW_SIM=1` (or explicit `FEED_MODE=sim` in tests): on-screen label is exactly `SIMULATED TAPE`</td></tr>
+<tr><td>`OFFLINE`</td><td>no venue, no archive: NO LIVE VENUE banner, cells abstain, nothing fabricated</td></tr>
+</table>
+<p><b>FlyWire recovery.</b> The connectome downloads once into</p>
+<p><code>CONNECTOME_CACHE</code> (resumable, size-checked, curl fallback) and builds its</p>
+<p>npz locally; a repo bundle, when present, restores without network. If the</p>
+<p>cache file is corrupt or truncated, delete it and restart \u2014 the download</p>
+<p>resumes and re-verifies. While the brain is absent its vote is withheld</p>
+<p>(the DB BRAIN <code>STATUS</code> row says so) and the app runs keyless on formulas;</p>
+<p>a fake vote is never substituted.</p>
+<p><b>Free LLM keys.</b> Gemini (AI Studio free tier) and Groq</p>
+<p>(<code>console.groq.com</code>) keys are free \u2014 no card needed (see \u00a77 for Groq /</p>
+<p>OpenRouter). OpenAI / Anthropic slots are paid. The local Ollama /</p>
+<p>llama.cpp models need no key at all. Keys pasted under Settings \u2192 Secrets</p>
+<p>are stored masked and never echoed into status text or logs.</p></article></body></html>

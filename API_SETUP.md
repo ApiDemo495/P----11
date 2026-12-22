@@ -129,6 +129,9 @@ a tab is never blank. Model/env overrides: `OLLAMA_URL` (default
 | `NEWSAPI_KEY` | live news (falls back to seeded stream) |
 | `PREDICT_SKIP_WARMUP=1` | verification only: skip the optional 90-day warm-history replay |
 | `PREDICT_NO_AUTO_AGENT=1` | verification only: disable automatic local-agent download attempts |
+| `P11_ALLOW_SIM=1` | opt in to the labelled `SIMULATED TAPE` when no live venue/archive exists (never the default) |
+| `P11_MAX_HIST_MONTHS` | ingest cap: months of history (positive int; overrides the ingest profile) |
+| `P11_DISK_CAP_GB` | data-lake disk cap in GB (default `2.0`, floored at 64 MB) |
 
 ## 7. Market-data bridges, mirrors and the hydrate workflow (optional)
 
@@ -159,12 +162,13 @@ not implemented. `HTTPS_PROXY` / `HTTP_PROXY` apply to every
 venue. `P11_MARKET_PROXY_URL` is your own relay and is used for probes and the
 feed. The header shows `● LIVE · <venue>` for the first reachable venue.
 
-**Offline (every venue blocked).** The app says `Offline/geo-blocked — synthetic
-prices (not live market)` and lists each failed code. SIM prices are anchored to
-the latest reachable REST snapshot, else to the last real tape, else to the
-hydrated 1h archive (labelled `ARCHIVE-ANCHORED SIM`), else to a static base
-(labelled `SIM · fallback`). The ±15 % band is enforced. Price Action shows
-`SOURCE Δ = N/A (SIM)` on simulated tape. Nothing simulated is ever labelled live.
+**Offline (every venue blocked).** The default is OFFLINE: the banner reads
+`NO LIVE VENUE`, each failed venue is listed, and no bars are fabricated —
+cells abstain honestly. A simulated tape exists only when you opt in with
+`P11_ALLOW_SIM=1`; it is labelled `SIMULATED TAPE` everywhere (never live),
+anchored to the latest reachable REST snapshot, else the last real tape,
+else the hydrated archive, else a static base, with the ±15 % band enforced.
+News tiles badge `sim`/`seed`/`offline` on synthetic items — never `live`.
 
 **Model downloads.** `scripts/download_models.py` tries `huggingface.co`,
 then `hf-mirror.com`, then ModelScope, and prints the exact status of each.
@@ -225,3 +229,53 @@ node --check static/LineChart.js
 ```
 
 The P19 gauge regressions live in `tests/test_phase2c_perf.py`. Each registered formula is compared independently with a full formula pass under shift, scale, and numeraire transformations, and the selected-subset recompute (`compute_all(only=...)`, the fast path used by live compute) is checked identical to a full recompute. Callers that provide only the original full callback remain supported.
+
+## 8. Data lake, ingest and FlyWire recovery (2026-12)
+
+**The lake.** Downloaded history lands in a local SQLite WAL store at
+`data/market_store/lake.db` (gitignored; never commit it). Every artefact
+gets a manifest row (SHA-256, row counts, first/last UTC); downloads are
+resumable (`.part` + atomic rename) and checksum-verified before anything
+touches SQLite. `GET /api/data/status` reports bars, coverage, pending
+gaps and disk use against the cap.
+
+**Ingest.**
+
+```bash
+.venv/bin/python scripts/ingest_massive_history.py --dry-run                 # plan only, writes nothing
+.venv/bin/python scripts/ingest_massive_history.py --profile standard        # 3 mo / 7 d
+.venv/bin/python scripts/ingest_massive_history.py --profile deep --symbols BTCUSDT,ETHUSDT
+.venv/bin/python scripts/ingest_massive_history.py --profile max --intervals 1m,1h --market spot
+```
+
+Profiles: `standard` 3 months + 7 daily days, `deep` 12 + 30, `max` 36 + 90.
+Hard caps: `P11_MAX_HIST_MONTHS` (positive int, overrides the profile) and
+`P11_DISK_CAP_GB` (default `2.0`, floored at 64 MB). `PAXGUSDT` has no
+USD\u24c8-M future: those rungs are recorded `n/a`, never silently omitted.
+Offline the ingest prints `SKIP` per artefact with the transport error,
+exits 0, and never fabricates a bar.
+
+**data_mode (what the tape actually is).** `/api/data/status` and the feed
+state are authoritative:
+
+| Mode | Meaning |
+|---|---|
+| `LIVE` | binance mode + a named venue + a real tick \u226460 s old \u2014 the only state allowed to say "live" |
+| `CONNECTING` | live tape adopted but ticks stale/absent \u2014 reconnecting, never shown as live |
+| `CACHED_ARCHIVE` | disk archive bars (lake/cache), labelled as archive |
+| `SIM_OPT_IN` | `P11_ALLOW_SIM=1` (or explicit `FEED_MODE=sim` in tests): on-screen label is exactly `SIMULATED TAPE` |
+| `OFFLINE` | no venue, no archive: NO LIVE VENUE banner, cells abstain, nothing fabricated |
+
+**FlyWire recovery.** The connectome downloads once into
+`CONNECTOME_CACHE` (resumable, size-checked, curl fallback) and builds its
+npz locally; a repo bundle, when present, restores without network. If the
+cache file is corrupt or truncated, delete it and restart \u2014 the download
+resumes and re-verifies. While the brain is absent its vote is withheld
+(the DB BRAIN `STATUS` row says so) and the app runs keyless on formulas;
+a fake vote is never substituted.
+
+**Free LLM keys.** Gemini (AI Studio free tier) and Groq
+(`console.groq.com`) keys are free \u2014 no card needed (see \u00a77 for Groq /
+OpenRouter). OpenAI / Anthropic slots are paid. The local Ollama /
+llama.cpp models need no key at all. Keys pasted under Settings \u2192 Secrets
+are stored masked and never echoed into status text or logs.
