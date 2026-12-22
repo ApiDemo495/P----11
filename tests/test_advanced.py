@@ -348,7 +348,7 @@ def test_rqa_multiplier_is_calibrated_against_its_own_null():
     The gate now measures its own null and only counts determinism above
     it."""
     import random as _rnd
-    from app.advanced import _DET_NULL, _det_on
+    from app.advanced import _DET_NULL
     # the published null must be a plausible chance level for this estimator
     assert 0.30 < _DET_NULL < 0.60
     # a fixed-seed random walk reports determinism at/near that null

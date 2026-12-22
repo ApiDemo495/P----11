@@ -857,7 +857,7 @@ def conformal_update(state: dict, abs_ret: float, alpha: float = 0.2,
 
 # ---------------------------------------------------------------- composite
 # Base weights from MEASURED walk-forward accuracy, pooled over
-# ALL FOUR horizons (22/44/130/247 — no horizon is privileged) on
+# ALL horizons (measured at 22/44/130/247 — no horizon is privileged) on
 # real BTC 1m, formula w = clamp(1 + 20*(acc - 0.5), 0.5, 1.5):
 #   ou_hurst .513 -> 1.26   jumps .498 -> 0.95 (sparse)
 #   entropy .496 -> 0.92    wavelet .494 -> 0.88

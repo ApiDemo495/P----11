@@ -275,7 +275,7 @@ def test_agent_failover_reuses_signal():
     am.settings["gemini_key"] = "test-key-123"
     am.last_good["gemini"] = {"direction": 1, "confidence": 0.7, "insight": "kept"}
     am.fail_streak["gemini"] = 1
-    merged = am._merge(None, None)          # cloud down, local down
+    am._merge(None, None)          # cloud down, local down
     # _merge itself returns none-source; fallback happens in query(). Check merge paths:
     assert am._merge({"direction": 1, "confidence": 0.7, "insight": "k"}, None)["weight"] \
         == config.AGENT_GEMINI_WEIGHT
@@ -487,7 +487,6 @@ def test_agent_mode_keyless_runs_drosophila(monkeypatch, tmp_path):
     # any file in the repo — platform secrets/env only)
     m.configure(gemini_key="AIzaTESTKEY")
     assert m.status()["mode"] == "cloud"
-    import os as _os
     from pathlib import Path as _P
     if _P(ag.SETTINGS_FILE).exists():
         on_disk = _P(ag.SETTINGS_FILE).read_text()
@@ -536,7 +535,6 @@ def test_simulator_live_regimes_persist(monkeypatch):
     from app import feed as F
     f = F.MarketFeed()
     assert hasattr(f, "_sim_regime")
-    import asyncio
     from conftest import run_sync
     run_sync(f._start_sim())
     assert set(f._sim_regime) == set(F.SYMBOL_ORDER)

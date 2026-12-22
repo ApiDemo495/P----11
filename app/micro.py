@@ -12,7 +12,7 @@ inferred that we did not observe on the wire:
      instead of a number (zeros rule / cause 5).
   2. Force-order liquidation map: public @forceOrder events (futures)
      are kept for a full INTRADAY session (6 h horizon,2 h half-life —
-     sized for our22/44/130/247-min windows, not the original spec's
+     sized for our 40/60/130/247/360-min windows, not the original spec's
      scalping clock) and folded into25-bp buckets against the live
      price, giving the nearest liquidation cluster above/below and the
      net forced-flow share — MEASURED liquidation prints, not a
@@ -39,8 +39,8 @@ from typing import Any
 class MicroPhysics:
     WINDOW_S = 60.0              # τ baseline (measurement, see below)
     MIN_SAMPLES = 20             # below this: reason, never a number
-    # Intraday horizons (windows are22/44/130/247 min — NOT scalping):
-    # a liquidation zone printed2 hours ago is still live context for a
+    # Intraday horizons (windows are 40/60/130/247/360 min — NOT scalping):
+    # a liquidation zone printed 2 hours ago is still live context for a
     # TF3/TF4 window, so the map remembers far longer than the original
     # Chrono-Sieve scalping spec (its10-min decay +1.5 s kill were for
     # sub-minute trades). Horizon =6h ≈15× the longest window; half-life

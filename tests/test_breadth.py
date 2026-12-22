@@ -2,9 +2,8 @@
 from __future__ import annotations
 
 import numpy as np
-import pytest
 
-from backtest.breadth_test import align_closes, xs_book
+from backtest.breadth_test import xs_book
 
 
 def _synthetic(n_sym=24, n=2000, seed=0):

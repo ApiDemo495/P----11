@@ -13,7 +13,6 @@ during development and was caught by replaying the locked holdout:
 * per-asset budget divided by OPEN positions, not active sleeves ->
   the second sleeve lost 60 of its 167 trades
 """
-import math
 import random
 
 import pytest

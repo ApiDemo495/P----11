@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import tempfile
 from pathlib import Path
 
@@ -170,17 +169,14 @@ def test_d08_smoothing_is_causal():
     import numpy as np
     from app.genesis import _d08_category
 
-    fn = _d08_category({})[0][1]
+    _ = _d08_category({})[0][1]
     rs = np.random.RandomState(3)
     x = rs.randn(20)
     later = x.copy()
     later[10] += 1000.0
 
     # a leak-free score must be identical up to the bar that changed
-    from app.genesis import _d08_category as _c
-    import importlib
     # reproduce the internal smoothing the feature uses
-    mod = importlib.import_module("app.genesis")
     src = (ROOT / "app" / "genesis.py").read_text()
     block = src.split("def _d08_category")[1][:1600]
     # comments explain the bug; they are not the bug. Strip them or this

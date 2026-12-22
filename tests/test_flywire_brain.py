@@ -4,7 +4,6 @@ Everything runs against a synthetic FlyWire-shaped dataset (same schema
 as Connectivity_783.parquet + the annotations TSV), so the suite never
 needs the network; the real100 MB build is exercised by the live app.
 """
-import json
 import math
 import threading
 import time
@@ -16,8 +15,7 @@ import pyarrow.parquet as pq
 import pytest
 
 import app.flywire as fw
-from app.flywire import (BUILD_VERSION, FlyWireBrain, build_sync,
-                         MB_CLASSES)
+from app.flywire import (BUILD_VERSION, FlyWireBrain, build_sync)
 
 
 # ---------------------------------------------------------------- fixtures
@@ -97,7 +95,7 @@ def brain(tmp_path_factory) -> FlyWireBrain:
     tmp = tmp_path_factory.mktemp("flywire")
     pq_path, ann_path = _make_dataset(tmp)
     npz = tmp / "flywire_783.npz"
-    meta = build_sync(pq_path, ann_path, npz)
+    build_sync(pq_path, ann_path, npz)
     b = FlyWireBrain()
     # load directly from the synthetic npz (cache path swapped)
     b.npz_path = lambda: npz            # type: ignore[assignment]
@@ -123,8 +121,6 @@ def test_build_properties(brain, tmp_path):
     assert np.allclose(row_abs[nz], 1.0, atol=1e-5)
     # signs: some edges negative (Excitatory = -1 survived normalisation)
     assert (brain.W.data < 0).any() and (brain.W.data > 0).any()
-    z = np.load(tmp_path.parent / "flywire" / "flywire_783.npz") \
-        if (tmp_path.parent / "flywire" / "flywire_783.npz").exists() else None
     # BUILD_VERSION written by build_sync (re-read from brain's own load)
     assert brain.meta["build_version"] == BUILD_VERSION
     assert brain.meta["neurons"] > 100
@@ -238,7 +234,6 @@ def test_rpe_learning_and_rollback(brain):
     entry = brain.rpe_update(vote=0.4, direction=1, actual_move=-1.0)
     assert entry is not None and entry["drg"] < 0
     # weights changed only via rpe (delta now differs from pre-vote)
-    active = np.flatnonzero(brain._kc_mbon_delta)  # may be empty if alpha*drg 0
     # rollback restores the snapshot taken at the last update
     snap_E = brain.E
     brain.E = 0.0

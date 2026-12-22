@@ -1317,7 +1317,7 @@ async function loadExplain(view, force) {
     box.textContent = out.text || "(no explanation)";
     const src = $("#ex-src-" + view);
     // 2026-12 mandate: when the text is the deterministic fallback the
-    // banner says exactly that — never "PULLING MODEL…" (a pull in
+    // banner says exactly that — never a pull-in-progress banner (a pull in
     // progress does not make THIS text an LLM output)
     if (src) src.textContent = (out.cached ? "cached · " : "") +
       (out.source === "qwen2.5-coder" ? "🧠 qwen2.5-coder:3b (local)" :
@@ -4224,8 +4224,6 @@ async function loadCandles() {
     // minute series so the server-painted cards below still render
     md = md || { bars: [] };
     md.bars ||= [];
-    const mbars = (md.bars || []).map(x =>
-      ({ time: x.t, open: x.o, high: x.h, low: x.l, close: x.c, v: x.v || 0 }));
     // EACH timeframe card aggregates the tape at its OWN interval
     // (user: every TF chart must be different — they were all the same
     // 1-minute series photocopied four times). Wider TF = wider bars.

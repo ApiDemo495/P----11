@@ -21,7 +21,6 @@ import threading
 import time
 from pathlib import Path
 
-import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -197,7 +196,6 @@ def test_wedged_build_is_detected_from_the_heartbeat():
 
 
 def test_supervise_restarts_a_lost_build(monkeypatch):
-    from app import flywire as F
 
     fw = _fake_fw()
     started = {"n": 0}
@@ -394,7 +392,6 @@ def test_healthy_load_thread_is_not_reported_as_lost(monkeypatch):
     lost … restarting automatically" — a false alarm as bad as the false
     "offline" it replaced.
     """
-    from app.flywire import FlyWireBrain
 
     fw = _fake_fw()
     fw._build_thread = threading.current_thread()   # this very thread

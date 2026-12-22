@@ -13,7 +13,7 @@ import json
 
 import pytest
 
-from app.cognition import (CONFLICT_DIR, MIN_GRADED_CONFIDENT, STEPS,
+from app.cognition import (MIN_GRADED_CONFIDENT, STEPS,
                            brier_decompose, competence, deterministic_narration,
                            guard_narration, narration_prompt, self_check,
                            should_abstain, think, thought_signature)

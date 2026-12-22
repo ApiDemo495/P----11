@@ -11,7 +11,7 @@ Every cell in backtest/results/per_tf_full_engine_real.csv is therefore a
 """
 from __future__ import annotations
 
-from backtest.per_tf_real import TF_W, bars_for, STEP
+from backtest.per_tf_real import TF_W, bars_for
 
 
 def test_minutes_are_converted_to_bars():

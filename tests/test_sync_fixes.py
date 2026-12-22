@@ -1,7 +1,6 @@
 """Sync fixes from user screenshots: E9 'Rollover panic' crowned for
 days, Agents tab stuck on 'checking daemon…', identical TF charts."""
 import app.main as main
-from app.emotion import EmotionSystem
 
 
 def test_agents_status_fills_auditor():

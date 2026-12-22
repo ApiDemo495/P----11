@@ -24,7 +24,6 @@ def test_probability_bar_and_readable_fan_chart():
 
 
 def test_fan_never_sets_own_chart_range():
-    js = open("static/app.js").read()
     lc = open("static/LineChart.js").read()
     assert "fan is NEVER in the domain" in lc
     assert "clipped to the price-led range" in lc

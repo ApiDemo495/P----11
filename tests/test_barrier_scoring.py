@@ -27,7 +27,7 @@ def test_flat_window_settles_at_the_close_not_as_a_stop():
     # rises 12 bps, never near tp=20 / sl=80
     C, H, L = _tape([100, 100.05, 100.10, 100.12])
     pnl, won, tie = barrier_book(C, H, L, 20, 80, 0.0)
-    assert tie[0] is np.False_ or tie[0] == False        # not a tie
+    assert tie[0] is np.False_ or not tie[0]        # not a tie
     assert abs(pnl[0] - 12.0) < 1e-6
     assert bool(won[0]) is True
 

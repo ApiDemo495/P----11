@@ -106,7 +106,7 @@ def test_cci_weight_migration_for_old_state():
 
 
 def test_calibration_factor_guards():
-    from tests.test_engine import make_engine, run, _boot
+    from tests.test_engine import make_engine
     eng, _f, _e = make_engine()
     # cold: n<40 → silent
     assert eng.calibration_factor() is None

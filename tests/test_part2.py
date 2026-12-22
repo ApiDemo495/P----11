@@ -15,7 +15,7 @@ from app.config import (
 )
 from app.brain import BrainSystem, Connectome
 from app.cci import CCIEngine, finalize_confidence
-from app.emotion import EMO_IDS, EmotionSystem, ETA, W_CLAMP_HI, W_CLAMP_LO
+from app.emotion import EMO_IDS, EmotionSystem, W_CLAMP_HI, W_CLAMP_LO
 from app.formulas import DIRECTIONAL_FORMULAS, FORMULA_FUNCTIONS
 from app.formulas.f22_f31 import (
     analyze_vol_clusters,

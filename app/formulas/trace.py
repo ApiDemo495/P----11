@@ -346,7 +346,6 @@ def seed_trace_rings(history_buffers, *, bars: int = TRACE_SEED_BARS,
                 hist = HistoryStore()
             n_ok = 0
             for j in range(W, len(idx)):
-                end = idx[j]
                 sl = idx[j - W:j + 1]
                 try:
                     ctx = FormulaContext(

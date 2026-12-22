@@ -12,7 +12,6 @@ Each test pins the MECHANISM, so the same page cannot be shipped again.
 """
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 import pytest

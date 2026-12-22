@@ -13,7 +13,6 @@ correctly silent because it needs live state the replay cannot supply.
 Those two cases must be distinguishable, and neither may be guessed.
 """
 import inspect
-import math
 
 import pytest
 

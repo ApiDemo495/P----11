@@ -9,7 +9,7 @@ Two sources, both byte-identical to `data.binance.vision` exports:
      sub-hour bars:
         · 1m → `JienWeng/crypto-execution-timing`, `data/raw/{SYM}-1m-YYYY-MM.zip`
         · 5m → `thanhnha39/Crypto-Tail-Risk-…`, `data/raw/binance/{SYM}/…zip`
-     Sub-hour data is what makes TF1 (22 m) and TF2 (44 m) testable
+     Sub-hour data is what makes TF1 (40 m) and TF2 (60 m) testable
      instead of guessed.
 
 Files larger than 1 MB cannot come back through the contents API, so the

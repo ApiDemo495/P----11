@@ -197,7 +197,7 @@ def test_the_zero_edge_theorem_holds_across_the_whole_grid():
 
 def test_an_unmeasured_asset_gets_no_rate_rather_than_a_prior():
     """SOL has no price history here, so it must get `None`, not a guess."""
-    from app.rr_geometry import (VOL_BPS_PER_SQRT_HOUR, VOL_OBSERVATIONS,
+    from app.rr_geometry import (VOL_OBSERVATIONS,
                                  vol_scale)
 
     v, prov = vol_scale("SOL")

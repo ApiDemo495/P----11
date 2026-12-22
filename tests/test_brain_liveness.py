@@ -8,7 +8,6 @@ DB-2 readout was pinned. The fix reads the INPUT-DRIVEN response
 (driven − undriven) and adds an abstain path, a real softmax posterior for
 DB-3 and per-formula deltas for DB-4.
 """
-import numpy as np
 import pytest
 
 

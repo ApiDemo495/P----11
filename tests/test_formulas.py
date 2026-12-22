@@ -182,7 +182,7 @@ def test_cci_double_check_reduces_confidence():
     eng = CCIEngine()
     # strong opposition: half the formulas hard against the other half
     adjusted = {f: (1.0 if f <= 10 else -1.0) for f in range(1, 21)}
-    pack = eng.compute("BTC", "tf1", adjusted, drhe=1.0)
+    eng.compute("BTC", "tf1", adjusted, drhe=1.0)
     # cci ~0 (weights equal) -> double-check is moot; make imbalance:
     w = eng.get_weights("BTC", "tf1")
     for f in range(1, 11):

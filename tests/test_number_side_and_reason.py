@@ -19,8 +19,6 @@ describing different objects.
 """
 from __future__ import annotations
 
-import inspect
-import math
 
 import pytest
 

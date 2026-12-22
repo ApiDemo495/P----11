@@ -375,8 +375,6 @@ def f27_vcdp(ctx) -> float:
             tau_remaining = p_new * mean_dur
         else:
             tau_remaining = 0.5 * tau_tf             # bootstrap: neutral
-        # most recent cluster direction
-        r = pct_returns(ctx.P[-(W_eff + 1):])
         trend_sign = sign(info["cluster_mean_r"]) if info["cluster_mean_r"] else 0
 
     if trend_sign == 0:

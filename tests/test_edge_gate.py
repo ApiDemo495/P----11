@@ -5,9 +5,7 @@ edge" work is not a crash — it is a plausible-looking number produced by
 a fill assumption, a fold boundary, or a resampling bug. Each test below
 pins one of those honest-structure guarantees.
 """
-import json
 import math
-import os
 import random
 import time
 
@@ -363,7 +361,6 @@ def test_certified_definitions_match_the_committed_registry():
 
 def test_every_certified_definition_is_reproducible_from_the_cache():
     """Re-derive each open sleeve's holdout from the frozen spec."""
-    from app.edge_gate import STATUS_OPEN
     from backtest.edge_scan import (
         FRICTION_BPS, align, catchup_signals, fold_edges_for, fold_of_bar_times,
         holdout_start_for, load_series, log_returns, make_trades, rolling_std,

@@ -5,7 +5,6 @@ host, so it always fails with a transport error, never a fake 200.
 """
 from __future__ import annotations
 
-import os
 import urllib.parse
 
 import yaml

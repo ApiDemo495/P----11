@@ -40,8 +40,6 @@ import os
 import shutil
 import tempfile
 
-import pytest
-
 
 @pytest.fixture(scope="session", autouse=True)
 def _isolate_lock_file(tmp_path_factory):

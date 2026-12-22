@@ -5,7 +5,6 @@ import time
 
 import pytest
 
-from app.bgn import BgnSynchronizer
 from app.clock import next_grc_ts, seconds_to_next_grc, grc_id
 from app.config import (
     GRC_INTERVAL_SECONDS,
@@ -16,7 +15,6 @@ from app.config import (
 )
 from app.engine import PredictionEngine
 from app.feed import MarketFeed
-from app.models import TargetState, TFCycle
 
 
 # ---------------------------------------------------------------- clock
@@ -283,7 +281,7 @@ def test_tp4_locked_and_tp23_pending_at_lock(live_engine):
 
 # ---------------------------------------------------------------- sequential locks
 def test_sequential_tp2_lock_only_on_tp1_hit(live_engine):
-    engine, emit = live_engine.engine, live_engine.emitted
+    engine = live_engine.engine
     sym, tf = "BTC", "tf1"
     cyc = engine.cycles[(sym, tf)]
     cyc.issued = True                          # unit-level state manufacturing
@@ -439,7 +437,6 @@ def test_sl_close_branch_invalidates_and_waits_for_grc(live_engine):
         cyc.target(cyc.active_k).status = "locked"
     # manufacture contradiction: force new direction opposite to original
     cyc.direction = 1
-    original_res = engine._event_result(sym, tf)
     # monkeypatch event result to opposite direction
     real = engine._event_result
 

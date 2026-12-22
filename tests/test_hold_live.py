@@ -32,7 +32,7 @@ import pytest
 from app import hold_policy as hp
 from app import hold_era as he
 from backtest import hold as bh
-from backtest.continuous import _scale_at, _simulate
+from backtest.continuous import _scale_at
 
 
 # ─────────────────────────── synthetic tape ──────────────────────────
@@ -121,7 +121,6 @@ def test_certified_sides_all_reachable(big_bars):
 def test_era_parity_zero_mismatches(big_bars, side_name, k, m):
     t, o, h, l, c, v, step = big_bars
     starts, i_entry, i_exit = _windows(big_bars, 247)
-    moves = c[i_exit] - c[i_entry]
     side = hp._series_for(side_name, big_bars, 247)
     scale = _scale_at(t, c, starts - int(step),
                       max(2, int(round(247 / (int(step) / 60.0)))))

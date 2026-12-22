@@ -3,7 +3,6 @@ alpha vs the right benchmark, and honest degradation when the winners go."""
 from __future__ import annotations
 
 import numpy as np
-import pytest
 
 from backtest.longonly import long_only_book, newey_west_alpha, vol_scale
 

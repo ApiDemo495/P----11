@@ -318,7 +318,6 @@ def test_snapshot_stamps_and_per_asset_regime():
 
 
 def test_hindsight_keys_are_composite():
-    from pathlib import Path
     src = _engine_src()
     assert 'self._hindsight_last: dict[tuple[str, str], float]' in src
     assert "ckey = (symbol, tf)" in src

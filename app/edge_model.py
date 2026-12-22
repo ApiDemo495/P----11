@@ -566,8 +566,6 @@ def price_reading(closes: Any, volumes: Any = None, times: Any = None,
             return None
         v = (np.asarray(volumes, dtype=np.float64)
              if volumes is not None else np.ones(n))
-        t = (np.asarray(times, dtype=np.int64)
-             if times is not None else np.arange(n))
         lr = np.concatenate([[0.0], np.diff(np.log(np.maximum(c, 1e-12)))])
 
         def rz(w: int) -> float:
@@ -578,7 +576,6 @@ def price_reading(closes: Any, volumes: Any = None, times: Any = None,
         def rmean(a: np.ndarray, w: int) -> float:
             return float(a[-w:].mean())
 
-        h_, l_ = None, None
         mom3z, mom12z, mom48z = rz(3), rz(12), rz(48)
         rev24z = 0.0
         m24, s24 = rmean(c, 24), float(c[-24:].std())

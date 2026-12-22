@@ -20,7 +20,7 @@ import random
 from ..history import HistoryStore
 from ..models import FormulaContext
 from . import DIRECTIONAL_FORMULAS, FORMULA_FUNCTIONS, compute_all
-from .trace import NON_DIRECTIONAL, zero_reason, traced_compute
+from .trace import NON_DIRECTIONAL, traced_compute
 
 TAPES = ("BULL", "BEAR", "FLAT", "STRESS", "IMPULSE_UP", "IMPULSE_DOWN",
          "CYCLE_UP", "CYCLE_DOWN")

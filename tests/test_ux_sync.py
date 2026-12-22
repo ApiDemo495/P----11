@@ -7,7 +7,6 @@ layer gains a feature and the others silently lag behind.
 """
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
@@ -250,7 +249,6 @@ def test_brain_display_refresh_and_provisional_sl():
     """Dashboard must not LIE about the brain between GRC passes (user
     saw absent+weight0 while the brain tab was ready), and below the
     confidence floor the calls table must still show a SEEDED SL/ratio."""
-    import asyncio
     from tests.test_engine import make_engine, run, _boot
     eng, _f, _e = make_engine()
     run(_boot(eng))
@@ -308,7 +306,6 @@ def test_old_app_inspiration_bundle():
         assert token in fw, token
     # branch math is sane: closer target → higher P(target), probs sum to1
     from tests.test_engine import make_engine, run, _boot
-    import asyncio
     e2, _ff, _ee = make_engine()
     run(_boot(e2))
     try:

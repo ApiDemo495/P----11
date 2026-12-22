@@ -1,6 +1,6 @@
 """Brain ships in the repo (no download on fresh Codespace) and both
 charts follow the Binance layout: area line + MA + volume strip."""
-import gzip, os
+import gzip
 from pathlib import Path
 
 

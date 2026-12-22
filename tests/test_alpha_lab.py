@@ -11,7 +11,6 @@ import math
 import os
 
 import numpy as np
-import pytest
 
 from app import alpha_lab as lab
 from app.barriers import FRICTION_MULT, friction_floor_bps, levels, vol_scaled
@@ -258,7 +257,6 @@ def test_micro_features_are_finite_and_causal():
 
 
 def test_vpin_is_bounded_and_rises_with_one_sided_flow():
-    import numpy as np
     from app.micro_alpha import vpin
     b = _flow_bars(seed=11)
     calm = vpin(b, 900)

@@ -33,7 +33,7 @@ def start_analyse(self, symbol: str, tf: str = "tf1",
     self._analyse_ctx[(symbol, tf)] = {
         "abstention": abstention, "tier": tier}
     # HOLD POLICY — per-cell ANALYSE timer (user requirement): one
-    # click arms a tf-minute (22/44/130/247) background timer on
+    # click arms a tf-minute (40/60/130/247/360) background timer on
     # THIS (asset, tf) only.  While it runs the app refuses any
     # other prediction for the same cell; every other cell — and
     # this asset on other timeframes — stays free (5×5 = 25

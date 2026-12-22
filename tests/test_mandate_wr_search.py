@@ -8,8 +8,7 @@ from __future__ import annotations
 
 from backtest.mandate_wr_search import (
     ALL_FILTS, FOLD_WR_FLOOR, FOLDS_POS_MIN, FOLDS_WR_MIN, MIN_N,
-    TARGET_WR, _agree_ok, _align_ok, _filt_ok2, _gated, _metrics,
-    _regime_states, _sgn_of,
+    TARGET_WR, _agree_ok, _align_ok, _filt_ok2, _gated, _regime_states, _sgn_of,
 )
 
 

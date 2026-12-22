@@ -35,7 +35,6 @@ Same-day follow-up brief (items 6-10 of this file):
     call always ships; this says whether to ACT on it, with the payoff
     arithmetic and every measured reason.
 """
-import time
 
 import pytest
 

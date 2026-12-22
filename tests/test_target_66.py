@@ -6,7 +6,6 @@ Binance mirror, so it is not part of the unit suite.
 """
 from __future__ import annotations
 
-import math
 
 import pytest
 

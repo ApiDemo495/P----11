@@ -69,9 +69,8 @@ def test_placeholder_answers_before_engine():
                                                   ROOT / "start.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    srv = mod._PlaceholderServer()
+    mod._PlaceholderServer()
     # bind on an ephemeral port for the test
-    import socket
     from http.server import ThreadingHTTPServer
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), mod._Placeholder)
     port = httpd.server_address[1]

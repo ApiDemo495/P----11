@@ -7,7 +7,6 @@ future.  These pins enforce all three, plus the shape of each trigger.
 """
 from __future__ import annotations
 
-import os
 import types
 
 import numpy as np

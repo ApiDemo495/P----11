@@ -7,7 +7,6 @@
    the raw chain (~0.001) could never cross the 0.35 floor, so no
    prediction could ever issue."""
 from app.flywire import FlyWireBrain
-import app.engine as eng
 
 
 def test_purge_only_on_corrupt_errors(tmp_path, monkeypatch):

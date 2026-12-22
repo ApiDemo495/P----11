@@ -9,7 +9,6 @@ replace the graded fusion.
 import time
 from pathlib import Path
 
-import pytest
 
 from app.micro import MicroPhysics
 
@@ -44,7 +43,6 @@ def test_clock_skew_z_and_gap_z():
 def test_forceorder_clusters_and_flow():
     m = MicroPhysics()
     price = 80000.0
-    now = time.time()
     # a BUY-liquidation cluster +30 bps ABOVE and a SELL cluster −50 bp below
     for _ in range(6):
         m.on_forceorder("BTC", "BUY", price * 1.003, 1.5)

@@ -303,7 +303,7 @@ def fallback(view: str, symbol: str, tf: str, ctx: dict) -> str:
             f"GSPI {_fmt(ctx.get('gspi'))} (confidence multipliers "
             f"steps 5-7).",
             f"WHAT IT MEANS: physics never sets direction — it scales "
-            f"confidence. {len(active)}/21 mechanisms active this "
+            f"confidence. {len(active)}/{len(active) + len(inactive)} mechanisms active this "
             f"window: " + (", ".join(_clip(m.get('name', ''), 36)
                                      for m in active[:6]) or "none"),
             "INACTIVE WITH REASONS: " + ("; ".join(

@@ -13,7 +13,6 @@ KoboldCpp. So one prober reaches all of them, needs no download, and works
 behind the same blocked network. These tests pin that path, the honest
 diagnosis when the hub is blocked, and the free-cloud escape hatch.
 """
-import json
 
 import pytest
 

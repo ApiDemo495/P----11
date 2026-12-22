@@ -15,7 +15,6 @@ arithmetic that made it a defect rather than a matter of taste.
 """
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 import pytest
@@ -72,7 +71,6 @@ def test_conflict_is_explained_not_just_hidden():
 def test_withheld_counts_reconcile_on_one_screen():
     """The panel printed 7/8 sources AND 2 readings withheld: 7 + 2 != 8,
     because channel abstentions were listed but not counted in the total."""
-    from app import cognition
     src = (ROOT / "app" / "cognition.py").read_text()
     assert '"counts": {"present": len(present), "sources_withheld": n_declared,' in src
     assert "source(s) withheld" in src

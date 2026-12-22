@@ -801,7 +801,6 @@ class MarketFeed:
 
     def _stale_anchor_labels(self) -> list[str]:
         """Anchor labels whose cached quote has aged past the TTL."""
-        now = time.time()
         out = []
         for sym, label in dict(getattr(self, "_sim_anchor_src", {})).items():
             out.append(f"{sym}: {label}")
@@ -1110,7 +1109,6 @@ class MarketFeed:
         gran_used: set[str] = set()
         for sym in SYMBOL_ORDER:
             bars: list[tuple] = []
-            gran = ""
             # 1) the Block-2 data lake (SQLite hot window: 10k-20k 1m
             #    bars, 2026-12 mandate), 2) market_store CSV,
             #    3) repo cache 1m, 4) cache 1h
@@ -1133,7 +1131,6 @@ class MarketFeed:
                     if out_hot:
                         out_hot.sort()
                         bars = out_hot[-BACKFILL_BARS:]
-                        gran = "1m"
                         gran_used.add("1m")
             except Exception as exc:       # noqa: BLE001 — lake is optional
                 log.debug("lake hot-window unavailable for %s: %s", sym, exc)
@@ -1175,7 +1172,6 @@ class MarketFeed:
                     continue
                 out.sort()
                 bars = out[-BACKFILL_BARS:]
-                gran = gran_lbl
                 gran_used.add(gran_lbl)
                 break
             if not bars:

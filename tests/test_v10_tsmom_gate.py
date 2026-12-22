@@ -58,7 +58,6 @@ def _declining_windows(n_win=200, step=300, W=22 * 60, seed=7):
     o = np.concatenate([[c[0]], c[:-1]])
     h = np.maximum(o, c) * 1.0001
     l = np.minimum(o, c) * 0.9999
-    v = np.ones(n)
     starts = np.arange(t[0] + W, t[0] + (n_win + 1) * W, W,
                        dtype=np.int64)
     ie = np.searchsorted(t, starts - step, side="right") - 1

@@ -62,7 +62,7 @@ from .config import (
     TIMEFRAMES,
     TRACER_COMPONENT_ID,
     TRIGGER_PANEL_ASSETS,
-    TWO_TO_ONE_LANE,
+    TWO_TO_ONE_LANE,  # noqa: F401 (mirror-injected into engine_* satellites)
     WEIGHT_IDS,
     asset_profile,
 )
@@ -124,17 +124,17 @@ def np_var(xs):
 
 
 AGENT_DEADLINE_S = 20.0        # agent budget is independent of lane expiry
-from . import hedgefund, orderflow
+from . import hedgefund, orderflow  # noqa: F401 (mirror-injected into engine_* satellites)
 from . import levels as _levels
 from .agents import AgentManager
 from .formulas._helpers import mean as _mean
 from .formulas._helpers import pearson as _pearson
 from .formulas._helpers import sign as _sign
 from .formulas._helpers import std_pop as _std_pop
-from .formulas.f01_f10 import abs_changes as _abs_changes
+from .formulas.f01_f10 import abs_changes as _abs_changes  # noqa: F401 (mirror-injected)
 from .formulas.f22_f31 import f30_pcv, fractal_boundary_levels
 from .history import HistoryStore
-from .historydb import HistoryDB, empty_record
+from .historydb import HistoryDB, empty_record  # noqa: F401 (mirror-injected into engine_* satellites)
 from .learning import LearningSystem
 from .models import FormulaContext, TargetState, TFCycle
 from .news import NewsSystem
@@ -4181,7 +4181,7 @@ class PredictionEngine:
                 disp["tape_z"] = res["tape_z"]
                 disp["tape_need_bps"] = res["tape_need_bps"]
 
-    # cadence per advice §8.3: 4-hourly for 22/44 min, daily for 130/247
+    # cadence per advice §8.3: 4-hourly for 40/60 min, daily for 130/247
     _HINDSIGHT_CADENCE = {"tf1": 4 * 3600, "tf2": 4 * 3600,
                           "tf3": 24 * 3600, "tf4": 24 * 3600,
                           "tf5": 24 * 3600}   # 360-min horizon: daily, like 130/247

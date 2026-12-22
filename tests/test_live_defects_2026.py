@@ -27,7 +27,6 @@ def test_pdobv_units_and_sign_are_causal_and_stable():
     Both bands are now power DENSITY per mode (same units, bin-count
     neutral) and the sign comes from the balance itself.
     """
-    import numpy as np
     from app.physics import p20_pdobv
     from app.physics import Scene
 
@@ -179,8 +178,6 @@ def test_hedge_flow_has_no_lookahead():
     was a different quantity from the one being graded."""
     import inspect
     from app import hedgefund
-    import io
-    import tokenize
     src = inspect.getsource(hedgefund.dark_pool_flow)
     # strip comments/docstrings: the BUG is a future-price INDEX, and the
     # paragraph explaining the fix legitimately names it

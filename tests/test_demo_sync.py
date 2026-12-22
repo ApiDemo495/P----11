@@ -1,6 +1,5 @@
 """Read-only exchange sync, credential masking, and lock reconciliation."""
 import json
-from pathlib import Path
 
 import pytest
 
