@@ -597,7 +597,7 @@ function ownMake(el) {
   const w0 = Math.max(320, Math.round(rect0.width || el.clientWidth || 0));
   const h0 = Math.max(240, Math.round(rect0.height || el.clientHeight || 340));
   const chart = LW.createChart(el, {
-    layout: { background: { color: "transparent" }, textColor: "#cbd5e1", fontSize: 10 },
+    layout: { background: { color: "transparent" }, textColor: "#cbd5e1", fontSize: 10, attributionLogo: false },
     grid: { vertLines: { color: "rgba(140,140,170,.07)" }, horzLines: { color: "rgba(140,140,170,.07)" } },
     timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 6 },
     rightPriceScale: { borderColor: "rgba(140,140,170,.25)", scaleMargins: { top: 0.08, bottom: 0.22 } },
@@ -916,7 +916,7 @@ const Bn = { main: null, quads: {}, key: "" };
 function bnMake(el, mini) {
   const LW = window.LightweightCharts; if (!LW || !el) return null;
   const chart = LW.createChart(el, {
-    layout: { background: { color: "transparent" }, textColor: "#cbd5e1", fontSize: 9 },
+    layout: { background: { color: "transparent" }, textColor: "#cbd5e1", fontSize: 9, attributionLogo: false },
     grid: { vertLines: { color: "rgba(140,140,170,.08)" }, horzLines: { color: "rgba(140,140,170,.08)" } },
     timeScale: { timeVisible: true, secondsVisible: false },
     rightPriceScale: { borderColor: "rgba(140,140,170,.25)" },
@@ -999,35 +999,40 @@ function renderRiskCalc() {
     if (eqSaved && document.activeElement !== $("#risk-eq")) $("#risk-eq").value = eqSaved;
     if (pctSaved && document.activeElement !== $("#risk-pct")) $("#risk-pct").value = pctSaved;
   } catch {}
-  const eq = Number($("#risk-eq")?.value || 0), pct = Number($("#risk-pct")?.value || 0);
+  const eq = Number($("#risk-eq")?.value || 10), pct = Number($("#risk-pct")?.value || 1);
   const a = S.snap?.assets?.[S.symbol];
   if (!a || !(eq > 0) || !(pct > 0)) { out.textContent = "—"; return; }
   const riskUsdt = eq * pct / 100;
+  const _la = (S.lastAnalyse && S.lastAnalyse.symbol === S.symbol && S.lastAnalyse.lock) ? S.lastAnalyse : null;
   const row = tf => {
     const c = a.tfs?.[tf];
-    if (!c?.entry || !c?.sl) return null;
-    const dist = Math.abs(c.entry - c.sl);
+    const lk = (_la && _la.tf === tf) ? _la.lock : null;
+    const entry = Number(c?.entry || lk?.entry || 0);
+    const sl = Number(c?.sl || lk?.sl || 0);
+    if (!(entry > 0) || !(sl > 0)) return null;
+    const dist = Math.abs(entry - sl);
     if (!(dist > 0)) return null;
-    const qty = riskUsdt / dist, notional = qty * c.entry;
-    return { tf, qty, notional, lev: notional / eq };
+    const qty = riskUsdt / dist, notional = qty * entry;
+    return { tf, qty, notional, lev: notional / eq, minWarn: notional < 5.0 };
   };
   const f = row(S.focusTf);
-  out.textContent = f ? `${f.qty.toFixed(4)} ${S.symbol} · ${fmt(f.notional, 0)} USDT notional · ${f.lev.toFixed(2)}× equity`
-                      : "no locked stop on this TF yet";
+  out.textContent = f
+    ? `${f.qty.toFixed(5)} ${S.symbol} · ${fmt(f.notional, 2)} USDT notional · ${f.lev.toFixed(2)}× equity${f.minWarn ? " · ⚠ below Binance $5 MIN_NOTIONAL" : ""}`
+    : "no locked stop on this TF yet";
   const tfEl = $("#risk-out-tf"); if (tfEl) tfEl.textContent = `size for ${S.focusTf.toUpperCase()} (risk ${fmt(riskUsdt, 2)} USDT)`;
   if (tbl) tbl.innerHTML = TF.map(tf => {
     const r = row(tf);
-    return r ? `${tf.toUpperCase()}: ${r.qty.toFixed(4)} (${fmt(r.notional, 0)} USDT)` : `${tf.toUpperCase()}: —`;
+    return r ? `${tf.toUpperCase()}: ${r.qty.toFixed(5)} ($${fmt(r.notional, 2)}${r.minWarn ? " ⚠" : ""})` : `${tf.toUpperCase()}: —`;
   }).join(" · ");
 }
 async function applyRiskToTrading() {
-  const eq = Number($("#risk-eq")?.value || 0), pct = Number($("#risk-pct")?.value || 0);
+  const eq = Number($("#risk-eq")?.value || 10), pct = Number($("#risk-pct")?.value || 1);
   const st = $("#risk-apply-state");
   if (!(eq > 0) || !(pct > 0)) { if (st) st.textContent = "enter equity and risk % first"; return; }
   const r = await api("/api/trading/config", { method: "PUT", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ sizing_mode: "risk", equity_usdt: eq, risk_pct: pct }) });
   if (st) st.textContent = r.ok
-    ? `ACTIVE: orders sized as ${fmt(eq,0)} USDT x ${pct}% / stop distance (capped by max order + equity). Binance must still be enabled + ARMED.`
+    ? `ACTIVE: orders sized as ${fmt(eq,2)} USDT x ${pct}% / stop distance (capped by max order + equity). Binance must still be enabled + ARMED.`
     : "could not save sizing — " + (r.error || "");
   toast(r.ok ? "position sizing is now LIVE for Binance orders" : "sizing save failed", r.ok ? "ok" : "err");
 }
@@ -2089,9 +2094,22 @@ function renderHero() {
       <div class="kv"><span>call</span><b class="${_standby || S.analyseRunning ? "dim" : dir > 0 ? (weak ? "flat" : "up") : dir < 0 ? (weak ? "flat" : "down") : "flat"}">${_standby ? `standby — no verified call yet · click ▶ ANALYSE ${S.symbol}` : S.analyseRunning ? "analysis running — no new call yet · results bind on completion" : dir > 0 ? "▲ BULL" : dir < 0 ? "▼ BEAR" : "● FLAT"}${(!_standby && !S.analyseRunning && weak && dir) ? "*" : ""}${conflict ? ' <span class="acc-warn" style="font-size:11px">· ungraded-free: no order routed</span>' : ""}</b></div>
       ${flatMarket ? `<div class="flat-market-notice" role="status"><b>FLAT / RANGE MARKET</b><span>Market may keep ranging. Avoid trading this ${dir > 0 ? "BUY" : dir < 0 ? "SELL" : "signal"}; direction is shown for tracking only.</span></div>` : ""}
       ${conflict ? `<div class="kv"><span>regime disagreement</span><b class="acc-warn">the 5-state chip reads ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) against this ${dir > 0 ? "BUY" : "SELL"} — the side stands and is graded, only routing is held</b></div>` : ""}
-      <div class="kv"><span>confidence</span><b>${fx(res.confidence ?? 0, 3)} · ${verdict}${res.issue_note ? ` <span class="dim" style="font-size:11px">${esc(res.issue_note)}</span>` : ""}${res.cell_certainty != null ? ` <span class="dim" style="font-size:11px">· certainty ${fx(res.cell_certainty, 3)} (n=${res.cell_certainty_n ?? "?"})</span>` : ""}</b></div>
-      ${res.cell_win_rate_net != null ? `<div class="kv"><span>real win rate</span><b>${fx(res.cell_win_rate_net * 100, 1)}% after ${fx(res.cell_round_trip_bps ?? 0, 1)} bps RT <span class="dim" style="font-size:11px">(gross ${fx((res.cell_win_rate ?? 0) * 100, 1)}%)</span></b></div>` : ""}
-      <div class="kv"><span>prediction lock</span><b class="${cyc?.prediction_lock?.locked ? "acc-up" : "dim"}">${cyc?.prediction_lock?.locked ? `🔒 ${esc(cyc.prediction_lock.side || "")} · ${esc(String(cyc.prediction_lock.id || "").slice(-8))}` : "not sealed yet"}</b></div>
+      ${(() => {
+        const _laLk = (S.lastAnalyse && S.lastAnalyse.symbol === S.symbol && S.lastAnalyse.tf === S.focusTf && S.lastAnalyse.lock) ? S.lastAnalyse.lock : null;
+        const _dispConf = (Number(res.confidence ?? 0) > 0) ? Number(res.confidence) : Number(_laLk?.confidence ?? 0);
+        const _locked = Boolean(cyc?.prediction_lock?.locked || _laLk?.id || _laLk?.locked);
+        const _lkSide = cyc?.prediction_lock?.side || _laLk?.side || "";
+        const _lkId = String(cyc?.prediction_lock?.id || _laLk?.id || "").slice(-8);
+        const _lkTp = Number(cyc?.prediction_lock?.tp || _laLk?.tp || res.tp || 0);
+        const _lkSl = Number(cyc?.prediction_lock?.sl || _laLk?.sl || res.sl || 0);
+        const _lkEn = Number(cyc?.prediction_lock?.entry || _laLk?.entry || res.entry || 0);
+        const _lkRatio = (_lkEn > 0 && _lkTp > 0 && _lkSl > 0 && Math.abs(_lkEn - _lkSl) > 0)
+          ? (Math.abs(_lkTp - _lkEn) / Math.abs(_lkEn - _lkSl)).toFixed(2) + ":1"
+          : null;
+        return `<div class="kv"><span>confidence</span><b>${fx(_dispConf, 3)} · ${verdict}${_lkRatio ? ` · TP:SL ${_lkRatio}` : ""}${res.issue_note ? ` <span class="dim" style="font-size:11px">${esc(res.issue_note)}</span>` : ""}${res.cell_certainty != null ? ` <span class="dim" style="font-size:11px">· certainty ${fx(res.cell_certainty, 3)} (n=${res.cell_certainty_n ?? "?"})</span>` : ""}</b></div>`
+          + (res.cell_win_rate_net != null ? `<div class="kv"><span>real win rate</span><b>${fx(res.cell_win_rate_net * 100, 1)}% after ${fx(res.cell_round_trip_bps ?? 0, 1)} bps RT <span class="dim" style="font-size:11px">(gross ${fx((res.cell_win_rate ?? 0) * 100, 1)}%)</span></b></div>` : "")
+          + `<div class="kv"><span>prediction lock</span><b class="${_locked ? "acc-up" : "dim"}">${_locked ? `🔒 ${esc(_lkSide)} · ${esc(_lkId)}${_lkTp > 0 ? ` · TP ${px(_lkTp)} · SL ${px(_lkSl)}` : ""}` : "not sealed yet"}</b></div>`;
+      })()}
       ${_trendGateRow(cyc)}
       ${_pWinRow(res)}
       <div class="kv"><span>strength (voter agreement)</span><b>${fx(cyc?.strength ?? res.strength ?? 0, 2)}</b></div>
@@ -2478,7 +2496,7 @@ function quadChart(el, bucketSec = 60) {
   const noop = { setData() {}, setLines() {}, tick() {} };
   if (!LW || !el) return noop;
   const chart = LW.createChart(el, {
-    layout: { background: { color: "transparent" }, textColor: "#cbd5e1", fontSize: 9 },
+    layout: { background: { color: "transparent" }, textColor: "#cbd5e1", fontSize: 9, attributionLogo: false },
     grid: { vertLines: { color: "rgba(140,140,170,.06)" }, horzLines: { color: "rgba(140,140,170,.06)" } },
     timeScale: { timeVisible: true, secondsVisible: false },
     rightPriceScale: { borderColor: "rgba(140,140,170,.25)" },

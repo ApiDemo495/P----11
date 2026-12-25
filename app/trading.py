@@ -68,7 +68,7 @@ DEFAULTS = {
     # mode "risk" sizes every order as equity x risk_pct% / stop-distance,
     # capped by max_order_usdt and by the equity itself. "fixed" = legacy.
     "sizing_mode": "fixed",
-    "equity_usdt": 0.0,
+    "equity_usdt": 10.0,
     "risk_pct": 1.0,
     "max_orders_day": 4,
     "armed_until": 0.0,

@@ -1337,6 +1337,91 @@ async def data_bars(symbol: str = "BTC", interval: str = "1h",
                              "count": 0, "bars": [], "error": str(exc)[:160]})
 
 
+# ── LOCAL PAPER TRADING BOOK (data/paper_book.db, default $10) ────────
+_tv_alerts: list[dict[str, Any]] = []
+
+
+@app.get("/api/paper/status")
+async def paper_status() -> JSONResponse:
+    """Local persistent paper trading ledger (independent of Binance keys)."""
+    from .paper_book import get_paper_book
+    pb = get_paper_book()
+    prices = {s: float(engine.feed.state(s).live_price or 0.0) for s in SYMBOL_ORDER}
+    pb.mark_and_settle(prices)
+    return JSONResponse(pb.status(prices))
+
+
+@app.post("/api/paper/open")
+async def paper_open(req: Request) -> JSONResponse:
+    """Open a paper trade from a sealed lock or explicit (symbol, tf, side, entry, tp, sl)."""
+    from .paper_book import get_paper_book
+    body = await req.json()
+    sym = str(body.get("symbol") or "BTC").upper()
+    tf = str(body.get("tf") or "tf1")
+    side = str(body.get("side") or "").upper()
+    entry = float(body.get("entry") or 0.0)
+    tp = float(body.get("tp") or 0.0)
+    sl = float(body.get("sl") or 0.0)
+    if (not side or entry <= 0 or tp <= 0 or sl <= 0):
+        # Pull directly from active live cell if omitted
+        cell = (getattr(engine, "last_locks", {}) or {}).get((sym, tf)) or {}
+        side = side or str(cell.get("side") or "").upper()
+        entry = entry or float(cell.get("entry") or 0.0)
+        tp = tp or float(cell.get("tp") or 0.0)
+        sl = sl or float(cell.get("sl") or 0.0)
+    res = get_paper_book().open_position(
+        symbol=sym, tf=tf, side=side, entry=entry, tp=tp, sl=sl,
+        notional=body.get("notional"),
+        risk_pct=float(body.get("risk_pct") or 1.0),
+        lock_id=body.get("lock_id"),
+    )
+    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+
+@app.post("/api/paper/close")
+async def paper_close(req: Request) -> JSONResponse:
+    from .paper_book import get_paper_book
+    body = await req.json()
+    pos_id = str(body.get("id") or "")
+    sym = str(body.get("symbol") or "BTC").upper()
+    px = float(body.get("price") or engine.feed.state(sym).live_price or 0.0)
+    res = get_paper_book().close_position(pos_id, px, reason="manual")
+    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+
+@app.post("/api/integrations/tradingview/webhook")
+async def tradingview_webhook(req: Request) -> JSONResponse:
+    """Receive TradingView webhook alerts (optional P11_TV_WEBHOOK_SECRET check)."""
+    secret_want = os.environ.get("P11_TV_WEBHOOK_SECRET", "").strip()
+    try:
+        body = await req.json()
+    except Exception:
+        return JSONResponse({"ok": False, "error": "invalid JSON"}, status_code=400)
+    if secret_want and str(body.get("secret") or "") != secret_want:
+        return JSONResponse({"ok": False, "error": "invalid webhook secret"}, status_code=403)
+    rec = {
+        "ts": time.time(),
+        "symbol": str(body.get("symbol") or body.get("ticker") or "").upper()[:16],
+        "action": str(body.get("action") or body.get("side") or "").upper()[:12],
+        "price": body.get("price"),
+        "tf": str(body.get("tf") or body.get("interval") or "")[:12],
+        "note": str(body.get("note") or body.get("comment") or "")[:200],
+    }
+    _tv_alerts.append(rec)
+    del _tv_alerts[:-50]
+    return JSONResponse({"ok": True, "received": rec, "total_alerts": len(_tv_alerts)})
+
+
+@app.get("/api/integrations/tradingview/alerts")
+async def tradingview_alerts() -> JSONResponse:
+    return JSONResponse({
+        "ok": True,
+        "count": len(_tv_alerts),
+        "alerts": list(reversed(_tv_alerts[-25:])),
+        "note": "TradingView has no free retail execution REST API; use webhook alerts to compare signals.",
+    })
+
+
 @app.post("/api/data/ingest")
 async def data_ingest(profile: str = "standard") -> JSONResponse:
     """Start the massive-history ingest worker (one run at a time)."""

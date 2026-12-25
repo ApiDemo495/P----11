@@ -260,16 +260,45 @@ def read(closes, highs=None, lows=None, n: int = N, times=None) -> dict:
     direction = 1 if net > 0 else (-1 if net < 0 else 0)
     agree_p = 1.0 if (direction and pressure * direction > 0) else 0.0
     agree_s = 1.0 if (struct == direction) else 0.0
+
+    # Linear-regression slope t-stat over the lookback window (scale-free)
+    slope_t = 0.0
+    if len(look) >= 6:
+        arr = np.asarray(look, dtype=float)
+        x = np.arange(arr.size, dtype=float)
+        xm = x - x.mean()
+        ym = arr - arr.mean()
+        sxx = float(np.dot(xm, xm))
+        if sxx > 0:
+            slope = float(np.dot(xm, ym) / sxx)
+            resid = ym - slope * xm
+            dof = max(1, arr.size - 2)
+            se = math.sqrt(float(np.dot(resid, resid)) / dof / sxx)
+            if se > 1e-12:
+                slope_t = slope / se
+
+    # On longer 1m lookbacks (40m..360m), microstructure noise lowers raw ER
+    # roughly as 1/sqrt(n/24). Scale ER threshold smoothly per timeframe.
+    er_thr = max(0.12, ER_TREND / math.sqrt(max(1.0, float(n) / 24.0)))
+    net_atr_thr = max(0.8, NET_ATR_MIN * math.sqrt(max(1.0, float(n) / 24.0)) * 0.65)
+    slope_dir = 1 if slope_t > 2.2 else (-1 if slope_t < -2.2 else 0)
+    agree_lin = 1.0 if (direction and slope_dir == direction) else 0.0
+
     if direction == 0:
         strength = 0.0
     else:
-        strength = min(1.0, 0.55 * min(1.0, er / ER_TREND * 0.6)
-                       + 0.25 * agree_p + 0.20 * agree_s
-                       + 0.15 * min(1.0, net_atr / (NET_ATR_MIN * 2)))
+        strength = min(1.0, 0.40 * min(1.0, er / er_thr * 0.65)
+                       + 0.25 * agree_lin
+                       + 0.20 * agree_p
+                       + 0.15 * agree_s
+                       + 0.10 * min(1.0, net_atr / (net_atr_thr * 2.0)))
 
-    clear = (direction != 0 and er >= ER_TREND and net_atr >= NET_ATR_MIN
-             and agree_p > 0 and strength >= CLEAR_MIN
-             and vol_ratio < VOL_SPIKE)
+    clear = (direction != 0
+             and (er >= er_thr or (abs(slope_t) >= 2.8 and agree_lin > 0))
+             and net_atr >= net_atr_thr
+             and (agree_p > 0 or agree_lin > 0)
+             and strength >= max(0.50, CLEAR_MIN - 0.08)
+             and vol_ratio < VOL_SPIKE * 1.15)
     if clear:
         _dr = out["drift"]
         _fade = (_dr == -1)      # drift-down regimes: fade the move
@@ -289,20 +318,27 @@ def read(closes, highs=None, lows=None, n: int = N, times=None) -> dict:
                  "clear downtrend in a 7-day UP drift — the call "
                  "follows the tape (follows win 52.1% vs 47.9%)")),
         })
-    elif vol_ratio >= VOL_SPIKE or er < ER_TREND * 0.8:
+    elif vol_ratio >= VOL_SPIKE:
+        out.update({
+            "regime": "volatile_range", "side": 0,
+            "strength": round(strength, 3),
+            "label": "volatile range — volatility expansion without clean direction",
+        })
+    elif er < er_thr * 0.75 and abs(slope_t) < 1.8:
         out.update({
             "regime": "fluctuating", "side": 0,
             "strength": round(strength, 3),
-            "label": ("fluctuating tape — whipsaw regime, measured "
-                      "fades apply"),
+            "label": "fluctuating / sideways tape — whipsaw regime, measured fades apply",
         })
     else:
         out.update({
             "regime": "quiet", "side": 0,
             "strength": round(strength, 3),
-            "label": "quiet tape — no clear owner",
+            "label": "transitional tape — weak slope, no clear owner",
         })
-    out.update({"er": round(er, 3), "pressure": round(pressure, 3),
+    out.update({"er": round(er, 3), "er_thr": round(er_thr, 3),
+                "slope_t": round(slope_t, 2),
+                "pressure": round(pressure, 3),
                 "structure": struct, "net_atr": round(net_atr, 2),
                 "vol_ratio": round(vol_ratio, 2)})
     return out

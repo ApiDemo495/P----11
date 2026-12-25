@@ -106,7 +106,7 @@ def candle_tape_integrity(
     return {
         "ok": not reasons,
         "reasons": reasons,
-        "family": family if family in ("binance", "sim") else "unknown",
+        "family": family if family in ("binance", "sim", "archive") else "unknown",
         "foreign_bars": int(foreign_bars or 0),
         "bars": len(normalized),
         "live_price": live,
@@ -114,9 +114,23 @@ def candle_tape_integrity(
         "last_bar_t": last_t,
         "bar_age_s": round(age_s, 1) if age_s is not None else None,
         "delta_bps": round(delta_bps, 2) if delta_bps is not None else None,
-        "history_jump_bps": round(max_jump_bps, 2),
+        "history_jump_bps": (round(max_jump_bps, 2)
+                             if len(normalized) >= 2 else None),
         "jump_limit_bps": round(MAX_BAR_JUMP_BPS * math.sqrt(bucket_minutes), 2),
     }
+
+
+def cross_venue_delta_bps(primary_price: float | None,
+                          secondary_price: float | None) -> float | None:
+    """Real cross-venue deviation (bps), never comparing a ticker to itself."""
+    try:
+        p1 = float(primary_price or 0.0)
+        p2 = float(secondary_price or 0.0)
+    except (TypeError, ValueError):
+        return None
+    if p1 <= 0 or p2 <= 0 or not (math.isfinite(p1) and math.isfinite(p2)):
+        return None
+    return round(abs(p1 - p2) / p2 * 10_000.0, 2)
 
 
 def link_report(feed, symbol: str, now: float | None = None) -> dict[str, Any]:
