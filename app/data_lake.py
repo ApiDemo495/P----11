@@ -691,8 +691,18 @@ def record_trade_bucket(conn: sqlite3.Connection, *, symbol: str,
         conn.commit()
 
 
+_STATUS_CACHE: dict[str, tuple[float, tuple[int, int], dict]] = {}
+_STATUS_CACHE_TTL_S = 30.0
+
+
 def coverage(conn: sqlite3.Connection) -> list[dict]:
     """Per (symbol, market, interval) coverage for the DATA STORE card."""
+    gap_map: dict[tuple[str, str, str], int] = {}
+    for sym, market, iv, gn in conn.execute(
+        "SELECT symbol, market, interval, COUNT(*) FROM gaps"
+        " WHERE status='pending' GROUP BY symbol, market, interval"
+    ).fetchall():
+        gap_map[(sym, market, iv)] = int(gn)
     out: list[dict] = []
     cur = conn.execute(
         "SELECT symbol, market, interval, COUNT(*),"
@@ -704,8 +714,7 @@ def coverage(conn: sqlite3.Connection) -> list[dict]:
                     "bars": int(n),
                     "oldest_utc": _iso(first_ms),
                     "newest_utc": _iso(last_ms),
-                    "gaps": len(detect_gaps(conn, symbol=sym, market=market,
-                                            interval=iv))})
+                    "gaps": gap_map.get((sym, market, iv), 0)})
     return out
 
 
@@ -718,24 +727,38 @@ def _iso(ms: int | None) -> str:
 def status_payload(conn: sqlite3.Connection | None = None) -> dict:
     """GET /api/data/status + the DATA STORE card, one honest picture."""
     own = conn is None
+    path = db_path()
+    sig = (0, 0)
     if own:
+        try:
+            st_f = os.stat(path)
+            wal_p = path + "-wal"
+            wal_sz = os.stat(wal_p).st_size if os.path.exists(wal_p) else 0
+            sig = (int(st_f.st_mtime_ns), int(st_f.st_size + wal_sz))
+        except OSError:
+            sig = (0, 0)
+        cached = _STATUS_CACHE.get(path)
+        if cached and cached[1] == sig and (time.time() - cached[0]) < _STATUS_CACHE_TTL_S:
+            return dict(cached[2])
         try:
             conn = connect()
         except Exception as exc:               # noqa: BLE001
             return {"ok": False, "error": f"lake unavailable: {exc}"}
     try:
-        rows = conn.execute("SELECT COUNT(*) FROM bars").fetchone()[0]
+        cov = coverage(conn)
+        rows = sum(int(c["bars"]) for c in cov)
+        spot_1m = {c["symbol"]: int(c["bars"]) for c in cov
+                   if c["market"] == "spot" and c["interval"] == "1m"}
+        min_1m = min(spot_1m.get(sym, 0) for sym in LAKE_SYMBOLS) if LAKE_SYMBOLS else 0
         fund = conn.execute("SELECT COUNT(*) FROM funding").fetchone()[0]
         met = conn.execute("SELECT COUNT(*) FROM metrics_daily").fetchone()[0]
-        pend = conn.execute(
-            "SELECT COUNT(*) FROM gaps WHERE status='pending'"
-        ).fetchone()[0]
+        pend = sum(int(c["gaps"]) for c in cov)
         man = conn.execute(
             "SELECT COUNT(*), SUM(CASE WHEN status='skipped' THEN 1"
             " ELSE 0 END) FROM manifest").fetchone()
-        return {
+        payload = {
             "ok": True,
-            "db": db_path(),
+            "db": path,
             "bars": int(rows),
             "funding_rows": int(fund),
             "metrics_rows": int(met),
@@ -745,13 +768,16 @@ def status_payload(conn: sqlite3.Connection | None = None) -> dict:
             "disk_mb": round(disk_bytes() / 1e6, 2),
             "disk_cap_mb": round(disk_cap_bytes() / 1e6, 0),
             "cap_ok": cap_ok(),
-            "coverage": coverage(conn),
+            "coverage": cov,
             "data_mode_hint": ("LAKE" if rows else
                                "no lake data — backtest/cache fallback "
                                "stamped CACHED_ARCHIVE"),
-            "min_1m_per_symbol": min_1m_bars_per_symbol(conn),
-            "has_30d": has_minimum_30d(conn),
+            "min_1m_per_symbol": int(min_1m),
+            "has_30d": int(min_1m) >= MIN_30D_1M_BARS,
         }
+        if own:
+            _STATUS_CACHE[path] = (time.time(), sig, payload)
+        return payload
     finally:
         if own:
             conn.close()
