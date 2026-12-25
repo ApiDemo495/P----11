@@ -1781,7 +1781,7 @@ def refresh_vision_cache(symbols: list[str],
                     continue
             except OSError:
                 pass
-            url = ("https://data-api.binance.vision/data/klines"
+            url = ("https://data-api.binance.vision/api/v3/klines"
                    f"?symbol={sym}USDT&interval={interval}&limit=1000")
             try:
                 with _httpx.Client(timeout=timeout) as client:

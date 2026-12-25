@@ -3215,7 +3215,26 @@ function renderCells() {
 function renderLiveChip() {
   const upd = $("#live-updated");
   if (!upd) return;
+  const chip = $("#live-chip");
+  const mode = String(S.snap?.data_mode || S.snap?.feed?.data_mode || "").toUpperCase();
   const t = S._lastTickAt || S.lastHttpAt || 0;
+  const ageS = t > 0 ? Math.max(0, (Date.now() - t) / 1000) : Infinity;
+  if (chip) {
+    let label = "● LIVE", cls = "feed-chip live";
+    if (mode === "CACHED_ARCHIVE") {
+      label = "■ ARCHIVE"; cls = "feed-chip warn";
+    } else if (mode === "OFFLINE" || ageS > 60) {
+      label = "○ OFFLINE"; cls = "feed-chip err";
+    } else if (ageS > 15) {
+      label = "◐ STALE"; cls = "feed-chip warn";
+    }
+    if (chip.className !== cls) chip.className = cls;
+    const first = chip.childNodes[0];
+    if (first && first.nodeType === 3) {
+      const want = `${label} `;
+      if (first.nodeValue !== want) first.nodeValue = want;
+    }
+  }
   if (t > 0) {
     const d = new Date(t + (S.serverOffset || 0));
     upd.textContent = `${String(d.getHours()).padStart(2, "0")}:`

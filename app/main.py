@@ -2613,8 +2613,11 @@ def _report_validate(asset: str, tf: str, scope: str,
 def _report_respond(asset: str, tf: str, scope: str, fmt: str,
                     fresh: dict | None = None) -> Response:
     _t0 = time.perf_counter()
+    snap = _snap_cache.get("body") if fresh is None else None
+    if snap is None:
+        snap = _snapshot_payload()
     report = _report_export.build_report(
-        engine, asset, tf, scope, snapshot=_snapshot_payload(),
+        engine, asset, tf, scope, snapshot=snap,
         fresh=fresh)
     data = _report_export.render_final(report, fmt, started_at=_t0)
     filename = _report_export.report_filename(asset, tf, fmt)
