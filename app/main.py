@@ -2564,6 +2564,27 @@ async def analyse_status() -> JSONResponse:
     return JSONResponse({"ok": True, "job": job})
 
 
+@app.get("/api/backtest/hydrated")
+def backtest_hydrated() -> JSONResponse:
+    """Serve real post-fix walk-forward summary from gitignored backtest/out/hydrated/."""
+    import json as _json
+    p = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "backtest", "out", "hydrated", "real_backtest_summary.json",
+    )
+    if not os.path.exists(p):
+        return JSONResponse(
+            {"ok": False, "reason": "no hydrated backtest yet — run scripts/run_real_backtest.py"},
+            status_code=200,
+        )
+    try:
+        with open(p, encoding="utf-8") as fh:
+            data = _json.load(fh)
+        return JSONResponse(data)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
 # ── full-app diagnostic report export (app/report_export.py) ──────────
 def _report_validate(asset: str, tf: str, scope: str,
                      fmt: str) -> tuple[str, str, str, str] | JSONResponse:

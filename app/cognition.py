@@ -243,7 +243,14 @@ def _working_memory(store: dict, res: dict) -> dict:
         "physics": bool((store.get("physics") or {}).get(res.get("_tf") or "")),
         "emotion": bool(em),
         "news": bool(store.get("news")),
-        "hedge": bool((store.get("hedge") or {}).get(res.get("_tf") or "")),
+        "hedge": bool(
+            (store.get("hedge") or {}).get(res.get("_tf") or "")
+            or res.get("hedge") is not None
+            or res.get("hedge_flow") is not None
+            or ((res.get("breakdown") or {}).get("hedge") is not None)
+            or any(str(c.get("name") or "").lower().startswith("hedge")
+                   for c in ((res.get("breakdown") or {}).get("components") or []))
+        ),
         "spillover": bool(res.get("spillover")),
         "micro": bool(res.get("micro")),
     }

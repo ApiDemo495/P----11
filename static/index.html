@@ -278,6 +278,10 @@
   <!-- ═══ VIEW: EMOTION ═══ -->
   <section class="view" id="view-emotion">
     <div class="tab-head"><div class="tab-title">EMOTION ENGINE — 21 scored + E22 composite <span class="dim" id="em-scope"></span></div><span id="em-live" class="live-dot">○ LIVE</span></div>
+    <div class="panel" style="padding:8px 10px">
+      <div class="panel-h">MULTI-TIMEFRAME EMOTION STRIP (TF1–TF5)</div>
+      <div id="em-mtf-strip" class="kv-row"><span class="dim">syncing TF1–TF5…</span></div>
+    </div>
     <div class="panel" id="em-dom-panel">
       <div class="panel-h">DOMINANT NOW — biggest channel on this window</div>
       <div id="em-age" class="dim" style="font-size:11px;margin:2px 0 4px"></div>
@@ -296,6 +300,10 @@
   <!-- ═══ VIEW: PHYSICS ═══ -->
   <section class="view" id="view-physics">
     <div class="tab-head"><div class="tab-title">PHYSICS ENGINE — P1–P22 (P22 UFP) <span class="dim" id="ph-scope"></span></div><span id="ph-live" class="live-dot">○ LIVE</span></div>
+    <div class="panel" style="padding:8px 10px">
+      <div class="panel-h">MULTI-TIMEFRAME PHYSICS STRIP (TF1–TF5)</div>
+      <div id="ph-mtf-strip" class="kv-row"><span class="dim">syncing TF1–TF5…</span></div>
+    </div>
     <div class="panel">
       <div class="panel-h">Confidence multipliers (feed the 0.35 floor)</div>
       <div id="ph-mult" class="kv-row"></div>
@@ -392,6 +400,10 @@
     <div class="panel">
       <div class="panel-h">Connectome dataset — Janelia hemibrain v1.2 (structural hubs; live wiring is FlyWire v783)</div>
       <div id="br-real" class="kv-row"><div class="dim">loading…</div></div>
+    </div>
+    <div class="panel" style="padding:8px 10px">
+      <div class="panel-h">REWARD / PAIN PROTOCOL (HONEY = PAM · FIRE = PPL1) &amp; PROVENANCE</div>
+      <div id="br-honey-fire" class="hint">1 full FlyWire v783 CSR connectome (partitioned into 4 functional sub-circuits DB-1..DB-4) + Hemibrain v1.2 structural summary JSON · Profit → HONEY (PAM dopaminergic approach reinforcement) · Loss → FIRE (PPL1 dopaminergic avoid reinforcement) · Flat → neutral.</div>
     </div>
     <div class="panel">
       <div class="panel-h">Consensus</div>
@@ -539,6 +551,10 @@
     <div class="tab-head"><div class="tab-title">HISTORY — local DB</div>
       <button class="btn" id="hs-reload">⟳</button></div>
     <div class="panel" id="seed-banner"><div class="dim pad">24h warm-history seed: checking…</div></div>
+    <div class="panel" style="padding:8px 10px">
+      <div class="panel-h">REAL WALK-FORWARD BACKTEST (lake.db · POST-FIX) <span class="dim" id="hx-bt-meta"></span></div>
+      <div id="hx-hydrated-bt" class="kv-row"><span class="dim">loading real walk-forward scoreboard…</span></div>
+    </div>
     <!-- PART-1: the same 25-cell matrix in History — W/L, net bp and
          max-losing-streak heatmaps beside the Dashboard's WR% grid. -->
     <div class="panel-h" style="margin:10px 2px 6px">CONTINUOUS MATRIX (1h) — W/L · net bp · streak

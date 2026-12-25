@@ -391,23 +391,18 @@ class PriceChart {
           g.fillRect(zx0, fTop, zx1 - zx0, filled);
         }
         if (z.label) {
-          g.font = "bold 9px ui-monospace,monospace";
+          g.font = "bold 11px ui-monospace,monospace";
           // fill % is capped at 100 (never "150%" / negative)
           const txt = z.label + (Number.isFinite(fp) ? ` ${Math.round(frac * 100)}%` : "");
           const tw = g.measureText(txt).width;
           const lx = zx0 + 5;
-          // TARGET ZONE and STOP ZONE both start at the entry price: their
-          // labels landed on the same pixel row ("ZONEZONE"). Stack them
-          // DOWN, staying inside this zone's own box; a label that cannot
-          // fit inside its box is dropped (the fill colour still shows it)
-          // rather than spilling over a neighbouring zone.
-          let ly = top + 11;
+          let ly = top + 13;
           const clash = yy => zoneLabels.some(q =>
-            Math.abs(q.y - yy) < 10 && lx < q.x + q.w && lx + tw > q.x);
-          while (clash(ly) && ly + 2 <= top + hgt) ly += 10;
+            Math.abs(q.y - yy) < 13 && lx < q.x + q.w && lx + tw > q.x);
+          while (clash(ly) && ly + 2 <= top + hgt) ly += 13;
           if (!clash(ly) && ly + 2 <= top + hgt && ly <= padT + priceH - 2) {
             zoneLabels.push({ x: lx, y: ly, w: tw });
-            g.fillStyle = z.text || "rgba(230,230,245,.75)";
+            g.fillStyle = z.text || "rgba(230,230,245,.88)";
             g.fillText(txt, lx, ly);
           }
           g.font = "11px ui-monospace,monospace";
@@ -443,12 +438,9 @@ class PriceChart {
       g.strokeStyle = "rgba(230,185,61,.5)"; g.setLineDash([3, 3]);
       g.beginPath(); g.moveTo(x, padT); g.lineTo(x, padT + plotH); g.stroke(); g.setLineDash([]);
       if (!spark) {
-        // NOW sits in the TOP-LEFT corner of the future region so it never
-        // lands on the zone labels (premium/equilibrium/target/stop) or the
-        // right-side level tags that share the plot's top edge.
-        g.fillStyle = PC_GOLD; g.font = "bold 9px ui-monospace,monospace";
-        const nx = Math.min(padL + plotW - 28, x + 5);
-        g.fillText("NOW", nx, padT + 9); g.font = "11px ui-monospace,monospace"; }
+        g.fillStyle = PC_GOLD; g.font = "bold 11px ui-monospace,monospace";
+        const nx = Math.min(padL + plotW - 32, x + 5);
+        g.fillText("NOW", nx, padT + 12); g.font = "11px ui-monospace,monospace"; }
     }
 
     /* ── projected future-candle trigger zone (PA forecast): dashed
@@ -469,23 +461,15 @@ class PriceChart {
         g.strokeRect(xa, zt, xb - xa, zh);
         g.setLineDash([]);
         if (!spark) {
-          // t-axis values are epoch SECONDS (server tape) while Date.now()
-          // is milliseconds — the old subtraction clamped to a frozen
-          // "TRIGGER ZONE · 0m". Normalise to ms so Xm is the real
-          // first-passage countdown (2026-12 mandate).
           const t1ms = Number(tz.t1) < 1e12 ? Number(tz.t1) * 1000 : Number(tz.t1);
           const mins = Math.max(0, Math.round((t1ms - Date.now()) / 60000));
-          g.fillStyle = "rgba(150,160,255,.95)";
-          g.font = "bold 9px ui-monospace,monospace";
-          // keep the countdown inside the plot's X extent (it used to run
-          // past the right edge on a 390 px canvas and print over the axis)
+          g.fillStyle = "rgba(165,175,255,.98)";
+          g.font = "bold 11px ui-monospace,monospace";
           const tzt = `TRIGGER ZONE · ${mins}m`;
           const tzw = g.measureText(tzt).width;
           const txx = Math.max(padL + 2, Math.min(xa + 4, padL + plotW - tzw - 2));
-          const below = Math.min(zt + zh + 11, padT + priceH - 4);
-          // the label sits above the box only when that row is clear of the
-          // top edge — otherwise inside the box on its own row
-          const above = zt - 4 >= padT + 12;
+          const below = Math.min(zt + zh + 13, padT + priceH - 4);
+          const above = zt - 4 >= padT + 14;
           g.fillText(tzt, txx, above ? zt - 4 : below);
           g.font = "11px ui-monospace,monospace";
         }

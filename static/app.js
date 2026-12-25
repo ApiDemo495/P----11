@@ -8666,3 +8666,59 @@ async function loadLocalPaperBook() {
   setTimeout(loadLocalPaperBook, 800);
   setInterval(() => { if (!document.hidden) loadLocalPaperBook(); }, 15000);
 })();
+
+
+// [phase-d] Multi-TF Emotion/Physics strips + real post-fix walk-forward scoreboard.
+function renderMtfStrips() {
+  const sym = (typeof S !== "undefined" && S.symbol) ? S.symbol : "BTC";
+  const tfs = ["tf1", "tf2", "tf3", "tf4", "tf5"];
+  const emEl = $("#em-mtf-strip");
+  if (emEl && S.snap?.systems) {
+    emEl.innerHTML = tfs.map(tf => {
+      const r = S.snap.systems[`${sym}|${tf}`] || {};
+      const em = r.emotion || {};
+      const lbl = em.dominant_label || em.prototype || em.label || "n/a";
+      const val = em.net_emotion ?? em.cerc ?? em.aggregate;
+      return `<span class="kv"><span>${tf.toUpperCase()}</span><b>${esc(String(lbl))}${val != null ? ` (${fmt(val, 2)})` : ""}</b></span>`;
+    }).join("");
+  }
+  const phEl = $("#ph-mtf-strip");
+  if (phEl && S.snap?.systems) {
+    phEl.innerHTML = tfs.map(tf => {
+      const r = S.snap.systems[`${sym}|${tf}`] || {};
+      const ph = r.physics || {};
+      const ufp = ph.ufp ?? ph.p22 ?? ph.vote;
+      const mult = ph.multiplier ?? ph.conf_mult;
+      return `<span class="kv"><span>${tf.toUpperCase()}</span><b>${ufp != null ? fmt(ufp, 3) : "—"}${mult != null ? ` ×${fmt(mult, 2)}` : ""}</b></span>`;
+    }).join("");
+  }
+}
+async function loadHydratedBacktest() {
+  const el = $("#hx-hydrated-bt");
+  const meta = $("#hx-bt-meta");
+  if (!el) return;
+  try {
+    const d = await (await fetch("/api/backtest/hydrated")).json();
+    if (!d || !d.ok) {
+      el.innerHTML = `<span class="dim">${esc((d && d.reason) || "no hydrated backtest yet")}</span>`;
+      return;
+    }
+    if (meta) meta.textContent = `${d.windows || 0} windows · ${d.elapsed_s || 0}s · ${d.generated_utc || ""}`;
+    const adv = d.advanced_scoreboard || {};
+    const chips = Object.entries(adv).map(([k, v]) =>
+      `<span class="kv"><span>${esc(k)}</span><b>${v.hit_rate != null ? (v.hit_rate * 100).toFixed(1) + "%" : "—"} (n=${v.n})</b></span>`);
+    const g = d.genesis_walkforward || {};
+    if (g.scored != null) {
+      chips.push(`<span class="kv"><span>genesis</span><b>${g.promoted || 0}/${g.scored} promoted</b></span>`);
+    }
+    el.innerHTML = chips.join("") || `<span class="dim">no graded rows</span>`;
+  } catch (e) {
+    el.innerHTML = `<span class="dim">backtest endpoint unavailable (${esc(e.message)})</span>`;
+  }
+}
+(() => {
+  setTimeout(() => { renderMtfStrips(); loadHydratedBacktest(); }, 1200);
+  setInterval(() => { if (!document.hidden) renderMtfStrips(); }, 4000);
+  const hr = $("#hs-reload");
+  if (hr) hr.addEventListener("click", () => loadHydratedBacktest());
+})();
