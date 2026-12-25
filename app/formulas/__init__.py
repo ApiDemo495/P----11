@@ -13,51 +13,46 @@ from __future__ import annotations
 
 from ..config import HIST_CWP, HIST_GAMMA_MAX, HIST_IDIV, HIST_IRECENT_MAX, HIST_R_ANOMALY, HIST_SA, HIST_SS, HIST_STD_R, HIST_TAU
 from ..models import FormulaContext
-from .f01_f10 import (
-    f01_rpic,
-    f02_cdif,
-    f03_pem,
-    f04_satd,
-    f05_irkg,
-    f06_ssbd,
-    f07_wrpp,
-    f08_rtdi,
-    f09_cldf,
-    f10_dvdi,
-)
-from .f11_f20 import (
-    f11_msrc,
-    f12_rmet,
-    f13_diq,
-    f14_tci,
-    f15_arsi,
-    f16_isa,
-    f17_vad,
-    f18_ccmdr,
-    f19_pmtl,
-    f20_drhe,
-)
-from .f22_f31 import (
-    f22_bapr,
-    f23_sard,
-    f24_fbps,
-    f25_tmdm,
-    f26_ifds,
-    f27_vcdp,
-    f31_clre,
-)
-from .f32_f35 import f32_dbi, f33_mpd, f34_cwa, f35_lnp
-from .f36_f44 import (
-    f36_tvf,
-    f37_rpg,
-    f38_vrp,
-    f39_ctx,
-    f40_vlq,
-    f41_fnd,
-    f42_mdc,
-    f43_crc,
-    f44_hdg,
-)
+from .f01_rpic import f01_rpic
+from .f02_cdif import f02_cdif
+from .f03_pem import f03_pem
+from .f04_satd import f04_satd
+from .f05_irkg import f05_irkg
+from .f06_ssbd import f06_ssbd
+from .f07_wrpp import f07_wrpp
+from .f08_rtdi import f08_rtdi
+from .f09_cldf import f09_cldf
+from .f10_dvdi import f10_dvdi
+from .f11_msrc import f11_msrc
+from .f12_rmet import f12_rmet
+from .f13_diq import f13_diq
+from .f14_tci import f14_tci
+from .f15_arsi import f15_arsi
+from .f16_isa import f16_isa
+from .f17_vad import f17_vad
+from .f18_ccmdr import f18_ccmdr
+from .f19_pmtl import f19_pmtl
+from .f20_drhe import f20_drhe
+from .f22_bapr import f22_bapr
+from .f23_sard import f23_sard
+from .f24_fbps import f24_fbps
+from .f25_tmdm import f25_tmdm
+from .f26_ifds import f26_ifds
+from .f27_vcdp import f27_vcdp
+from .f31_clre import f31_clre
+from .f32_dbi import f32_dbi
+from .f33_mpd import f33_mpd
+from .f34_cwa import f34_cwa
+from .f35_lnp import f35_lnp
+from .f36_tvf import f36_tvf
+from .f37_rpg import f37_rpg
+from .f38_vrp import f38_vrp
+from .f39_ctx import f39_ctx
+from .f40_vlq import f40_vlq
+from .f41_fnd import f41_fnd
+from .f42_mdc import f42_mdc
+from .f43_crc import f43_crc
+from .f44_hdg import f44_hdg
 
 FORMULA_NAMES: dict[int, str] = {
     1: "RPIC", 2: "CDIF", 3: "PEM", 4: "SATD", 5: "IRKG",
