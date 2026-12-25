@@ -20,6 +20,7 @@ import os
 import tempfile
 import time
 from collections import deque
+from typing import Any
 
 from .config import (
     ACCURACY_ROLLING,

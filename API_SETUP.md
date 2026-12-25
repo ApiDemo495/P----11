@@ -19,7 +19,7 @@ curl fallback), built into `flywire_783.npz` in a worker process, and
 cached outside the repo:
 
 ```
-~/.cache/drosophila-trader/connectome/     (override: $CONNECTOME_CACHE)
+<repo>/data/connectome/     (override: $CONNECTOME_CACHE)
   Connectivity_783.parquet
   Supplemental_file1_neuron_annotations.tsv
   flywire_783.npz          ~192 MB, BUILD_VERSION inside — never committed
@@ -67,8 +67,8 @@ The app uses the Binance public API for real-time price and volume data. No API 
 
 Endpoints used:
 
-- WebSocket: wss://stream.binance.com:9443/ws/btcusdt@kline_1m (1-minute candlestick stream)
-- REST: https://api.binance.com/api/v3/ticker/24hr (24-hour statistics)
+- WebSocket: wss://data-stream.binance.vision:443/stream?streams=btcusdt@kline_1m (1-minute candlestick stream)
+- REST: https://data-api.binance.vision/api/v3/ticker/24hr (24-hour statistics)
 
 For PAXG: use PAXGUSDT pair
 For ETH: use ETHUSDT pair
@@ -94,7 +94,7 @@ launch through `scripts/download_models.py`:
 
 - ≥14 GB RAM → Phi-3-mini-4k-instruct Q4_K_M
 - ≥7 GB RAM → TinyLlama-1.1B-Chat Q4_K_M
-- else → Qwen2-0.5B-Instruct Q4_K_M (~2.5 GB disk, 5–10 min)
+- else → Qwen2-0.5B-Instruct Q4_K_M (~400 MB disk, 1–2 min)
 
 ### 5b. Quant debugger + tab explainer — Ollama `qwen2.5-coder:3b`
 
@@ -251,7 +251,7 @@ gaps and disk use against the cap.
 Profiles: `standard` 3 months + 7 daily days, `deep` 12 + 30, `max` 36 + 90.
 Hard caps: `P11_MAX_HIST_MONTHS` (positive int, overrides the profile) and
 `P11_DISK_CAP_GB` (default `2.0`, floored at 64 MB). `PAXGUSDT` has no
-USD\u24c8-M future: those rungs are recorded `n/a`, never silently omitted.
+USDⓈ-M future: those rungs are recorded `n/a`, never silently omitted.
 Offline the ingest prints `SKIP` per artefact with the transport error,
 exits 0, and never fabricates a bar.
 
@@ -260,8 +260,8 @@ state are authoritative:
 
 | Mode | Meaning |
 |---|---|
-| `LIVE` | binance mode + a named venue + a real tick \u226460 s old \u2014 the only state allowed to say "live" |
-| `CONNECTING` | live tape adopted but ticks stale/absent \u2014 reconnecting, never shown as live |
+| `LIVE` | binance mode + a named venue + a real tick ≤60 s old — the only state allowed to say "live" |
+| `CONNECTING` | live tape adopted but ticks stale/absent — reconnecting, never shown as live |
 | `CACHED_ARCHIVE` | disk archive bars (lake/cache), labelled as archive |
 | `SIM_OPT_IN` | `P11_ALLOW_SIM=1` (or explicit `FEED_MODE=sim` in tests): on-screen label is exactly `SIMULATED TAPE` |
 | `OFFLINE` | no venue, no archive: NO LIVE VENUE banner, cells abstain, nothing fabricated |
@@ -269,13 +269,13 @@ state are authoritative:
 **FlyWire recovery.** The connectome downloads once into
 `CONNECTOME_CACHE` (resumable, size-checked, curl fallback) and builds its
 npz locally; a repo bundle, when present, restores without network. If the
-cache file is corrupt or truncated, delete it and restart \u2014 the download
+cache file is corrupt or truncated, delete it and restart — the download
 resumes and re-verifies. While the brain is absent its vote is withheld
 (the DB BRAIN `STATUS` row says so) and the app runs keyless on formulas;
 a fake vote is never substituted.
 
 **Free LLM keys.** Gemini (AI Studio free tier) and Groq
-(`console.groq.com`) keys are free \u2014 no card needed (see \u00a77 for Groq /
+(`console.groq.com`) keys are free — no card needed (see §7 for Groq /
 OpenRouter). OpenAI / Anthropic slots are paid. The local Ollama /
-llama.cpp models need no key at all. Keys pasted under Settings \u2192 Secrets
+llama.cpp models need no key at all. Keys pasted under Settings → Secrets
 are stored masked and never echoed into status text or logs.

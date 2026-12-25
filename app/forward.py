@@ -179,6 +179,7 @@ class ForwardTables:
         with self._lock:
             if rid and rid in self._replay_ids:
                 return 0
+            old_cells: dict[tuple, dict | None] = {}
             n = 0
             for fid, value in fv.items():
                 if not isinstance(fid, (int, str)):
@@ -187,6 +188,9 @@ class ForwardTables:
                 if fid_i == 20:                  # DRHE is a confidence gauge
                     continue
                 key = (fid_i, symbol, tf, _bucket(float(value)))
+                if key not in old_cells:
+                    prev = self.rows_replay.get(key)
+                    old_cells[key] = dict(prev) if prev is not None else None
                 cell = self.rows_replay.setdefault(key, {"up": 0, "n": 0})
                 cell["n"] += 1
                 cell["up"] += up
@@ -201,7 +205,21 @@ class ForwardTables:
                     self._replay_ids.discard(expired)
             if not persist:
                 return n
-            self.save()
+            try:
+                self.save()
+            except Exception:
+                for key, old in old_cells.items():
+                    if old is None:
+                        self.rows_replay.pop(key, None)
+                    else:
+                        self.rows_replay[key] = old
+                if rid:
+                    self._replay_ids.discard(rid)
+                    try:
+                        self._replay_id_order.remove(rid)
+                    except ValueError:
+                        pass
+                raise
             return n
 
     # ── reading (fusion + UI) ──────────────────────────────────────────

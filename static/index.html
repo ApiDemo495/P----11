@@ -76,6 +76,7 @@
       <div id="src-pill" class="feed-chip" title="Market-data source: LIVE MARKET (exchange tape, FEED_MODE=auto tries real first) vs SIM TAPE (simulator — the exchange was unreachable). Latency = seconds since the last delivery.">src …</div>
       <div id="brain-chip" class="feed-chip" title="FlyWire v783 connectome — live state from the last analysis pass">🧠 …</div>
       <button id="btn-brain" class="feed-chip" title="Reconnect the FlyWire brain: re-verify, purge a corrupt cache, restart the build. Also auto-retries on its own.">⟳ BRAIN</button>
+      <button id="btn-settings-top" class="feed-chip btn-settings-top" type="button" title="Open Settings (API keys, $10 equity, Data Store, TradingView webhook, local models)">⚙ SETTINGS</button>
       <div id="sync-chips" class="feed-chip" title="Scheduler countdowns, current window expiry, brain reweight, committee synthesis, news poll">⏱ …</div>
       <div id="status-chips" class="trace-row"></div>
     </div>
@@ -84,13 +85,15 @@
   <!-- alert bar -->
   <div id="alert-bar" class="hidden"><span id="alert-icon">▲</span><span id="alert-text"></span></div>
 
-  <!-- initial analysis overlay -->
-  <div id="boot-overlay">
+  <!-- compact non-blocking initial boot status (never covers dashboard center) -->
+  <div id="boot-overlay" class="hidden" aria-hidden="true">
     <div class="boot-card">
-      <div class="boot-clock" id="boot-clock">4:00</div>
-      <div class="boot-clock-lbl">FIRST ANALYSIS RUNNING — approx. time left · the app is computing in the background, it is <b>not</b> stuck</div>
-      <div class="an-prog-wrap" style="max-width:280px;margin:8px auto"><div id="boot-prog" class="an-prog"></div></div>
-      <div class="boot-title">INITIAL ANALYSIS</div>
+      <div class="boot-head-row">
+        <span class="boot-title">INITIAL SYNC</span>
+        <span class="boot-clock" id="boot-clock">0:00</span>
+        <button id="boot-dismiss" type="button">HIDE</button>
+      </div>
+      <div class="an-prog-wrap" style="max-width:100%;margin:6px auto"><div id="boot-prog" class="an-prog"></div></div>
       <ul id="boot-checks">
         <li data-k="price"><i></i>Price feed</li>
         <li data-k="bars"><i></i>History bars</li>
@@ -104,11 +107,9 @@
         <li data-k="aggregation"><i></i>Aggregation</li>
       </ul>
       <div id="boot-warning" class="hidden">PARTIAL INIT — confidence reduced</div>
-      <button id="boot-dismiss" type="button">VIEW DASHBOARD →</button>
-      <div class="boot-hint">analysis keeps running in the background</div>
     </div>
   </div>
-  <button id="boot-chip" type="button" class="hidden">⏳ analysis …</button>
+  <button id="boot-chip" type="button" class="boot-chip-top hidden">⏳ sync…</button>
 
   <!-- ═══ VIEW: DASHBOARD ═══ -->
   <section class="view active" id="view-dashboard">

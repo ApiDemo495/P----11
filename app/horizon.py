@@ -504,14 +504,11 @@ def wait_quantiles(inter_arrivals, *, atr_ratio: float = 1.0) -> dict:
 
 def fpt_minutes(sigma_per_bar: float, tf_minutes: float,
                 horizon_minutes: float, z: float = FPT_Z) -> float:
-    """First-passage minutes for a z·σ·√t diffusion distance.
+    """Legacy parity helper matched to p11_fast_core/_native.so.
 
-    Invert d = z·σ_bar·√(tf_min·t) → t = (d/(z·σ_bar))² / tf_min is
-    NOT what this returns; it returns the time at which the price is
-    expected to have travelled z σ's from here (the inverse form the
-    forecaster quotes as "price trigger by ~"): callers pass the
-    desired distance in σ units via ``z`` and the realized per-bar σ.
-    For a FIXED price distance ``d`` use :func:`fpt_minutes_to`.
+    For a FIXED price distance ``d`` ETA in minutes, always call
+    :func:`fpt_minutes_to` (this function keeps exact parity with the
+    compiled Rust ``compute_physics_batch`` test).
     """
     try:
         s = abs(float(sigma_per_bar))

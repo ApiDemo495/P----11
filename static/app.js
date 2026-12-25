@@ -225,29 +225,14 @@ const S = {
 /* ═══════════ shell: assets, tabs, focus bar ═══════════ */
 document.addEventListener("DOMContentLoaded", () => {
   $("#btn-repair-link")?.addEventListener("click", () => repairChartLink(true));
-  // The initial-analysis card is informational: collapse it to the chip
-  // 15 s after first paint so it never sits over the dashboard.
-  setTimeout(() => {
-    if (!S.bootDismissed && !$("#boot-overlay")?.classList.contains("gone")) {
-      S.bootDismissed = true;
-      $("#boot-overlay")?.classList.add("gone");
-      // Only an active, non-terminal analysis earns a floating pill.
-      // A late timer must never resurrect it after phase=live.
-      const _rem = Number(S.snap?.analysis?.remaining_s ?? 0);
-      const active = S.snap?.phase === "analysis" && _rem > 0;
-      const _chip = $("#boot-chip");
-      if (_chip) {
-        _chip.classList.toggle("hidden", !active);
-        // never show the frozen "⏳ analysis …" placeholder — the pill
-        // carries the same live countdown as the boot card
-        if (active) _chip.textContent =
-          `⏳ analysis ${Math.floor(_rem / 60)}:${String(Math.floor(_rem % 60)).padStart(2, "0")} — details`;
-      }
-    }
-  }, 15000);
+  $("#btn-settings-top")?.addEventListener("click", () => setView("settings"));
+  // Never block the dashboard center with a 5-minute boot modal on startup;
+  // default to collapsed compact top pill, expandable on demand.
+  S.bootDismissed = true;
+  $("#boot-overlay")?.classList.add("gone", "hidden");
   $("#boot-dismiss")?.addEventListener("click", () => {
     S.bootDismissed = true;
-    $("#boot-overlay")?.classList.add("gone");
+    $("#boot-overlay")?.classList.add("gone", "hidden");
     const active = S.snap?.phase === "analysis"
       && Number(S.snap?.analysis?.remaining_s ?? 0) > 0;
     $("#boot-chip")?.classList.toggle("hidden", !active);
@@ -255,7 +240,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#boot-chip")?.addEventListener("click", () => {
     S.bootDismissed = false;
     $("#boot-chip")?.classList.add("hidden");
-    $("#boot-overlay")?.classList.remove("gone");
+    $("#boot-overlay")?.classList.remove("gone", "hidden");
   });
 });
 function buildRail() {
@@ -7545,26 +7530,22 @@ function renderBoot(snap) {
   const ov = $("#boot-overlay");
   const chip = $("#boot-chip");
   if (snap.phase !== "analysis") {
-    ov.classList.add("gone"); chip?.classList.add("hidden"); return;
+    ov?.classList.add("gone", "hidden"); chip?.classList.add("hidden"); return;
   }
-  // Finished (countdown at 0) or no longer analysing: the pill must clear
-  // at once instead of showing "⏳ analysis 0:00" until the next phase flip.
   const _rem = Number(snap.analysis?.remaining_s ?? 0);
   const _remDone = _rem <= 0;
   if (S.bootDismissed) {          // user chose the dashboard; never re-block
-    ov.classList.add("gone");
+    ov?.classList.add("gone", "hidden");
     if (chip) {
       if (_remDone) chip.classList.add("hidden");
-      // the pill countdown comes from THIS snapshot, never from a stale
-      // #boot-clock node (frozen-text bug)
       else {
         chip.classList.remove("hidden");
-        chip.textContent = `⏳ analysis ${Math.floor(_rem / 60)}:${String(Math.floor(_rem % 60)).padStart(2, "0")} — details`;
+        chip.textContent = `⏳ sync ${Math.floor(_rem / 60)}:${String(Math.floor(_rem % 60)).padStart(2, "0")}`;
       }
     }
     return;
   }
-  ov.classList.remove("gone");
+  ov?.classList.remove("gone", "hidden");
   const an = snap.analysis || {};
   bootDeadline = Date.now() + (an.remaining_s ?? 0) * 1000;
   const rem = an.remaining_s ?? 0;

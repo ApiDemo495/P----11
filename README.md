@@ -536,7 +536,7 @@ Final gate on this tree (2026-12-21): pytest **1,748 passed / 0 failed / 6 skipp
 
 ## Data lake & tape honesty (2026-12)
 
-Real bars land in a local SQLite lake (`data/market_store/lake.db`, gitignored \u2014 never committed):
+Real bars land in a local SQLite lake (`data/market_store/lake.db`, gitignored — never committed):
 
 ```bash
 .venv/bin/python scripts/ingest_massive_history.py --dry-run            # print the plan, write nothing
@@ -546,7 +546,7 @@ Real bars land in a local SQLite lake (`data/market_store/lake.db`, gitignored \
 Every artefact is checksum-verified with a manifest row; downloads resume
 and land atomically; offline runs print `SKIP` per artefact and exit 0
 without fabricating a bar. Caps: `P11_MAX_HIST_MONTHS`, `P11_DISK_CAP_GB`
-(default 2 GB). The tape state is authoritative \u2014 `LIVE` only with a
-named venue and a real tick \u226460 s old; otherwise `CONNECTING`,
+(default 2 GB). The tape state is authoritative — `LIVE` only with a
+named venue and a real tick ≤60 s old; otherwise `CONNECTING`,
 `CACHED_ARCHIVE`, opt-in `SIMULATED TAPE` (`P11_ALLOW_SIM=1`), or `OFFLINE`
-(`GET /api/data/status`). Full detail: `API_SETUP.md` \u00a78.
+(`GET /api/data/status`). Full detail: `API_SETUP.md` §8.

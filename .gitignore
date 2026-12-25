@@ -50,3 +50,8 @@ data/models/
 # Local agent models (downloaded/assembled at runtime, never committed)
 models/
 *.gguf
+
+# Downloaded market data lake & connectomes (never committed)
+data/market_store/
+data/connectome/
+data/paper_book.db*

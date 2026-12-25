@@ -430,7 +430,8 @@ def artifact_ship_verdict() -> dict[str, Any]:
                          "rate for any cell, so gate (ii) fails and no "
                          "higher real win rate is certified by this file"
                          if not nets else
-                         "artifact carries REAL win rates"),
+                         ("artifact carries REAL win rates, but v8_reference is purged/missing so gate (ii) is unverified"
+                          if ref is None else "artifact carries REAL win rates")),
             }
         _SHIP_CACHE = out
         return out
@@ -531,17 +532,6 @@ def tier_reason(symbol: str, tf: str) -> str:
     sel = c.get("selected") or {}
     hold = sel.get("holdout") or {}
     tg = c.get("targets") or {}
-    if t == TIER_NO_EDGE:
-        _ge = gross_edge(symbol, tf)
-        _n = (CELL_GROSS_BPS.get((symbol, tf)) or {}).get("n")
-        return (f"the engine's side has no measured edge on this cell: its mean "
-                f"GROSS move is {_ge:+.1f} bps over {int(_n)} settled windows "
-                f"(before any fee). A signal that predicts nothing cannot be "
-                f"repaired by geometry — every target ratio multiplies a zero "
-                f"expectancy — so this pattern is not tradeable at any 1:1+ "
-                f"setting. The tape keeps computing and every other cell is "
-                f"unaffected." if _ge is not None else
-                "this cell has no measured gross edge")
     if t == TIER_SUB1:
         g = sub_1_to_1_geometry(symbol, tf) or {}
         _live = live_rr(symbol, tf)
@@ -557,6 +547,9 @@ def tier_reason(symbol: str, tf: str) -> str:
     if t == TIER_SHIPGATE:
         ship = artifact_ship_verdict()
         _wil = (hold.get("row_wilson") or [None])[0]
+        _v8r = ship.get("v8_reference")
+        _v8_txt = (f"{float(_v8r) * 100:.2f} %" if _v8r is not None
+                   else "unavailable (purged/missing)")
         return ("the rows held up out-of-fold (hold-out row WR "
                 f"{(hold.get('row_wr') or 0) * 100:.1f} %"
                 + (f", Wilson lo {_wil * 100:.1f} %" if _wil is not None else "")
@@ -564,7 +557,7 @@ def tier_reason(symbol: str, tf: str) -> str:
                 "), but the artifact that produced them fails its own pre-"
                 "registered ship gate (ii): it carries no REAL post-cost win "
                 "rate for any cell, so its mean net WR cannot beat the v8 "
-                f"reference {(ship.get('v8_reference') or 0) * 100:.2f} %. "
+                f"reference {_v8_txt}. "
                 "The measurement is real; the ship claim is not earned")
     if t == TIER_ROWS_ONLY:
         return ("rows cleared out-of-fold but the hold-out has fewer than 3 "
@@ -766,7 +759,7 @@ def summary(symbol: str, tf: str) -> dict[str, Any]:
     #: much rarer failure than the one below, and it must not be conflated
     #: with it (it fired on all 12 graded cells before this split).
     base["cost_infeasible"] = bool(_be is None and rt > 0 and _rr
-                                   and _rr / (1.0 + float(_rr)) > 0.5)
+                                   and (_fee_floor > 0 and _rr < 1.0))
     if base["cannot_pay_at_any_target"]:
         _need = round(100.0 / (1.0 + float(_rr)), 1)
         base["cost_note"] = (
@@ -1212,7 +1205,13 @@ def side_at_feed(feed, symbol: str, tf: str, now: float | None = None
         # caller keeps its own side) and the UI shows the warmup badge
         return 0, {**meta, "warmup": True,
                    "reason": "no certified measurement on 1 h history"}
-    step_s = int(round(float(times[1] - times[0]))) if len(times) > 1 else 60
+    if len(times) > 1:
+        _diffs = sorted(float(times[k] - times[k - 1])
+                        for k in range(1, min(len(times), 22))
+                        if times[k] > times[k - 1])
+        step_s = max(1, int(round(_diffs[len(_diffs) // 2]))) if _diffs else 60
+    else:
+        step_s = 60
     i_entry = window_entry_index(times, tf, now)
     if i_entry < 0:
         return 1, {**meta, "warmup": True, "reason": "window start has "
@@ -1468,7 +1467,13 @@ def scale_at_feed(feed, symbol: str, tf: str,
     if len(times) < 16:
         return None
     W = TF_MINUTES[tf] * 60
-    step_s = int(round(float(times[1] - times[0]))) if len(times) > 1 else 60
+    if len(times) > 1:
+        _diffs = sorted(float(times[k] - times[k - 1])
+                        for k in range(1, min(len(times), 22))
+                        if times[k] > times[k - 1])
+        step_s = max(1, int(round(_diffs[len(_diffs) // 2]))) if _diffs else 60
+    else:
+        step_s = 60
     lb = max(2, int(round(W / (step_s / 60.0))))
     anchor = int(now if now is not None else times[-1])
     s = anchor // W * W

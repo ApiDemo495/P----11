@@ -1,7 +1,6 @@
 {
-  // The folderOpen auto-start task must run WITHOUT a popup dialog
-  // (standing contract: md-preview auto-start = folderOpen task REQUIRED
-  // + devcontainer hooks + task.allowAutomaticTasks:"on").
+  // Codespaces auto-starts silently via .devcontainer/devcontainer.json hooks
+  // (no runOn:folderOpen task in tasks.json, so VS Code never prompts).
   "task.allowAutomaticTasks": "on",
   // Markdown preview: Markdown Preview Enhanced is the workspace's
   // preview engine (auto-installed; it does not depend on the built-in

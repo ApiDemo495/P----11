@@ -402,10 +402,18 @@ def micro_features(candles: dict, index: int | None = None) -> dict:
             out["reasons"][k] = ("needs the exchange's taker-buy split "
                                 "(taker_buy_v), which this tape omits")
     else:
-        o = try_one("ofi", lambda: ofi(bars, i))
+        try:
+            o = ofi(bars, i)
+        except Exception as exc:
+            out["reasons"]["ofi"] = f"{type(exc).__name__}: {str(exc)[:90]}"
+            o = None
         if isinstance(o, dict):
             for k in ("ofi", "ofi_persist", "ofi_long"):
-                out[k] = o.get(k)
+                vf = _finite(o.get(k))
+                if vf is not None and not math.isnan(vf):
+                    out[k] = round(vf, 6)
+                else:
+                    out["reasons"][k] = "not finite on this tape"
         out["vpin"] = try_one("vpin", lambda: vpin(bars, i))
     if fields["trades"] is None:
         out["missing_fields"].append("trades")

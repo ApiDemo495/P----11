@@ -140,9 +140,17 @@ class EraAccountant:
     def __init__(self, symbol: str, tf: str,
                  path: str | None = None) -> None:
         self.symbol, self.tf = symbol, tf
-        self.path = path or os.environ.get(
-            "HOLD_ERA_PATH",
-            os.path.join("data", f"hold_era_{symbol}_{tf}.json"))
+        if path:
+            self.path = path
+        elif os.environ.get("HOLD_ERA_PATH"):
+            _hp = os.environ["HOLD_ERA_PATH"]
+            if _hp.endswith(".json"):
+                _stem, _ext = os.path.splitext(_hp)
+                self.path = f"{_stem}_{symbol}_{tf}{_ext}"
+            else:
+                self.path = os.path.join(_hp, f"hold_era_{symbol}_{tf}.json")
+        else:
+            self.path = os.path.join("data", f"hold_era_{symbol}_{tf}.json")
         g = era_geometry(symbol, tf)
         self.k, self.m = g if g else (None, None)
         self.fr_bps = friction_bps(symbol)

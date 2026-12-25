@@ -133,43 +133,42 @@ def _d04_fractional(f: dict) -> list[tuple[str, Callable]]:
 
 
 def _d05_tropical(f: dict) -> list[tuple[str, Callable]]:
-    """d05 tropical algebra: max-plus interaction of halves."""
+    """d05 tropical algebra: signed max-plus asymmetry between halves."""
     def tropical_coupling(feats: dict) -> float:
         a, b = feats["rets_first"], feats["rets_second"]
         if len(a) == 0 or len(b) == 0:
             return 0.0
-        # max-plus "product" minus independent maxima
-        t = float(np.max(a) + np.max(b) - np.max(a) - np.max(b))  # =0 structurally
-        # use the deviation of the max-plus sum from the sum of maxima of
-        # the concatenated series as the coupling signal
-        t2 = float(np.max(a) * np.max(b)) if np.max(a) * np.max(b) != 0 else 0.0
-        return _clip(math.tanh((t + t2) * 10.0))
+        sa = float(np.max(a) + np.min(a))  # signed extreme skew in first half
+        sb = float(np.max(b) + np.min(b))  # signed extreme skew in second half
+        scale = float(np.std(np.concatenate([a, b]))) + 1e-12
+        return _clip(math.tanh((sb - sa) / (scale * 2.0)))
     return [("tropical.max_plus_coupling", tropical_coupling)]
 
 
 def _d06_quantum(f: dict) -> list[tuple[str, Callable]]:
-    """d06 quantum-inspired: fidelity between half-window states."""
+    """d06 quantum-inspired: fidelity between equal-length half-window states."""
     def state_fidelity(feats: dict) -> float:
         a, b = feats["rets_first"], feats["rets_second"]
         if len(a) < 2 or len(b) < 2:
             return 0.0
-        na, nb = float(np.linalg.norm(a)), float(np.linalg.norm(b))
+        m = min(len(a), len(b))
+        ap, bp = a[:m], b[:m]
+        na, nb = float(np.linalg.norm(ap)), float(np.linalg.norm(bp))
         if na < 1e-12 or nb < 1e-12:
             return 0.0
-        # overlap of equal-length prefixes
-        m = min(len(a), len(b))
-        fid = float(np.dot(a[:m], b[:m]) / (na * nb))
+        fid = float(np.dot(ap, bp) / (na * nb))
         return _clip(fid)
     return [("quantum.state_fidelity", state_fidelity)]
 
 
 def _d07_padic(f: dict) -> list[tuple[str, Callable]]:
-    """d07 p-adic: digit-sum oscillation of quantised levels (p=5)."""
+    """d07 p-adic: scale-invariant digit-sum oscillation of log returns (p=5)."""
     def padic_oscillation(feats: dict) -> float:
-        p = feats["prices"]
-        if len(p) < 6:
+        r = feats["returns"]
+        if len(r) < 6:
             return 0.0
-        q = np.round(p / (float(np.std(p)) + 1e-12)).astype(np.int64)
+        sd = float(np.std(r)) + 1e-12
+        q = np.round((r / sd) * 5.0).astype(np.int64)
         sums = []
         for v in q[-40:]:
             x, s = abs(int(v)), 0
@@ -180,7 +179,6 @@ def _d07_padic(f: dict) -> list[tuple[str, Callable]]:
         arr = np.asarray(sums, dtype=float)
         if arr.std() < 1e-12:
             return 0.0
-        # normalised alternating energy
         alt = float(np.sum(arr * np.where(np.arange(len(arr)) % 2 == 0, 1, -1)))
         return _clip(math.tanh(alt / (arr.std() * len(arr) + 1e-12)))
     return [("padic.digit_sum_oscillation", padic_oscillation)]
@@ -192,21 +190,12 @@ def _d08_category(f: dict) -> list[tuple[str, Callable]]:
         r = feats["returns"]
         if len(r) < 8:
             return 0.0
-        # f = smooth (moving average), g = decimate; defect = ||f∘g − g∘f||
-        # The smoothing kernel is TRAILING, not centred. `mode="same"` puts
-        # half the kernel on t+1, so the score of a window ending at t was
-        # partly a function of a bar that had not happened yet, and the
-        # first sample was averaged against zero-padding that exists in no
-        # real series. `full[:len(x)]` makes sample j depend on j-2..j only,
-        # which is what a walk-forward scorer is allowed to use.
         def smooth(x):
             x = np.asarray(x, dtype=float)
             if x.size == 0:
                 return x
             k = np.ones(3) / 3.0
             out = np.convolve(x, k, mode="full")[:x.size]
-            # the first two samples have a shorter causal kernel; renormalise
-            # instead of diluting them with zeros
             for j in (0, 1):
                 if j < x.size:
                     w = k[2 - j:]
@@ -219,56 +208,60 @@ def _d08_category(f: dict) -> list[tuple[str, Callable]]:
         m = min(len(a), len(b))
         if m < 2:
             return 0.0
-        defect = float(np.mean(np.abs(a[:m] - b[:m])))
+        # Signed commutator mean preserves direction instead of always-long bias
+        defect = float(np.mean(b[:m] - a[:m]))
         scale = float(np.std(r)) + 1e-12
-        return _clip(math.tanh(defect / scale))
+        return _clip(math.tanh((defect / scale) * 3.0))
     return [("category.commutator_defect", commutator_defect)]
 
 
 def _d09_algorithmic(f: dict) -> list[tuple[str, Callable]]:
-    """d09 algorithmic: compression-ratio complexity of the sign string."""
+    """d09 algorithmic: LZ77-style compression-ratio complexity of the sign string."""
     def sign_complexity(feats: dict) -> float:
         s = feats["signs"]
         if len(s) < 8:
             return 0.0
         text = "".join("1" if v > 0 else ("0" if v < 0 else "x") for v in s)
-        # tiny LZ77-ish: count new substrings
-        seen, i, new = set(), 0, 0
-        while i < len(text):
-            found = False
-            for j in range(i + 1, min(len(text), i + 12) + 1):
-                if text[i:j] in seen and j - i > 1:
-                    i = j
-                    found = True
-                    break
-            if not found:
-                seen.add(text[i:i + 1])
-                new += 1
-                i += 1
-        ratio = new / max(1, len(text))
-        # high novelty = incompressible = trend-like information
-        return _clip(ratio * 2.0 - 1.0)
+        seen: set[str] = set()
+        i, new = 0, 0
+        n = len(text)
+        while i < n:
+            j = i + 1
+            while j <= n and text[i:j] in seen:
+                j += 1
+            seen.add(text[i:min(j, n)])
+            new += 1
+            i = j if j <= n else n
+        ratio = new / max(1, n)
+        # Signed by recent sign drift so it doesn't bias strictly long
+        drift = float(np.mean(s[-min(8, len(s)):]))
+        comp = max(0.0, min(1.0, 1.0 - ratio))
+        return _clip(math.tanh(drift * 2.0) * (0.4 + 0.6 * comp))
     return [("algorithmic.sign_novelty", sign_complexity)]
 
 
 def _d10_signature(f: dict) -> list[tuple[str, Callable]]:
-    """d10 signatures: level-1/level-2 path signature terms."""
+    """d10 signatures: level-1/level-2 path signature terms (scale-normalized)."""
     def signature_terms(feats: dict) -> float:
         p = feats["prices"]
         v = feats["volumes"]
         if len(p) < 6:
             return 0.0
-        # level 1: total increment (normalised)
         inc = (p[-1] - p[0]) / (abs(p[0]) + 1e-12)
-        # level 2 self term: quadratic variation (realised vol)
         r = np.diff(p / (p[0] + 1e-12))
-        qv = float(np.sum(r ** 2))
-        # level 2 cross term with volume
+        sd = float(np.std(r)) + 1e-12
+        # Signed quadratic momentum (sum of r * |r|) instead of unsigned qv
+        qm = float(np.mean(r * np.abs(r))) / (sd * sd + 1e-12)
         m = min(len(r), len(v) - 1) if len(v) > 1 else 0
-        cross = float(np.sum(r[:m] * np.asarray(v[1:m + 1], dtype=float))) if m > 2 else 0.0
-        return _clip(math.tanh(inc * 8.0) * 0.6
-                     + math.tanh(qv * 50.0) * 0.2
-                     + math.tanh(cross * 1e-3) * 0.2)
+        if m > 2:
+            va = np.asarray(v[1:m + 1], dtype=float)
+            v_norm = va / (float(np.mean(va)) + 1e-12)
+            cross = float(np.mean((r[:m] / sd) * v_norm))
+        else:
+            cross = 0.0
+        return _clip(math.tanh(inc / (sd * math.sqrt(len(p)) + 1e-12) * 1.5) * 0.5
+                     + math.tanh(qm * 0.8) * 0.25
+                     + math.tanh(cross * 1.2) * 0.25)
     return [("signature.level12", signature_terms)]
 
 
@@ -372,15 +365,22 @@ class GenesisLayer:
                    "outcomes": self.outcomes[-5000:],
                    "next_generation": self.next_generation,
                    "generation_count": self.generation_count}
+        tmp = ""
         try:
             os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
             fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self.path) or ".",
                                        suffix=".tmp")
             with os.fdopen(fd, "w") as fh:
                 json.dump(out, fh)
+                fh.flush()
+                os.fsync(fh.fileno())
             os.replace(tmp, self.path)
         except OSError:
-            pass
+            if tmp and os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
 
     # ── worker (never on the lock path) ────────────────────────────────
     def start_worker(self, interval_s: float = 600.0) -> None:
@@ -666,7 +666,7 @@ def evaluate_active(features: dict, active_ids: list[str]) -> dict[str, float]:
 #     IC > 0.015  AND  max|ρ| < 0.75
 # ══════════════════════════════════════════════════════════════════════
 WALKFORWARD_IC_MIN = 0.015
-WALKFORWARD_MAX_RHO = 0.75
+WALKFORWARD_MAX_RHO = 0.60
 WALKFORWARD_W = 40
 
 
@@ -677,13 +677,6 @@ def _wf_features(closes: list[float], i: int, W: int = WALKFORWARD_W,
     r = (np.diff(p) / np.maximum(p[:-1], 1e-12)) if len(p) > 1 else np.zeros(1)
     half = max(1, len(p) // 2)
     mid = max(1, len(r) // 2)
-    # Same key set as build_features (typed feature set above): d05/d06
-    # read rets_first/rets_second, d09 reads signs, d10 reads volumes.
-    # Before Part-4 these four domains raised KeyError on EVERY OOS bar
-    # and were skipped as "only 0 readings" — four of ten pool members
-    # could never score out-of-sample, and their table rows stayed "—"
-    # forever. The 1-minute tape carries real volumes; a caller without
-    # them gets a zero cross term instead of a crash (never a fake one).
     if volumes is not None and len(volumes) >= i + 1:
         v = np.asarray(volumes[lo:i + 1], dtype=float)
     else:
@@ -726,7 +719,6 @@ def evaluate_pool_walkforward(self, bars_1m: list[dict], *,
     report.update({"ok": True, "n_is": split, "n_oos": oos_hi - oos_lo,
                    "is_frac": is_frac, "horizon": horizon})
 
-    # forward outcomes for the OOS slice
     outcomes = []
     for i in range(oos_lo, oos_hi):
         fwd = ((closes[i + horizon] - closes[i]) / closes[i]
@@ -734,9 +726,8 @@ def evaluate_pool_walkforward(self, bars_1m: list[dict], *,
         outcomes.append(1 if fwd > 0 else (-1 if fwd < 0 else 0))
 
     feats0 = _wf_features(closes, oos_lo, W, volumes=vols)
-    actives_vals = {fid: [s[0] for s in (e.get("scored") or [])]
-                    for fid, e in self.formulas.items()
-                    if e.get("state") == "active"}
+    actives_oos_vals: dict[str, list[float]] = {}
+    mutated = False
     for did, dom in DOMAINS.items():
         try:
             cands = dom["gen"](feats0) or []
@@ -765,16 +756,15 @@ def evaluate_pool_walkforward(self, bars_1m: list[dict], *,
                 with self._lock:
                     entry = self.formulas.get(fid)
                     if entry is not None:
-                        # keep the skip on the entry too: the table must
-                        # say WHY the row has no numbers instead of
-                        # printing a bare dash (Part-4 honesty).
                         entry["walkforward"] = {
                             "ts": time.time(),
                             "skipped": f"only {len(vals)} readings"}
+                        mutated = True
                 report["per"][fid] = {"skipped": f"only {len(vals)} readings"}
                 continue
-            m = fitness(vals, outs, actives_vals, latency_us)
-            promoted = (m["ic"] > WALKFORWARD_IC_MIN
+            m = fitness(vals, outs, actives_oos_vals, latency_us)
+            promoted = (math.isfinite(float(m["ic"]))
+                        and m["ic"] > WALKFORWARD_IC_MIN
                         and m["max_corr"] < WALKFORWARD_MAX_RHO)
             with self._lock:
                 entry = self.formulas.get(fid)
@@ -785,29 +775,24 @@ def evaluate_pool_walkforward(self, bars_1m: list[dict], *,
                         "TURN": m["turnover"], "max_rho": m["max_corr"],
                         "us": m["latency_us"], "n": m["n"],
                         "promoted": bool(promoted)}
+                    mutated = True
                     if promoted and entry.get("state") == "candidate":
-                        # 2026-12 order: a candidate that clears the OOS
-                        # rule on the kline cache is promoted straight to
-                        # ACTIVE — the OOS slice is already >=
-                        # MIN_PROBATION readings, which is exactly what
-                        # probation exists to accumulate. The active
-                        # cap still binds (probation queues behind it).
                         _n_active = sum(
                             1 for v in self.formulas.values()
                             if v.get("state") == "active")
                         if _n_active < ACTIVE_CAP:
                             entry["state"] = "active"
                             entry["admitted"] = time.time()
+                            actives_oos_vals[fid] = vals
                         else:
                             entry["state"] = "probation"
                         entry["promoted_by"] = "walkforward"
                         report["promoted"] += 1
-                    # retire net-negative actives on THIS OOS slice —
-                    # the live GRC rule (ic<0 / hit<0.45 at n>=20) needs
-                    # settled windows; the tape replay sees the same
-                    # failure immediately, autopsy included.
+                    elif entry.get("state") == "active":
+                        actives_oos_vals[fid] = vals
                     if (entry.get("state") == "active"
                             and m.get("ic") is not None
+                            and math.isfinite(float(m["ic"]))
                             and float(m["ic"]) <= 0.0
                             and int(m.get("n") or 0) >= 12):
                         entry["state"] = "retired"
@@ -818,6 +803,7 @@ def evaluate_pool_walkforward(self, bars_1m: list[dict], *,
                             f"on the kline cache ({report['n_oos']} OOS "
                             "bars, 60/40 split)")
                         entry.pop("admitted", None)
+                        actives_oos_vals.pop(fid, None)
                         report["retired"] += 1
             report["scored"] += 1
             report["per"][fid] = {"HIT": m["hit_rate"], "IC": m["ic"],
@@ -826,6 +812,8 @@ def evaluate_pool_walkforward(self, bars_1m: list[dict], *,
                                   "max_rho": m["max_corr"],
                                   "us": m["latency_us"], "n": m["n"],
                                   "promoted": bool(promoted)}
+    if mutated:
+        self.save()
     report["ms"] = round((time.perf_counter() - t_start) * 1000, 1)
     return report
 

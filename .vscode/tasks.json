@@ -3,15 +3,11 @@
   "tasks": [
     {
       "label": "Auto-start app + markdown preview fix",
-      "detail": "Runs automatically when the folder opens — local VS Code never fires devcontainer hooks. start.py --detach is idempotent (hooks + this task can never double-boot) and its editor_extras thread installs Markdown Preview Enhanced and remaps Ctrl+Shift+V.",
+      "detail": "Manual launcher for local VS Code (Codespaces auto-starts silently via .devcontainer/devcontainer.json hooks with zero permission popup). start.py --detach is idempotent and editor_extras installs Markdown Preview Enhanced.",
       "type": "shell",
       "command": "python3 start.py --detach",
       "options": {
         "cwd": "${workspaceFolder}"
-      },
-      "runOptions": {
-        "runOn": "folderOpen",
-        "instanceLimit": 1
       },
       "presentation": {
         "reveal": "silent",

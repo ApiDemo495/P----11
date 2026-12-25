@@ -241,7 +241,6 @@ def bocpd_vote(P: list[float], hazard: float = 1.0 / 60.0) -> dict:
         # bet += kap0 (x-mu0)^2 / (2 (kap0+1)) = x^2 / 4
         nmu[0], nkap[0], nalp[0] = x, 2.0, 2.5
         nbet[0] = var0 + (x * x) / 4.0
-        growth_total = 0.0
         for rl in range(len(post)):
             if post[rl] <= 0:
                 continue
@@ -256,14 +255,27 @@ def bocpd_vote(P: list[float], hazard: float = 1.0 / 60.0) -> dict:
             nrl = rl + 1
             if nrl >= MAXRL:
                 nrl = MAXRL - 1
+            prev_w = new_post[nrl]
             new_post[nrl] += w
-            growth_total += w
             # NIG update with this observation
             k_old = kap[rl]
-            nkap[nrl] = k_old + 1
-            nmu[nrl] = (k_old * mu[rl] + x) / (k_old + 1)
-            nalp[nrl] = alp[rl] + 0.5
-            nbet[nrl] = bet[rl] + (k_old * (x - mu[rl]) ** 2) / (2 * (k_old + 1))
+            k_new = k_old + 1.0
+            m_new = (k_old * mu[rl] + x) / k_new
+            a_new = alp[rl] + 0.5
+            b_new = bet[rl] + (k_old * (x - mu[rl]) ** 2) / (2.0 * k_new)
+            if prev_w > 0.0 and w > 0.0:
+                tot_w = prev_w + w
+                pw1 = prev_w / tot_w
+                pw2 = w / tot_w
+                nkap[nrl] = pw1 * nkap[nrl] + pw2 * k_new
+                nmu[nrl] = pw1 * nmu[nrl] + pw2 * m_new
+                nalp[nrl] = pw1 * nalp[nrl] + pw2 * a_new
+                nbet[nrl] = pw1 * nbet[nrl] + pw2 * b_new
+            else:
+                nkap[nrl] = k_new
+                nmu[nrl] = m_new
+                nalp[nrl] = a_new
+                nbet[nrl] = b_new
         tot = sum(new_post) or EPS
         post = [v / tot for v in new_post]
         mu, kap, alp, bet = nmu, nkap, nalp, nbet
@@ -307,7 +319,7 @@ def _lz_complexity(signs: list[int]) -> float:
         seen.add(s[i:j] if j <= n else s[i:])
         c += 1
         i = j if j <= n else n
-    return c * math.log2(n) / n if n else 1.0    # ~1 = incompressible
+    return max(0.0, min(1.0, c * math.log2(n) / n)) if n else 1.0
 
 
 def entropy_block(P: list[float], horizon: int = 22) -> dict:
@@ -315,11 +327,12 @@ def entropy_block(P: list[float], horizon: int = 22) -> dict:
     Markov chain over return signs estimated inside the window —
     P(next = majority continuation) mapped to a vote. Entropy/LZ
     scale the SOFT GATE, never the side."""
-    # horizon-step returns: tf1 reads 1-bar signs, tf4 reads ~11-bar
-    # signs — the Markov question is asked at the TF's own clock
+    # Non-overlapping step-sampled returns matched to the TF clock
     step = max(1, int(round(horizon / 22.0))) if horizon else 1
-    lp = [math.log(v) if v > 0 else 0.0 for v in P[-140 * step:]]
-    r = [lp[i] - lp[i - step] for i in range(step, len(lp))]
+    valid_p = [float(v) for v in P[-140 * step:] if v is not None and v > 0.0 and math.isfinite(float(v))]
+    sampled = valid_p[::step] if len(valid_p) >= step * 42 else valid_p
+    lp = [math.log(v) for v in sampled]
+    r = [lp[i] - lp[i - 1] for i in range(1, len(lp))]
     if len(r) < 40:
         return {"vote": 0.0, "gate": 1.0, "why": "thin"}
     signs = [_sign(x) for x in r]
@@ -587,7 +600,7 @@ def evt_tail(Pfull: list[float]) -> dict:
     ratio = b0 / b1
     if abs(2.0 - ratio) < 1e-6:
         return {"q99_bps": None, "why": "degenerate tail"}
-    k_hw = (4.0 - ratio) / (2.0 - ratio)     # Hosking shape (=-xi)
+    k_hw = (3.0 * ratio - 4.0) / (2.0 - ratio)     # Hosking shape (=-xi)
     xi = max(-0.2, min(0.6, -k_hw))          # EVT shape (fat tail > 0)
     beta = max(EPS, b0 * (1.0 - xi))   # GPD mean b0 = beta/(1-xi)
     # POT return level: P(X > thr + y) = (Nexc/n)(1 + xi y/beta)^(-1/xi)
@@ -596,6 +609,7 @@ def evt_tail(Pfull: list[float]) -> dict:
         q = thr + (beta / xi) * (((len(exc) / n_all) / p_target) ** xi - 1)
     else:
         q = thr + beta * math.log((len(exc) / n_all) / p_target)
+    q = max(thr, q)
     median_r = srt[len(srt) // 2] or EPS
     size = max(0.4, min(1.0, (3.0 * median_r) / (q + EPS)))
     return {"q99_bps": round(q * 1e4, 1), "xi": round(xi, 3),
@@ -713,91 +727,28 @@ def _measure_det_null(trials: int = 24) -> float:
     return vals[len(vals) // 2]
 
 
-_DET_NULL = _measure_det_null()
+_DET_NULL: float | None = None
+
+
+def _get_det_null() -> float:
+    global _DET_NULL
+    if _DET_NULL is None:
+        _DET_NULL = _measure_det_null()
+    return _DET_NULL
+
 
 def rqa_multiplier(P: list[float]) -> dict:
     """Recurrence determinism of delay-embedded returns (m=3, tau=1).
 
     CONFIDENCE MULTIPLIER ONLY — no signed vote (user directive).
-
-    Bug fixed 2026-11-26 (the reason the board read confidence 0.009 on
-    every lane). ``det`` is the share of recurrent points lying on diagonal
-    lines; the old map was ``mult = 0.75 + 0.4 * det``, which on a REAL
-    random-walk tape (no diagonal structure at all, det≈0) returns
-    **0.75** — a silent 25 % confidence cut applied to every window on
-    every asset, forever, purely for the crime of being ordinary noise.
-    Measured on the live board: RQA alone accounted for the difference
-    between a 0.27 published confidence and the 0.36 floor, i.e. the gate
-    that is supposed to fire on DECISIVE structure fired on everything.
-
-    The map is now what the docstring always claimed: a multiplier that is
-    neutral (1.0) unless the tape shows MEASURED determinism, and bounded
-    [0.85, 1.15] when it does. Being unremarkable is not a penalty — the
-    same doctrine already applied to the 5-state regime classifier
-    (``app/regime.py`` final fallback).
+    Neutral (1.0) unless measured determinism exceeds the estimator's own
+    same-length random-walk null, bounded [1.0, 1.15].
     """
     r = _rets(P[-110:])
     if len(r) < 60:
         return {"mult": 1.0, "why": "thin"}
-    m, tau = 3, 1
-    pts = [tuple(r[i:i + m * tau:tau]) for i in range(len(r) - m * tau)]
-    n = len(pts)
-    if n < 40:
-        return {"mult": 1.0, "why": "thin"}
-    dists = []
-    for i in range(n):
-        for j in range(i + 1, n):
-            dists.append(max(abs(pts[i][k] - pts[j][k]) for k in range(m)))
-    dists.sort()
-    eps_r = dists[int(0.10 * len(dists))] or EPS    # 10% recurrence rate
-    rec = [[0] * n for _ in range(n)]
-    for i in range(n):
-        for j in range(n):
-            if i != j and max(abs(pts[i][k] - pts[j][k])
-                              for k in range(m)) <= eps_r:
-                rec[i][j] = 1
-    # determinism (Webber & Zbilut): share of recurrent points that
-    # lie on DIAGONAL lines of length >= 3 (offsets d != 0), i.e.
-    # trajectory segments that repeat in time
-    tot = sum(sum(row) for row in rec)
-    det_pts = 0
-    for d in range(-(n - 1), n):
-        if d == 0:
-            continue
-        run = 0
-        i0 = max(0, -d)
-        i1 = min(n, n - d)
-        for i in range(i0, i1):
-            if rec[i][i + d]:
-                run += 1
-            else:
-                if run >= 3:
-                    det_pts += run
-                run = 0
-        if run >= 3:
-            det_pts += run
-    det = det_pts / tot if tot else 0.0
-    # ── CALIBRATE AGAINST THE ESTIMATOR'S OWN NULL (fixed 2026-11-26) ──
-    # The first fix (1.0 + 0.4·det) swapped one constant for another: a raw
-    # `det` on an ORDINARY tape is ≈0.43-0.46, not 0. That is the known
-    # small-sample bias of diagonal recurrence determinism (a 10 % recurrence
-    # threshold on ~107 embedded points finds diagonal runs by chance), so
-    # 1.0 + 0.4·det landed on 1.15 — the CAP — on all 16 cells, every
-    # window, forever. A multiplier that is the same constant everywhere
-    # carries no information and silently inflates every published
-    # confidence by 15 %; it is the same defect as the old −25 %, with the
-    # sign flipped.
-    #
-    # The estimator therefore measures its own null on the SAME geometry: a
-    # seeded random walk of the same length, pushed through this exact
-    # function's null path. Only determinism IN EXCESS of that null counts.
-    # Det is rescaled onto [0, 1] from the null up, so:
-    #   det <= null            → 1.0  (unremarkable tape, no claim)
-    #   det = 1 (fully recur.) → 1.15
-    # and the multiplier cannot sit on a bound unless the tape really is at
-    # that bound. ``det_excess`` is published so the panel can show both
-    # numbers instead of one that looks decisive when it is not.
-    null = _DET_NULL
+    det = _det_on(P)
+    null = _get_det_null()
     excess = (det - null) / (1.0 - null) if 1.0 > null else 0.0
     excess = max(0.0, min(1.0, excess))
     mult = 1.0 + 0.15 * excess
@@ -892,7 +843,8 @@ def advanced_block(symbol: str, tf: str, ctx, others: dict | None = None,
     # 1m history), not just the W+1 window slice — fracdiff/Hurst/OU
     # on 23 bars would be numerology, and they say so ('thin') when
     # the tape itself is short
-    tape = list(full_closes or P)[-280:]
+    tape_cap = min(1440, max(400, int(minutes or 22) * 3))
+    tape = list(full_closes or P)[-tape_cap:]
     mods: dict[str, dict] = {}
     mods["kalman"] = kalman_vote(tape, horizon=minutes)
     mods["fracdiff"] = fracdiff_vote(tape, horizon=minutes)

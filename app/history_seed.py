@@ -260,7 +260,7 @@ def seed_history(engine, hours: int = 2160, *, now: float | None = None) -> dict
 
             for start_i in starts:
                 end_i = start_i + width
-                context_start = start_i - width
+                context_start = start_i - max(width, 60)
                 if (context_start < 0 or
                         not _contiguous(times, context_start, end_i)):
                     row["skipped_gaps"] += 1
@@ -339,7 +339,10 @@ def seed_history(engine, hours: int = 2160, *, now: float | None = None) -> dict
                     row["graded"] += 1
                     learner_fanout.append(
                         (symbol, tf, result.get("result") == "win",
-                         confidence))
+                         confidence,
+                         (list(closes[ctx_slice]), list(volumes[ctx_slice]),
+                          list(times[ctx_slice]), list(highs[ctx_slice]),
+                          list(lows[ctx_slice]))))
                     _record_learning(engine, symbol, tf, values, pack,
                                      settle_price, entry, touch, record_id)
             per_tf[tf] = row
@@ -367,7 +370,7 @@ def seed_history(engine, hours: int = 2160, *, now: float | None = None) -> dict
     else:
         stats["state"] = "done"
     # guide §7.2: regrade every seeded row against its own arithmetic and
-    # tally all 41 subjects (F1–F35 + the six module lanes).
+    # tally all active subjects.
     try:
         stats["hindsight"] = engine.ledger.hindsight_regrade()
         engine.hindsight = stats["hindsight"]
@@ -396,20 +399,15 @@ def seed_history(engine, hours: int = 2160, *, now: float | None = None) -> dict
         try:
             from .brain import mutate_on_settle as _mos
             from .learning import live_nn as _lnn
-            for _s, _tf, _won, _conf in learner_fanout:
+            for _item in learner_fanout:
+                _s, _tf, _won, _conf, _hist_slice = _item
                 try:
-                    # Part 2: the fan-out carries a real24-dim boot
-                    # reading (feed price16 + engine8 honest zeros) so
-                    # the model loss — not the raw confidence — trains
-                    # the EMA from boot (rolling WR + attributions too)
+                    # Causal historical slice ending AT start_i (no live tail leak)
                     from .edge_model import boot_reading as _boot_rd
-                    _st_b = engine.feed.state(_s)
+                    _hc, _hv, _ht, _hh, _hl = _hist_slice
                     _rd_b = _boot_rd(
-                        list(getattr(_st_b, "closes", []) or []),
-                        list(getattr(_st_b, "volumes", []) or []),
-                        list(getattr(_st_b, "times", []) or []),
-                        highs=list(getattr(_st_b, "highs", []) or []),
-                        lows=list(getattr(_st_b, "lows", []) or []))
+                        _hc, _hv, _ht,
+                        highs=_hh, lows=_hl)
                     _lnn().on_settle(symbol=_s, tf=_tf, won=bool(_won),
                                      confidence=float(_conf or 0.0),
                                      p_hat=float(_conf or 0.0),
@@ -499,8 +497,9 @@ def seed_replay_buckets(engine, symbols: tuple[str, ...] | None = None,
         vs = [b["v"] for b in bars]
         os_, hs_, ls_ = ([b["o"] for b in bars], [b["h"] for b in bars],
                          [b["l"] for b in bars])
-        others = {s: series for s, series in others_full.items()
-                  if s != sym}
+        from bisect import bisect_right as _br
+        from .history import HistoryStore as _HS
+        local_hist = _HS()
         for tf in tfs:
             spec = TIMEFRAMES.get(tf)
             if not spec:
@@ -516,12 +515,21 @@ def seed_replay_buckets(engine, symbols: tuple[str, ...] | None = None,
                 entry = cs[t0]
                 if entry <= 0:
                     continue
+                anchor_ts = ts[t0]
+                others_t0 = {}
+                for _osym, (_ots, _ocs) in others_full.items():
+                    if _osym == sym:
+                        continue
+                    _k = _br(_ots, anchor_ts)
+                    if _k > 0:
+                        others_t0[_osym] = (_ots[max(0, _k - window - 1):_k],
+                                            _ocs[max(0, _k - window - 1):_k])
                 ctx = FormulaContext(
                     symbol=sym, tf=tf, W=int(spec["minutes"]),
                     P=cs[t0 - window:t0 + 1],
                     V=vs[t0 - window:t0 + 1],
                     T=ts[t0 - window:t0 + 1],
-                    hist=engine.hist, others=others, intermediates={},
+                    hist=local_hist, others=others_t0, intermediates={},
                     O=os_[t0 - window:t0 + 1],
                     H=hs_[t0 - window:t0 + 1],
                     L=ls_[t0 - window:t0 + 1])

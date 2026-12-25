@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
       - name: install test deps
         run: |
           python -m pip install --upgrade pip
@@ -52,10 +52,12 @@ jobs:
               sym = os.path.basename(path).split("_")[0]
               pair = sym + "USDT"
               by = collections.defaultdict(list)
-              rows = list(csv.reader(open(path)))[1:]
+              with open(path, encoding="utf-8") as fh:
+                  rows = list(csv.reader(fh))[1:]
               for r in rows:
-                  ms = int(float(r[0])) * 1000
-                  day = dt.datetime.utcfromtimestamp(ms / 1000).strftime("%Y-%m-%d")
+                  ts_raw = int(float(r[0]))
+                  ms = ts_raw if ts_raw > 1_000_000_000_000 else ts_raw * 1000
+                  day = dt.datetime.fromtimestamp(ms / 1000, tz=dt.timezone.utc).strftime("%Y-%m-%d")
                   by[day].append([ms] + r[1:6])
               for day, rs in by.items():
                   d = os.path.join(root, "marketData", "unzipped", pair, f"{pair}-1h-{day}")
@@ -72,11 +74,12 @@ jobs:
         env:
           CRYPTO_DATA: /tmp/crypto
         run: |
+          set -euo pipefail
           mkdir -p backtest/out/hydrated
-          python -m backtest.wr_noflat > backtest/out/hydrated/wr_noflat.log 2>&1 || echo "wr_noflat exit $?"
-          python -m backtest.wr_continuous > backtest/out/hydrated/wr_continuous.log 2>&1 || echo "wr_continuous exit $?"
-          python -m backtest.tier_wf > backtest/out/hydrated/tier_wf.log 2>&1 || echo "tier_wf exit $?"
-          python -m backtest.wr_matrix > backtest/out/hydrated/wr_matrix.log 2>&1 || echo "wr_matrix exit $?"
+          python -m backtest.wr_noflat > backtest/out/hydrated/wr_noflat.log 2>&1
+          python -m backtest.wr_continuous > backtest/out/hydrated/wr_continuous.log 2>&1
+          python -m backtest.tier_wf > backtest/out/hydrated/tier_wf.log 2>&1
+          python -m backtest.wr_matrix > backtest/out/hydrated/wr_matrix.log 2>&1
       - name: upload cache + receipts
         uses: actions/upload-artifact@v4
         with:

@@ -130,13 +130,17 @@ def acquire() -> dict[str, str]:
                 _log(f"{name}: {url[:60]}… failed ({exc})")
             # curl fallback (B-7): some sandboxes intercept TLS in a way
             # certifi cannot see while curl's system CA bundle can —
-            # the size check below keeps a short/corrupt file a FAILURE
+            # use -C - to safely resume partial files instead of Range
+            # header with -o (which would overwrite offset 0).
             if not got:
                 try:
                     import subprocess
                     cmd = ["curl", "-sL", "-m", "600", "-o", str(tmp)]
+                    if have and have < want:
+                        cmd += ["-C", "-"]
                     for hk, hv in headers.items():
-                        cmd += ["-H", f"{hk}: {hv}"]
+                        if hk.lower() != "range":
+                            cmd += ["-H", f"{hk}: {hv}"]
                     cmd.append(url)
                     rc = subprocess.call(
                         cmd,
@@ -559,67 +563,61 @@ class FlyWireBrain:
             if self.state in ("building", "ready"):
                 return
             npz = self.npz_path()
-            # A restore/load IS a build attempt. It used to leave `state` at
-            # "absent" for the whole 16 s of gunzip + scipy load, so the UI
-            # (correctly reading `state`) painted "brain offline — vote
-            # withheld (RECONNECT)" over a brain that was busy loading from
-            # the repo bundle. Users read that as "the brain is broken" and
-            # pressed RECONNECT, restarting the load. Announce the attempt.
             self.build_started_at = self.build_beat_at = time.time()
             self.attempt += 1
             self.progress = {"stage": "checking local cache", "pct": 1.0}
             self.state = "building"
-            # the restore/load below runs on THIS thread
             self._build_thread = threading.current_thread()
-            if not npz.exists():
-                self.progress = {"stage": "restoring bundled connectome",
-                                 "pct": 5.0}
+        if not npz.exists():
+            self.progress = {"stage": "restoring bundled connectome",
+                             "pct": 5.0}
+            self.build_beat_at = time.time()
+            self._restore_bundled()
+        if npz.exists():
+            try:
+                from .brain import LoadBand
+                band = LoadBand(start_pct=60.0, cap_pct=95.0,
+                                span_s=30.0, stall_after_s=60.0)
+                self.progress = {"stage": "loading connectome (est.)",
+                                 "pct": band.pct(0.0)}
                 self.build_beat_at = time.time()
-                self._restore_bundled()
-            if npz.exists():
-                try:
-                    # Block 3: NEVER stuck at "60 % – loading connectome" —
-                    # the load band estimates 60 → 95 while _load runs in
-                    # THIS thread and is forced to 100.0 exactly at ready.
-                    # A wedged load stops advancing (stalled), honestly.
-                    from .brain import LoadBand
-                    band = LoadBand(start_pct=60.0, cap_pct=95.0,
-                                    span_s=30.0, stall_after_s=60.0)
-                    self.progress = {"stage": "loading connectome (est.)",
-                                     "pct": band.pct(0.0)}
-                    self.build_beat_at = time.time()
-                    t0 = time.perf_counter()
-                    _done = threading.Event()
+                t0 = time.perf_counter()
+                _done = threading.Event()
+                _ok = False
 
-                    def _band():
-                        while not _done.wait(0.25):
-                            self.progress = {
-                                "stage": "loading connectome (est.)",
-                                "pct": band.pct(time.perf_counter() - t0)}
-                    _bt = threading.Thread(target=_band, daemon=True,
-                                           name="flywire-loadband")
-                    _bt.start()
-                    try:
-                        self._load(npz)
-                    finally:
-                        _done.set()
-                        _bt.join(timeout=2.0)
-                        # ready clears the pill: the band lands on 100.0
+                def _band():
+                    while not _done.wait(0.25):
+                        self.progress = {
+                            "stage": "loading connectome (est.)",
+                            "pct": band.pct(time.perf_counter() - t0)}
+                _bt = threading.Thread(target=_band, daemon=True,
+                                       name="flywire-loadband")
+                _bt.start()
+                try:
+                    self._load(npz)
+                    _ok = True
+                finally:
+                    _done.set()
+                    _bt.join(timeout=2.0)
+                    if _ok:
                         self.progress = {"stage": "loading connectome",
                                          "pct": band.finish()}
+                with self._lock:
                     self.load_ms = round((time.perf_counter() - t0) * 1000, 1)
                     self.state = "ready"
                     self.last_error = None
-                    self._start_pass_thread()
-                    self.verify()
-                    _log(f"cached build loaded in {self.load_ms} ms "
-                         f"({self.meta.get('neurons')} neurons)")
-                    return
-                except Exception as exc:
+                self._start_pass_thread()
+                self.verify()
+                _log(f"cached build loaded in {self.load_ms} ms "
+                     f"({self.meta.get('neurons')} neurons)")
+                return
+            except Exception as exc:
+                with self._lock:
                     self.last_error = f"load failed: {exc!r}"
-                    _log(self.last_error)
-                    self._purge_corrupt(exc)
-            # no valid cache: acquire + build in a worker (B-11)
+                    self.progress = {"stage": "load failed", "pct": 0.0}
+                _log(self.last_error)
+                self._purge_corrupt(exc)
+        with self._lock:
             self.state = "building"
             self.progress = {"stage": "starting", "pct": 0.0}
             self.build_started_at = self.build_beat_at = time.time()
@@ -630,9 +628,6 @@ class FlyWireBrain:
 
     def _acquire_then_build(self) -> None:
         try:
-            # download with REAL progress: poll the .part files while
-            # acquire() runs (the old code sat at "1% — downloading"
-            # for the whole 130 MB, indistinguishable from a hang)
             self.progress = {"stage": "downloading", "pct": 1.0}
             _res: dict = {}
             _th = threading.Thread(
@@ -640,6 +635,7 @@ class FlyWireBrain:
                 name="flywire-download", daemon=True)
             _th.start()
             _want = float(sum(EXPECTED_MIN.values())) or 1.0
+            _prev_have = -1.0
             while _th.is_alive():
                 _have = 0.0
                 for _n in _SOURCES:
@@ -654,34 +650,41 @@ class FlyWireBrain:
                 self.progress = {"stage": "downloading",
                                  "pct": round(min(40.0, 1.0 + 39.0
                                                   * _have / _want), 1)}
-                self.build_beat_at = time.time()
+                # Advance stall heartbeat only when bytes actually moved
+                if _have > _prev_have:
+                    self.build_beat_at = time.time()
+                    _prev_have = _have
                 _th.join(timeout=0.5)
             states = _res.get("states") or {}
-            # curl fallback returns "downloaded (curl)" — anything that
-            # actually landed counts as success (was marking a FULL
-            # download as failed → brain stayed absent)
             bad = {k: v for k, v in states.items()
                    if not (v == "cached" or str(v).startswith("downloaded"))}
             if bad:
-                self.state = "absent"
-                self.last_error = ("download failed: "
-                                   + "; ".join(f"{k} {v}"
-                                               for k, v in bad.items()))
+                with self._lock:
+                    self.state = "absent"
+                    self.last_error = ("download failed: "
+                                       + "; ".join(f"{k} {v}"
+                                                   for k, v in bad.items()))
                 _log(self.last_error)
+                self._schedule_retry()
                 self.verify()
                 return
-            self.progress = {"stage": "building", "pct": 2.0}
+            self.progress = {"stage": "building", "pct": 42.0}
             self._proc = start_build()
             self.build_pid = getattr(self._proc, "pid", None)
             pipe = getattr(start_build, "last_pipe", None)
             while self._proc.is_alive():
-                self.build_beat_at = time.time()
                 if pipe is not None and pipe.poll(0.5):
-                    msg = pipe.recv()
+                    try:
+                        msg = pipe.recv()
+                    except EOFError:
+                        break
+                    self.build_beat_at = time.time()
                     if msg.get("error"):
                         raise RuntimeError(msg["error"])
+                    _raw_pct = float(msg.get("pct", 0.0) or 0.0)
+                    # Map build progress monotonically into 42..96%
                     self.progress = {"stage": msg.get("stage", "building"),
-                                     "pct": float(msg.get("pct", 0.0))}
+                                     "pct": round(42.0 + 0.54 * _raw_pct, 1)}
                     if msg.get("done"):
                         break
                 else:
@@ -697,17 +700,19 @@ class FlyWireBrain:
                     "to retry; the vote stays withheld meanwhile")
             t0 = time.perf_counter()
             self._load(self.npz_path())
-            self.load_ms = round((time.perf_counter() - t0) * 1000, 1)
-            self.state = "ready"
-            self.last_error = None
-            self.progress = {"stage": "cached", "pct": 100.0}
+            with self._lock:
+                self.load_ms = round((time.perf_counter() - t0) * 1000, 1)
+                self.state = "ready"
+                self.last_error = None
+                self.progress = {"stage": "cached", "pct": 100.0}
             self._start_pass_thread()
             self.verify()
             _log(f"build complete, hot-swapped in {self.load_ms} ms")
         except Exception as exc:
-            self.state = "absent"
-            self.last_error = repr(exc)
-            self.progress = {"stage": "failed", "pct": 0.0}
+            with self._lock:
+                self.state = "absent"
+                self.last_error = repr(exc)
+                self.progress = {"stage": "failed", "pct": 0.0}
             _log(f"build failed: {exc!r}")
             self._purge_corrupt(exc)
             self._schedule_retry()
@@ -755,10 +760,11 @@ class FlyWireBrain:
                 out["killed_pid"] = int(kill_pid)
             except Exception:
                 pass
-        self.last_error = f"self-heal: {reason}"
-        _log(f"supervise: {reason} -> restarting build")
-        self.state = "absent"          # so ensure() does not early-return
-        self.build_pid = None
+        with self._lock:
+            self.last_error = f"self-heal: {reason}"
+            _log(f"supervise: {reason} -> restarting build")
+            self.state = "absent"          # so ensure() does not early-return
+            self.build_pid = None
         self.ensure()
         out["action"] = "restarted"
         out["detail"] = reason
@@ -780,29 +786,29 @@ class FlyWireBrain:
     # ------------------------------------------------------------- loading
     def _load(self, npz: Path) -> None:
         from scipy import sparse
-        z = np.load(npz, allow_pickle=False)
-        if int(z["build_version"]) != BUILD_VERSION:
-            raise ValueError("BUILD_VERSION mismatch (B-8) — rebuild")
-        self.W = sparse.csr_matrix(
-            (z["W_data"], z["W_indices"], z["W_indptr"]),
-            shape=tuple(z["W_shape"]))
-        self.Wm = sparse.csr_matrix(
-            (z["mb_data"], z["mb_indices"], z["mb_indptr"]),
-            shape=tuple(z["mb_shape"]))
-        self.meta = json.loads(str(z["meta"]))
-        self.roots = z["roots"]
-        self.mb_idx = z["mb_idx"]
-        self.alpn = z["alpn_glob"]
-        self.alpn_type = z["alpn_type"]
-        self.mbon = z["mbon_glob"]
-        self.mbon_nt = z["mbon_nt"]
-        self.dan = z["dan_glob"]
-        self.dan_type = z["dan_type"]
-        self.oa = z["oa_glob"]
-        self.lh = z["lh_glob"]
-        self.kc = z["kc_glob"]
-        self.dn_mask = z["dn_mask"]
-        self.cls = z["cls"]
+        with np.load(npz, allow_pickle=False) as z:
+            if int(z["build_version"]) != BUILD_VERSION:
+                raise ValueError("BUILD_VERSION mismatch (B-8) — rebuild")
+            self.W = sparse.csr_matrix(
+                (z["W_data"], z["W_indices"], z["W_indptr"]),
+                shape=tuple(z["W_shape"]))
+            self.Wm = sparse.csr_matrix(
+                (z["mb_data"], z["mb_indices"], z["mb_indptr"]),
+                shape=tuple(z["mb_shape"]))
+            self.meta = json.loads(str(z["meta"]))
+            self.roots = z["roots"]
+            self.mb_idx = z["mb_idx"]
+            self.alpn = z["alpn_glob"]
+            self.alpn_type = z["alpn_type"]
+            self.mbon = z["mbon_glob"]
+            self.mbon_nt = z["mbon_nt"]
+            self.dan = z["dan_glob"]
+            self.dan_type = z["dan_type"]
+            self.oa = z["oa_glob"]
+            self.lh = z["lh_glob"]
+            self.kc = z["kc_glob"]
+            self.dn_mask = z["dn_mask"]
+            self.cls = z["cls"]
         self._l_of = np.full(len(self.roots), -1, dtype=np.int64)
         self._l_of[self.mb_idx] = np.arange(len(self.mb_idx))
         self._alpn_local = self._l_of[self.alpn]
@@ -814,6 +820,10 @@ class FlyWireBrain:
         self._mbon_approach = np.isin(self.mbon_nt,
                                       np.array(APPROACH_NT))
         self._mbon_avoid = np.isin(self.mbon_nt, np.array(AVOID_NT))
+        # Precompute PAM / PPL1 masks once at load instead of per hop
+        _dt = np.array([str(t) for t in self._dan_types()])
+        self._pam_mask = np.char.startswith(_dt, "PAM") if len(_dt) else np.zeros(0, dtype=bool)
+        self._ppl1_mask = np.char.startswith(_dt, "PPL1") if len(_dt) else np.zeros(0, dtype=bool)
         if self.flips is None or len(self.flips) != self.n_channels():
             self.flips = np.ones(self.n_channels(), dtype=np.int8)
         if self._kc_mbon_delta is None or \
@@ -821,14 +831,12 @@ class FlyWireBrain:
                                               len(self.mbon)):
             self._kc_mbon_delta = np.zeros((len(self.kc), len(self.mbon)),
                                            dtype=np.float32)
-        # polarity calibration is a property of the wiring (B-2)
+        # polarity calibration is a property of the wiring (B-2): allow internal
+        # calibration while self.state == "building" so boot does not skip it!
         if not self.dead_channels and not getattr(self, "_calibrated", False):
-            self.calibrate()
+            self.calibrate(_allow_loading=True)
         # base KC->MBON slice for RPE updates
         self._base_kc_mbon = self._extract_kc_mbon()
-        # warm the pyarrow import HERE, on the main thread: the anatomy
-        # thread also imports it, and a first-import race between two
-        # threads surfaces as "partially initialized module pyarrow"
         try:
             import pyarrow.csv    # noqa: F401
             import pyarrow.parquet  # noqa: F401
@@ -838,7 +846,7 @@ class FlyWireBrain:
         pend = getattr(self, "_pending_state", None)
         if pend:
             self._pending_state = None
-            self.load_state(pend)
+            self.load_state(pend, _allow_loading=True)
 
     def n_channels(self) -> int:
         # None-guard: before the ALPN table is built (or after a reset)
@@ -894,10 +902,8 @@ class FlyWireBrain:
         step("flywire", fly_ok, detail,
              self.load_ms or round((time.perf_counter() - t0) * 1000, 1))
         absent = not fly_ok
-        # 2026-12 mandate: the row LABEL is STATUS (the row reports the
-        # brain's state); "ABSENT" duplicated the detail it labels.
-        step("status", True if not absent else True,
-             ("BRAIN ABSENT — vote withheld, retrying in 60 s"
+        step("status", not absent,
+             ("BRAIN ABSENT — vote withheld, retrying"
               if absent else "connectome loaded — vote live"))
         self.steps = steps
         return steps
@@ -928,11 +934,11 @@ class FlyWireBrain:
                 out.append({"step": "neuprint query", "ok": False,
                             "detail": "skipped (invalid key)"})
             else:
-                out.append({"step": "neuprint auth", "ok": r.ok,
-                            "detail": "token accepted" if r.ok
+                out.append({"step": "neuprint auth", "ok": r.is_success,
+                            "detail": "token accepted" if r.is_success
                             else f"HTTP {r.status_code}"})
-                out.append({"step": "neuprint query", "ok": r.ok,
-                            "detail": "datasets listed" if r.ok
+                out.append({"step": "neuprint query", "ok": r.is_success,
+                            "detail": "datasets listed" if r.is_success
                             else "query failed"})
         except httpx.TimeoutException:
             out.append({"step": "neuprint reach", "ok": False,
@@ -1070,14 +1076,15 @@ class FlyWireBrain:
                         "(Settings → Brain → RECONNECT)"}
 
     # ---------------------------------------------------------- encoding
-    def encode(self, values: list[float]) -> np.ndarray | None:
+    def encode(self, values: list[float],
+               _allow_loading: bool = False) -> np.ndarray | None:
         """Push–pull glomerular rates: ON = max(0, x), OFF = max(0, -x).
 
         Polarity flips (property of the wiring) are applied here so the
         circuit's innate aversion per channel never silently inverts a
         formula's meaning (B-2).
         """
-        if self.state != "ready" or self.alpn is None:
+        if (self.state != "ready" and not _allow_loading) or self.alpn is None:
             return None
         n = self.n_channels()
         x = np.zeros(n, dtype=np.float32)
@@ -1107,10 +1114,11 @@ class FlyWireBrain:
 
     # ------------------------------------------------------- propagation
     def pass_mb(self, rates: np.ndarray | None,
-                drg: float | None = None, hsi: float = 0.0) -> dict:
+                drg: float | None = None, hsi: float = 0.0,
+                _allow_loading: bool = False) -> dict:
         """MB sub-circuit pass: 3 hops, KC top-5 % (APL), dopamine /
         octopamine gains. Milliseconds — safe per evaluation (B-6)."""
-        if self.state != "ready" or rates is None:
+        if (self.state != "ready" and not _allow_loading) or rates is None:
             return {"ok": False, "reason": "brain absent"}
         from scipy import sparse  # noqa: F401  (csr matvec)
         t0 = time.perf_counter()
@@ -1145,18 +1153,20 @@ class FlyWireBrain:
                     self._last_active_kc = np.flatnonzero(keep > 0)
             # dopamine gains: PAM (reward) up with +drg, PPL1 up with -drg
             if dan_l is not None and len(dan_l):
-                dan_types = np.array([str(t) for t in self._dan_types()])
-                # cell_type prefixes come as PAM01…/PPL101… (build-time
-                # split keeps the digits), so match on the prefix
-                pam = np.char.startswith(dan_types, "PAM")
-                ppl1 = np.char.startswith(dan_types, "PPL1")
+                pam = getattr(self, "_pam_mask", None)
+                ppl1 = getattr(self, "_ppl1_mask", None)
+                if pam is None or len(pam) != len(dan_l):
+                    dan_types = np.array([str(t) for t in self._dan_types()])
+                    pam = np.char.startswith(dan_types, "PAM")
+                    ppl1 = np.char.startswith(dan_types, "PPL1")
+                    self._pam_mask, self._ppl1_mask = pam, ppl1
                 gains = np.ones(len(dan_l), dtype=np.float32)
                 gains[pam] += 0.5 * max(0.0, float(drg))
                 gains[ppl1] += 0.5 * max(0.0, -float(drg))
                 h[dan_l] *= gains
-            # octopamine ← HSI / stress index
+            # octopamine ← HSI / stress index (clamped so gain never goes negative)
             if self._oa_local is not None and len(self._oa_local):
-                h[self._oa_local] *= (1.0 + 0.3 * float(hsi))
+                h[self._oa_local] *= max(0.05, 1.0 + 0.3 * max(-3.0, min(3.0, float(hsi))))
             mbon_acc += h[self._mbon_local]
         # lateral-horn + MBON readout (CCSv2)
         lh_l = self._lh_l
@@ -1206,12 +1216,10 @@ class FlyWireBrain:
         r_pos = self.pass_mb(rates, **kw)
         bal_p = float(r_pos.get("balance", 0.0)) if r_pos.get("ok") else 0.0
         self.note_kc(r_pos.get("kc_act"))
-        # f(−x): re-encode the negated INPUT (push-pull ON/OFF swap) —
-        # negating the non-negative rate vector would zero the circuit
         rates_neg = self.encode([-v for v in values])
         bal_n = self._balance(rates_neg, **kw) if rates_neg is not None else 0.0
         v = 0.5 * (bal_p - bal_n)
-        conf = self.last_conf                     # whole-brain DN share
+        conf = self.last_conf
         age = (round(time.time() - self.last_pass_at, 1)
                if getattr(self, "last_pass_at", 0) else None)
         return {"ok": True, "vote": round(float(v), 6),
@@ -1219,11 +1227,13 @@ class FlyWireBrain:
                 "balance": round(bal_p, 6), "kind": "signed"}
 
     # ----------------------------------------------- polarity calibration
-    def calibrate(self) -> dict:
+    def calibrate(self, _allow_loading: bool = False) -> dict:
         """Probe each channel alone at +1; record flips s_i = −1 where
         the circuit's mirrored balance is negative (innate aversion)."""
-        if self.state != "ready":
+        if self.state != "ready" and not _allow_loading:
             return {"ok": False, "reason": "brain absent"}
+        if self.Wm is None or self.alpn is None:
+            return {"ok": False, "reason": "matrices not loaded"}
         n = self.n_channels()
         flips = np.ones(n, dtype=np.int8)
         probes: list[float] = []
@@ -1231,17 +1241,19 @@ class FlyWireBrain:
         for i in range(n):
             values = [0.0] * n
             values[i] = 1.0
-            rates = self.encode_with_flips(values, flip_override=np.ones(n,
-                                                                         dtype=np.int8))
+            rates = self.encode_with_flips(
+                values, flip_override=np.ones(n, dtype=np.int8),
+                _allow_loading=_allow_loading)
             if rates is None or not np.any(rates):
                 probes.append(0.0)
                 dead.append(i)
                 continue
             rates_neg = self.encode_with_flips(
                 [-v for v in values],
-                flip_override=np.ones(n, dtype=np.int8))
-            bal = 0.5 * (self._balance(rates)
-                         - self._balance(rates_neg))
+                flip_override=np.ones(n, dtype=np.int8),
+                _allow_loading=_allow_loading)
+            bal = 0.5 * (self._balance(rates, _allow_loading=_allow_loading)
+                         - self._balance(rates_neg, _allow_loading=_allow_loading))
             probes.append(round(bal, 6))
             if abs(bal) < 1e-12:
                 dead.append(i)
@@ -1255,11 +1267,12 @@ class FlyWireBrain:
                 "probes": probes, "dead": dead,
                 "flipped": [int(i) for i in np.flatnonzero(flips < 0)]}
 
-    def encode_with_flips(self, values, flip_override) -> np.ndarray | None:
+    def encode_with_flips(self, values, flip_override,
+                          _allow_loading: bool = False) -> np.ndarray | None:
         save = self.flips
         self.flips = flip_override
         try:
-            return self.encode(values)
+            return self.encode(values, _allow_loading=_allow_loading)
         finally:
             self.flips = save
 
@@ -1274,7 +1287,6 @@ class FlyWireBrain:
                 try:
                     if self.state == "ready" and self.W is not None:
                         t0 = time.perf_counter()
-                        # whole-brain: same push-pull input over ALL ALPNs
                         n = self.n_channels()
                         values = list(self._last_values or [0.0] * n)
                         rates = self.encode(values)
@@ -1288,9 +1300,15 @@ class FlyWireBrain:
                             dn = float(h[self.dn_mask].sum())
                             tot = float(h.sum()) + 1e-9
                             share = dn / tot
-                            # full read-out (brain.md §12): approach vs
-                            # avoid at the MBON rows, active KCs, top
-                            # MBONs — measured on the SAME pass
+                            self.last_dn_share = share
+                            base = (float(self.dn_mask.sum())
+                                    / max(1, len(self.dn_mask)))
+                            rel = min(1.0, share / base) if base > 0 else 0.0
+                            self.last_conf = round(0.2 + 0.8 * rel, 4)
+                            self.last_pass_ms = round(
+                                (time.perf_counter() - t0) * 1000, 1)
+                            self.last_pass_at = time.time()
+                            self.pass_age_s = 0.0
                             try:
                                 acts = h[self.mbon]
                                 app_w = float(acts[self._mbon_approach].sum())
@@ -1315,26 +1333,14 @@ class FlyWireBrain:
                                     "kc_active": int(np.count_nonzero(
                                         h[self.kc])),
                                     "hop_counts": hop_counts,
-                                    "dn_drive": float(
-                                        getattr(self, "last_conf", 0) or 0),
+                                    "dn_drive": float(self.last_conf),
                                     "top_mbons": tops,
                                     "ms": self.last_pass_ms,
                                 }
-                            except Exception:
-                                pass
-                            self.last_dn_share = share
-                            # confidence: activity reaching DNs relative to
-                            # their population baseline, clamped 0.2..1.0
-                            base = (float(self.dn_mask.sum())
-                                    / max(1, len(self.dn_mask)))
-                            rel = min(1.0, share / base) if base > 0 else 0.0
-                            self.last_conf = round(0.2 + 0.8 * rel, 4)
-                            self.last_pass_ms = round(
-                                (time.perf_counter() - t0) * 1000, 1)
-                            self.last_pass_at = time.time()
-                            self.pass_age_s = 0.0
-                except Exception:
-                    pass
+                            except Exception as exc:
+                                _log(f"whole-brain readout error: {exc!r}")
+                except Exception as exc:
+                    _log(f"whole-brain pass error: {exc!r}")
                 self._stop.wait(WHOLE_PASS_PERIOD_S)
 
         self._thread = threading.Thread(target=loop, name="flywire-pass",
@@ -1356,8 +1362,11 @@ class FlyWireBrain:
     def rpe_update(self, vote: float, direction: int, actual_move: float,
                    horizon: str = "tf1") -> dict | None:
         """Dopamine RPE only (§7): updates KC→MBON of ACTIVE KCs at
-        window boundaries. Nothing else may change the vote's sign (B-10)."""
+        window boundaries. Honey (+1, PAM) on profit, Fire (-1, PPL1) on loss;
+        flat moves (0.0) are neutral (never scored as a SELL win)."""
         if self.state != "ready" or direction == 0 or vote == 0:
+            return None
+        if abs(float(actual_move)) < 1e-12:
             return None
         R = 1.0 if (1 if actual_move > 0 else -1) == direction else -1.0
         E_prev = self.E
@@ -1426,12 +1435,12 @@ class FlyWireBrain:
                       if self._kc_mbon_delta is not None else None),
         }
 
-    def load_state(self, d: dict) -> None:
+    def load_state(self, d: dict, _allow_loading: bool = False) -> None:
         """Restore learners — constants (floors, BUILD_VERSION) always
         come from code, never from state (zeros-cause-3)."""
         if not d or int(d.get("build_version", -1)) != BUILD_VERSION:
             return
-        if self.state != "ready" and (
+        if self.state != "ready" and not _allow_loading and (
                 d.get("flips") is not None or d.get("delta") is not None):
             # matrices not loaded yet (async build) — apply after _load()
             self._pending_state = d
@@ -1653,7 +1662,8 @@ class FlyWireBrain:
                 import pyarrow.csv as pcsv
                 tsv_path = getattr(self, "_ann_path",
                                    CACHE_DIR / ANNOTATIONS)
-                hdr = open(tsv_path, encoding="utf-8").readline()
+                with open(tsv_path, encoding="utf-8") as _fh:
+                    hdr = _fh.readline()
                 have = hdr.rstrip("\n").split("\t")
                 want = [c for c in ("cell_type", "side", "top_nt")
                         if c in have]
@@ -1782,7 +1792,9 @@ class FlyWireBrain:
             "state": self.state,
             "progress": self.progress,
             "last_error": short_error(self.last_error),
-            "verify": self.steps or self.verify(),
+            "verify": self.steps if self.steps else [
+                {"step": "status", "ok": self.state == "ready",
+                 "detail": f"state={self.state} (verification pending)"}],
             "meta": self.meta,
             "chip": self.chip(),
             "pass": {"ms": self.last_pass_ms,

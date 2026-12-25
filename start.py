@@ -28,6 +28,7 @@ Logs: data/boot.log (this file), data/server.log (uvicorn).
 """
 from __future__ import annotations
 
+import html
 import hashlib
 import json
 import os
@@ -83,17 +84,7 @@ def tcp_ok(port: int = PORT, timeout: float = 1.5) -> bool:
 
 
 def health_probe() -> tuple[bool, bool]:
-    """(port_open, http_ok).
-
-    BUSY IS NOT DEAD. The engine's event loop can be busy for tens of
-    seconds (brain restore, warm replay, a GRC pass); during that time
-    /api/health answers slowly but the process is fine. The old watchdog
-    only asked `http_ok(..., 3s)`, counted twelve 3-second timeouts as a
-    hang and killed a healthy engine — which then re-ran the whole warm
-    replay and went "offline" again: the restart loop the user saw. Now a
-    closed port is the fast-death signal and a slow-but-listening port is
-    merely silent (with a much longer fuse).
-    """
+    """(port_open, http_ok)."""
     if not tcp_ok():
         return False, False
     return True, http_ok(HEALTH, 8.0)
@@ -132,18 +123,22 @@ class _Placeholder(BaseHTTPRequestHandler):
             return self._send(503, json.dumps(
                 {"ok": False, "stage": _state["stage"],
                  "reason": "engine still starting — page auto-refreshes"}))
+        stage = html.escape(str(_state["stage"]))
+        detail = html.escape(str(_state["detail"]))
+        boot_t = html.escape(_tail(BOOTLOG))
+        srv_t = html.escape(_tail(SERVERLOG))
         page = f"""<!doctype html><html><head><meta charset="utf-8">
 <title>Starting…</title><meta http-equiv="refresh" content="3">
 <style>body{{background:#0b0e13;color:#dbe4f0;font:14px system-ui;
 margin:40px auto;max-width:820px;padding:0 18px}}
 pre{{background:#11161f;border:1px solid #22304a;border-radius:8px;
 padding:12px;overflow:auto;font-size:12px;white-space:pre-wrap}}</style>
-</head><body><h1>⏳ app is starting — {_state['stage']}</h1>
-<p>{_state['detail']}. This page refreshes itself; the app takes
+</head><body><h1>⏳ app is starting — {stage}</h1>
+<p>{detail}. This page refreshes itself; the app takes
 over the moment it is healthy. Downloads, if any, happen here —
 watch the logs below, not the terminal.</p>
-<h3>boot log</h3><pre>{_tail(BOOTLOG)}</pre>
-<h3>server log</h3><pre>{_tail(SERVERLOG)}</pre>
+<h3>boot log</h3><pre>{boot_t}</pre>
+<h3>server log</h3><pre>{srv_t}</pre>
 </body></html>"""
         return self._send(200, page, "text/html; charset=utf-8")
 
@@ -175,8 +170,7 @@ class _PlaceholderServer:
         return True
 
     def stop(self):
-        """Synchronous: returns only when the port is actually free
-        (uvicorn cannot bind while the placeholder holds it)."""
+        """Synchronous: returns only when the port is actually free."""
         if self.httpd is not None:
             httpd, self.httpd = self.httpd, None
             httpd.shutdown()
@@ -217,7 +211,8 @@ def ensure_env() -> str:
     settings = os.path.join(DATA, "settings.json")
     if not os.path.exists(settings):
         with open(settings, "w") as fh:
-            fh.write('{"theme":"dark","haptics":true,"sound":true}')
+            json.dump({"theme": "dark", "haptics": True, "sound": True,
+                       "equity": 10.0, "risk_pct": 1.0}, fh)
     if not os.path.exists(VENV_PY):
         _state["stage"] = "creating virtualenv"
         _run([sys.executable, "-m", "venv", ".venv"], 300)
@@ -225,7 +220,8 @@ def ensure_env() -> str:
     want = _req_hash()
     have = ""
     if os.path.exists(STAMP):
-        have = open(STAMP).read().split(" ")[0].strip()
+        with open(STAMP) as fh:
+            have = fh.read().split(" ")[0].strip()
     if os.environ.get("SKIP_SETUP") == "1" or (have == want
                                                and py == VENV_PY):
         log("environment fresh — skipping provisioning")
@@ -238,8 +234,6 @@ def ensure_env() -> str:
     if rc != 0:
         log(f"WARN: pip exited {rc} — attempting engine start anyway; "
             "provisioning will retry on the next launch")
-        # Never stamp a failed install as fresh. Otherwise a transient pip
-        # failure can leave every subsequent Codespace start permanently broken.
         try:
             os.unlink(STAMP)
         except FileNotFoundError:
@@ -252,9 +246,7 @@ def ensure_env() -> str:
 
 
 def git_update() -> None:
-    """Best-effort ff-pull before first launch (bounded, silent on
-    any problem; a dirty tree is left untouched and the blocker is
-    logged — generated docs.html dirt is discarded first)."""
+    """Best-effort ff-pull before first launch."""
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     try:
         dirty = subprocess.run(["git", "diff", "--name-only"],
@@ -289,15 +281,8 @@ def git_update() -> None:
 
 
 def editor_extras() -> None:
-    """Best-effort editor niceties in a daemon thread: markdown
-    preview extensions (bounded), docs.html regen. Never gates
-    the boot, never touches the app port."""
+    """Best-effort editor niceties in a daemon thread (called after git_update)."""
     def work():
-        try:
-            subprocess.run(["timeout", "20", "code", "--list-extensions"],
-                           capture_output=True, timeout=30)
-        except Exception:
-            pass
         try:
             have = subprocess.run(["timeout", "20", "code",
                                    "--list-extensions"],
@@ -318,6 +303,11 @@ def editor_extras() -> None:
         except Exception:
             pass
         try:
+            subprocess.run(["bash", "scripts/fix_markdown_preview.sh"],
+                           capture_output=True, timeout=30)
+        except Exception:
+            pass
+        try:
             subprocess.run([sys.executable, "scripts/make_docs_html.py"],
                            capture_output=True, timeout=60)
         except Exception:
@@ -326,16 +316,9 @@ def editor_extras() -> None:
 
 
 def make_port_public() -> None:
-    """Port must ALWAYS be public (user order). NOTE, verified
-    against the containers.dev spec: portsAttributes has NO
-    "visibility" property — Codespaces ignores it, so the ONLY
-    way to force public is the gh CLI. Retry for ~3 minutes:
-    the forwarded port may not be registered yet when the
-    placeholder first binds, and a single early attempt failing
-    silently is exactly how a Codespace stays private. Also
-    re-asserted once the app is healthy (serve loop)."""
+    """Best-effort Codespaces port visibility helper (opt-in via env)."""
     name = os.environ.get("CODESPACE_NAME")
-    if not name:
+    if not name or os.environ.get("P11_PRIVATE_PORT") == "1":
         return
     def attempt() -> bool:
         try:
@@ -353,7 +336,7 @@ def make_port_public() -> None:
         return False
     def work():
         time.sleep(2)
-        for i in range(6):
+        for _ in range(6):
             if attempt():
                 log("port visibility -> public ✓")
                 return
@@ -366,10 +349,13 @@ def make_port_public() -> None:
 # ── engine child ────────────────────────────────────────────────────
 def launch_engine(py: str) -> subprocess.Popen:
     out = open(SERVERLOG, "ab")
-    proc = subprocess.Popen(
-        [py, "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0",
-         "--port", str(PORT), "--workers", "1"],
-        stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        proc = subprocess.Popen(
+            [py, "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0",
+             "--port", str(PORT), "--workers", "1"],
+            stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+    finally:
+        out.close()
     log(f"uvicorn launched (pid {proc.pid}) — log: data/server.log")
     return proc
 
@@ -403,12 +389,7 @@ def _atomic_pidfile(pid: int) -> None:
 
 
 def _claim_start_lock() -> bool:
-    """Atomic, stdlib-only duplicate-launch guard for overlapping hooks.
-
-    Write a complete temporary token and hard-link it into place; unlike
-    an empty O_EXCL sentinel, another hook can never observe the lock before
-    its owner PID has been written. Dead-owner locks are removed and retried.
-    """
+    """Atomic, stdlib-only duplicate-launch guard for overlapping hooks."""
     os.makedirs(DATA, exist_ok=True)
     tmp = f"{START_LOCK}.{os.getpid()}.{time.time_ns()}.tmp"
     try:
@@ -476,89 +457,81 @@ def serve() -> int:
     placeholder = _PlaceholderServer()
     placeholder.start()
     make_port_public()
-    editor_extras()
     git_update()
+    editor_extras()
 
-    def _deferred_backtest():
-        time.sleep(600)             # daily real backtest, long after
-        _run(["bash", "scripts/run_backtest_once.sh"], 3600)   # boot
-    threading.Thread(target=_deferred_backtest, daemon=True).start()
+    if os.environ.get("P11_AUTO_BACKTEST") == "1":
+        def _deferred_backtest():
+            time.sleep(600)
+            _run(["bash", "scripts/run_backtest_once.sh"], 3600)
+        threading.Thread(target=_deferred_backtest, daemon=True).start()
     py = ensure_env()
 
-    # guide §8: warm the local LLM daemon while uvicorn boots. Pure
-    # subprocess work (probe 127.0.0.1:11434/api/tags → Popen ollama serve)
-    # on a daemon thread, so the detach contract (<1 s return) is intact.
-    def _warm_local_llm() -> None:
-        import shutil
-        import urllib.request
-        try:
-            urllib.request.urlopen("http://127.0.0.1:11434/api/tags",
-                                   timeout=1.5).read()
-            log("local LLM daemon already listening on 11434")
-            return
-        except Exception:
-            pass
-        binp = shutil.which("ollama")
-        if not binp:
-            log("local LLM: no ollama binary — cloud agents only (optional)")
-            return
-        try:
-            subprocess.Popen([binp, "serve"],
-                             stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL,
-                             stdin=subprocess.DEVNULL,
-                             start_new_session=True, close_fds=True)
-            log("local LLM: ollama serve spawned (detached)")
-        except Exception as exc:
-            log(f"local LLM: spawn failed ({exc})")
-    threading.Thread(target=_warm_local_llm, name="warm-llm",
-                     daemon=True).start()
+    if (os.environ.get("P11_AUTO_INSTALL_LOCAL_LLM") == "1"
+            and os.environ.get("PREDICT_NO_AUTO_AGENT") != "1"):
+        def _warm_local_llm() -> None:
+            import shutil
+            try:
+                urllib.request.urlopen("http://127.0.0.1:11434/api/tags",
+                                       timeout=1.5).read()
+                log("local LLM daemon already listening on 11434")
+                return
+            except Exception:
+                pass
+            binp = shutil.which("ollama")
+            if not binp:
+                log("local LLM: no ollama binary — embedded/cloud agents only")
+                return
+            try:
+                subprocess.Popen([binp, "serve"],
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL,
+                                 stdin=subprocess.DEVNULL,
+                                 start_new_session=True, close_fds=True)
+                log("local LLM: ollama serve spawned (detached)")
+            except Exception as exc:
+                log(f"local LLM: spawn failed ({exc})")
+        threading.Thread(target=_warm_local_llm, name="warm-llm",
+                         daemon=True).start()
 
     global _child
     fails = 0
     while True:
-        _state["stage"] = "checking engine import"
-        rc = _run([py, "-c", "import app.main"], 120, logfile=SERVERLOG)
-        if rc != 0:
-            _state["stage"] = "engine import failing (see server log)"
-            _state["detail"] = "the placeholder stays up until the code imports"
-            log("import failed — retrying in 30 s (placeholder stays up)")
-            time.sleep(30)
-            continue
         _state["stage"] = "starting engine"
         _state["detail"] = "uvicorn is booting"
         placeholder.stop()          # free the port BEFORE uvicorn binds
         _child = launch_engine(py)
         deadline = time.time() + 240
+        is_up = False
         while time.time() < deadline:
             if _child.poll() is not None:
                 log(f"engine exited rc={_child.returncode} during boot")
                 break
             if healthy():
+                is_up = True
                 break
             time.sleep(1)
-        if healthy():
+        if is_up:
             _state["stage"] = "live"
             log(f"✓ app healthy on http://0.0.0.0:{PORT}")
             make_port_public()      # re-assert public on the real app
             fails = 0
         else:
+            fails += 1
+            backoff = min(120, 5 * (2 ** min(fails, 5)))
             stop_engine(_child)
             _child = None
             placeholder.start()
             _state["stage"] = "engine failed to boot (see server log)"
-            log("engine not healthy — placeholder restored, retry in 10 s")
-            time.sleep(10)
+            log(f"engine not healthy — placeholder restored, retry in {backoff} s (fail #{fails})")
+            time.sleep(backoff)
             continue
-        # ── watchdog: child alive + health, else restart ──
-        # Grace after a boot: the warm replay + brain restore legitimately
-        # keep the loop busy for minutes. Killing the engine inside that
-        # window guarantees the next boot repeats it (restart loop).
         launched = time.time()
         dead = silent = 0
         while True:
             time.sleep(5)
             if _child.poll() is not None:
+                fails += 1
                 log(f"engine died rc={_child.returncode} — restarting")
                 placeholder.start()
                 break
@@ -567,10 +540,10 @@ def serve() -> int:
                 dead = silent = 0
                 fails = 0
             elif port_open:
-                silent += 1                    # slow but alive: never kill fast
+                silent += 1
                 dead = 0
             else:
-                dead += 1                      # port closed: real death signal
+                dead += 1
                 silent = 0
             warm = time.time() - launched < 300
             if dead >= 12:                     # ~60 s with the port closed
@@ -583,7 +556,7 @@ def serve() -> int:
                 stop_engine(_child)
                 placeholder.start()
                 break
-        time.sleep(3)
+        time.sleep(min(60, 3 * (2 ** min(fails, 4))))
 
 
 def _pid_alive(pid: int) -> bool:
@@ -596,7 +569,8 @@ def _pid_alive(pid: int) -> bool:
 
 def running_pid() -> int | None:
     try:
-        pid = int(open(PIDFILE).read().strip())
+        with open(PIDFILE) as fh:
+            pid = int(fh.read().strip())
         return pid if _pid_alive(pid) else None
     except (OSError, ValueError):
         return None
@@ -618,8 +592,6 @@ def detach() -> int:
             print("starter launch already in progress", flush=True)
         return 0
     try:
-        # Recheck after claiming: another hook may have finished booting
-        # between our first health check and the atomic launch lock.
         if healthy():
             print("app already healthy — nothing to do", flush=True)
             return 0
@@ -631,8 +603,6 @@ def detach() -> int:
             proc = subprocess.Popen(
                 [sys.executable, os.path.abspath(__file__), "--serve"],
                 stdout=out, stderr=out, start_new_session=True)
-        # Publish the child PID before releasing the lock. A later
-        # postStart/postAttach hook now sees the starter immediately.
         _atomic_pidfile(proc.pid)
         print(f"starter launched (pid {proc.pid}) — port {PORT} is "
               f"covered by the placeholder within seconds", flush=True)
@@ -651,8 +621,25 @@ def stop() -> int:
                 os.kill(pid, signal.SIGTERM)
             except OSError:
                 pass
+        for _ in range(25):
+            if not _pid_alive(pid):
+                break
+            time.sleep(0.2)
+        if _pid_alive(pid):
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        try:
+            os.unlink(PIDFILE)
+        except OSError:
+            pass
         print(f"stopped starter pid {pid}", flush=True)
     else:
+        try:
+            os.unlink(PIDFILE)
+        except OSError:
+            pass
         print("no starter running", flush=True)
     return 0
 

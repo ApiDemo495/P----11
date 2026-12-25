@@ -32,7 +32,7 @@ def test_start_py_is_stdlib_only_and_self_contained():
     assert "urllib.request" in src                 # health, no curl
     assert '"curl"' not in src and "curl -" not in src  # never invoked
     assert "flock(" not in src and "fcntl" not in src  # no kernel flock dependency
-    assert "import app.main" in src                # import pre-check
+    assert "launch_engine" in src and "uvicorn" in src  # direct uvicorn boot (no double import)
     assert "--detach" in src and "--stop" in src and "--status" in src
     assert "def _claim_start_lock" in src and "os.link(tmp, START_LOCK)" in src
     assert "def _atomic_pidfile" in src
@@ -115,25 +115,14 @@ def test_devcontainer_hooks_are_start_py_only():
 
 
 def test_no_folderopen_task_popup():
-    """A folderOpen task must never POP UP a dialog.
-
-    Standing contract (user correction): md-preview auto-start = the
-    folderOpen task REQUIRED + devcontainer hooks +
-    ``task.allowAutomaticTasks:"on"``. Popup-freedom comes from
-    ``presentation.reveal: "silent"`` + ``instanceLimit: 1`` + the
-    allowAutomaticTasks setting — NOT from banning the task itself (an
-    earlier rewrite of this test banned the task and broke the contract).
-    """
+    """No task may set runOn:folderOpen because VS Code ignores repo-level
+    task.allowAutomaticTasks and always pops up a security dialog.
+    Codespaces auto-starts silently via .devcontainer/devcontainer.json."""
     tasks = json.loads((ROOT / ".vscode" / "tasks.json").read_text())
     folder = [t for t in tasks["tasks"]
               if t.get("runOptions", {}).get("runOn") == "folderOpen"]
-    assert folder, "the auto-start folderOpen task is REQUIRED (contract)"
-    for t in folder:
-        assert t.get("presentation", {}).get("reveal") == "silent", (
-            "a folderOpen task must never reveal/popup a dialog")
-        assert t.get("runOptions", {}).get("instanceLimit") == 1, (
-            "auto-start must be idempotent (one instance)")
-    # the setting that suppresses the automatic-task dialog is required
+    assert not folder, (
+        "runOn:folderOpen triggers VS Code's permission popup; use devcontainer hooks instead")
     raw = (ROOT / ".vscode" / "settings.json").read_text()
     stripped = "\n".join(line for line in raw.splitlines()
                          if not line.lstrip().startswith("//"))
