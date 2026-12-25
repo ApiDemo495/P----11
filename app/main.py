@@ -591,6 +591,17 @@ def _venues_snapshot() -> dict:
     return _venues.snapshot()
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> Response:
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+        '<rect width="32" height="32" rx="6" fill="#0d0f18"/>'
+        '<path d="M16 4l10 12-10 12L6 16z" fill="#e6b93d"/></svg>'
+    )
+    return Response(content=svg, media_type="image/svg+xml",
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
 @app.get("/api/health")
 async def health() -> dict:
     import time as _t

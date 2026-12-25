@@ -8688,29 +8688,32 @@ async function loadLocalPaperBook() {
 
 
 // [phase-d] Multi-TF Emotion/Physics strips + real post-fix walk-forward scoreboard.
-function renderMtfStrips() {
+async function renderMtfStrips() {
   const sym = (typeof S !== "undefined" && S.symbol) ? S.symbol : "BTC";
   const tfs = ["tf1", "tf2", "tf3", "tf4", "tf5"];
   const emEl = $("#em-mtf-strip");
-  if (emEl && S.snap?.systems) {
-    emEl.innerHTML = tfs.map(tf => {
-      const r = S.snap.systems[`${sym}|${tf}`] || {};
-      const em = r.emotion || {};
-      const lbl = em.dominant_label || em.prototype || em.label || "n/a";
-      const val = em.net_emotion ?? em.cerc ?? em.aggregate;
-      return `<span class="kv"><span>${tf.toUpperCase()}</span><b>${esc(String(lbl))}${val != null ? ` (${fmt(val, 2)})` : ""}</b></span>`;
-    }).join("");
-  }
   const phEl = $("#ph-mtf-strip");
-  if (phEl && S.snap?.systems) {
-    phEl.innerHTML = tfs.map(tf => {
-      const r = S.snap.systems[`${sym}|${tf}`] || {};
-      const ph = r.physics || {};
-      const ufp = ph.ufp ?? ph.p22 ?? ph.vote;
-      const mult = ph.multiplier ?? ph.conf_mult;
-      return `<span class="kv"><span>${tf.toUpperCase()}</span><b>${ufp != null ? fmt(ufp, 3) : "—"}${mult != null ? ` ×${fmt(mult, 2)}` : ""}</b></span>`;
-    }).join("");
-  }
+  if (!emEl && !phEl) return;
+  try {
+    const sys = await api(`/api/systems?symbol=${encodeURIComponent(sym)}`);
+    if (emEl && sys?.systems) {
+      emEl.innerHTML = tfs.map(tf => {
+        const em = sys.systems[`${sym}|${tf}`]?.emotion || {};
+        const lbl = em.ekman?.dominant?.label || em.dominant?.name || em.dominant_label || "n/a";
+        const short = String(lbl).split("/")[0].trim();
+        const val = em.cerc ?? em.net_emotion ?? em.aggregate;
+        return `<span class="kv"><span>${tf.toUpperCase()}</span><b>${esc(short)}${val != null ? ` ${fmt(val, 2)}` : ""}</b></span>`;
+      }).join("");
+    }
+    if (phEl && sys?.systems) {
+      phEl.innerHTML = tfs.map(tf => {
+        const ph = sys.systems[`${sym}|${tf}`]?.physics || {};
+        const ufp = ph.ufp;
+        const wfcp = ph.wfcp;
+        return `<span class="kv"><span>${tf.toUpperCase()}</span><b>UFP ${ufp != null ? fmt(ufp, 3) : "—"}${wfcp != null ? ` · W ${fmt(wfcp, 2)}` : ""}</b></span>`;
+      }).join("");
+    }
+  } catch { /* keep last rendered strip */ }
 }
 async function loadHydratedBacktest() {
   const el = $("#hx-hydrated-bt");

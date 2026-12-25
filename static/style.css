@@ -295,10 +295,10 @@ code { font-family: var(--mono); background: var(--panel2); padding: 1px 5px; bo
    the stack drops from the top, over chrome only. */
 @media (max-width: 600px) {
   #toast-wrap {
-    top: 8px; bottom: auto; left: 10px; right: 10px;
-    align-items: stretch;
+    top: auto; bottom: calc(var(--tabs-h) + 46px); left: 10px; right: 10px;
+    align-items: stretch; pointer-events: none;
   }
-  #toast-wrap .toast { min-width: 0; }
+  #toast-wrap .toast { min-width: 0; font-size: 11px; padding: 7px 10px; }
 }
 
 /* ── responsive ────────────────────────────────────────────── */
