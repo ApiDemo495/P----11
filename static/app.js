@@ -5446,10 +5446,11 @@ async function loadBrains() {
           const _nCX = an.classes?.CX ?? 2875;
           const _nDN = an.classes?.descending ?? an.classes?.DN ?? 1300;
           const _nDA = (an.classes?.DAN ?? an.classes?.PAM ?? 300);
-          const _kcAct = Number(wo?.kc_active ?? 0);
-          const _app = Number(wo?.approach ?? 0);
-          const _avd = Number(wo?.avoid ?? 0);
-          const _bal = Number(wo?.balance ?? 0);
+          const _wo = (fw.readout || {}).whole || null;
+          const _kcAct = Number(_wo?.kc_active ?? 0);
+          const _app = Number(_wo?.approach ?? 0);
+          const _avd = Number(_wo?.avoid ?? 0);
+          const _bal = Number(_wo?.balance ?? 0);
           const _drg = Number(fw.dopamine?.drg ?? 0);
           const _balCol = _bal > 0.02 ? "#22c98a" : _bal < -0.02 ? "#f0385a" : "#7fa4b8";
           const _pamCol = _drg > 0 ? "#f7b731" : "rgba(247,183,49,.35)";
@@ -5638,7 +5639,7 @@ async function loadBrains() {
           .join(" · ") || "—";
         const dop = fw.dopamine || {};
         const fo = fw.formulas || {};
-        const _nCh = (cm?.matrix?.length) || cmap.length || 39;
+        const _nCh = (cm?.matrix?.length) || (bst?.channel_map?.length) || 39;
         wx.innerHTML = `
           <div class="logic" style="line-height:1.7">
             <b>1 · Projection (ch1–ch${_nCh}, matches the heatmap rows)</b> — each formula's signed value is written onto its ON/OFF antennal-lobe channels (685 ALPNs, sorted groups). Dominant inputs now: <b>${esc(topIn)}</b><br/>
