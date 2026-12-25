@@ -277,24 +277,31 @@
 
   <!-- ═══ VIEW: EMOTION ═══ -->
   <section class="view" id="view-emotion">
-    <div class="tab-head"><div class="tab-title">EMOTION ENGINE — 21 scored + E22 composite <span class="dim" id="em-scope"></span></div><span id="em-live" class="live-dot">○ LIVE</span></div>
-    <div class="panel" style="padding:8px 10px">
-      <div class="panel-h">MULTI-TIMEFRAME EMOTION STRIP (TF1–TF5)</div>
-      <div id="em-mtf-strip" class="kv-row"><span class="dim">syncing TF1–TF5…</span></div>
+    <div class="tab-head"><div class="tab-title">EMOTION ENGINE V2 <span class="dim" id="em-scope"></span></div><span id="em-live" class="live-dot">○ LIVE</span></div>
+    <div class="panel" id="em-v2-panel">
+      <div class="panel-h">4-AXIS BEHAVIORAL STATE <span class="dim" id="em-v2-meta">loading…</span></div>
+      <div id="em-v2-body"><div class="dim pad">loading Emotion Engine V2…</div></div>
     </div>
-    <div class="panel" id="em-dom-panel">
-      <div class="panel-h">DOMINANT NOW — biggest channel on this window</div>
-      <div id="em-age" class="dim" style="font-size:11px;margin:2px 0 4px"></div>
-      <div id="em-dominant"><div class="dim">loading…</div></div>
-    </div>
-    <div class="panel">
-      <div class="panel-h">Reasoning</div>
-      <div id="em-narrative"><div class="dim pad">warming up…</div></div>
-    </div>
-    <div class="panel">
-      <div class="panel-h">E1–E22 live</div>
-      <div id="em-grid" class="em-grid"></div>
-    </div>
+    <details class="panel" id="em-legacy-drawer">
+      <summary class="panel-h" style="cursor:pointer">Legacy E1–E22 channels (reference only · telemetry)</summary>
+      <div style="padding:8px 10px">
+        <div class="panel-h">MULTI-TIMEFRAME EMOTION STRIP (TF1–TF5)</div>
+        <div id="em-mtf-strip" class="kv-row"><span class="dim">syncing TF1–TF5…</span></div>
+      </div>
+      <div id="em-dom-panel" style="padding:6px 10px">
+        <div class="panel-h">DOMINANT NOW — legacy channel</div>
+        <div id="em-age" class="dim" style="font-size:11px;margin:2px 0 4px"></div>
+        <div id="em-dominant"><div class="dim">loading…</div></div>
+      </div>
+      <div style="padding:6px 10px">
+        <div class="panel-h">Reasoning</div>
+        <div id="em-narrative"><div class="dim pad">warming up…</div></div>
+      </div>
+      <div style="padding:6px 10px">
+        <div class="panel-h">E1–E22 live</div>
+        <div id="em-grid" class="em-grid"></div>
+      </div>
+    </details>
   </section>
 
   <!-- ═══ VIEW: PHYSICS ═══ -->
@@ -555,6 +562,10 @@
       <div class="panel-h">REAL WALK-FORWARD BACKTEST (lake.db · POST-FIX) <span class="dim" id="hx-bt-meta"></span></div>
       <div id="hx-hydrated-bt" class="kv-row"><span class="dim">loading real walk-forward scoreboard…</span></div>
     </div>
+    <div class="panel" id="hx-c75-panel" style="padding:8px 10px">
+      <div class="panel-h">75-CELL CONTINUOUS OOS BACKTEST (abstention OFF) <span class="dim" id="hx-c75-meta">loading…</span></div>
+      <div id="hx-c75-body"><span class="dim">loading 75-cell continuous summary…</span></div>
+    </div>
     <!-- PART-1: the same 25-cell matrix in History — W/L, net bp and
          max-losing-streak heatmaps beside the Dashboard's WR% grid. -->
     <div class="panel-h" style="margin:10px 2px 6px">CONTINUOUS MATRIX (1h) — W/L · net bp · streak
@@ -684,30 +695,38 @@
     </div>
     <div class="panel">
       <div class="panel-h">About</div>
-      <div class="hint">P1–P22 physics · 44+ formulas (44 named) · 152 price-action detectors · 21 emotion channels + CERC composite (22) · 4-instance Drosophila brain · 25-cell (5 assets × 5 timeframes) continuous WR matrix · Bgn 5×5 timeframe sync · news · HF/dark-pool · 5-level weightage · 4-vote double-check · auto-learning. Agents are optional; current asset/timeframe evidence is labelled per cell.</div>
+      <div class="hint">Emotion Engine V2 (8 causal behavioral-finance families, 4 orthogonal axes) · 75-cell continuous OOS backtest (real 1m lake.db, pessimistic SL-first, t+1 open fill) · 44 named formulas · P1–P22 physics · 152 price-action detectors · 1 partitioned FlyWire v783 connectome · legacy E1–E22 &amp; experimental diagnostics inside Lab.</div>
     </div>
   </section>
 
 </main>
 
-<!-- ═════════ BOTTOM TAB BAR ═════════ -->
+<!-- ═════════ CONTEXTUAL SUB-TAB BARS (Signals / Lab) ═════════ -->
+<div id="sub-tabs-signals" class="sub-tabs" style="position:fixed;left:0;right:0;bottom:var(--tabs-h);z-index:69">
+  <button class="sub-tab-btn tab-sub-btn" data-view="formulas">Formulas</button>
+  <button class="sub-tab-btn tab-sub-btn" data-view="priceaction">Price Action</button>
+  <button class="sub-tab-btn tab-sub-btn" data-view="news">News</button>
+</div>
+<div id="sub-tabs-lab" class="sub-tabs" style="position:fixed;left:0;right:0;bottom:var(--tabs-h);z-index:69">
+  <button class="sub-tab-btn tab-sub-btn" data-view="physics">Physics</button>
+  <button class="sub-tab-btn tab-sub-btn" data-view="brains">DB Brain</button>
+  <button class="sub-tab-btn tab-sub-btn" data-view="agents">AI Agents</button>
+  <button class="sub-tab-btn tab-sub-btn" data-view="mind">Mind</button>
+</div>
+
+<!-- ═════════ BOTTOM TAB BAR (6 mobile-first tabs) ═════════ -->
 <nav id="tabs">
-  <button class="tab-btn active" data-view="dashboard">DASH<span>board</span></button>
-  <button class="tab-btn" data-view="formulas">∑<span>formulas</span></button>
-  <button class="tab-btn" data-view="emotion">E<span>emotion</span></button>
-  <button class="tab-btn" data-view="physics">P<span>physics</span></button>
-  <button class="tab-btn" data-view="news">N<span>news</span></button>
-  <button class="tab-btn" data-view="priceaction">PA<span>price action</span></button>
-  <button class="tab-btn" data-view="brains">DB<span>brain</span></button>
-  <button class="tab-btn" data-view="agents">AI<span>agents</span></button>
-  <button class="tab-btn" data-view="mind">Ψ<span>mind</span></button>
-  <button class="tab-btn" data-view="history">HX<span>history</span></button>
-  <button class="tab-btn" data-view="settings">⚙<span>settings</span></button>
+  <button class="tab-btn active" data-view="dashboard">◉<span>Dash</span></button>
+  <button class="tab-btn" data-group="signals" data-view="formulas">∑<span>Signals</span></button>
+  <button class="tab-btn" data-view="emotion">◐<span>Emotion</span></button>
+  <button class="tab-btn" data-view="history">▤<span>Backtest</span></button>
+  <button class="tab-btn" data-group="lab" data-view="physics">⚗<span>Lab</span></button>
+  <button class="tab-btn" data-view="settings">⚙<span>Settings</span></button>
 </nav>
 
 <div id="toast-wrap"></div>
 <script src="/LineChart.js?v=3"></script>
 <script src="/vendor/lightweight-charts.standalone.production.js"></script>
-<script type="module" src="/app.js?v=r51"></script>
+<script type="module" src="/app.js?v=r53"></script>
 </body>
 </html>

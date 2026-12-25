@@ -134,18 +134,34 @@ code { font-family: var(--mono); background: var(--panel2); padding: 1px 5px; bo
 #tabs {
   position: fixed; left: 0; right: 0; bottom: 0; height: var(--tabs-h); z-index: 70;
   background: #0a0a12; border-top: 1px solid var(--line);
-  display: flex; overflow-x: auto; -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin; scroll-snap-type: x proximity;
+  display: flex; overflow: hidden;
 }
 .tab-btn {
-  flex: 1 0 auto; min-width: 62px; padding: 0 8px; background: none;
+  flex: 1 1 0; min-width: 0; padding: 0 2px; background: none;
   border: none; border-top: 2px solid transparent;
-  color: var(--dim); font: 600 12px/1 var(--mono); cursor: pointer;
+  color: var(--dim); font: 700 13px/1 var(--mono); cursor: pointer;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-  scroll-snap-align: start;
 }
-.tab-btn span { font: 500 8.5px/1 -apple-system, sans-serif; letter-spacing: 0.9px; text-transform: uppercase; white-space: nowrap; overflow: visible; max-width: none; }
+.tab-btn span { font: 600 10px/1.1 -apple-system, sans-serif; letter-spacing: 0.2px; text-transform: uppercase; white-space: nowrap; }
 .tab-btn.active { color: var(--gold); border-top-color: var(--gold); background: #10101a; }
+.sub-tabs { display: none; gap: 6px; padding: 6px 8px; background: #0c0e18; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 30; flex-wrap: nowrap; overflow-x: auto; }
+.sub-tabs.show { display: flex; }
+.sub-tab-btn { flex: 1 0 auto; min-width: 0; padding: 6px 10px; border-radius: 6px; border: 1px solid #263149; background: #121626; color: #b7c3dc; font: 600 11px/1.1 -apple-system, sans-serif; cursor: pointer; white-space: nowrap; }
+.sub-tab-btn.active { border-color: var(--gold); color: #fff; background: #1d2236; }
+.emv2-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.emv2-card { background: #0f1320; border: 1px solid #202a40; border-radius: 8px; padding: 8px; }
+.emv2-lbl { font: 600 10px/1.2 -apple-system, sans-serif; color: var(--dim); text-transform: uppercase; letter-spacing: 0.3px; }
+.emv2-val { font: 700 16px/1.3 var(--mono); margin-top: 2px; }
+.emv2-bar { height: 5px; background: #1c2438; border-radius: 3px; overflow: hidden; margin-top: 4px; }
+.emv2-bar > i { display: block; height: 100%; border-radius: 3px; }
+.emv2-mtf { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
+.emv2-mtf > div { background: #0f1320; border: 1px solid #202a40; border-radius: 6px; padding: 5px 3px; text-align: center; font: 600 10px/1.25 var(--mono); }
+.c75-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.c75-tbl { width: 100%; border-collapse: collapse; font: 500 11px/1.35 var(--mono); }
+.c75-tbl th, .c75-tbl td { padding: 4px 5px; border-bottom: 1px solid #1b2234; text-align: right; white-space: nowrap; }
+.c75-tbl th:first-child, .c75-tbl td:first-child, .c75-tbl th:nth-child(2), .c75-tbl td:nth-child(2) { text-align: left; }
+.c75-tbl th { color: var(--dim); font-size: 10px; }
+.c75-filters { display: flex; gap: 4px; flex-wrap: wrap; margin: 6px 0; }
 .btn-settings-top { cursor: pointer; border: 1px solid #35415a; color: var(--gold); font-weight: 700; }
 .btn-settings-top:hover { background: #1b2234; }
 

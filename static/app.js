@@ -1329,7 +1329,8 @@ function ensureExplainPanel(v) {
         <button class="btn" id="ex-btn-${v}" style="float:right;padding:2px 10px">re-explain</button></div>
       <div id="ex-${v}" class="logic" style="white-space:pre-wrap">loading…</div>`;
     const head = sec.querySelector(".tab-head");
-    if (head && head.nextSibling) sec.insertBefore(p, head.nextSibling);
+    if (v === "emotion") sec.appendChild(p);
+    else if (head && head.nextSibling) sec.insertBefore(p, head.nextSibling);
     else sec.prepend(p);
     const b = $("#ex-btn-" + v);
     if (b) b.addEventListener("click", () => loadExplain(v, true));
@@ -1395,27 +1396,38 @@ function syncAnalyseButton() {
 function markViewClass(v) {
   document.body.classList.toggle("not-dash", v !== "dashboard");
 }
+const VIEW_GROUP = {
+  formulas: "signals", priceaction: "signals", news: "signals",
+  physics: "lab", brains: "lab", agents: "lab", mind: "lab",
+};
+function _syncNavGroups(v) {
+  const grp = VIEW_GROUP[v] || "";
+  $$(".tab-btn").forEach(x => {
+    const active = x.dataset.group ? (x.dataset.group === grp) : (x.dataset.view === v);
+    x.classList.toggle("active", active);
+  });
+  $$(".tab-sub-btn").forEach(x => x.classList.toggle("active", x.dataset.view === v));
+  const sigBar = document.getElementById("sub-tabs-signals");
+  const labBar = document.getElementById("sub-tabs-lab");
+  if (sigBar) sigBar.classList.toggle("show", grp === "signals");
+  if (labBar) labBar.classList.toggle("show", grp === "lab");
+  document.body.style.paddingBottom = grp ? "calc(var(--tabs-h) + 46px)" : "";
+}
 function setView(v) {
   S.view = v; S.lastViewFetch = 0;
   markViewClass(v);
-  $$(".tab-btn").forEach(x => x.classList.toggle("active", x.dataset.view === v));
+  _syncNavGroups(v);
   $$(".view").forEach(x => x.classList.toggle("active", x.id === "view-" + v));
   syncAnalyseButton();
   refreshActiveView(true);
 }
 function buildTabs() {
   const back = document.getElementById("m-back");
-  if (back) back.addEventListener("click", () => {
-    const d = document.querySelector('.tab-btn[data-view="dashboard"]');
-    if (d) d.click();
-  });
-  $$(".tab-btn").forEach(b => b.addEventListener("click", () => {
-    S.view = b.dataset.view;
-    markViewClass(S.view);
-    $$(".tab-btn").forEach(x => x.classList.toggle("active", x === b));
-    $$(".view").forEach(v => v.classList.toggle("active", v.id === "view-" + S.view));
-    syncAnalyseButton();
-    refreshActiveView(true);
+  if (back) back.addEventListener("click", () => setView("dashboard"));
+  $$(".tab-btn, .tab-sub-btn").forEach(b => b.addEventListener("click", () => {
+    const v = b.dataset.view;
+    if (!v) return;
+    setView(v);
   }));
 }
 function buildToolbar() {
@@ -4745,8 +4757,86 @@ function domSideTxt(dom) {
   if (dom.side === "high") return "above";
   return "at";
 }
+/* ═══════════ EMOTION V2 ═══════════ */
+async function loadEmotionV2() {
+  const body = $("#em-v2-body");
+  const meta = $("#em-v2-meta");
+  if (!body) return;
+  try {
+    const d = await api(`/api/emotion/v2/${S.symbol}?tf=${S.focusTf}`);
+    if (!d || d.ok === false) {
+      body.innerHTML = `<div class="dim pad">Emotion V2 unavailable: ${esc(d?.error || "error")}</div>`;
+      return;
+    }
+    const ax = d.axes || {};
+    const sp = ax.sentiment_pressure;
+    const ms = ax.market_stress;
+    const cf = ax.crowding_fragility;
+    const ue = ax.uncertainty_entropy;
+    const fSigned = v => (v == null ? "n/a" : (v >= 0 ? "+" : "") + Number(v).toFixed(2));
+    const fUnit = v => (v == null ? "n/a" : (Number(v) * 100).toFixed(0) + "%");
+    if (meta) {
+      meta.textContent = `${d.symbol} · ${d.tf.toUpperCase()} · ${d.regime_label} · dir_w=${Number(d.direction_weight || 0).toFixed(1)}`;
+    }
+    // 2D Regime Quadrant SVG (x: sentiment_pressure [-1,1], y: market_stress [0,1])
+    const px = sp == null ? 150 : 150 + Math.max(-1, Math.min(1, Number(sp))) * 125;
+    const py = ms == null ? 80 : 120 - Math.max(0, Math.min(1, Number(ms))) * 100;
+    const dotCol = sp == null ? "#94a3b8" : sp >= 0.2 ? "#22c55e" : sp <= -0.2 ? "#ef4444" : "#38bdf8";
+    const svg = `<svg viewBox="0 0 300 135" style="width:100%;max-width:340px;display:block;margin:6px auto;background:#0a0e19;border:1px solid #202a40;border-radius:8px">
+      <line x1="150" y1="15" x2="150" y2="120" stroke="#263149" stroke-dasharray="3,3"/>
+      <line x1="20" y1="65" x2="280" y2="65" stroke="#263149" stroke-dasharray="3,3"/>
+      <text x="24" y="28" fill="#94a3b8" font-size="9">PANIC / LIQUIDATION</text>
+      <text x="276" y="28" fill="#94a3b8" font-size="9" text-anchor="end">SQUEEZE / EUPHORIA</text>
+      <text x="24" y="114" fill="#64748b" font-size="9">DISTRIBUTION</text>
+      <text x="276" y="114" fill="#64748b" font-size="9" text-anchor="end">RISK-ON</text>
+      <circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="7" fill="${dotCol}" stroke="#fff" stroke-width="1.5"/>
+      <text x="150" y="131" fill="#e2e8f0" font-size="9.5" text-anchor="middle">${esc(d.regime_label)} (${fSigned(sp)}, stress ${fUnit(ms)})</text>
+    </svg>`;
+    const card = (lbl, val, pct, col, sub) => `
+      <div class="emv2-card">
+        <div class="emv2-lbl">${lbl}</div>
+        <div class="emv2-val" style="color:${col}">${val}</div>
+        <div class="emv2-bar"><i style="width:${Math.max(0, Math.min(100, pct))}%;background:${col}"></i></div>
+        <div class="dim" style="font-size:10px;margin-top:3px">${sub}</div>
+      </div>`;
+    const gauges = `<div class="emv2-grid">
+      ${card("Sentiment Pressure", fSigned(sp), sp == null ? 0 : (sp + 1) * 50, dotCol, "unified composite [-1,+1]")}
+      ${card("Market Stress", fUnit(ms), ms == null ? 0 : ms * 100, ms >= 0.55 ? "#ef4444" : "#f59e0b", "jump / Amihud / VPIN")}
+      ${card("Crowding Fragility", fUnit(cf), cf == null ? 0 : cf * 100, cf == null ? "#64748b" : "#a855f7", cf == null ? "spot-only / no OI" : "OI×Price + CSAD")}
+      ${card("Uncertainty / Entropy", fUnit(ue), ue == null ? 0 : ue * 100, "#38bdf8", "Shannon entropy + wick")}
+    </div>`;
+    const mtf = d.mtf || {};
+    const mtfHtml = `<div class="emv2-mtf">${["tf1","tf2","tf3","tf4","tf5"].map(t => {
+      const m = mtf[t] || {};
+      const c = m.emotion_composite;
+      const col = c == null ? "#64748b" : c > 0.1 ? "#22c55e" : c < -0.1 ? "#ef4444" : "#cbd5e1";
+      return `<div style="border-color:${t === S.focusTf ? "var(--gold)" : "#202a40"}">
+        <div class="dim">${t.toUpperCase()}</div>
+        <div style="color:${col};font-size:11px">${fSigned(c)}</div>
+        <div class="dim">S:${fUnit(m.market_stress)}</div>
+      </div>`;
+    }).join("")}</div>`;
+    const drv = (d.top_drivers || []).map(x => {
+      const col = x.contribution > 0 ? "#22c55e" : x.contribution < 0 ? "#ef4444" : "#38bdf8";
+      return `<div style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid #1a2133;font-size:11px">
+        <span><b>${esc(x.name)}</b> <span class="dim">(${esc(x.status)})</span><br><span class="dim">${esc(x.reason || "")}</span></span>
+        <b style="color:${col};white-space:nowrap">${x.contribution ? (x.contribution >= 0 ? "+" : "") + Number(x.contribution).toFixed(3) : fUnit(x.stress)}</b>
+      </div>`;
+    }).join("") || `<div class="dim" style="padding:6px 0">No active drivers yet</div>`;
+    const cov = d.coverage || {};
+    body.innerHTML = `${svg}${gauges}
+      <div class="panel-h" style="margin-top:10px">TF1–TF5 BEHAVIORAL STRIP</div>${mtfHtml}
+      <div class="panel-h" style="margin-top:10px">TOP ACTIVE DRIVERS</div>${drv}
+      <div class="dim" style="font-size:10.5px;margin-top:6px">
+        Coverage: <b>${cov.active || 0}</b> active · <b>${cov.reduced_basis || 0}</b> reduced-basis · <b>${cov.unavailable_or_empty || 0}</b> unavailable/no-event (never filled with fake 0.0/0.5). Direction fusion weight: <b>${Number(d.direction_weight || 0).toFixed(2)}</b> (modulates risk/vol only until OOS-proven).
+      </div>`;
+  } catch (e) {
+    body.innerHTML = `<div class="dim pad">Emotion V2 load failed: ${esc(String(e))}</div>`;
+  }
+}
 /* ═══════════ EMOTION ═══════════ */
 async function loadEmotion() {
+  loadEmotionV2().catch(() => {});
   try {
     const sys = await api(`/api/systems?symbol=${S.symbol}`);
     if (sys && sys.ok !== false) S.emLoadedAt = Date.now();  // LIVE badge
@@ -6705,8 +6795,76 @@ async function loadContinuousMatrix() {
     });
   }
 }
+let _c75Cache = null;
+let _c75Filter = "ALL";
+function renderContinuous75Table() {
+  const body = $("#hx-c75-body");
+  const meta = $("#hx-c75-meta");
+  if (!body || !_c75Cache) return;
+  const d = _c75Cache;
+  if (meta) {
+    meta.textContent = `${d.n_cells} cells · net EV+ ${d.positive_net_ev_cells}/${d.n_cells} · sig ${d.significant_cells}/${d.n_cells} · real 1m lake.db`;
+  }
+  const assets = ["ALL", "BTC", "ETH", "BNB", "SOL", "PAXG"];
+  const pills = `<div class="c75-filters">${assets.map(a =>
+    `<button class="sub-tab-btn${_c75Filter === a ? " active" : ""}" data-c75="${a}" style="flex:0 0 auto;padding:4px 8px">${a}</button>`
+  ).join("")}</div>`;
+  const rows = (d.cells || []).filter(r => _c75Filter === "ALL" || r.asset === _c75Filter);
+  const trs = rows.map(r => {
+    const evCol = r.net_ev_bps > 0 ? "#22c55e" : "#ef4444";
+    return `<tr>
+      <td><b>${r.asset}</b></td>
+      <td>${r.tf} (${r.horizon_min}m)</td>
+      <td>${Number(r.rr).toFixed(1)}:1</td>
+      <td>${r.total_trades}</td>
+      <td>${r.tp_hits}/${r.sl_hits}/${r.time_exits}</td>
+      <td>${Number(r.resolved_wr_pct).toFixed(1)}%</td>
+      <td>${Number(r.fee_adj_breakeven_wr_pct).toFixed(1)}%</td>
+      <td style="color:${evCol}">${r.net_ev_bps >= 0 ? "+" : ""}${Number(r.net_ev_bps).toFixed(1)}</td>
+      <td>${Number(r.block_bootstrap_t).toFixed(2)}</td>
+      <td>${r.folds_positive}/${r.folds_total}</td>
+    </tr>`;
+  }).join("");
+  const abRows = Object.entries(d.ablation || {}).flatMap(([a, obj]) =>
+    Object.entries((obj && obj.tf1) || {}).map(([g, v]) =>
+      `<tr><td>${a}</td><td>${esc(g)}</td><td>${Number(v.sign_acc_pct).toFixed(1)}%</td><td>${Number(v.corr_ic).toFixed(4)}</td><td>${v.n}</td></tr>`
+    )
+  ).join("");
+  body.innerHTML = `<div class="dim" style="font-size:10.5px;margin-bottom:4px">
+      Execution: t-close → t+1 open fill · sequential single position · symmetric pessimistic SL-first dual-barrier · real <code>venue_rt</code> costs · 5 purged folds.
+      ${d.positive_net_ev_cells === 0 ? `<br><b style="color:#f59e0b">Honest verdict: 0/${d.n_cells} cells beat fees out-of-sample. No directional edge claimed.</b>` : ""}
+    </div>
+    ${pills}
+    <div class="c75-wrap"><table class="c75-tbl">
+      <thead><tr><th>Asset</th><th>TF</th><th>R:R</th><th>N</th><th>TP/SL/T</th><th>ResWR</th><th>BE WR</th><th>Net bp</th><th>t</th><th>F+</th></tr></thead>
+      <tbody>${trs}</tbody>
+    </table></div>
+    ${abRows ? `<details style="margin-top:8px"><summary class="dim" style="cursor:pointer;font-size:11px">Feature-group ablation (tf1 40m vs shuffled null)</summary>
+      <div class="c75-wrap"><table class="c75-tbl"><thead><tr><th>Asset</th><th>Group</th><th>Acc</th><th>IC</th><th>N</th></tr></thead><tbody>${abRows}</tbody></table></div>
+    </details>` : ""}`;
+  body.querySelectorAll("[data-c75]").forEach(btn => btn.addEventListener("click", () => {
+    _c75Filter = btn.dataset.c75 || "ALL";
+    renderContinuous75Table();
+  }));
+}
+async function loadContinuous75() {
+  const body = $("#hx-c75-body");
+  if (!body) return;
+  try {
+    const d = await api("/api/backtest/continuous75");
+    if (!d || d.ok === false) {
+      body.innerHTML = `<span class="dim">${esc(d?.reason || "75-cell summary unavailable")}</span>`;
+      return;
+    }
+    _c75Cache = d;
+    renderContinuous75Table();
+  } catch (e) {
+    body.innerHTML = `<span class="dim">75-cell load error: ${esc(String(e))}</span>`;
+  }
+}
 async function loadHistory() {
   try {
+    loadContinuous75().catch(() => {});
     loadContinuousMatrix().catch(() => {});
     loadSealedPredictions().catch(() => {});
     loadAnalyses().catch(() => {});

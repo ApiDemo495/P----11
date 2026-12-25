@@ -583,7 +583,7 @@ def test_candles_endpoint_aggregates_timeframes():
     assert response.headers["cache-control"] == "no-store, no-cache, must-revalidate"
     r1 = response.json()
     r2 = c.get("/api/candles?symbol=BTC&tf=tf2").json()
-    assert r1["revision"] and set(r1["feed"]) == {"mode", "source", "switches"}
+    assert r1["revision"] and {"mode", "source", "switches", "data_mode", "provenance_ok"}.issubset(r1["feed"])
     assert r1["bucket_minutes"] == 1 and r2["bucket_minutes"] == 60
     if len(r2["bars"]) > 1:
         gaps = {r2["bars"][i + 1]["t"] - r2["bars"][i]["t"] for i in
