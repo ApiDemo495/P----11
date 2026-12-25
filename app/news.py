@@ -341,7 +341,7 @@ class NewsSystem:
         self.items: list[dict[str, Any]] = []
         self._rng = random.Random(49507)
         self._last_poll = 0.0
-        self.source = "seed"
+        self.source = "offline"
         self._fingerprints: dict[str, float] = {}   # fp -> first ts
         self.source_stats: dict[str, dict] = {}     # heartbeat per source
         # docs11 §4 evaluation state (pure arithmetic, no network)
@@ -367,8 +367,86 @@ class NewsSystem:
     # -- lifecycle ----------------------------------------------------------
     def initialize(self) -> None:
         self.ready = True
-        self._seed()
+        if _os.environ.get("P11_ALLOW_SIM", "").strip().lower() in ("1", "true", "yes"):
+            self._seed()
+            self.source = "seed"
         self.refresh()
+        if not any(not it.get("synthetic") for it in self.items):
+            self.fetch_rss_feeds()
+
+    def fetch_rss_feeds(self, timeout: float = 8.0, opener=None) -> dict:
+        """Fetch real public keyless crypto RSS/Atom feeds (zero fake data)."""
+        import xml.etree.ElementTree as ET
+        import urllib.request
+        feeds = (
+            ("CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/"),
+            ("CoinTelegraph", "https://cointelegraph.com/rss"),
+            ("Decrypt", "https://decrypt.co/feed"),
+            ("CryptoSlate", "https://cryptoslate.com/feed/"),
+            ("BitcoinMag", "https://bitcoinmagazine.com/.rss/full/"),
+        )
+        added = 0
+        errors = 0
+        for name, url in feeds:
+            st = self.source_stats.setdefault(
+                name, {"ok": 0, "dupes": 0, "errors": 0, "last_ok": 0.0})
+            try:
+                if opener is not None:
+                    raw = opener(url, timeout)
+                else:
+                    req = urllib.request.Request(
+                        url, headers={"User-Agent": "P11-Trader/1.0 (+rss)"})
+                    with urllib.request.urlopen(req, timeout=timeout) as r:
+                        raw = r.read()
+                root = ET.fromstring(raw)
+                items = root.findall(".//item") or root.findall(".//{http://www.w3.org/2005/Atom}entry")
+                now = time.time()
+                got_src = 0
+                for el in items[:25]:
+                    title_el = (el.find("title")
+                                if el.find("title") is not None
+                                else el.find("{http://www.w3.org/2005/Atom}title"))
+                    headline = (title_el.text or "").strip() if title_el is not None else ""
+                    if not headline:
+                        continue
+                    cat = classify_category(headline)
+                    sent = sentiment_score(headline)
+                    syms = [s for s in SYMBOL_ORDER if relevance(s, headline) > 0.0]
+                    if self._append({
+                        "headline": headline,
+                        "category": cat,
+                        "sentiment": sent,
+                        "reliability": NEWS_RELIABILITY_MID,
+                        "source": name,
+                        "symbols": syms,
+                        "ts": now,
+                        "synthetic": False,
+                    }):
+                        got_src += 1
+                        added += 1
+                st["ok"] = int(st.get("ok") or 0) + got_src
+                st["last_ok"] = now
+            except Exception as exc:                   # noqa: BLE001
+                st["errors"] = int(st.get("errors") or 0) + 1
+                st["last_error"] = f"{type(exc).__name__}: {str(exc)[:80]}"
+                errors += 1
+        if added > 0 and self.source in ("offline", "seed", "sim"):
+            self.source = "rss"
+        return {"ok": added > 0, "added": added, "errors": errors, "source": self.source}
+
+    def brain_shock_inputs(self, symbol: str) -> tuple[float, float]:
+        """Return (dopamine_surprise, octopamine_stress) from live non-synthetic news."""
+        now = time.time()
+        live = [it for it in self.items
+                if not it.get("synthetic")
+                and not self._expired(it, now)
+                and symbol in (it.get("symbols") or ())]
+        if not live:
+            return 0.0, 0.0
+        pols = [float(it.get("sentiment") or 0.0) for it in live[-12:]]
+        dopa = max(-1.0, min(1.0, sum(pols) / max(1, len(pols))))
+        stress = max(0.0, min(1.0, sum(abs(p) for p in pols) / 4.0))
+        return round(dopa, 4), round(stress, 4)
 
     def _seed(self) -> None:
         now = time.time()
@@ -952,6 +1030,7 @@ class NewsSystem:
             "live": self.niv_live(symbol),
         }
         agg.update(self.dropped_report())
+        agg["relevance_dropped"] = int(agg.get("total_dropped_count", 0))
         return agg
 
     # ==================================================================
