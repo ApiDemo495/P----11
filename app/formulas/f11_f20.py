@@ -1,6 +1,7 @@
 """Compatibility re-export shim — each formula now lives in its own file."""
 from __future__ import annotations
 
+from ._helpers import pct_returns  # noqa: F401
 from .f11_msrc import f11_msrc
 from .f12_rmet import f12_rmet
 from .f13_diq import f13_diq

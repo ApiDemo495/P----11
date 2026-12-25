@@ -365,39 +365,51 @@ def estimators(sc: "Scene") -> dict:
                                "σ√W; gated by 0.05 + 0.95·Θ"),
             }
 
-    # 4) Maximum entropy (Jaynes): p(r) ∝ exp(λ1·r + λ2·r²) on the observed
-    #    support, Newton-solved to the sample mean/variance; P(up)=Σ p[r>0]
+    # 4) Maximum entropy (Jaynes): p(z) ∝ exp(λ1·z + λ2·z²) on STANDARDIZED
+    #    returns z = (r - μ)/σ so the Jacobian stays O(1) instead of
+    #    underflowing on 1e-4 minute returns.
     if len(r) > 5:
-        mu, var = float(r.mean()), max(float(r.var()), 1e-18)
-        l1, l2 = 0.0, 0.0
-        for _ in range(25):
-            w = np.exp(np.clip(l1 * r + l2 * r * r, -50, 50))
+        mu = float(r.mean())
+        sd = max(float(r.std()), 1e-12)
+        z = (r - mu) / sd
+        l1_z, l2_z = 0.0, 0.0
+        for _ in range(30):
+            w = np.exp(np.clip(l1_z * z + l2_z * (z * z), -30, 30))
             Z = float(w.sum())
             if Z <= 0:
                 break
             p = w / Z
-            m1 = float(p @ r)
-            m2 = float(p @ (r * r))
-            e1, e2 = m1 - mu, m2 - (var + mu * mu)
-            # Jacobian via covariances of (r, r²)
-            c11 = float(p @ ((r - m1) ** 2))
-            c22 = float(p @ ((r * r - m2) ** 2))
-            c12 = float(p @ ((r - m1) * (r * r - m2)))
+            m1 = float(p @ z)
+            m2 = float(p @ (z * z))
+            e1, e2 = m1 - 0.0, m2 - 1.0
+            c11 = float(p @ ((z - m1) ** 2))
+            c22 = float(p @ ((z * z - m2) ** 2))
+            c12 = float(p @ ((z - m1) * (z * z - m2)))
             det = c11 * c22 - c12 * c12
-            if abs(det) < 1e-30:
+            if abs(det) < 1e-18:
                 break
-            l1 -= (e1 * c22 - e2 * c12) / det
-            l2 -= (c11 * e2 - c12 * e1) / det
-            if abs(e1) < 1e-12 and abs(e2) < 1e-12:
+            d1 = (e1 * c22 - e2 * c12) / det
+            d2 = (c11 * e2 - c12 * e1) / det
+            step = 1.0 / max(1.0, abs(d1), abs(d2))
+            l1_z -= step * d1
+            l2_z -= step * d2
+            if abs(e1) < 1e-8 and abs(e2) < 1e-8:
                 break
-        w = np.exp(np.clip(l1 * r + l2 * r * r, -50, 50))
+        w = np.exp(np.clip(l1_z * z + l2_z * (z * z), -30, 30))
         p = w / max(float(w.sum()), 1e-30)
+        # Convert standardized multipliers to return-space equivalents
+        l1 = l1_z / sd - 2.0 * l2_z * mu / (sd * sd)
+        l2 = l2_z / (sd * sd)
         out["maxent"] = {
-            "lambda1": round(float(l1), 5), "lambda2": round(float(l2), 5),
+            "lambda1": round(float(l1_z), 5),
+            "lambda2": round(float(l2_z), 5),
+            "lambda1_raw": round(float(l1), 3),
+            "lambda2_raw": round(float(l2), 3),
             "p_up": round(float(p[r > 0].sum()), 4),
-            "derivation": ("Jaynes p(r) ∝ exp(λ1·r + λ2·r²) on the observed "
-                           "return support, Newton-matched to the sample "
-                           "mean/variance; P(up) = Σ p[r>0]"),
+            "standardized": True,
+            "derivation": ("Jaynes p(z) ∝ exp(λ1·z + λ2·z²) on standardized "
+                           "returns z=(r−μ)/σ, Newton-matched to E[z]=0, E[z²]=1; "
+                           "P(up) = Σ p[r>0]"),
         }
     out["ready"] = True
     return out
@@ -1143,23 +1155,27 @@ def p17_bbir(sc: Scene, t_baseline: float) -> tuple[float, dict]:
     t = max(sc.t_market, EPS)
 
     def log_i(nu: float) -> float:
-        # ln(2 h nu^3 / c^2) - ln(expm1(h nu / T)); the prefactor cancels
-        # in the I_high/I_low ratio, the exponential part does not.
         x = sc.h_eff * nu / (QDPC_K_B * t)
         if x > 700.0:
-            log_den = x                      # ln(expm1(x)) ~ x for large x
+            log_den = x
         else:
             log_den = math.log(math.expm1(x) if x > 1e-12 else max(x, EPS))
         return 3.0 * math.log(nu) - log_den
 
     delta = log_i(nu_high) - log_i(nu_low)
     ratio = math.tanh(delta / 2.0)           # (I_h - I_l) / (I_h + I_l)
-    if t_baseline is None or t_baseline <= 0:
-        return 0.0, {"t_market": t, "ratio": round(ratio, 6)}
-    hot = 1 if sc.t_market > t_baseline else (-1 if sc.t_market < t_baseline else 0)
-    value = _tanh(ratio * hot)
-    return value, {"t_market": t, "t_baseline": t_baseline,
-                   "ratio": round(ratio, 6), "hot": hot}
+    ref_t = (float(t_baseline) if (t_baseline is not None and t_baseline > 0)
+             else float(getattr(sc, "t_market_prev", None) or 0.0))
+    if ref_t <= 0:
+        return 0.0, {"t_market": t, "ratio": round(ratio, 6),
+                     "note": "no baseline temperature yet"}
+    # Dimensionless log temperature ratio prevents hard +/-0.7616 saturation
+    temp_z = math.log(max(t, EPS) / max(ref_t, EPS))
+    value = _tanh(ratio * temp_z * 1.5)
+    return value, {"t_market": t, "t_baseline": ref_t,
+                   "temp_log_ratio": round(temp_z, 4),
+                   "ratio": round(ratio, 6),
+                   "hot": (1 if t > ref_t else (-1 if t < ref_t else 0))}
 
 
 # ===========================================================================

@@ -1526,8 +1526,12 @@ class EmotionSystem:
                 f"its mean — greed in a falling drift")
         else:
             fg["vs_affect"] = None
+        # Each timeframe carries its OWN emotion: classify Ekman from THIS
+        # timeframe's (v_aff, a_aff, d_aff) rather than letting one global
+        # daily Fear & Greed print lock all 5 timeframes to Fear / Panic.
+        _fg_anchor = (float(fg["index"]) if ctx.tf in ("tf5",) and abs(_v_raw) < 0.15 else None)
         ek = ekman_scores(v_aff, a_aff, d_aff,
-                          fg=float(fg["index"]), stats=_stats)
+                          fg=_fg_anchor, stats=_stats)
         prim = max(ek, key=lambda k: ek[k]["intensity"])
         runner = max((k for k in ek if k != prim),
                      key=lambda k: ek[k]["intensity"])
