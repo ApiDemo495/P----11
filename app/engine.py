@@ -1316,10 +1316,14 @@ class PredictionEngine:
             self.brains.set_influence(
                 symbol, tf, self.learning.brain_influence(symbol, tf)
             )
+            _nd, _ns = self.news.brain_shock_inputs(symbol)
+            market["news_dopa"] = _nd
+            market["news_stress"] = _ns
             brain_res[tf] = self.brains.evaluate(
                 symbol, tf, market, affinity, self._thing2(symbol, tf, tf_ctx, atr_tf, market),
                 advance=record, raws=raws[tf],
             )
+            brain_res[tf]["news_shock"] = {"dopamine": _nd, "octopamine_stress": _ns}
             # brain.md: remember the connectome's vote for fusion + RPE
             self._fw_last_vote[(symbol, tf)] = float(
                 (brain_res[tf].get("flywire") or {}).get("vote") or 0.0)

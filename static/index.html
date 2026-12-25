@@ -158,11 +158,11 @@
         </div>
         <!-- chart-mode + overlay toolbar, attached to the chart frame -->
         <div class="chart-toolbar" aria-label="Chart mode and overlays">
-          <span class="seg" id="seg-chart"><span class="seg-lbl">CHART</span><button data-chart="binance" class="seg-btn active">BINANCE</button><button data-chart="tv" class="seg-btn">TRADINGVIEW</button><button data-chart="own" class="seg-btn">OWN</button><button id="btn-fan" class="seg-btn hidden" title="Show or hide q25–q75 range bands">FAN</button><button id="btn-lines" class="seg-btn active" title="Show or hide entry, target and stop lines">TP/SL</button><button id="btn-pa" class="seg-btn active" title="Show or hide price-action structure overlays (S/R, FVG/OB, sweeps) on the main chart">PA</button></span>
+          <span class="seg" id="seg-chart"><span class="seg-lbl">CHART</span><button data-chart="binance" class="seg-btn">BINANCE</button><button data-chart="tv" class="seg-btn">TRADINGVIEW</button><button data-chart="own" class="seg-btn active">OWN</button><button id="btn-fan" class="seg-btn" title="Show or hide q25–q75 range bands">FAN</button><button id="btn-lines" class="seg-btn active" title="Show or hide entry, target and stop lines">TP/SL</button><button id="btn-pa" class="seg-btn active" title="Show or hide price-action structure overlays (S/R, FVG/OB, sweeps) on the main chart">PA</button></span>
         </div>
-        <div id="chart-binance" class="main-chart"></div>
+        <div id="chart-binance" class="main-chart hidden"></div>
         <div id="chart-tv" class="main-chart hidden"></div>
-        <div id="chart-own" class="main-chart hidden"></div>
+        <div id="chart-own" class="main-chart"></div>
         <div class="panel-h" style="margin-top:8px">CALL &amp; WINDOW — the numbers for this tf
           <span class="dim">charts above · this call follows the freshest analysis</span></div>
         <div class="kv-row" id="hero-stats" style="margin-top:6px"></div>
@@ -187,6 +187,13 @@
       <div id="book-positions" class="kv-row"></div>
       <div class="panel-h" style="margin:8px 0 4px;font-size:10px">ASSET TRIGGERS — honest coverage</div>
       <div id="book-assets" class="kv-row"></div>
+      <div class="panel-h" style="margin:10px 0 4px;font-size:10px">LOCAL PAPER BOOK ($10 DEFAULT · SQLITE WAL) &amp; TRADINGVIEW ALERTS</div>
+      <div id="local-paper-book" class="kv-row"><span class="dim">loading local paper book…</span></div>
+      <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <label class="kv" style="gap:4px"><input id="paper-auto-open" type="checkbox"><span>auto-open paper order on ▶ ANALYSE</span></label>
+        <button id="btn-paper-refresh" class="seg-btn" type="button">⟳ refresh paper book</button>
+        <span class="hint" id="tv-alert-summary">TV webhook: 0 alerts</span>
+      </div>
     </div>
     <div class="panel">
       <div class="panel-h">PROFIT BOOK — what to hold now · net of 30 bps fees AND 31.2% India VDA tax <span class="dim" id="pb-meta"></span></div>

@@ -2630,10 +2630,23 @@ function renderQuads(opts = {}) {
         + `${dr >= 0 ? "+" : ""}${fmt(dr, 0)}bp</b> since the lock`
         + (stale ? ` <b class="acc-warn">· TP already printed — behind spot, not ahead</b>` : "");
     })();
-    if (_qdrift && res) {
+    if (res) {
       const qf = $("#qf-" + tf);
-      if (qf) qf.insertAdjacentHTML("afterend",
-        `<span class="q-drift" style="font-size:11px" title="Levels are measured from the LOCKED entry, never from a later print. A target is where the trade was opened plus its measured excursion."> · ${_qdrift}</span>`);
+      if (qf && qf.parentNode) {
+        let drEl = qf.parentNode.querySelector(".q-drift");
+        if (_qdrift) {
+          if (!drEl) {
+            drEl = document.createElement("span");
+            drEl.className = "q-drift";
+            drEl.style.fontSize = "11px";
+            drEl.title = "Levels are measured from the LOCKED entry, never from a later print.";
+            qf.insertAdjacentElement("afterend", drEl);
+          }
+          drEl.innerHTML = ` · ${_qdrift}`;
+        } else if (drEl) {
+          drEl.remove();
+        }
+      }
     }
     const ag = res?.agent;
     const _agMode = S.snap?.agents?.mode || S.snap?.agents?.active_slot || "";
@@ -2784,7 +2797,7 @@ const TV_SYMS = { BTC: "BINANCE:BTCUSDT", SOL: "BINANCE:SOLUSDT",
                   ETH: "BINANCE:ETHUSDT", BNB: "BINANCE:BNBUSDT" };
 const TV_INT = { tf1: "5", tf2: "60", tf3: "120", tf4: "240", tf5: "360" };
 function applyChartSrc() {
-  const mode = S.chartSrc || "binance";   // binance | tv | own
+  const mode = S.chartSrc || "own";   // own | binance | tv
   $$("#seg-chart .seg-btn[data-chart]").forEach(b =>
     b.classList.toggle("active", b.dataset.chart === mode));
   const own = $("#chart-own"), bn = $("#chart-binance"), wrap = $("#chart-tv");
@@ -2828,8 +2841,8 @@ function applyChartSrc() {
   }
 }
 function bindChartSrc() {
-  try { S.chartSrc = localStorage.getItem("chartSrc") || "binance"; } catch { S.chartSrc = "binance"; }
-  if (!["binance", "tv", "own"].includes(S.chartSrc)) S.chartSrc = "binance";
+  try { S.chartSrc = localStorage.getItem("chartSrc") || "own"; } catch { S.chartSrc = "own"; }
+  if (!["binance", "tv", "own"].includes(S.chartSrc)) S.chartSrc = "own";
   try { S.fanOn = localStorage.getItem("fanOn") === "1"; } catch { S.fanOn = false; }
   try { S.showLines = localStorage.getItem("showLines") !== "0"; } catch { S.showLines = true; }
   // Part-4 PA overlay: ON by default (the shipped look), toggle hides the
@@ -3519,17 +3532,43 @@ function onAnalyseDone(msg) {
   // the freshest side for this cell — the hero follows it at once.
   // Phase-2B: every card binds to THIS immutable snapshot id; each new
   // analysis replaces it wholesale (a new identity, never a mutation).
+  const _laSym = msg.symbol || S.symbol;
+  const _laTf = msg.tf || S.focusTf;
+  const _laLk = r.lock || ((r.entry > 0 && r.sl > 0 && r.tp > 0) ? {
+    entry: r.entry, sl: r.sl, tp: r.tp, tp1: r.tp1, tp2: r.tp2, tp3: r.tp3, tp4: r.tp4 || r.tp,
+    tp_sl_ratio: r.tp_sl_ratio ?? r.contract_ratio,
+    confidence: r.confidence, lock_id: r.contract_id || msg.request_id,
+    side: r.signal,
+  } : null);
   S.lastAnalyse = {
     id: msg.request_id || r.contract_id ||
-        `${msg.symbol || S.symbol}|${msg.tf || S.focusTf}|${Date.now()}`,
-    cell: `${msg.symbol || S.symbol}|${msg.tf || S.focusTf}`,
+        `${_laSym}|${_laTf}|${Date.now()}`,
+    symbol: _laSym,
+    tf: _laTf,
+    cell: `${_laSym}|${_laTf}`,
     at: Date.now(),
     tape: r.tape_regime || null,
+    lock: _laLk,
     direction: r.signal === "BUY" ? 1 : r.signal === "SELL" ? -1 : 0,
     why: (r.trend_flip && r.trend_flip.applied)
       ? "the measured fade of the chase" : (r.mandate_flip
         ? `mandate rule ${r.mandate_flip.rule || ""}` : "fresh analysis"),
   };
+  try {
+    const _cb = $("#paper-auto-open");
+    if (_cb && _cb.checked && _laLk && (r.signal === "BUY" || r.signal === "SELL")
+        && _laLk.entry > 0 && _laLk.tp > 0 && _laLk.sl > 0) {
+      fetch("/api/paper/open", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          symbol: _laSym, tf: _laTf, side: r.signal,
+          entry: _laLk.entry, tp: _laLk.tp, sl: _laLk.sl,
+          notional: 5.0,
+        }),
+      }).then(() => loadLocalPaperBook()).catch(() => {});
+    }
+  } catch { /* auto-open is opt-in */ }
   stopAnalyseTicker();
   // SYNC: the analysis recomputes every subsystem — refetch whatever view
   // is open so formulas/emotion/physics/brain/news all show the same run
@@ -7822,14 +7861,23 @@ function _quadTick() {
   TF.forEach(tf => {
     const cyc = a.tfs?.[tf]; if (!cyc) return;
     const q = $("#q-" + tf); if (!q) return;
-    const total = Math.max(1, (cyc.cycle_end || 0) - (cyc.cycle_start || 0));
-    // server-anchored remaining time (advice H-2): re-anchored each snapshot
+    const winS = Math.max(60, (TF_META[tf]?.mins || 60) * 60);
     const serverNow = (Date.now() + (S.serverOffset || 0)) / 1000;
-    const rem = clamp((cyc.cycle_end || 0) - serverNow, 0, total);
+    const expS = Number(cyc.expiry_ts || cyc.expires_at || 0);
+    const total = expS > serverNow ? Math.max(60, expS - Number(cyc.locked_at || cyc.cycle_start || (expS - winS))) : winS;
+    const rem = expS > serverNow
+      ? clamp(expS - serverNow, 0, total)
+      : clamp(winS - (serverNow % winS), 0, winS);
     const fg = $(".ring-fg", q);
-    if (fg) fg.style.strokeDashoffset = (97.4 * (1 - rem / total)).toFixed(1);
+    if (fg) fg.style.strokeDashoffset = (97.4 * (1 - rem / Math.max(1, total))).toFixed(1);
     const t = $(".q-time", q);
-    if (t) t.textContent = `${Math.floor(rem / 60)}:${String(Math.floor(rem % 60)).padStart(2, "0")}`;
+    if (t) {
+      const mins = Math.floor(rem / 60);
+      const secs = String(Math.floor(rem % 60)).padStart(2, "0");
+      t.textContent = mins >= 60
+        ? `${Math.floor(mins / 60)}h${String(mins % 60).padStart(2, "0")}`
+        : `${mins}:${secs}`;
+    }
     if (rem <= 10 && rem > 0 && S.lastSec[tf] !== Math.ceil(rem)) {
       S.lastSec[tf] = Math.ceil(rem); haptic("last10");
     }
@@ -8573,4 +8621,48 @@ async function _downloadReport(fmt, runFresh = false) {
   bind("#btn-export-md", () => _downloadReport("md", false));
   bind("#btn-export-json", () => _downloadReport("json", false));
   bind("#btn-export-run", () => _downloadReport("md", true));
+})();
+
+
+// [local-paper-book] $10 SQLite WAL paper book + TradingView webhook alerts.
+async function loadLocalPaperBook() {
+  const el = $("#local-paper-book");
+  const tvEl = $("#tv-alert-summary");
+  if (!el) return;
+  try {
+    const r = await fetch("/api/paper/status");
+    const d = await r.json();
+    if (d && d.ok) {
+      el.innerHTML = [
+        `<span class="kv"><span>EQUITY</span><b>$${fmt(d.equity_usdt, 2)}</b></span>`,
+        `<span class="kv"><span>CASH</span><b>$${fmt(d.cash_usdt, 2)}</b></span>`,
+        `<span class="kv"><span>REALIZED</span><b>$${fmt(d.realized_usdt, 4)}</b></span>`,
+        `<span class="kv"><span>OPEN</span><b>${d.open_count || 0}</b></span>`,
+        `<span class="kv"><span>CLOSED</span><b>${d.closed_count || 0} (${d.win_count || 0}W)</b></span>`,
+        `<span class="kv"><span>FEES</span><b>$${fmt(d.fees_paid_usdt, 4)}</b></span>`,
+      ].join("");
+    }
+  } catch (e) {
+    el.innerHTML = `<span class="dim">paper book unavailable (${e.message})</span>`;
+  }
+  if (tvEl) {
+    try {
+      const tr = await fetch("/api/integrations/tradingview/alerts");
+      const td = await tr.json();
+      tvEl.textContent = `TV webhook: ${td.count || 0} alert(s)`;
+    } catch { /* keep last label */ }
+  }
+}
+(() => {
+  const rb = $("#btn-paper-refresh");
+  if (rb) rb.addEventListener("click", () => loadLocalPaperBook());
+  const cb = $("#paper-auto-open");
+  if (cb) {
+    try { cb.checked = localStorage.getItem("paperAutoOpen") === "1"; } catch {}
+    cb.addEventListener("change", () => {
+      try { localStorage.setItem("paperAutoOpen", cb.checked ? "1" : "0"); } catch {}
+    });
+  }
+  setTimeout(loadLocalPaperBook, 800);
+  setInterval(() => { if (!document.hidden) loadLocalPaperBook(); }, 15000);
 })();
