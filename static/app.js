@@ -7816,6 +7816,8 @@ setInterval(() => {
     schedRun("snapshot", () => api("/api/snapshot").then(applySnapshot));
   }
   if (_tickN % 5 === 0) { pollChartLink(); pollBacktest(); pollProfitBook(); }
+  if (_tickN % 4 === 0 && !document.hidden && typeof renderMtfStrips === "function") { renderMtfStrips(); }
+  if (_tickN % 15 === 0 && !document.hidden && typeof loadLocalPaperBook === "function") { loadLocalPaperBook(); }
   // settled-trade counter stays honest even when the WS event is missed
   if (_tickN % 10 === 0) {
     schedRun("predstats", () => api("/api/predictions/stats")
@@ -8768,7 +8770,6 @@ async function loadLocalPaperBook() {
     });
   }
   setTimeout(loadLocalPaperBook, 800);
-  setInterval(() => { if (!document.hidden) loadLocalPaperBook(); }, 15000);
 })();
 
 
@@ -8784,10 +8785,17 @@ async function renderMtfStrips() {
     if (emEl && sys?.systems) {
       emEl.innerHTML = tfs.map(tf => {
         const em = sys.systems[`${sym}|${tf}`]?.emotion || {};
-        const lbl = em.ekman?.dominant?.label || em.dominant?.name || em.dominant_label || "n/a";
+        const dom = em.dominant || {};
+        const lbl = em.ekman?.dominant?.label || dom.name || em.dominant_label || "n/a";
         const short = String(lbl).split("/")[0].trim();
-        const val = em.cerc ?? em.net_emotion ?? em.aggregate;
-        return `<span class="kv"><span>${tf.toUpperCase()}</span><b>${esc(short)}${val != null ? ` ${fmt(val, 2)}` : ""}</b></span>`;
+        const sideTag = (dom.side === "low" || dom.side === "high") ? ` (${dom.side.toUpperCase()})` : "";
+        const cerc = em.cerc ?? em.net_emotion ?? em.aggregate;
+        const val = em.core_affect?.valence;
+        const meta = [
+          cerc != null ? `CERC ${Number(cerc) >= 0 ? "+" : ""}${fmt(cerc, 3)}` : "",
+          val != null ? `val ${Number(val) >= 0 ? "+" : ""}${fmt(val, 2)}` : "",
+        ].filter(Boolean).join(" · ");
+        return `<span class="kv"><span>${tf.toUpperCase()}</span><b>${esc(short)}${esc(sideTag)}${meta ? ` · ${meta}` : ""}</b></span>`;
       }).join("");
     }
     if (phEl && sys?.systems) {
@@ -8825,7 +8833,6 @@ async function loadHydratedBacktest() {
 }
 (() => {
   setTimeout(() => { renderMtfStrips(); loadHydratedBacktest(); }, 1200);
-  setInterval(() => { if (!document.hidden) renderMtfStrips(); }, 4000);
   const hr = $("#hs-reload");
   if (hr) hr.addEventListener("click", () => loadHydratedBacktest());
 })();

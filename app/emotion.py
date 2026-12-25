@@ -955,7 +955,8 @@ class EmotionSystem:
             _raw_vols = [0.0] * len(mc)
         _raw_times = list(market.get("times") or ctx.T or [])
         _w_min = int(getattr(ctx, "W", 0) or 40)
-        _tf_step = max(1, round(_w_min / 40.0))
+        _tf_name = str(getattr(ctx, "tf", "tf1") or "tf1").lower()
+        _tf_step = {"tf1": 1, "tf2": 2, "tf3": 3, "tf4": 6, "tf5": 9}.get(_tf_name, 1)
         if _tf_step > 1 and (len(mc) // _tf_step) >= 24:
             _n_blk = len(mc) // _tf_step
             _off = len(mc) - _n_blk * _tf_step
@@ -1060,8 +1061,10 @@ class EmotionSystem:
             _s20 = std_pop(mc[-20:])
             _lb = _m20 - 2.0 * _s20
         _exc = max(0.0, (_lb - live) / atr) if (_lb is not None and atr > 0) else 0.0
-        _e1 = (max(0.0, _sv_accel - 1.0) * 1.1
-               + max(0.0, climax - 1.0) * 1.4 + _exc * 1.6)
+        _dn_fear = max(0.0, _sv_accel - 1.0) * 1.1 + _exc * 1.6
+        # Volume climax amplifies downside fear; an unsigned green volume
+        # surge with zero downside acceleration/excursion must not emit E1 fear.
+        _e1 = _dn_fear * (1.0 + max(0.0, climax - 1.0) * 0.7)
         emos[1] = _ev(_e1, dead=0.25, gain=1.1)
         dirs[1] = 1                       # contrarian: fear lows buy
 
@@ -1075,7 +1078,7 @@ class EmotionSystem:
         _vwap = (_pv / _vv) if _vv > 0 else (ma30 or live)
         _pain = ((_vwap - live) / atr) if atr > 0 else 0.0
         emos[2] = graded(_pain, gain=0.55)
-        dirs[2] = -1                      # pain = bearish pressure
+        dirs[2] = -1 if _pain > 0 else (1 if _pain < 0 else 0)
 
         # ── E3 TAIL-HEDGE & LIQUIDITY WITHDRAWAL (event) ──────────────
         # realized downside kurtosis jump + range-spread expansion (GK)

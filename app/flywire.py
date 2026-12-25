@@ -760,7 +760,11 @@ class FlyWireBrain:
                 out["killed_pid"] = int(kill_pid)
             except Exception:
                 pass
-        with self._lock:
+        _lk = getattr(self, "_lock", None)
+        if _lk is None:
+            import contextlib
+            _lk = contextlib.nullcontext()
+        with _lk:
             self.last_error = f"self-heal: {reason}"
             _log(f"supervise: {reason} -> restarting build")
             self.state = "absent"          # so ensure() does not early-return
