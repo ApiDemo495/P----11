@@ -330,3 +330,19 @@ are stored masked and never echoed into status text or logs.
 - **Runtime Toolchain:** Runs in `.venv/` (Python 3.12) with compiled Rust
   `p11_fast_core/_native.so` (`ctypes` parity preserved). `R` / Rattle is not
   installed in this environment.
+- **Part 2 Updates (2026-12-25):**
+  - `app/data_lake.py` normalizes Binance 2025/2026 16-digit microsecond spot
+    kline timestamps (`_norm_epoch_ms`) and parses ISO `create_time` UTC strings
+    in daily metrics; `scripts/ingest_massive_history.py` uses `zipfile` for
+    funding/metrics zips and fixes the double `.zip.zip` metrics URL.
+  - `app/report_export.py` ported cleanly with `GET /api/report/export`,
+    `POST /api/report/run-and-export`, `GET /api/report/latest`, and
+    `GET /api/report/latest/download` (`data/reports/` gitignored); wired to
+    `↓ REPORT` in `DASH → SYSTEM` and `EXPORT ANALYSIS REPORT` in `SETTINGS`.
+  - Default chart switched to `OWN` (`#chart-own`) with distinct `TF1–TF5`
+    epoch/expiry countdowns, `.q-drift` DOM leak fix, `S.lastAnalyse` lock sync,
+    `LOCAL PAPER BOOK` (`$10` default + opt-in auto-open on `▶ ANALYSE`),
+    `news.brain_shock_inputs()` wired into `app/engine.py`, `P18` exact
+    `scipy` `beta0` fallback, `Mind` `hedge-flow` withheld fix, `11px` PA
+    overlay labels, multi-TF Emotion/Physics strips, Honey/Fire brain strip,
+    and `GET /api/backtest/hydrated` serving `backtest/out/hydrated/`.

@@ -820,4 +820,26 @@ node --check static/LineChart.js
 <li><b>Runtime Toolchain:</b> Runs in <code>.venv/</code> (Python 3.12) with compiled Rust</li>
 </ul>
 <p>  <code>p11_fast_core/_native.so</code> (<code>ctypes</code> parity preserved). <code>R</code> / Rattle is not</p>
-<p>  installed in this environment.</p></article></body></html>
+<p>  installed in this environment.</p>
+<ul>
+<li><b>Part 2 Updates (2026-12-25):</b></li>
+<li><code>app/data_lake.py</code> normalizes Binance 2025/2026 16-digit microsecond spot</li>
+</ul>
+<p>    kline timestamps (<code>_norm_epoch_ms</code>) and parses ISO <code>create_time</code> UTC strings</p>
+<p>    in daily metrics; <code>scripts/ingest_massive_history.py</code> uses <code>zipfile</code> for</p>
+<p>    funding/metrics zips and fixes the double <code>.zip.zip</code> metrics URL.</p>
+<ul>
+<li><code>app/report_export.py</code> ported cleanly with <code>GET /api/report/export</code>,</li>
+</ul>
+<p>    <code>POST /api/report/run-and-export</code>, <code>GET /api/report/latest</code>, and</p>
+<p>    <code>GET /api/report/latest/download</code> (<code>data/reports/</code> gitignored); wired to</p>
+<p>    <code>↓ REPORT</code> in <code>DASH → SYSTEM</code> and <code>EXPORT ANALYSIS REPORT</code> in <code>SETTINGS</code>.</p>
+<ul>
+<li>Default chart switched to <code>OWN</code> (<code>#chart-own</code>) with distinct <code>TF1–TF5</code></li>
+</ul>
+<p>    epoch/expiry countdowns, <code>.q-drift</code> DOM leak fix, <code>S.lastAnalyse</code> lock sync,</p>
+<p>    <code>LOCAL PAPER BOOK</code> (<code>$10</code> default + opt-in auto-open on <code>▶ ANALYSE</code>),</p>
+<p>    <code>news.brain_shock_inputs()</code> wired into <code>app/engine.py</code>, <code>P18</code> exact</p>
+<p>    <code>scipy</code> <code>beta0</code> fallback, <code>Mind</code> <code>hedge-flow</code> withheld fix, <code>11px</code> PA</p>
+<p>    overlay labels, multi-TF Emotion/Physics strips, Honey/Fire brain strip,</p>
+<p>    and <code>GET /api/backtest/hydrated</code> serving <code>backtest/out/hydrated/</code>.</p></article></body></html>
