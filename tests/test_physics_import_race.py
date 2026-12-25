@@ -1,7 +1,7 @@
 """P18 must not depend on sklearn inspecting another thread's imports."""
-import numpy as np
+import importlib
 
-import pytest
+import numpy as np
 
 from scipy.spatial.distance import pdist
 
@@ -9,7 +9,7 @@ from app.physics import P18_RIPS_QUANTILE, betti_numbers
 
 
 def test_betti_uses_equivalent_distances_without_sklearn_pairwise(monkeypatch):
-    ripser_module = pytest.importorskip("ripser.ripser")
+    ripser_module = importlib.import_module("ripser.ripser")
     prices = [100 + i * 0.07 + np.sin(i * 0.7) for i in range(40)]
     returns = np.diff(prices) / np.asarray(prices[:-1])
     points = np.column_stack((returns[1:], returns[:-1]))

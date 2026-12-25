@@ -34,6 +34,22 @@ from app import trading  # noqa: E402
 from tests.contract_fixtures import locked_contract_signal  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _isolate_exchange_filters_cache(monkeypatch):
+    """Keep tests deterministic offline: reset cache and block live HTTP."""
+    import urllib.request
+
+    def _offline(*args, **kwargs):
+        raise OSError("network disabled in test_exchange_filters")
+
+    ef._CACHE = None
+    ef._CACHE_AT = 0.0
+    monkeypatch.setattr(urllib.request, "urlopen", _offline)
+    yield
+    ef._CACHE = None
+    ef._CACHE_AT = 0.0
+
+
 # ───────────────────────── the filter primitives ─────────────────────────
 def test_floor_never_rounds_up():
     f = ef.Filters(tick_size=0.1, step_size=0.001, min_qty=0.001,

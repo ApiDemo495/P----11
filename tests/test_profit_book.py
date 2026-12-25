@@ -149,13 +149,21 @@ def test_trailing_sma_survives_leading_nan():
         sys.path.remove(os.path.join(ROOT, "backtest"))
 
 
-def test_universe_grid_reaches_max_end_and_paxg_delists():
+def _missing_daily_tapes() -> list[str]:
     import sys
     if "backtest" not in sys.path:
         sys.path.insert(0, os.path.join(ROOT, "backtest"))
-    if not os.path.exists(os.path.join(ROOT, "backtest", "cache",
-                                       "BTC_1d.csv")):
-        pytest.skip("daily tapes absent")
+    import profit_book as pb
+    cache = os.path.join(ROOT, "backtest", "cache")
+    return [f"{s}_1d.csv" for s in pb.SYMS
+            if not os.path.exists(os.path.join(cache, f"{s}_1d.csv"))]
+
+
+def test_universe_grid_reaches_max_end_and_paxg_delists():
+    missing = _missing_daily_tapes()
+    if missing:
+        pytest.skip(f"daily tapes absent: {', '.join(missing[:3])}"
+                    + (f" (+{len(missing) - 3})" if len(missing) > 3 else ""))
     import profit_book as pb
     names, grid, close, listed, last_close = pb.build_universe()
     end = np.datetime64(int(grid[-1]), "D")
@@ -177,12 +185,13 @@ def test_universe_grid_reaches_max_end_and_paxg_delists():
 def test_live_position_signal_from_endpoint():
     from app.main import profit_book
     import conftest
-    d = conftest.run_sync(profit_book())
     if not os.path.exists(ART):
         pytest.skip("profit_book.json not generated in this checkout")
-    if not os.path.exists(os.path.join(ROOT, "backtest", "cache",
-                                       "BTC_1d.csv")):
-        pytest.skip("daily tapes absent")
+    missing = _missing_daily_tapes()
+    if missing:
+        pytest.skip(f"daily tapes absent: {', '.join(missing[:3])}"
+                    + (f" (+{len(missing) - 3})" if len(missing) > 3 else ""))
+    d = conftest.run_sync(profit_book())
     assert "position_error" not in d, d.get("position_error")
     p = d["position"]
     assert p["action"] in ("CASH", "HOLD")
@@ -206,9 +215,10 @@ def test_position_agrees_with_the_measured_oos_run():
     cash; position_from on the same tape must then also say CASH."""
     if not os.path.exists(ART):
         pytest.skip("profit_book.json not generated in this checkout")
-    if not os.path.exists(os.path.join(ROOT, "backtest", "cache",
-                                       "BTC_1d.csv")):
-        pytest.skip("daily tapes absent")
+    missing = _missing_daily_tapes()
+    if missing:
+        pytest.skip(f"daily tapes absent: {', '.join(missing[:3])}"
+                    + (f" (+{len(missing) - 3})" if len(missing) > 3 else ""))
     with open(ART, encoding="utf-8") as f:
         d = json.load(f)
     oos = d["oos"]

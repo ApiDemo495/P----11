@@ -157,15 +157,6 @@ def _day_stats(day: str, rows: list[dict]) -> dict:
     ``pnl_pct`` was summed nowhere, so the realised number the user asked
     about was never published. Coverage is now reported beside accuracy.
     """
-    deduped: dict[str, dict] = {}
-    extra: list[dict] = []
-    for r in rows:
-        key = str(r.get("timestamp") or "") if isinstance(r, dict) else ""
-        if key:
-            deduped[key] = r
-        elif isinstance(r, dict):
-            extra.append(r)
-    rows = list(deduped.values()) + extra
     hits = sls = preds = resolved = 0
     pnl = 0.0
     for r in rows:

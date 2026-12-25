@@ -9151,7 +9151,11 @@ class PredictionEngine:
                 for (s, tf), data in self.display_formulas.items()
             },
             "systems": {
-                f"{s}|{tf}": data
+                f"{s}|{tf}": (
+                    {**data, "news": {nk: nv for nk, nv in data["news"].items() if nk != "items"}}
+                    if isinstance(data, dict) and isinstance(data.get("news"), dict) and "items" in data["news"]
+                    else data
+                )
                 for (s, tf), data in self.display_systems.items()
             },
             # --- Part 4 blocks (Sections 10/11/13/14) ----------------------

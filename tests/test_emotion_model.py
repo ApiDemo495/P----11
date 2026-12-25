@@ -342,3 +342,19 @@ def test_primary_emotion_ships_display_from_live_engine():
         assert (em["model"]["fear_greed_measured_weight"] or 0) >= 0
     finally:
         run(eng.stop())
+
+
+def test_ctx_tf_case_and_blank_handling():
+    """Upper-case, padded, None, or blank ctx.tf must normalize identically."""
+    from app.emotion import EmotionSystem
+    closes = _noisy(41, 0.0002, 0.003, n=240)
+    es = EmotionSystem()
+    res = {}
+    for label in ("tf1", "TF1", " tf1 ", None, "", "tf2", "TF2"):
+        ctx, market = _ctx(closes)
+        ctx.tf = label
+        out = es.compute(ctx, market, {"hormones_avg": {}}, {}, None)
+        res[label] = (out["sample_n"], out["cerc"])
+    assert res["tf1"] == res["TF1"] == res[" tf1 "] == res[None] == res[""]
+    assert res["tf2"] == res["TF2"]
+    assert res["tf1"][0] == 240 and res["tf2"][0] == 120
