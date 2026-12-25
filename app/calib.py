@@ -167,13 +167,18 @@ class Calibrator:
         return rows
 
     def _fit(self, rows: list[list[float]]) -> dict | None:
-        if len(rows) < MIN_SAMPLES:
+        clean = [r for r in rows
+                 if r and len(r) >= 2
+                 and isinstance(r[0], (int, float))
+                 and math.isfinite(r[0]) and 0.0 < float(r[0]) <= 1.0]
+        if len(clean) < MIN_SAMPLES:
             return None
-        xs = [r[0] for r in rows]
-        ys = [r[1] for r in rows]
+        xs = [float(r[0]) for r in clean]
+        ys = [float(r[1]) for r in clean]
         kx, ky = isotonic_fit(xs, ys)
         if not kx:
             return None
+        rows = clean
         p_iso = [isotonic_apply(kx, ky, x) for x in xs]
         # BEFORE = the published confidence taken at face value (that is
         # exactly the number the card prints today); AFTER = isotonic.
