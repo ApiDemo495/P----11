@@ -8280,7 +8280,7 @@ function applySnapshot(snap) {
            : c.local_model === "error" ? "chip-warn" : "",
            c.local_model === "error"
              ? "LOCAL LLM MODEL error — the language model failed to load; "
-               + "this is independent of the market tape state"
+               + "this is NOT the market tape state (independent of the feed pill)"
              : "LOCAL LLM MODEL availability — independent of the market tape") +
       chip("agents " + c.agents, c.keyless ? "" : "chip-ok",
            "cloud/ local/ drosophila mode — keyless runs brain+formulas") +

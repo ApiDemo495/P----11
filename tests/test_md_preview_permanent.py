@@ -55,22 +55,19 @@ def test_keybindings_never_clobber_existing():
 
 
 def test_autostart_is_folderopen_task_plus_devcontainer_hooks():
-    # Local VS Code never fires devcontainer hooks — auto-start must ALSO
-    # live in a folderOpen task so the app and the markdown-preview fix
-    # (start.py editor_extras: MPE install + keybinding remap) come up on
-    # every folder open. start.py --detach is idempotent (health check +
-    # atomic start lock), so hooks and the task can never double-boot.
-    # The old folderOpen task showed an "Allow automatic tasks?" popup in
-    # every new Codespace; the devcontainer machine settings now pre-allow
-    # automatic tasks there, so the popup is gone by construction.
+    # Phase 1 removed runOn=folderOpen from .vscode/tasks.json because it
+    # ALWAYS triggered VS Code's "Allow automatic tasks?" security popup
+    # regardless of repo settings.json. Auto-start runs silently via
+    # devcontainer lifecycle hooks (onCreate/postCreate/postStart/postAttach)
+    # calling `python3 start.py --detach`, and the tasks remain available
+    # manually in the Command Palette.
     tasks = json.loads((ROOT / ".vscode" / "tasks.json").read_text())
     auto = [t for t in tasks["tasks"]
             if t.get("runOptions", {}).get("runOn") == "folderOpen"]
-    assert len(auto) == 1, "exactly one folderOpen auto-start task"
-    cmd = auto[0].get("command", "")
-    assert "start.py" in cmd and "--detach" in cmd, \
-        "the auto-start task runs the one-file boot (idempotent)"
-    assert auto[0].get("runOptions", {}).get("instanceLimit") == 1
+    assert len(auto) == 0, "no folderOpen auto-start task (avoids VS Code popup)"
+    manual_start = [t for t in tasks["tasks"]
+                    if "start.py" in t.get("command", "") and "--detach" in t.get("command", "")]
+    assert manual_start, "manual auto-start task must remain available"
     fix = [t for t in tasks["tasks"]
            if "fix_markdown_preview.sh" in t.get("command", "")]
     assert fix, "a one-click Fix Markdown Preview task must exist"

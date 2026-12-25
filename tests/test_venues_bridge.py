@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import urllib.parse
 
-import yaml
+import pytest
 
 from app import venues
 
@@ -43,7 +43,9 @@ def test_snapshot_never_blocks_and_has_contract_keys(monkeypatch):
 
 
 def test_hydrate_workflow_is_manual_and_parses():
-    wf = yaml.safe_load(open(".github/workflows/hydrate_cache.yml"))
+    yaml = pytest.importorskip("yaml")
+    with open(".github/workflows/hydrate_cache.yml") as fh:
+        wf = yaml.safe_load(fh)
     on = wf.get(True) or wf.get("on")
     assert set(on) == {"workflow_dispatch"}          # manual only, no schedule
     steps = wf["jobs"]["hydrate"]["steps"]

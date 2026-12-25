@@ -955,7 +955,7 @@ class EmotionSystem:
             _raw_vols = [0.0] * len(mc)
         _raw_times = list(market.get("times") or ctx.T or [])
         _w_min = int(getattr(ctx, "W", 0) or 40)
-        _tf_name = str(getattr(ctx, "tf", "tf1") or "tf1").lower()
+        _tf_name = str(getattr(ctx, "tf", "tf1") or "tf1").strip().lower()
         _tf_step = {"tf1": 1, "tf2": 2, "tf3": 3, "tf4": 6, "tf5": 9}.get(_tf_name, 1)
         if _tf_step > 1 and (len(mc) // _tf_step) >= 24:
             _n_blk = len(mc) // _tf_step
