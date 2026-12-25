@@ -142,11 +142,11 @@ def main():
               f"WR {ho['wr']*100:5.1f} %  holdout CAGR {ho['cagr']*100:+6.1f} %  "
               f"DD {ho['max_dd']*100:+6.1f} %  fee budget "
               f"{b['fee_budget_bps']:+5.2f} bps")
-    print(f"\nNOTE: 1x notional, one position at a time, no leverage, no "
-          f"compounding assumptions beyond the equity curve.  The 'fee budget' "
-          f"column is the entire risk: these books are profitable ONLY while "
-          f"the round trip stays under it.  A taker fee of 0.028 % (Lighter "
-          f"Premium) is 5.6 bps and wipes out most of them.")
+    print("\nNOTE: 1x notional, one position at a time, no leverage, no "
+          "compounding assumptions beyond the equity curve.  The 'fee budget' "
+          "column is the entire risk: these books are profitable ONLY while "
+          "the round trip stays under it.  A taker fee of 0.028 % (Lighter "
+          "Premium) is 5.6 bps and wipes out most of them.")
     print(f"→ {OUT}")
 
 

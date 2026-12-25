@@ -3357,12 +3357,13 @@ def _d_premium(ctx: _PaRegCtx) -> list[dict]:
     f = _fib_levels(ctx)
     if not f:
         return []
-    _lo, eq, hi = f
+    lo, eq, hi = f
+    band = 0.05 * (hi - lo)
     c = ctx.closes[-1]
-    if c < eq:
+    if c <= eq + band:
         return []
-    return [_pev(ctx, "PD_ARRAY", -1, zone=(eq, hi), kind="premium",
-                detail=f"premium zone {eq:.6g}-{hi:.6g} — price "
+    return [_pev(ctx, "PD_ARRAY", -1, zone=(eq + band, hi), kind="premium",
+                detail=f"premium zone {eq + band:.6g}-{hi:.6g} — price "
                        f"{c:.6g} above equilibrium",
                 bar=ctx.last_i(), step1_kind="zone")]
 
@@ -3389,12 +3390,13 @@ def _d_discount(ctx: _PaRegCtx) -> list[dict]:
     f = _fib_levels(ctx)
     if not f:
         return []
-    lo, eq, _hi = f
+    lo, eq, hi = f
+    band = 0.05 * (hi - lo)
     c = ctx.closes[-1]
-    if c >= eq:
+    if c >= eq - band:
         return []
-    return [_pev(ctx, "PD_ARRAY", 1, zone=(lo, eq), kind="discount",
-                detail=f"discount zone {lo:.6g}-{eq:.6g} — price "
+    return [_pev(ctx, "PD_ARRAY", 1, zone=(lo, eq - band), kind="discount",
+                detail=f"discount zone {lo:.6g}-{eq - band:.6g} — price "
                        f"{c:.6g} below equilibrium",
                 bar=ctx.last_i(), step1_kind="zone")]
 

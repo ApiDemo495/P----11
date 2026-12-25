@@ -185,9 +185,9 @@ def main():
     if not n_s:
         print("  NONE — nothing here is tradeable yet.")
     print(f"\n  {n_s} survivor cells of {sum(len(b.get('rows', [])) for b in res)}")
-    print(f"\nNOTE: 'tie-robust' means the win rate is not an artefact of how "
-          f"same-bar double touches are scored.  Compare the long and short "
-          f"blocks: if both win, it is drift and the book is not a strategy.")
+    print("\nNOTE: 'tie-robust' means the win rate is not an artefact of how "
+          "same-bar double touches are scored.  Compare the long and short "
+          "blocks: if both win, it is drift and the book is not a strategy.")
     print(f"→ {OUT}")
 
 

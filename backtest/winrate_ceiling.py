@@ -148,8 +148,8 @@ def main():
             print(f"{'':6s} worst cell {worst['tf']}: ceiling "
                   f"{worst['max_possible_wr']*100:.1f}%, i.e. "
                   f"{worst['hedge_ratio']:.1f}x short of the target")
-    print(f"\nNOTE: measured directional skill on this tape is ~52 %. "
-          f"A cell is only attackable when 'accuracy_required' <= skill.")
+    print("\nNOTE: measured directional skill on this tape is ~52 %. "
+          "A cell is only attackable when 'accuracy_required' <= skill.")
     print(f"→ {OUT}")
 
 

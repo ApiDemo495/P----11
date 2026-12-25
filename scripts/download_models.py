@@ -189,7 +189,7 @@ def main() -> int:
                   f"({v['bytes'] / 1e9:.2f} GB, sha {model_validation(path)['sha']}, "
                   f"0 bytes fetched)")
             return 0
-        print(f"[model] existing file is corrupt (not a GGUF) — re-fetching")
+        print("[model] existing file is corrupt (not a GGUF) — re-fetching")
         os.remove(path)
 
     os.makedirs(MODELS_DIR, exist_ok=True)

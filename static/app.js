@@ -4424,7 +4424,18 @@ async function loadFormulas() {
           : (steps ? `${steps}${rescale}` : "");
       })()}
       <div class="kv"><span>direction</span><b>${s.direction > 0 ? "▲ BULL" : s.direction < 0 ? "▼ BEAR" : "● FLAT"}</b></div>
-      <div class="kv"><span>verdict</span><b>${verdictOf(s, bd)}</b></div>`;
+      <div class="kv"><span>verdict</span><b>${(() => {
+        const _ck = `${S.symbol}|${S.focusTf}`;
+        const _lk = (S.lastAnalyse?.symbol === S.symbol && S.lastAnalyse?.tf === S.focusTf && S.lastAnalyse?.lock)
+          ? S.lastAnalyse.lock
+          : (S.snap?.locks?.[_ck] || null);
+        const _cy = S.snap?.cycles?.[_ck] || S.snap?.analysis?.[_ck] || null;
+        if (_lk && (_lk.side || _lk.direction)) {
+          const _sd = _lk.side || (_lk.direction > 0 ? "BUY" : _lk.direction < 0 ? "SELL" : "");
+          if (_sd) return `ISSUED (${_sd})`;
+        }
+        return verdictOf(_cy || s, _cy || bd);
+      })()}</b></div>`;
     const contribs = {};
     (bd.components || []).forEach(c => contribs[c.id] = c);
     const cards = $("#fl-cards"); cards.innerHTML = "";
@@ -4476,6 +4487,12 @@ async function loadFormulas() {
         </div>
         <div class="kv-row trace-row">${zeroChip}${dcChip}${traceLine}</div>
         <div class="hint">how it came: raw <b>${fx(raw)}</b> → bgn <b>${fx(adj)}</b> → ω <b>${fx(w, 3)}</b> → contribution <b>${contrib != null ? (contrib >= 0 ? "+" : "") + fx(contrib, 4) : "—"}</b></div>
+        ${(() => {
+          const _pct = Math.min(50, Math.abs(Math.max(-1, Math.min(1, Number(raw) || 0))) * 50);
+          const _left = (Number(raw) || 0) >= 0 ? 50 : (50 - _pct);
+          const _col = (Number(raw) || 0) >= 0 ? "var(--up,#22c98a)" : "var(--dn,#f0385a)";
+          return `<div style="position:relative;height:6px;background:rgba(255,255,255,.07);border-radius:3px;margin:4px 0"><div style="position:absolute;left:50%;top:0;bottom:0;width:1px;background:rgba(255,255,255,.25)"></div><div style="position:absolute;left:${_left.toFixed(1)}%;width:${_pct.toFixed(1)}%;top:0;bottom:0;background:${_col};border-radius:3px"></div></div>`;
+        })()}
         ${hist.length > 2 ? `<canvas class="spark" height="46" data-f="${fid}"></canvas>
         <div class="kv-row"><div class="kv"><span>min/mean/max (100 GRC)</span><b>${fmt(mn, 3)} / ${fmt(mean, 3)} / ${fmt(mx, 3)}</b></div></div>` : ""}
         <div class="logic">${dc?.identity ? esc(dc.identity) + " · " : ""}${FORMULA_LOGIC[fid] || ""}</div>`;
@@ -5423,7 +5440,58 @@ async function loadBrains() {
           };
           const ntc = Object.entries(an.nt_census || an.mbon_nt || {})
             .filter(([k]) => k && k !== "?").slice(0, 6);
-          anEl.innerHTML = `
+          const _nAL = an.classes?.ALPN ?? an.classes?.Olfactory_PN ?? 685;
+          const _nKC = an.classes?.Kenyon_Cell ?? 5177;
+          const _nMB = an.classes?.MBON ?? 96;
+          const _nCX = an.classes?.CX ?? 2875;
+          const _nDN = an.classes?.descending ?? an.classes?.DN ?? 1300;
+          const _nDA = (an.classes?.DAN ?? an.classes?.PAM ?? 300);
+          const _kcAct = Number(wo?.kc_active ?? 0);
+          const _app = Number(wo?.approach ?? 0);
+          const _avd = Number(wo?.avoid ?? 0);
+          const _bal = Number(wo?.balance ?? 0);
+          const _drg = Number(fw.dopamine?.drg ?? 0);
+          const _balCol = _bal > 0.02 ? "#22c98a" : _bal < -0.02 ? "#f0385a" : "#7fa4b8";
+          const _pamCol = _drg > 0 ? "#f7b731" : "rgba(247,183,49,.35)";
+          const _pplCol = _drg < 0 ? "#ff5c5c" : "rgba(255,92,92,.35)";
+          const _svgBrain = `<svg viewBox="0 0 360 128" style="width:100%;max-width:540px;height:auto;display:block;margin:0 auto 10px;background:rgba(0,18,28,.55);border:1px solid rgba(0,212,240,.22);border-radius:10px" role="img" aria-label="FlyWire v783 Connectome Circuit">
+            <defs><linearGradient id="bwg" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#00d4f0" stop-opacity=".75"/><stop offset="100%" stop-color="${_balCol}" stop-opacity=".95"/></linearGradient></defs>
+            <g stroke="url(#bwg)" stroke-width="1.6" fill="none" opacity=".82">
+              <path d="M58 64 C92 64, 92 42, 128 42"/><path d="M58 64 C92 64, 92 86, 128 86"/>
+              <path d="M168 42 C198 42, 200 36, 224 36"/><path d="M168 42 C198 42, 200 66, 224 66"/>
+              <path d="M168 86 C198 86, 200 66, 224 66"/><path d="M168 86 C198 86, 200 94, 224 94"/>
+              <path d="M264 36 C286 36, 288 64, 310 64"/><path d="M264 66 L310 64"/><path d="M264 94 C286 94, 288 64, 310 64"/>
+            </g>
+            <g stroke="${_pamCol}" stroke-width="1.2" stroke-dasharray="3 2" fill="none"><path d="M180 18 C200 22, 218 28, 232 30"/></g>
+            <g stroke="${_pplCol}" stroke-width="1.2" stroke-dasharray="3 2" fill="none"><path d="M180 110 C200 106, 218 100, 232 98"/></g>
+            <circle cx="38" cy="64" r="20" fill="rgba(0,212,240,.18)" stroke="#00d4f0" stroke-width="1.6"/>
+            <text x="38" y="61" text-anchor="middle" fill="#e6f7ff" font-size="9" font-weight="700">ALPN</text>
+            <text x="38" y="72" text-anchor="middle" fill="#8fd6e8" font-size="7.5">${Number(_nAL).toLocaleString()}</text>
+            <rect x="114" y="28" width="56" height="28" rx="8" fill="rgba(34,201,138,.18)" stroke="#22c98a" stroke-width="1.5"/>
+            <text x="142" y="40" text-anchor="middle" fill="#e6fff4" font-size="8.5" font-weight="700">KC (ON)</text>
+            <text x="142" y="51" text-anchor="middle" fill="#8eecc7" font-size="7">${_kcAct ? `${_kcAct} act` : Number(_nKC).toLocaleString()}</text>
+            <rect x="114" y="72" width="56" height="28" rx="8" fill="rgba(0,212,240,.14)" stroke="#48b8d0" stroke-width="1.4"/>
+            <text x="142" y="84" text-anchor="middle" fill="#e6f7ff" font-size="8.5" font-weight="700">CX / LH</text>
+            <text x="142" y="95" text-anchor="middle" fill="#9dd2e2" font-size="7">${Number(_nCX).toLocaleString()}</text>
+            <rect x="130" y="6" width="100" height="17" rx="6" fill="rgba(247,183,49,.14)" stroke="${_pamCol}" stroke-width="1.1"/>
+            <text x="180" y="17.5" text-anchor="middle" fill="#ffd97d" font-size="7.5" font-weight="600">HONEY · PAM (${_drg >= 0 ? "+" : ""}${fx(_drg, 2)})</text>
+            <rect x="130" y="105" width="100" height="17" rx="6" fill="rgba(255,92,92,.14)" stroke="${_pplCol}" stroke-width="1.1"/>
+            <text x="180" y="116.5" text-anchor="middle" fill="#ff9e9e" font-size="7.5" font-weight="600">FIRE · PPL1 (${Number(_nDA)} DAN)</text>
+            <rect x="220" y="25" width="48" height="22" rx="6" fill="rgba(34,201,138,.22)" stroke="#22c98a" stroke-width="1.4"/>
+            <text x="244" y="34.5" text-anchor="middle" fill="#c9ffe8" font-size="7.5" font-weight="700">MBON+</text>
+            <text x="244" y="43.5" text-anchor="middle" fill="#8eecc7" font-size="7">${fx(_app, 3)}</text>
+            <rect x="220" y="55" width="48" height="22" rx="6" fill="rgba(160,185,205,.16)" stroke="#7fa4b8" stroke-width="1.2"/>
+            <text x="244" y="64.5" text-anchor="middle" fill="#e6f2f8" font-size="7.5" font-weight="700">MBON</text>
+            <text x="244" y="73.5" text-anchor="middle" fill="#b4cad8" font-size="7">${Number(_nMB)}</text>
+            <rect x="220" y="83" width="48" height="22" rx="6" fill="rgba(240,56,90,.22)" stroke="#f0385a" stroke-width="1.4"/>
+            <text x="244" y="92.5" text-anchor="middle" fill="#ffd1da" font-size="7.5" font-weight="700">MBON−</text>
+            <text x="244" y="101.5" text-anchor="middle" fill="#ffa3b4" font-size="7">${fx(_avd, 3)}</text>
+            <circle cx="326" cy="64" r="22" fill="rgba(0,0,0,.35)" stroke="${_balCol}" stroke-width="2.2"/>
+            <text x="326" y="60" text-anchor="middle" fill="#fff" font-size="8.5" font-weight="700">DN</text>
+            <text x="326" y="70" text-anchor="middle" fill="${_balCol}" font-size="8" font-weight="700">${_bal >= 0 ? "+" : ""}${fx(_bal, 2)}</text>
+            <text x="326" y="79" text-anchor="middle" fill="#89a8b8" font-size="6.2">${Number(_nDN).toLocaleString()} n</text>
+          </svg>`;
+          anEl.innerHTML = `${_svgBrain}
             <div class="kv-row">
               <div class="kv"><span>neurons (cells)</span><b>${(an.neurons || 0).toLocaleString()}</b></div>
               <div class="kv"><span>connections (nonzero edges)</span><b>${(an.connections || 0).toLocaleString()}</b></div>
@@ -5549,8 +5617,8 @@ async function loadBrains() {
             : ` showing top ${kx.length} of ${vis.nonzero}.`;
           cmEl.innerHTML = `<div style="overflow-x:auto"><table class="blk-matrix">
             <tr><th>channel</th>${kx.map(ci => `<th class="cls-name" title="${esc(cm.classes[ci])}">${esc(cm.classes[ci])}</th>`).join("")}</tr>
-            ${cm.matrix.slice(0, 30).map((row, ci) => {
-              // one numbering everywhere: ch1…ch30 (1-based), name beside it
+            ${cm.matrix.map((row, ci) => {
+              // one numbering everywhere: ch1…chN (1-based), name beside it
               const lab = `ch${ci + 1}` + (cmap[ci]?.name ? ` · ${cmap[ci].name}` : "");
               return `<tr><th class="cls-name" title="${esc(lab)}">${esc(lab)}</th>${kx.map(cki => cellv(row[cki])).join("")}</tr>`;
             }).join("")}
@@ -5570,9 +5638,10 @@ async function loadBrains() {
           .join(" · ") || "—";
         const dop = fw.dopamine || {};
         const fo = fw.formulas || {};
+        const _nCh = (cm?.matrix?.length) || cmap.length || 39;
         wx.innerHTML = `
           <div class="logic" style="line-height:1.7">
-            <b>1 · Projection (ch1–ch30, matches the heatmap rows)</b> — each formula's signed value is written onto its ON/OFF antennal-lobe channels (685 ALPNs, sorted groups). Dominant inputs now: <b>${esc(topIn)}</b><br/>
+            <b>1 · Projection (ch1–ch${_nCh}, matches the heatmap rows)</b> — each formula's signed value is written onto its ON/OFF antennal-lobe channels (685 ALPNs, sorted groups). Dominant inputs now: <b>${esc(topIn)}</b><br/>
             <b>2 · Kenyon cells (≈5,177)</b> — sparse ReLU code, top 5 % survive every hop (APL). Active now: <b>${wo?.kc_active ?? "—"}</b><br/>
             <b>3 · Dopamine gates</b> — PAM up with +drg, PPL1 up with −drg; RPE learning only. Now: <b>drg ${fx(dop.drg, 3)} · E ${fx(dop.E, 3)} · α ${fx(dop.alpha, 3)}</b><br/>
             <b>4 · MBON outputs</b> — approach {ACh,GABA} vs avoid {Glu}: <b>${wo ? `${fx(wo.approach, 4)} vs ${fx(wo.avoid, 4)}` : "—"}</b><br/>
@@ -7360,10 +7429,20 @@ function renderPaTop7(r) {
   // come first (stable sort, so proximity order is kept inside each
   // group). Opposing cards stay visible — they are evidence too.
   const paSign = Math.sign(Number(r.pa_direction || 0));
-  const agreeRank = (e) => (paSign !== 0 &&
-    Math.sign(Number(e.direction || 0)) === paSign) ? 0 : 1;
-  uniq.sort((a, b) => agreeRank(a) - agreeRank(b));
-  const top = uniq.slice(0, 7);
+  const agree = uniq.filter(e => paSign !== 0 && Math.sign(Number(e.direction || 0)) === paSign);
+  const oppose = uniq.filter(e => paSign !== 0 && Math.sign(Number(e.direction || 0)) === -paSign);
+  const rest = uniq.filter(e => !agree.includes(e) && !oppose.includes(e));
+  let top;
+  if (paSign !== 0 && oppose.length) {
+    const _oppKeep = oppose.slice(0, 2);
+    const _agKeep = agree.slice(0, 7 - _oppKeep.length);
+    top = [..._agKeep, ..._oppKeep, ...rest, ...agree.slice(_agKeep.length), ...oppose.slice(_oppKeep.length)].slice(0, 7);
+  } else {
+    const agreeRank = (e) => (paSign !== 0 &&
+      Math.sign(Number(e.direction || 0)) === paSign) ? 0 : 1;
+    uniq.sort((a, b) => agreeRank(a) - agreeRank(b));
+    top = uniq.slice(0, 7);
+  }
   if (!top.length) {
     box.innerHTML = `<span class="dim">no live formations — refresh the tape</span>`;
     return;

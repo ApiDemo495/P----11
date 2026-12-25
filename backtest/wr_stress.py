@@ -203,11 +203,11 @@ def main():
               f"maxDD {fu['max_drawdown_pct']:.1f}%  "
               f"streak {fu['longest_loss_streak']}  "
               f"comp {fu['compounded_pct']:+.1f}%")
-        print(f"  by year:")
+        print("  by year:")
         for y, s in r["years"].items():
             print(f"    {y}  {s['trades']:4d} trades  WR "
                   f"{s['win_rate']*100:5.1f}%  EV {s['ev_bps']:+8.2f} bp")
-        print(f"  cost stress:")
+        print("  cost stress:")
         for k, s in r["cost_stress"].items():
             print(f"    {k:>3s} friction: WR {s['win_rate']*100:5.1f}%  "
                   f"EV {s['ev_bps']:+8.2f} bp  worst {s['worst_trade_bps']:+.0f} bp")

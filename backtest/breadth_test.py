@@ -138,7 +138,7 @@ def main() -> None:
     bm = metrics(rows[best][cut:])
     print(f"\n  best of {len(LEG_GRID)} legs = {best} "
           f"(OOS Sharpe {bm['sharpe']:.2f}, CAGR {bm['cagr'] * 100:.1f}%)")
-    print(f"  benchmarks: top-decile fund 1.80, Medallion 2.52, S&P 1.10")
+    print("  benchmarks: top-decile fund 1.80, Medallion 2.52, S&P 1.10")
 
     # does more breadth help the CROSS-SECTION at all?
     first = metrics(rows[LEG_GRID[0]][cut:])["sharpe"]

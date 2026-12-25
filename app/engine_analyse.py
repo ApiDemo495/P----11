@@ -2036,12 +2036,13 @@ async def _stage8_local_bg(self, job: dict, st: dict) -> None:
                           "t_end_ms": int(now * 1000),
                           "duration_ms": round((now - t0) * 1000, 1),
                           "summary": f"pending ({int(now - started)}s) — "
-                                     "local Qwen answering"}})
+                                     f"local agent ({getattr(self.agents, 'local_model_label', None) or 'local model'}) answering"}})
 
     tick = asyncio.create_task(_ticker())
     try:
+        _local_timeout = float(os.environ.get("P11_LOCAL_STAGE8_TIMEOUT_S", "30.0") or 30.0)
         res = await self.agents._call_local(
-            st["prompt"], max_tokens=72, temperature=0.1, timeout=150.0)
+            st["prompt"], max_tokens=72, temperature=0.1, timeout=_local_timeout)
     except Exception as exc:                     # never fail the job
         log.exception("local stage-8 review failed")
         res = {"ok": False, "reason": f"local error: {type(exc).__name__}"}

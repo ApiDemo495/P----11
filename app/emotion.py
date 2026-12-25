@@ -794,7 +794,7 @@ def action_tendency(*, fear: float, anger: float, sadness: float,
          "capitulation → stand aside, do not catch the knife"),
         ("disengage", sadness, 0,
          "sadness/low arousal → no participation"),
-        ("approach", enjoyment * (0.5 + 0.5 * pa), +1,
+        ("approach", enjoyment * (0.7 + 0.3 * pa), +1,
          "enjoyment + positive affect → add exposure"),
     ]
     weight = {"avoid": 1.0, "confront": 0.75, "withdraw": 0.9,
@@ -938,17 +938,70 @@ class EmotionSystem:
                           "timeframe": ctx.tf, "sample_n": 0})
             return state
 
+        # ---- TF-scaled OHLCV view (each timeframe has its own emotion) --
+        # Previously every channel E1–E21 read the identical 1m ``mc`` tail
+        # across tf1–tf5, producing identical dominant/CERC/arousal values
+        # on all five horizons. Resample to step ≈ W/40 minute bars when
+        # enough history exists (tf1 stays at 1m; short fixtures keep 1m).
+        ohlc = market.get("ohlc") or {}
+        _raw_highs = list(ohlc.get("highs") or [])
+        _raw_lows = list(ohlc.get("lows") or [])
+        if len(_raw_highs) != len(mc):
+            _raw_highs = list(mc)
+        if len(_raw_lows) != len(mc):
+            _raw_lows = list(mc)
+        _raw_vols = list(market.get("volumes") or [0.0] * len(mc))
+        if len(_raw_vols) != len(mc):
+            _raw_vols = [0.0] * len(mc)
+        _raw_times = list(market.get("times") or ctx.T or [])
+        _w_min = int(getattr(ctx, "W", 0) or 40)
+        _tf_step = max(1, round(_w_min / 40.0))
+        if _tf_step > 1 and (len(mc) // _tf_step) >= 24:
+            _n_blk = len(mc) // _tf_step
+            _off = len(mc) - _n_blk * _tf_step
+            _mc_tf: list[float] = []
+            _hi_tf: list[float] = []
+            _lo_tf: list[float] = []
+            _vo_tf: list[float] = []
+            _tm_tf: list = []
+            for _b in range(_n_blk):
+                _s = _off + _b * _tf_step
+                _e = _s + _tf_step
+                _mc_tf.append(mc[_e - 1])
+                _hi_tf.append(max(_raw_highs[_s:_e]))
+                _lo_tf.append(min(_raw_lows[_s:_e]))
+                _vo_tf.append(sum(_raw_vols[_s:_e]))
+                if _e - 1 < len(_raw_times):
+                    _tm_tf.append(_raw_times[_e - 1])
+            mc_raw = mc
+            mc = _mc_tf
+            highs = _hi_tf
+            lows = _lo_tf
+            vols = _vo_tf
+            times = _tm_tf
+        else:
+            mc_raw = mc
+            highs = _raw_highs
+            lows = _raw_lows
+            vols = _raw_vols
+            times = _raw_times
+            _tf_step = 1
+
         # ---- measured tape features (never the signal — G-3) -----------
         rets = [(mc[i] - mc[i - 1]) / mc[i - 1] for i in range(1, len(mc))
                 if mc[i - 1]]
-        # The drift t-statistic must divide a return by the standard error OF
-        # THAT SAME WINDOW. The old code divided the return over the long
-        # market window (up to 600 bars) by ``σ·√(W)`` where W is the
-        # timeframe window (22 bars) — so a 200-bar random walk with zero
-        # drift produced a "significicant" drift and a flat tape read
-        # valence 0.69 / "Extreme greed". Both terms now come from the
-        # timeframe window, and the long window only supplies the σ estimate.
-        if len(cl) >= 2 and cl[0]:
+        # Matched-interval drift t-stat: both the return and its standard
+        # error come from the SAME TF bar spacing (never mixing a long
+        # window return with a 1m σ).
+        _rets_raw = ([(mc_raw[i] - mc_raw[i - 1]) / mc_raw[i - 1]
+                      for i in range(1, len(mc_raw)) if mc_raw[i - 1]]
+                     if _tf_step > 1 else rets)
+        if _tf_step > 1 and len(mc) >= 3:
+            _w_bars = max(2, min(len(mc) - 1, round(_w_min / _tf_step)))
+            n_w = _w_bars
+            r_w = (mc[-1] / mc[-1 - _w_bars] - 1.0) if mc[-1 - _w_bars] else 0.0
+            session_ret = (live / open_ - 1.0) if open_ else 0.0
+        elif len(cl) >= 2 and cl[0]:
             n_w = max(2, len(cl) - 1)
             r_w = cl[-1] / cl[0] - 1.0
             session_ret = (live / open_ - 1.0) if open_ else 0.0
@@ -957,7 +1010,6 @@ class EmotionSystem:
             r_w = session_ret = (live / open_ - 1.0) if open_ else 0.0
         s1 = std_pop(rets[-10:]) if len(rets) >= 2 else 0.0
         s30 = std_pop(rets[-min(30, len(rets)):]) if len(rets) >= 2 else 0.0
-        vols = market.get("volumes") or [0.0] * len(mc)
         v5 = sum(vols[-5:]) / min(5, len(vols)) if vols else 0.0
         v30 = sum(vols[-30:]) / min(30, len(vols)) if vols else 0.0
         zero_reasons: dict[str, str] = {}
@@ -967,7 +1019,10 @@ class EmotionSystem:
 
         # drift t-stat of the window: the single most defensible "how strong
         # is the current move" measure (return / its own standard error)
-        se = s30 * math.sqrt(n_w) if (s30 > 0 and n_w > 0) else 0.0
+        _s_for_se = (std_pop(rets[-min(30, len(rets)):])
+                     if (_tf_step > 1 or not _rets_raw) else
+                     std_pop(_rets_raw[-min(30, len(_rets_raw)):]))
+        se = _s_for_se * math.sqrt(n_w) if (_s_for_se > 0 and n_w > 0) else 0.0
         z_drift = (r_w / se) if se > 1e-12 else 0.0
         z_drift = _clamp(z_drift, -8.0, 8.0)
         move_dir = sign(r_w)
@@ -976,15 +1031,7 @@ class EmotionSystem:
         # Every channel is a stated statistic over THIS tape; event
         # channels (neutral 0.0) print the 0.02 floor when the event is
         # absent, state channels (neutral 0.5) are bipolar.
-        ohlc = market.get("ohlc") or {}
-        highs = list(ohlc.get("highs") or [])
-        lows = list(ohlc.get("lows") or [])
-        if len(highs) != len(mc):
-            highs = list(mc)
-        if len(lows) != len(mc):
-            lows = list(mc)
-        times = list(market.get("times") or ctx.T or [])
-        atr = _atr5(ohlc, mc)
+        atr = _atr5({"highs": highs, "lows": lows}, mc)
         n_b = len(mc)
         # volume stats + climax (shared)
         v_mean30 = v30 if v30 > 0 else (sum(vols) / len(vols) if vols else 0.0)

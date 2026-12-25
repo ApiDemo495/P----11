@@ -214,9 +214,9 @@ def main():
                   f"WR {b['win_rate']*100:.1f} %  EV {b['ev_bps']:+.2f} bps  "
                   f"worst {b['worst_bps']:+.0f}  DD {b['max_dd_bps']:+.0f}  "
                   f"→ {verdict}")
-    print(f"\nNOTE: ties are scored as the stop; windows are non-overlapping so "
-          f"n is the true sample.  A high WR with a large sl is a low-payoff "
-          f"book and its worst-window / drawdown columns are the price.")
+    print("\nNOTE: ties are scored as the stop; windows are non-overlapping so "
+          "n is the true sample.  A high WR with a large sl is a low-payoff "
+          "book and its worst-window / drawdown columns are the price.")
     print(f"→ {OUT}")
 
 

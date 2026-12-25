@@ -187,8 +187,8 @@ def main():
         print(f"  EV under 2x friction: {b['ev_2x_friction_bps']:+.2f} bp  "
               f"→ {'ADMISSIBLE' if b['admissible'] else 'NOT ADMISSIBLE'}")
         if r["bands"]:
-            print(f"  frontier (best holdout WR subject to a tail cap, "
-                  f"with holdout EV>0):")
+            print("  frontier (best holdout WR subject to a tail cap, "
+                  "with holdout EV>0):")
             for band in r["bands"]:
                 cap = band["tail_cap_bps"]
                 cap_s = "none" if cap < -50000 else f"{cap/100:.0f}%"

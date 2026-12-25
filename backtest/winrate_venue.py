@@ -234,9 +234,9 @@ def main():
                   f"{r['tf1_realizable_wr']*100:5.1f} % "
                   f"({gain:+5.1f} pp)  EV {r['tf1_ev_bps']:+6.1f} bps  "
                   f"[{r['caveat']}]")
-    print(f"\nNOTE: coverage is an ex-ante property of the tape and the fee; "
-          f"the WR column is skill x coverage, validated against the measured "
-          f"7.1 % tf1 harness result (predicted 7.0 %).")
+    print("\nNOTE: coverage is an ex-ante property of the tape and the fee; "
+          "the WR column is skill x coverage, validated against the measured "
+          "7.1 % tf1 harness result (predicted 7.0 %).")
     print(f"→ {OUT}")
 
 
