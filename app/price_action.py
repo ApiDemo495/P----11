@@ -464,13 +464,15 @@ def _cross_tf_agree(symbol: str, bars_1m: list[dict]) -> dict:
             _d = cached[-1]["c"] - cached[-min(4, len(cached))]["c"]
             trend = "BULL" if _d > 0 else ("BEAR" if _d < 0 else "RANGE")
         if not cached:
-            out[key] = {"status": "local-only" if ours else "unavailable",
+            out[key] = {"status": "unavailable",
+                        "local_only": bool(ours),
                         "trend": trend,
                         "bars": len(ours),
                         "why": "no Vision CSV / lake cache for delta check"}
             continue
         agree = _source_agree(ours, cached, n=8) if ours else {"compared": 0, "max_bps": None, "agree": False}
-        out[key] = {"status": "compared" if agree["compared"] else "local-only",
+        out[key] = {"status": "compared" if agree["compared"] else "no-overlap",
+                    "local_only": not bool(agree["compared"]),
                     "trend": trend,
                     "bars": len(ours) or len(cached),
                     "compared": agree["compared"],
@@ -1315,8 +1317,9 @@ def verify_events(events: list[dict], bars_a: list[dict],
         if confirms is None:
             ev["step2_ok"] = None if after == 0 else False
             ev["step2_state"] = "pending"
-            ev["status"] = ("FORMING (LIVE BAR)" if after == 0
-                            else f"STEP-1 ONLY (PENDING {after}/3 BARS)")
+            ev["step2_label"] = ("FORMING (LIVE BAR)" if after == 0
+                                 else f"PENDING ({after}/3 BARS)")
+            ev["status"] = "STEP-1 ONLY (PENDING CLOSE/FLOW)"
             ev["step2_reason"] = (
                 "forming on the live candle — awaiting bar close + 1–3 confirmation bars"
                 if after == 0 else

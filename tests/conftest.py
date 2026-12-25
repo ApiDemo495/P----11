@@ -121,19 +121,47 @@ def _isolate_pred_journal(monkeypatch, tmp_path):
 def _isolate_persisted_state():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     live = os.path.join(root, "data")
+    keep = {"market_store", "connectome"}
     backup = None
     if os.path.isdir(live):
         backup = tempfile.mkdtemp(prefix="data_snapshot_")
-        shutil.copytree(live, os.path.join(backup, "data"))
-    # Start the session from the state a fresh clone has (data/ is
-    # git-ignored, so "absent" IS the canonical starting point). Without
-    # this, the first run of a session behaves differently from the second
-    # because the engine adopts state written by earlier tests in the run.
-    shutil.rmtree(live, ignore_errors=True)
+        dst_b = os.path.join(backup, "data")
+        os.makedirs(dst_b, exist_ok=True)
+        for name in os.listdir(live):
+            if name in keep:
+                continue
+            src = os.path.join(live, name)
+            dst = os.path.join(dst_b, name)
+            if os.path.isdir(src):
+                shutil.copytree(src, dst)
+            else:
+                shutil.copy2(src, dst)
+            if os.path.isdir(src):
+                shutil.rmtree(src, ignore_errors=True)
+            else:
+                os.unlink(src)
     yield
+    if os.path.isdir(live):
+        for name in list(os.listdir(live)):
+            if name in keep:
+                continue
+            p = os.path.join(live, name)
+            if os.path.isdir(p):
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                try:
+                    os.unlink(p)
+                except OSError:
+                    pass
     if backup is not None:
-        shutil.rmtree(live, ignore_errors=True)
-        shutil.copytree(os.path.join(backup, "data"), live)
+        dst_b = os.path.join(backup, "data")
+        os.makedirs(live, exist_ok=True)
+        if os.path.isdir(dst_b):
+            for name in os.listdir(dst_b):
+                src = os.path.join(dst_b, name)
+                dst = os.path.join(live, name)
+                if os.path.isdir(src):
+                    shutil.copytree(src, dst, dirs_exist_ok=True)
+                else:
+                    shutil.copy2(src, dst)
         shutil.rmtree(backup, ignore_errors=True)
-    else:
-        shutil.rmtree(live, ignore_errors=True)

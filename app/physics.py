@@ -1187,8 +1187,9 @@ P18_RIPS_QUANTILE = 0.10
 def betti_numbers(P: list[float]) -> tuple[int, int]:
     """(beta0, beta1) of the return-pair point cloud under the Vietoris-
     Rips filtration: beta0 at the P18_RIPS_QUANTILE pairwise distance,
-    beta1 at epsilon = 2 sigma (handled by ripser)."""
-    if _ripser is None or len(P) < 6:        # pragma: no cover - fallback
+    beta1 at epsilon = 2 sigma (handled by ripser when installed; exact
+    connected_components fallback for beta0 when ripser is absent)."""
+    if len(P) < 6:
         return 1, 0
     rets = [(P[i] - P[i - 1]) / P[i - 1] for i in range(1, len(P))
             if abs(P[i - 1]) > EPS]
@@ -1206,18 +1207,21 @@ def betti_numbers(P: list[float]) -> tuple[int, int]:
     # Phase-4 P18 fix: eps = 2σ sat above almost every pairwise distance of
     # the (r_i, r_{i-1}) cloud, so β0 ≡ 1 (Δβ0 ≡ 0). β0 now uses the
     # P18_RIPS_QUANTILE distance. Phase-5 refinement: β1 keeps the 2σ scale.
-    # At the quantile scale β1 is non-zero on 54/60 synthetic tapes, which is
-    # noise from the 2-D cloud and fed P18's z-score; at 2σ it is 0 on 60/60.
+    eps0 = float(np.quantile(pdist(pts, metric="euclidean"), P18_RIPS_QUANTILE))
+    eps1 = 2.0 * sigma
+    if eps0 <= 1e-12:
+        return 1, 0
+    if _ripser is None:
+        from scipy.sparse.csgraph import connected_components
+        n_comp, _ = connected_components(distances <= eps0, directed=False)
+        return int(n_comp), 0
+
     def covering(dgm: np.ndarray, eps_: float) -> int:
         if len(dgm) == 0:
             return 0
         return int(np.sum((dgm[:, 0] <= eps_) &
                           ((np.isinf(dgm[:, 1])) | (dgm[:, 1] > eps_))))
 
-    eps0 = float(np.quantile(pdist(pts, metric="euclidean"), P18_RIPS_QUANTILE))
-    eps1 = 2.0 * sigma
-    if eps0 <= 1e-12:
-        return 1, 0
     beta0 = covering(_ripser(distances, distance_matrix=True, thresh=eps0,
                              maxdim=0)["dgms"][0], eps0)
     beta1 = covering(_ripser(distances, distance_matrix=True, thresh=eps1,

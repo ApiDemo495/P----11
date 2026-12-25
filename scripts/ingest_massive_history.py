@@ -212,6 +212,13 @@ def ingest_futures(conn, args, months, days, log) -> dict:
                 stats["rows_new"] += res["rows_new"]
                 stats["ok"] += 1
         # fundingRate (monthly, no interval dimension)
+        import io as _io, zipfile as _zf
+        def _zip_text(blob: bytes) -> str:
+            with _zf.ZipFile(_io.BytesIO(blob)) as z:
+                for n in z.namelist():
+                    if not n.endswith("/"):
+                        return z.read(n).decode("utf-8", errors="replace")
+            return ""
         for month in months:
             base = (f"{dl.FUT_BASE}/monthly/fundingRate/{sym}/"
                     f"{sym}-fundingRate-{month}")
@@ -230,7 +237,7 @@ def ingest_futures(conn, args, months, days, log) -> dict:
                 stats["failed"] += 1
                 continue
             try:
-                rows = dl.parse_funding_csv(dl._gz_text(blob))
+                rows = dl.parse_funding_csv(_zip_text(blob))
             except Exception as exc:           # noqa: BLE001
                 log(f"[reject] funding {sym} {month}: {type(exc).__name__}")
                 stats["failed"] += 1
@@ -239,10 +246,10 @@ def ingest_futures(conn, args, months, days, log) -> dict:
                                     source="binance.vision", period=month)
             stats["rows_new"] += res["rows_new"]
             stats["ok"] += 1
-        # daily metrics (OI / long-short), .csv.gz
+        # daily metrics (OI / long-short), .zip
         for day in days:
             base = (f"{dl.FUT_BASE}/daily/metrics/{sym}/"
-                    f"{sym}-metrics-{day}.zip")
+                    f"{sym}-metrics-{day}")
             if args.dry_run:
                 log(f"[dry-run] metrics {sym} {day}")
                 continue
@@ -259,7 +266,7 @@ def ingest_futures(conn, args, months, days, log) -> dict:
                 stats["failed"] += 1
                 continue
             try:
-                rows = dl.parse_metrics_csv(dl._gz_text(blob))
+                rows = dl.parse_metrics_csv(_zip_text(blob))
             except Exception as exc:           # noqa: BLE001
                 log(f"[reject] metrics {sym} {day}: {type(exc).__name__}")
                 stats["failed"] += 1

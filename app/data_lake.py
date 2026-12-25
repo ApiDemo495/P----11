@@ -327,6 +327,16 @@ def _urllib_opener(url: str, headers: dict, timeout: float):
 
 
 # ── parsing (stdlib streaming only) ───────────────────────────────────
+def _norm_epoch_ms(ts: float | int) -> int:
+    """Normalize epoch timestamps (s, ms, or Binance 2025+ spot us) to ms."""
+    v = int(ts)
+    if v >= 10**14:
+        return v // 1000
+    if 0 < v < 10**11:
+        return v * 1000
+    return v
+
+
 def parse_klines_csv(text: str) -> list[tuple]:
     """binance.vision CSV klines -> the lake's bar tuples."""
     rows: list[tuple] = []
@@ -338,8 +348,8 @@ def parse_klines_csv(text: str) -> list[tuple]:
         except (ValueError, IndexError):
             continue
         rows.append((
-            int(vals[0]), vals[1], vals[2], vals[3], vals[4], vals[5],
-            int(vals[6]), vals[7], int(vals[8]), vals[9], vals[10],
+            _norm_epoch_ms(vals[0]), vals[1], vals[2], vals[3], vals[4], vals[5],
+            _norm_epoch_ms(vals[6]), vals[7], int(vals[8]), vals[9], vals[10],
         ))
     return rows
 
@@ -373,14 +383,25 @@ def parse_funding_csv(text: str) -> list[tuple]:
 
 
 def parse_metrics_csv(text: str) -> list[tuple]:
-    """daily metrics: timestamp, symbol, sum_open_interest,
-    sum_open_interest_value, sum_toptrader_long_short_ratio, …"""
+    """daily metrics: create_time, symbol, sum_open_interest,
+    sum_open_interest_value, count_toptrader_long_short_ratio,
+    sum_toptrader_long_short_ratio, …"""
+    from datetime import UTC, datetime
     rows: list[tuple] = []
     for rec in csv.reader(io.StringIO(text)):
-        if not rec or not str(rec[0]).strip().isdigit():
+        if not rec:
+            continue
+        raw_t = str(rec[0]).strip()
+        if not raw_t or raw_t.lower() in ("create_time", "timestamp"):
             continue
         try:
-            ts = int(rec[0])
+            if raw_t.isdigit():
+                ts = _norm_epoch_ms(int(raw_t))
+            else:
+                dt_obj = datetime.fromisoformat(raw_t.replace("Z", "+00:00"))
+                if dt_obj.tzinfo is None:
+                    dt_obj = dt_obj.replace(tzinfo=UTC)
+                ts = int(dt_obj.timestamp() * 1000)
             oi = float(rec[2]) if len(rec) > 2 and rec[2] else None
             oi_val = float(rec[3]) if len(rec) > 3 and rec[3] else None
             ls = (float(rec[5]) if len(rec) > 5 and rec[5]

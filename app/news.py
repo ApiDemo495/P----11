@@ -428,7 +428,12 @@ class NewsSystem:
                 st["last_ok"] = now
             except Exception as exc:                   # noqa: BLE001
                 st["errors"] = int(st.get("errors") or 0) + 1
-                st["last_error"] = f"{type(exc).__name__}: {str(exc)[:80]}"
+                msg = f"{type(exc).__name__}: {str(exc)[:80]}"
+                st["last_error"] = msg
+                if "429" in msg:
+                    st["dropped_429"] = int(st.get("dropped_429") or 0) + 1
+                    st["cooldown_until"] = time.time() + 300.0
+                    st["backoff_level"] = min(5, int(st.get("backoff_level") or 0) + 1)
                 errors += 1
         if added > 0 and self.source in ("offline", "seed", "sim"):
             self.source = "rss"
@@ -1436,9 +1441,18 @@ class NewsSystem:
         out = []
         for name, st in sorted(self.source_stats.items()):
             cool = float(st.get("cooldown_until") or 0.0)
-            age = now - float(st.get("last_ok") or 0.0)
-            state = ("backing off" if cool > now else
-                     "live" if age < 300.0 else "idle")
+            last_ok = float(st.get("last_ok") or 0.0)
+            age = (now - last_ok) if last_ok > 0 else None
+            errs = int(st.get("errors") or 0)
+            last_err = str(st.get("last_error") or "")
+            if cool > now:
+                state = "backing off"
+            elif age is not None and age < 300.0:
+                state = "live"
+            elif errs > 0 and last_ok <= 0:
+                state = "rate_limited" if "429" in last_err else "error"
+            else:
+                state = "idle"
             out.append({
                 "source": name, "tier": source_tier(name),
                 "state": state,
@@ -1448,7 +1462,9 @@ class NewsSystem:
                 "ok": int(st.get("ok") or 0),
                 "dupes": int(st.get("dupes") or 0),
                 "filtered": int(st.get("filtered") or 0),
-                "last_ok_age_s": round(age, 1),
+                "errors": errs,
+                "last_error": last_err or None,
+                "last_ok_age_s": round(age, 1) if age is not None else None,
             })
         return out
 

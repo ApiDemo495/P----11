@@ -758,8 +758,11 @@ def summary(symbol: str, tf: str) -> dict[str, Any]:
     #: moves the stop by more than 1.5x the target. That is a stronger and
     #: much rarer failure than the one below, and it must not be conflated
     #: with it (it fired on all 12 graded cells before this split).
-    base["cost_infeasible"] = bool(_be is None and rt > 0 and _rr
-                                   and (_fee_floor > 0 and _rr < 1.0))
+    _stop_bps = base.get("stop_bps")
+    base["cost_infeasible"] = bool(
+        _be is None and rt > 0 and _rr
+        and _stop_bps is not None and float(_stop_bps) > 0
+        and rt > 1.5 * float(_stop_bps) * float(_rr))
     if base["cannot_pay_at_any_target"]:
         _need = round(100.0 / (1.0 + float(_rr)), 1)
         base["cost_note"] = (
