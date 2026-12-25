@@ -142,22 +142,42 @@ def main() -> int:
                     help="only print which model would be fetched")
     ap.add_argument("--force", action="store_true",
                     help="re-download even if the file exists")
+    ap.add_argument("--all", action="store_true",
+                    help="download full failover roster fitting in detected RAM")
     args = ap.parse_args()
 
-    from app.agents import LOCAL_MODELS, MODELS_DIR
+    from app.agents import LOCAL_MODELS, MODELS_DIR, pick_local_model_chain
 
     ram = args.ram if args.ram is not None else ram_gb()
-    repo, fname, label = None, None, None
-    for min_ram, r, f, lab in LOCAL_MODELS:
-        if ram >= min_ram:
-            repo, fname, label = r, f, lab
-            break
-    assert repo and fname and label
-    path = os.path.join(MODELS_DIR, fname)
-
-    print(f"[model] detected RAM: {ram:.1f} GB -> tier: {label}")
+    targets = pick_local_model_chain(ram) if args.all else [next(
+        ((r, f, lab) for min_ram, r, f, lab in LOCAL_MODELS if ram >= min_ram),
+        (LOCAL_MODELS[-1][1], LOCAL_MODELS[-1][2], LOCAL_MODELS[-1][3]),
+    )]
+    print(f"[model] detected RAM: {ram:.1f} GB -> {len(targets)} target(s)")
     if args.dry_run:
-        print(f"[model] DRY-RUN would fetch {repo}/{fname} -> {path}")
+        for repo, fname, label in targets:
+            path = os.path.join(MODELS_DIR, fname)
+            print(f"[model] DRY-RUN [{label}] would fetch {repo}/{fname} -> {path}")
+        return 0
+    repo, fname, label = targets[0]
+    path = os.path.join(MODELS_DIR, fname)
+    if args.all:
+        from app.agents import model_validation, write_model_sidecar
+        os.makedirs(MODELS_DIR, exist_ok=True)
+        for repo_i, fname_i, lab_i in targets:
+            p_i = os.path.join(MODELS_DIR, fname_i)
+            if os.path.exists(p_i) and not args.force:
+                v = model_validation(p_i)
+                if v["magic_ok"]:
+                    print(f"[model] OK cached [{lab_i}]: {p_i}")
+                    continue
+            print(f"[model] fetching [{lab_i}]: {repo_i}/{fname_i}")
+            rows = mirror_ladder(repo_i, fname_i, p_i)
+            if rows and rows[-1]["ok"]:
+                write_model_sidecar(p_i)
+                print(f"[model] DONE [{lab_i}] -> {p_i}")
+            else:
+                print(f"[model] SKIP [{lab_i}] (mirrors unavailable)")
         return 0
     from app.agents import model_validation, write_model_sidecar
     if os.path.exists(path) and not args.force:

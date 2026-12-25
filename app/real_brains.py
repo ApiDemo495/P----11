@@ -442,13 +442,23 @@ class RealBrains:
         # 15,091,983 that drifts away from the graph it describes.
         total_syn = int(sum(c.edges for c in self.circuits.values()))
         self.total_synapses = total_syn
-        return {"backend": "flywire-v783-real",
-                "loaded_synapses": total_syn,
-                "built_ms": self.built_ms,
-                "circuits": {k: {"neurons": c.n, "synapses": c.edges,
-                                 "role": c.role}
-                             for k, c in self.circuits.items()},
-                "total_neurons": int(sum(c.n for c in
-                                         self.circuits.values())),
-                "total_synapses": int(sum(c.edges for c in
-                                          self.circuits.values()))}
+        return {
+            "backend": "flywire-v783-real",
+            "loaded_synapses": total_syn,
+            "built_ms": self.built_ms,
+            "files_on_disk": (
+                "1 full FlyWire v783 CSR connectome (assets/connectome/flywire_783.npz.gz, "
+                "138,639 neurons) partitioned into 4 real functional sub-circuits (DB-1..DB-4) "
+                "+ 1 Hemibrain v1.2 structural summary JSON (assets/brain_real.json, not a full graph)"
+            ),
+            "honey_fire_protocol": {
+                "honey": "Profit (+R) -> PAM dopaminergic reward strengthens active KC->MBON approach synapses",
+                "fire": "Loss (-R) -> PPL1 dopaminergic punishment strengthens active KC->MBON avoid synapses",
+                "flat": "Zero move (0.0) -> neutral (no reward/pain update)",
+            },
+            "circuits": {k: {"neurons": c.n, "synapses": c.edges,
+                             "role": c.role}
+                         for k, c in self.circuits.items()},
+            "total_neurons": int(sum(c.n for c in self.circuits.values())),
+            "total_synapses": total_syn,
+        }

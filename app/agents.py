@@ -84,49 +84,52 @@ MODELS_DIR = "models"
 #: the model Gemini free keys can actually call today (1.5 was retired and
 #: the hard-coded id made a valid key answer HTTP 404; 2.0-flash was
 #: retired next — 2026-12 live defect: valid AQ. keys answered 404)
-GEMINI_DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
-GEMINI_MODEL_ORDER = ("gemini-3.8-flash", "gemini-3.5-flash-lite",
-                      "gemini-2.5-flash", "gemini-2.5-flash-lite",
-                      "gemini-flash-latest")
+GEMINI_DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL_ORDER = ("gemini-2.5-flash", "gemini-2.5-flash-lite",
+                      "gemini-flash-latest", "gemini-2.0-flash")
 
 # ── local runtime endpoints ─────────────────────────────────────────────
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "127.0.0.1")
 OLLAMA_PORT = int(os.environ.get("OLLAMA_PORT", "11434"))
 OLLAMA_TIMEOUT_S = 2.0
-#: how long a source build of llama.cpp may run before it is abandoned.
-#: A 20-minute silent compile is what made the old installer look dead.
 SOURCE_BUILD_BUDGET_S = 900.0
-#: Source builds are OPT-IN. On a 2-core/3 GB Codespace-class host a full
-#: llama.cpp build does not finish inside any reasonable boot budget, so
-#: attempting it by default is what produced the endless "installing" state.
-#: Set PREDICT_AGENT_SOURCE_BUILD=1 to allow it (with the budget above).
 SOURCE_BUILD_ENV = "PREDICT_AGENT_SOURCE_BUILD"
-#: prebuilt CPU wheel index (correct name is whl/cpu, not whl/cpu-only)
 LLAMA_WHEEL_INDEX = "https://abetlen.github.io/llama-cpp-python/whl/cpu"
 
 
 # ══════════════════════════════════════════════════════════════════════
-# model tiers
+# model tiers (5-model fast CPU roster with automatic failover)
 # ══════════════════════════════════════════════════════════════════════
 LOCAL_MODELS = [
-    # (min_ram_gb, hf repo, filename, label) — RAM tiers. The top tier is
-    # the preferred Qwen2.5-Coder-3B (also the formula auditor's model);
-    # the floor tier still fits a 4 GB Codespace.
-    (5.0, "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF",
+    # (min_ram_gb, hf repo, filename, label) — ordered by quality/speed trade-off
+    (8.0, "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF",
      "qwen2.5-coder-3b-instruct-q4_k_m.gguf",
-     "Qwen2.5-Coder-3B-Instruct (Q4_K_M)"),
-    (0.0, "Qwen/Qwen2-0.5B-Instruct-GGUF", "qwen2-0_5b-instruct-q4_k_m.gguf",
-     "Qwen2-0.5B-Instruct (Q4_K_M)"),
+     "Qwen2.5-Coder-3B-Instruct (Q4_K_M · code/audit)"),
+    (4.0, "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+     "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+     "Qwen2.5-1.5B-Instruct (Q4_K_M · balanced)"),
+    (3.0, "bartowski/Llama-3.2-1B-Instruct-GGUF",
+     "Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+     "Llama-3.2-1B-Instruct (Q4_K_M · fast)"),
+    (3.0, "bartowski/SmolLM2-1.7B-Instruct-GGUF",
+     "SmolLM2-1.7B-Instruct-Q4_K_M.gguf",
+     "SmolLM2-1.7B-Instruct (Q4_K_M · backup)"),
+    (0.0, "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+     "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+     "Qwen2.5-0.5B-Instruct (Q4_K_M · ultra-fast)"),
 ]
 
 MODEL_SIZE_HINT = {
     "qwen2.5-coder-3b-instruct-q4_k_m.gguf": "~2.0 GB",
-    "qwen2-0_5b-instruct-q4_k_m.gguf": "~400 MB",
+    "qwen2.5-1.5b-instruct-q4_k_m.gguf": "~1.0 GB",
+    "Llama-3.2-1B-Instruct-Q4_K_M.gguf": "~0.8 GB",
+    "SmolLM2-1.7B-Instruct-Q4_K_M.gguf": "~1.1 GB",
+    "qwen2.5-0.5b-instruct-q4_k_m.gguf": "~0.4 GB",
 }
 
 #: Ollama tags to prefer for the local agent (first one present wins).
-OLLAMA_TAGS = ("qwen2.5-coder:3b", "qwen2.5-coder:1.5b", "qwen2.5:3b",
-               "qwen2.5:1.5b", "llama3.2:3b", "llama3.2:1b")
+OLLAMA_TAGS = ("qwen2.5:1.5b", "llama3.2:1b", "qwen2.5-coder:3b",
+               "qwen2.5:0.5b", "qwen2.5:3b", "llama3.2:3b")
 
 
 def pick_local_model(ram_gb: float):
@@ -136,6 +139,13 @@ def pick_local_model(ram_gb: float):
             return repo, fname, label
     last = LOCAL_MODELS[-1]
     return last[1], last[2], last[3]
+
+
+def pick_local_model_chain(ram_gb: float) -> list[tuple[str, str, str]]:
+    """Ordered failover roster of all models fitting in ``ram_gb``."""
+    out = [(repo, fname, label) for min_ram, repo, fname, label in LOCAL_MODELS
+           if ram_gb >= min_ram]
+    return out or [(LOCAL_MODELS[-1][1], LOCAL_MODELS[-1][2], LOCAL_MODELS[-1][3])]
 
 
 def resolve_model_path(local: "LocalModel | None" = None) -> str:
