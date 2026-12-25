@@ -1406,6 +1406,9 @@ class NewsSystem:
         live, down = [], []
         for name, st in self.source_stats.items():
             cool = float(st.get("cooldown_until") or 0.0)
+            src_items = [i for i in self.items if i.get("source") == name]
+            if name.lower() == "seed" or (src_items and all(i.get("synthetic") for i in src_items)):
+                continue
             if cool > now:
                 down.append(name)
             elif now - float(st.get("last_ok") or 0.0) < 300.0:
@@ -1447,10 +1450,16 @@ class NewsSystem:
             last_err = str(st.get("last_error") or "")
             if cool > now:
                 state = "backing off"
-            elif age is not None and age < 300.0:
-                state = "live"
+            elif name.lower() == "seed":
+                state = "seed"
             elif errs > 0 and last_ok <= 0:
                 state = "rate_limited" if "429" in last_err else "error"
+            elif any(it.get("source") == name for it in self.items) and all(
+                it.get("synthetic") for it in self.items if it.get("source") == name
+            ):
+                state = "sim"
+            elif age is not None and age < 300.0:
+                state = "live"
             else:
                 state = "idle"
             out.append({

@@ -8535,3 +8535,42 @@ function renderVenueBridge(h) {
     setTimeout(() => { b.textContent = "⟳ BRAIN"; }, 1500);
   });
 })();
+
+
+// [report-export] Android-safe Blob + direct-URL fallback download handlers.
+async function _downloadReport(fmt, runFresh = false) {
+  const sym = (typeof S !== "undefined" && S.sym) ? S.sym : "BTC";
+  const tf = (typeof S !== "undefined" && S.tf) ? S.tf : "tf1";
+  const stEl = $("#export-status");
+  if (stEl) stEl.textContent = runFresh ? "running analyse…" : "generating…";
+  const url = runFresh
+    ? `/api/report/run-and-export?asset=${encodeURIComponent(sym)}&tf=${encodeURIComponent(tf)}&scope=asset&format=${encodeURIComponent(fmt)}&wait_s=90`
+    : `/api/report/export?asset=${encodeURIComponent(sym)}&tf=${encodeURIComponent(tf)}&scope=asset&format=${encodeURIComponent(fmt)}`;
+  try {
+    const r = await fetch(url, { method: runFresh ? "POST" : "GET" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const cd = r.headers.get("content-disposition") || "";
+    const m = cd.match(/filename="([^"]+)"/);
+    const fname = m ? m[1] : `p11_report_${sym}_${tf}.${fmt}`;
+    const blob = await r.blob();
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objUrl;
+    a.download = fname;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(objUrl); }, 2500);
+    if (stEl) stEl.textContent = `downloaded ${fname}`;
+    toast(`Report downloaded: ${fname}`, "ok");
+  } catch (e) {
+    if (stEl) stEl.textContent = "failed: " + e.message;
+    toast("Report export failed: " + e.message, "err");
+  }
+}
+(() => {
+  const bind = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
+  bind("#btn-report-top", () => _downloadReport("md", false));
+  bind("#btn-export-md", () => _downloadReport("md", false));
+  bind("#btn-export-json", () => _downloadReport("json", false));
+  bind("#btn-export-run", () => _downloadReport("md", true));
+})();

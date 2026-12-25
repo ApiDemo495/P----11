@@ -55,3 +55,4 @@ models/
 data/market_store/
 data/connectome/
 data/paper_book.db*
+data/reports/
