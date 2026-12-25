@@ -85,12 +85,14 @@ def candle_tape_integrity(
         max_age_s = max(180.0, bucket_minutes * 120.0)
         if last_t > now + 5.0:
             reasons.append("future-candles")
-        if age_s > max_age_s:
+        if age_s > max_age_s and family != "archive":
             reasons.append("stale-candles")
-        if live > 0 and last_close > 0:
-            delta_bps = abs(last_close - live) / live * 10_000.0
-            if delta_bps > OK_BPS:
-                reasons.append("quote-candle-desync")
+        if live > 0 and last_close > 0 and math.isfinite(live) and math.isfinite(last_close):
+            raw_delta = abs(last_close - live) / live * 10_000.0
+            if math.isfinite(raw_delta):
+                delta_bps = raw_delta
+                if delta_bps > OK_BPS:
+                    reasons.append("quote-candle-desync")
         for prev, curr in zip(normalized, normalized[1:]):
             prev_t, _, _, _, prev_close = prev
             curr_t, o, h, low, close = curr
@@ -112,10 +114,10 @@ def candle_tape_integrity(
         "live_price": live,
         "last_bar_close": last_close,
         "last_bar_t": last_t,
-        "bar_age_s": round(age_s, 1) if age_s is not None else None,
-        "delta_bps": round(delta_bps, 2) if delta_bps is not None else None,
+        "bar_age_s": round(age_s, 1) if age_s is not None and math.isfinite(age_s) else None,
+        "delta_bps": round(delta_bps, 2) if delta_bps is not None and math.isfinite(delta_bps) else None,
         "history_jump_bps": (round(max_jump_bps, 2)
-                             if len(normalized) >= 2 else None),
+                             if len(normalized) >= 2 and math.isfinite(max_jump_bps) else None),
         "jump_limit_bps": round(MAX_BAR_JUMP_BPS * math.sqrt(bucket_minutes), 2),
     }
 
@@ -160,6 +162,7 @@ def link_report(feed, symbol: str, now: float | None = None) -> dict[str, Any]:
     if isinstance(sec_map, dict):
         sec_px = sec_map.get(symbol)
     sec_venue = getattr(feed, "secondary_venue", None)
+    fstats = feed.stats() if callable(getattr(feed, "stats", None)) else {}
     return {
         "symbol": symbol,
         **integrity,
@@ -171,6 +174,12 @@ def link_report(feed, symbol: str, now: float | None = None) -> dict[str, Any]:
         "source_mix_ok": source_mix_ok,
         "source": getattr(feed, "source", "?"),
         "mode": mode,
+        "data_mode": fstats.get("data_mode") or mode,
+        "active_venue": fstats.get("active_venue"),
+        "active_source": fstats.get("active_source") or getattr(feed, "source", None),
+        "transport": fstats.get("transport"),
+        "provenance_ok": bool(source_mix_ok and fstats.get("provenance_ok", True)),
+        "provenance_reason": fstats.get("provenance_reason"),
         "cross_venue_bps": cross_venue_delta_bps(live if live > 0 else None, sec_px),
         "secondary_venue": sec_venue,
     }

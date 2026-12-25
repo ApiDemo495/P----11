@@ -1773,7 +1773,7 @@ def run_self_audit(report: dict,
     if age is None:
         age = _num(fs.get("last_delivery_age_s"))
     fresh = age is not None and age <= 60
-    is_live = mode == "LIVE"
+    is_live = mode in ("LIVE", "LIVE_WS", "LIVE_REST")
     ev3 = {"data_mode": mode, "simulated": simulated,
            "provider": provider, "tick_age_s": age, "fresh<=60s": fresh}
     if is_live:

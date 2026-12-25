@@ -77,6 +77,7 @@ def _quiet(feed, monkeypatch):
     monkeypatch.setattr(feed, "_fapi_loop", _idle)
     monkeypatch.setattr(feed, "_forceorder_loop", _idle)
     monkeypatch.setattr(feed, "_binance_ws_loop", _idle)
+    monkeypatch.setattr(feed, "_binance_rest_poll_loop", _idle)
     monkeypatch.setattr(feed_module, "BACKFILL_BARS", 60)   # fast bootstrap
     monkeypatch.setattr(feed_module, "FEED_MODE", "auto")
     # start() spawns a background _try_binance_once — park it so tests can
@@ -151,7 +152,7 @@ def test_sim_to_live_switch_one_drop_recovery_no_stale_connected_reason(
         run_sync(feed._try_real())
         assert feed.mode == "binance"
         st1 = feed.stats()
-        assert st1["data_mode"] == "LIVE", st1["data_mode_reason"]
+        assert st1["data_mode"] in ("LIVE_WS", "LIVE_REST"), st1["data_mode_reason"]
         assert st1["provider"] is not None
         assert st1["real_attempts"] >= 1, "successes count as attempts too"
         assert st1["real_attempts_ok"] >= 1
@@ -183,7 +184,7 @@ def test_sim_to_live_switch_one_drop_recovery_no_stale_connected_reason(
         run_sync(feed._reconcile_pass())
         st3 = feed.stats()
         assert probes["ok"] == 9, "the venue table must read 9/9 OK"
-        assert feed.mode == "binance" and st3["data_mode"] == "LIVE"
+        assert feed.mode == "binance" and st3["data_mode"] in ("LIVE_WS", "LIVE_REST")
         assert stream["started"] is True, "recovery restarts the stream"
         assert st3["bars_sim"] == 0, "recovery wipe is atomic too"
         assert st3["real_reason"] is None
@@ -195,19 +196,21 @@ def test_sim_to_live_switch_one_drop_recovery_no_stale_connected_reason(
 
 
 # ──────────────────────────────────────────────────────────────────────
-# 2. the five data_mode transitions + the LIVE invariant
+# 2. the canonical data_mode transitions + the LIVE invariant
 # ──────────────────────────────────────────────────────────────────────
 def test_data_mode_five_transitions_and_live_invariant(monkeypatch):
-    assert set(DATA_MODES) == {"LIVE", "CONNECTING", "CACHED_ARCHIVE",
-                               "SIM_OPT_IN", "OFFLINE"}
+    assert set(DATA_MODES) == {"LIVE_WS", "LIVE_REST", "CONNECTING",
+                               "CACHED_ARCHIVE", "SIM_OPT_IN", "OFFLINE"}
     feed = MarketFeed()
 
     # LIVE — fresh real ticks AND a named venue
     feed.mode = "binance"
     feed.provider = "binance"
+    feed.source = "binance-rest"
     feed.last_real_delivery = time.time()
+    feed.last_rest_delivery = feed.last_real_delivery
     dm = feed.data_mode_state()
-    assert dm["mode"] == "LIVE" and dm["venue"] == "binance"
+    assert dm["mode"] == "LIVE_REST" and dm["venue"] == "binance"
     assert "real feed connected" in dm["reason"]
 
     # CONNECTING — adopted but the ticks are stale (a ping may never be LIVE)
@@ -258,7 +261,7 @@ def test_data_mode_five_transitions_and_live_invariant(monkeypatch):
         feed.provider = provider
         feed.last_real_delivery = age
         dm = feed.data_mode_state()
-        if dm["mode"] == "LIVE":
+        if dm["mode"] in ("LIVE_WS", "LIVE_REST"):
             assert "real feed connected" in dm["reason"]
             assert dm["venue"] and age > 0
         else:
@@ -396,7 +399,7 @@ def test_manual_retry_button_backfills_streams_and_resets_backoff(
         assert out["ok"] is True, out
         assert feed.mode == "binance"
         st = feed.stats()
-        assert st["data_mode"] == "LIVE"
+        assert st["data_mode"] in ("LIVE_WS", "LIVE_REST")
         assert st["bars_sim"] == 0
         assert feed._backoff_step == 0, "manual retry resets the ladder"
         assert feed._real_attempts >= 1 and feed._real_attempts_ok >= 1
@@ -548,7 +551,7 @@ def test_cached_archive_boot_then_live_handover_wipes_bars_atomically(
         # handover to LIVE: wipe is atomic, never stitched
         run_sync(feed._try_real())
         st2 = feed.stats()
-        assert feed.mode == "binance" and st2["data_mode"] == "LIVE"
+        assert feed.mode == "binance" and st2["data_mode"] in ("LIVE_WS", "LIVE_REST")
         assert st2["bars_sim"] == 0
         assert set(_src_families(feed)) == {"binance"}, (
             "archive bars are dropped, real bars replace them atomically")

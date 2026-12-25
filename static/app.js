@@ -159,8 +159,43 @@ const num = (v, d = 2) => {
   const n = Number(v);
   return Number.isFinite(n) ? n.toFixed(d) : "—";
 };
-const px = v => v >= 1000 ? Number(v).toLocaleString("en-US", { maximumFractionDigits: 0 })
-  : v >= 10 ? Number(v).toFixed(2) : Number(v).toFixed(4);
+const px = v => {
+  if (v == null || v === "") return "—";
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return "—";
+  return n >= 1000 ? n.toLocaleString("en-US", { maximumFractionDigits: 0 })
+    : n >= 10 ? n.toFixed(2) : n.toFixed(4);
+};
+function canonicalFeedState(f) {
+  const obj = (f && typeof f === "object") ? f : {};
+  const dm = String(obj.data_mode || (obj.simulated ? "SIM_OPT_IN" : "OFFLINE"));
+  const isLive = dm === "LIVE" || dm === "LIVE_WS" || dm === "LIVE_REST";
+  const venue = obj.active_venue || obj.provider || obj.active_source || "";
+  const transport = obj.transport || (dm === "LIVE_WS" ? "ws" : dm === "LIVE_REST" ? "rest" : "");
+  const age = obj.age_s ?? obj.real_age_s ?? obj.last_delivery_age_s ?? null;
+  const freshAge = (age != null && Number.isFinite(Number(age))) ? Math.max(0, Math.round(Number(age))) : null;
+  const label = dm === "LIVE_WS"
+    ? `● LIVE WS${venue ? ` · ${venue}` : ""}`
+    : dm === "LIVE_REST"
+    ? `● LIVE REST${venue ? ` · ${venue}` : ""}`
+    : dm === "LIVE"
+    ? `● LIVE${venue ? ` · ${venue}` : ""}`
+    : dm === "CACHED_ARCHIVE"
+    ? `● ARCHIVE${venue ? ` · ${venue}` : ""}`
+    : dm === "CONNECTING"
+    ? `○ CONNECTING${venue ? ` · ${venue}` : ""}`
+    : dm === "SIM_OPT_IN"
+    ? "⚠ SIMULATED TAPE"
+    : "✖ OFFLINE — NO LIVE VENUE";
+  const cls = isLive ? "live"
+    : dm === "SIM_OPT_IN" ? "sim"
+    : (dm === "CACHED_ARCHIVE" || dm === "CONNECTING") ? "stale"
+    : "offline";
+  const color = isLive ? "var(--green)"
+    : dm === "OFFLINE" ? "var(--red, #e55353)"
+    : "#e6b93d";
+  return { dm, isLive, venue, transport, age: freshAge, label, cls, color, reason: obj.data_mode_reason || obj.real_reason || "" };
+}
 function toast(msg, kind = "") {
   const t = document.createElement("div");
   t.className = "toast " + kind; t.textContent = msg;
@@ -690,14 +725,18 @@ function drawOwnChart() {
   const tapeLast = tapeArr[tapeArr.length - 1];
   // the 1 Hz tick stream is the live price truth; snapshot is fallback only.
   const liveP = (S.prices?.[S.symbol] > 0) ? S.prices[S.symbol] : a.price;
-  const desync = (tapeLast && liveP > 0)
-    ? Math.abs(tapeLast.close - liveP) / liveP : Infinity;
-  const stalled = tapeLast && (now - tapeLast.time) > 2 * bucket0;
-  const reasons = [];
+  const _liveN = Number(liveP);
+  const desync = (tapeLast && _liveN > 0 && Number.isFinite(_liveN)
+                  && Number.isFinite(Number(tapeLast.close)) && Number(tapeLast.close) > 0)
+    ? Math.abs(Number(tapeLast.close) - _liveN) / _liveN : null;
   const family = S.tfBarsFamily || "unknown";
   const mode = S.tfBarsMode || "unknown";
+  const isArch = family === "archive";
+  const stalled = !isArch && tapeLast && (now - tapeLast.time) > 2 * bucket0;
+  const reasons = [];
   const integrity = S.tfBarsIntegrity;
-  if (!(family === "binance" || family === "sim") || family !== mode)
+  const modeFamily = (mode === "binance" || mode === "archive" || mode === "sim") ? mode : "unknown";
+  if (!(family === "binance" || family === "sim" || family === "archive") || family !== modeFamily)
     reasons.push("unknown/mismatched feed provenance");
   if (!integrity || integrity.ok !== true)
     reasons.push(integrity?.reasons?.length
@@ -708,12 +747,12 @@ function drawOwnChart() {
     reasons.push(`${S.tfBarsForeign} foreign/unknown server candles`);
   if (!tapeLast) reasons.push("no active-source candles");
   if (!(liveP > 0)) reasons.push("live quote unavailable");
-  if (tapeLast && liveP > 0 && desync * 10000 > 20)
+  if (desync !== null && Number.isFinite(desync) && desync * 10000 > 20)
     reasons.push(`quote/candle mismatch ${Math.round(desync * 10000)} bps`);
-  if (tapeLast && (now - tapeLast.time) > Math.max(180, 2 * bucket0))
+  if (!isArch && tapeLast && (now - tapeLast.time) > Math.max(180, 2 * bucket0))
     reasons.push(`last candle ${Math.round(now - tapeLast.time)}s old`);
-  if (desync > 0.002 || stalled) {
-    if (Date.now() - (S._desyncAt || 0) > 5000) {   // rebuild at most 1/5s
+  if (!isArch && ((desync !== null && desync > 0.002) || stalled)) {
+    if (Date.now() - (S._desyncAt || 0) > 15000) {   // rebuild at most 1/15s
       S._desyncAt = Date.now(); Own.key = "";
       loadCandles().catch(() => {});
     }
@@ -723,11 +762,13 @@ function drawOwnChart() {
     + (S.snap.feed.real_reason ? ` (${S.snap.feed.real_reason})` : ""));
   if (reasons.length)
     notes.push(`UNTRUSTED TAPE — ${reasons.join("; ")}; candles hidden`);
-  if (desync > 0.002)
+  if (desync !== null && Number.isFinite(desync) && desync > 0.002)
     notes.push(`CHART DESYNC ${(desync * 100).toFixed(1)}% — candles hidden, refetching`);
   if (stalled) notes.push("live bar stalled — refetching");
-  if (!reasons.length && !stalled && age != null && age > 15)
+  if (!isArch && !reasons.length && !stalled && age != null && age > 15)
     notes.push(`stale — last print ${Math.round(age)}s ago`);
+  if (isArch && !reasons.length && tapeLast)
+    notes.push(`ARCHIVE bars — last bar ${new Date(tapeLast.time * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC (not live ticks)`);
   inst.stale.textContent = notes.join(" · ");
   inst.stale.style.display = notes.length ? "block" : "none";
   if (reasons.length) {
@@ -3603,8 +3644,13 @@ function renderRail() {
     const el = $("#ap-" + sym); if (el) el.textContent = px(pr);
     const ch = $("#ac-" + sym);
     if (ch) {
-      ch.textContent = `${d.window_change_pct >= 0 ? "+" : ""}${fmt(d.window_change_pct, 2)}%`;
-      ch.className = "chg " + (d.window_change_pct >= 0 ? "up" : "down");
+      if (Number(pr) > 0 && d.window_change_pct != null && Number.isFinite(Number(d.window_change_pct))) {
+        ch.textContent = `${d.window_change_pct >= 0 ? "+" : ""}${fmt(d.window_change_pct, 2)}%`;
+        ch.className = "chg " + (d.window_change_pct >= 0 ? "up" : "down");
+      } else {
+        ch.textContent = "—";
+        ch.className = "chg dim";
+      }
     }
   });
   const g = S.snap?.grc || {};
@@ -3612,22 +3658,30 @@ function renderRail() {
   $("#rs-next").textContent = g.seconds_to_next != null
     ? `${Math.floor(g.seconds_to_next / 60)}m ${Math.floor(g.seconds_to_next % 60)}s` : "—";
   $("#rs-phase").textContent = (S.snap?.phase || "—").toUpperCase();
-  // The engine publishes mode "binance" | "sim" (see app/feed.py) — it has
-  // NEVER published "live". Comparing against "live" made a real Binance
-  // tape print "SIM (regime-switching)" in the rail, and the status chip
-  // below (chips.feed === "live") made the dashboard chip read "SIM FEED"
-  // on a live tape. Both now compare against "binance" and fall back to the
-  // snapshot's own `feed.simulated` flag when the per-asset mode is absent.
-  const _feedMode = a[BTC_MODE()]?.mode || S.snap?.feed?.mode || "unknown";
-  const _sim = (typeof S.snap?.feed?.simulated === "boolean")
-    ? S.snap.feed.simulated : _feedMode !== "binance";
-  $("#feed-mode").textContent = _sim
-    ? `SIM (regime-switching)${S.snap?.feed?.real_error ? " — exchange unreachable" : ""}`
-    : "LIVE (Binance)";
+  const _cfs = canonicalFeedState(S.snap?.feed || {});
+  const _fmEl = $("#feed-mode");
+  if (_fmEl) {
+    _fmEl.textContent = _cfs.dm === "LIVE_WS"
+      ? `LIVE WS (${_cfs.venue || "venue"})`
+      : _cfs.dm === "LIVE_REST"
+      ? `LIVE REST (${_cfs.venue || "venue"})`
+      : _cfs.dm === "LIVE"
+      ? `LIVE (${_cfs.venue || "venue"})`
+      : _cfs.dm === "CACHED_ARCHIVE"
+      ? `ARCHIVE (${_cfs.venue || "disk"})`
+      : _cfs.dm === "CONNECTING"
+      ? "CONNECTING…"
+      : _cfs.dm === "SIM_OPT_IN"
+      ? "SIM (opt-in)"
+      : "OFFLINE — no live venue";
+  }
   const led = (id, on, warn) => {
     const e = $(id); if (e) e.className = "led " + (warn ? "warn" : on ? "on" : "off");
   };
-  led("#led-stream", S.lastMsgAt && Date.now() - S.lastMsgAt < 5000);
+  const _streamLive = (_cfs.isLive && (_cfs.age == null || _cfs.age <= 15))
+    || (S.lastMsgAt && Date.now() - S.lastMsgAt < 10000 && _cfs.dm !== "OFFLINE");
+  const _streamWarn = !_streamLive && (_cfs.dm === "CACHED_ARCHIVE" || _cfs.dm === "CONNECTING" || _cfs.isLive);
+  led("#led-stream", _streamLive, _streamWarn);
   led("#led-learn", true, S.snap?.learning?.high_alert);
   // brain connection — same component the brain tab shows, mirrored here
   // so the dashboard can never say "nothing" while the brain is green
@@ -3721,7 +3775,7 @@ function renderRail() {
       bchip.classList.add("live");
     }
   } catch (e) { /* chip optional */ }
-  led("#led-agent", (S.snap?.agents?.slots || []).some(s => s.status === "connected"));
+  led("#led-agent", (S.snap?.agents?.slots || []).some(s => s.status === "connected") || S.snap?.chips?.local_model === "on");
   const chip = $("#mode-chip");
   const mode = S.snap?.agents?.mode || "drosophila";
   chip.textContent = mode === "drosophila" ? "DROSOPHILA" : mode === "local" ? "LOCAL MODEL" : "CLOUD";
@@ -7626,10 +7680,10 @@ async function loadPriceAction() {
     const src = r.sources || {};
     // 2026-12 mandate: the sources line never implies live venues when
     // data_mode is not LIVE — non-live reads its own honest text.
-    const _dm = S.snap?.feed?.data_mode
-      || (S.feedSimulated || (r.tape && r.tape.simulated) ? "SIM_OPT_IN" : "LIVE");
+    const _paCfs = canonicalFeedState(S.snap?.feed || {});
+    const _dm = _paCfs.dm;
     const _paSrc = document.getElementById("pa-src");
-    if (_paSrc) _paSrc.textContent = _dm === "LIVE"
+    if (_paSrc) _paSrc.textContent = _paCfs.isLive
       ? `sources: ${src.a || ""} · ${src.b || ""}` +
         (src.agreement ? ` · ${paAgreementText(src.agreement)}` : "")
       : `data mode ${_dm} — computed on the ${_dm === "SIM_OPT_IN" ? "simulated" : _dm === "CACHED_ARCHIVE" ? "cached-archive" : "non-live"} tape, not live venues`;
@@ -7856,22 +7910,13 @@ setInterval(() => {
       const _sp = $("#src-pill");
       S.feedSimulated = !!_fs.simulated;
       if (_sp) {
-        // Block 1: authoritative data_mode (5 states) — never a boolean.
-        const _dm = _fs.data_mode || (_fs.simulated ? "SIM_OPT_IN" : "LIVE");
-        const _live = _dm === "LIVE";
-        const _age = _fs.last_delivery_age_s;
-        const _dmText = {
-          LIVE: "● LIVE MARKET",
-          CONNECTING: "◐ CONNECTING",
-          CACHED_ARCHIVE: "▣ CACHED ARCHIVE",
-          SIM_OPT_IN: "◐ SIM TAPE",
-          OFFLINE: "✖ OFFLINE",
-        }[_dm] || _dm;
-        _sp.textContent = _dmText
-          + (_age != null ? ` · ${Math.round(_age)}s latency` : "");
-        _sp.className = "feed-chip" + (_live ? " live" : "");
-        _sp.style.color = _live ? "var(--green)" : "#e6b93d";
-        _sp.title = (_fs.data_mode_reason
+        const _sc = canonicalFeedState(_fs);
+        const _ageTxt = (_sc.age != null && _sc.dm !== "CACHED_ARCHIVE")
+          ? ` · ${_sc.age}s` : "";
+        _sp.textContent = _sc.label + _ageTxt;
+        _sp.className = "feed-chip" + (_sc.isLive ? " live" : _sc.dm === "OFFLINE" ? " offline" : "");
+        _sp.style.color = _sc.color;
+        _sp.title = (_sc.reason
           || _fs.real_reason
           || "tape state unknown — see /api/health feed_stats")
           + (_fs.sim_anchor_src ? "\nSIM anchors: " + Object.entries(_fs.sim_anchor_src)
@@ -8201,54 +8246,37 @@ function applySnapshot(snap) {
   const fchip = $("#feed-chip");
   if (fchip && snap.feed) {
     const f = snap.feed;
-    // Block 1: the chip is driven by the authoritative data_mode — LIVE
-    // needs real fresh ticks; CONNECTING/CACHED_ARCHIVE/SIM_OPT_IN/OFFLINE
-    // each show their own label, never a bare "simulated" or a fake live.
-    const dm = f.data_mode || (f.simulated ? "SIM_OPT_IN" : "LIVE");
-    const dmText = {
-      LIVE: f.label || "live tape",
-      CONNECTING: "◐ CONNECTING",
-      CACHED_ARCHIVE: "▣ CACHED ARCHIVE",
-      SIM_OPT_IN: "⚠ SIMULATED TAPE",
-      OFFLINE: "✖ OFFLINE — NO LIVE VENUE",
-    }[dm] || String(dm);
-    fchip.textContent = dmText;
-    fchip.className = "feed-chip " + (dm === "LIVE"
-      ? (f.stale ? "stale" : "live")
-      : dm === "SIM_OPT_IN" ? "sim"
-      : f.stale ? "stale" : "");
-    // "simulated" alone reads as a setting. The chip says WHY the real feed is
-    // not in use, because the honest answer is usually "this host cannot reach
-    // the exchange" and the user deserves to see the attempt and its error.
+    const _fc = canonicalFeedState(f);
+    const dm = f.data_mode || _fc.dm;
+    fchip.textContent = _fc.label + (_fc.age != null && _fc.dm !== "CACHED_ARCHIVE" ? ` · ${_fc.age}s` : "");
+    fchip.className = "feed-chip " + _fc.cls;
     fchip.dataset.mode = dm;
-    fchip.title = `data_mode ${dm} · source ${f.source} · last delivery ${f.last_delivery_age_s ?? "?"}s ago · ${f.updates} updates · ${f.switches} family switches`
+    fchip.title = `data_mode ${dm} · source ${f.active_source || f.source} · last delivery ${f.last_delivery_age_s ?? "?"}s ago · ${f.updates} updates · ${f.switches} family switches`
       + (f.real_attempts != null ? ` · real attempts ${f.real_attempts} (${f.real_attempts_ok ?? 0} ok)` : "")
       + (f.real_reason ? `\n${f.real_reason}` : "");
   }
-  // §10.3 status chips — every subsystem's honesty state, one glance.
-  // Block 1: the tape pill is driven by the authoritative data_mode (5
-  // states) and the LOCAL-MODEL pill is explicitly the LLM domain —
-  // "local error" (LLM) next to "▲ SIM FEED" (tape) was unreadable as
-  // one blob; each pill now names its domain and carries a tooltip.
   const sc = $("#status-chips");
   if (sc && snap.chips) {
     const c = snap.chips;
     const chip = (label, cls, tip) =>
       `<span class="chip ${cls}" title="${esc(tip || "")}">${label}</span>`;
     const f = snap.feed || {};
-    const dm = f.data_mode || (f.simulated ? "SIM_OPT_IN" : "LIVE");
+    const _sc2 = canonicalFeedState(f);
+    const dm = f.data_mode || _sc2.dm;
     const feedTip = f.data_mode_reason
       || "tape source from /api/feeds/diagnose";
     const dmPill = {
+      LIVE_WS: ["● LIVE FEED · WS", "chip-ok"],
+      LIVE_REST: ["● LIVE FEED · REST", "chip-ok"],
       LIVE: ["● LIVE FEED", "chip-ok"],
       CONNECTING: ["◐ CONNECTING", "chip-warn"],
       CACHED_ARCHIVE: ["▣ CACHED ARCHIVE", "chip-warn"],
       SIM_OPT_IN: ["▲ SIM FEED", "chip-warn"],
       OFFLINE: ["✖ OFFLINE — NO LIVE VENUE", "chip-warn"],
     }[dm] || [String(dm), "chip-warn"];
-    // Block 2: WS freshness pill (live/arch/stale) — the aggregated
-    // per-symbol channel state (seq/dedup/gaps/24h/429) from
-    // app/engine_ws.py via stats(). Sits on the TAPE side of the divider.
+    // Deduplicate the redundant second OFFLINE banner when #feed-chip is
+    // already showing OFFLINE — NO LIVE VENUE on the same screen.
+    const showDmChip = !(fchip && dm === "OFFLINE");
     const wsf = f.ws_freshness || {};
     const wsPill = {
       live: ["▶ WS live", "chip-ok"],
@@ -8267,10 +8295,10 @@ function applySnapshot(snap) {
       + 'title="left: market-data tape · right: local LLM model — two '
       + 'independent subsystems">│</span>';
     sc.innerHTML =
-      chip(dmPill[0], dmPill[1],
+      (showDmChip ? chip(dmPill[0], dmPill[1],
            `TAPE STATE: ${dm} — ${feedTip}`
            + (f.active_venue ? ` · venue ${f.active_venue}` : "")
-           + " · click ● LIVE FEED (top bar) to retry the real feed now") +
+           + " · click ● LIVE FEED (top bar) to retry the real feed now") : "") +
       chip(wsPill[0], wsPill[1], wsTip) +
       sep +
       chip(c.local_model === "on" ? "◆ LLM local ON"
@@ -8584,29 +8612,33 @@ function renderVenueBridge(h) {
   const rows = mv.rows || {};
   const names = Object.keys(rows);
   const best = mv.best_live && rows[mv.best_live] ? mv.best_live : null;
+  const fs = h.feed_stats || S.snap?.feed || {};
+  const cfs = canonicalFeedState(fs);
   const badge = $("#live-feed-badge");
   const sum = $("#venue-bridge-sum");
   const banner = $("#offline-banner");
   if (badge) {
-    badge.textContent = best ? `● LIVE · ${rows[best].label || best}`
-      : names.length ? "○ OFFLINE · SIM" : "○ FEED …";
-    badge.className = "feed-chip " + (best ? "live" : names.length ? "sim" : "");
+    // Single source of truth: badge reflects actual tape data_mode, NEVER
+    // just whether a venue ping answered HTTP 200.
+    badge.textContent = cfs.label;
+    badge.className = "feed-chip " + cfs.cls;
+    badge.style.color = cfs.color;
+    badge.title = cfs.reason || (best ? `probe ok: ${best}` : "no live venue");
   }
-  // the summary used to read "● LIVE FEED — probing venues…" for the whole
-  // first 15 s and then "● LIVE FEED — no venue reachable" — still claiming
-  // LIVE FEED while every venue failed. Say what was measured: how many
-  // venues probed, how many failed, their codes, and how long ago.
   const _bad = names.filter(n => !rows[n].ok);
   const _codes = [...new Set(_bad.map(n => String(rows[n].http_status ?? "?")))];
   const _age = mv.age_s != null ? ` · probed ${Math.round(mv.age_s)}s ago` : "";
-  if (sum) sum.textContent = best
-    ? `● LIVE FEED — LIVE · ${rows[best].label || best}${_age}`
+  const _probeNote = best
+    ? `probe ${rows[best].label || best} ok${_age}`
     : names.length
-      ? `○ NO LIVE VENUE — ${_bad.length}/${names.length} probes failed (${
+      ? `${_bad.length}/${names.length} probes failed (${
           (rows[names[0]] && rows[names[0]].error) || "unreachable"
-        }${_codes.length ? ` · HTTP ${_codes.join("/")}` : ""}) · SIM tape${_age}`
-      : `◐ FEED — probing venues…${mv.refreshing ? " (in flight)" : ""}${_age}`;
-  if (sum) sum.style.color = best ? "" : "var(--amber, #e6b93d)";
+        }${_codes.length ? ` · HTTP ${_codes.join("/")}` : ""})${_age}`
+      : `probing venues…${mv.refreshing ? " (in flight)" : ""}${_age}`;
+  if (sum) {
+    sum.textContent = `${cfs.label} · ${_probeNote}`;
+    sum.style.color = cfs.isLive ? "var(--green)" : cfs.color;
+  }
   const tb = $("#venue-table tbody");
   if (tb) tb.innerHTML = names.map(n => {
     const r = rows[n];
@@ -8618,10 +8650,10 @@ function renderVenueBridge(h) {
   if (banner) {
     const failed = names.filter(n => !rows[n].ok)
       .map(n => `${rows[n].label || n} ${rows[n].http_status ?? "?"}`);
-    const offline = names.length > 0 && !best;
-    banner.hidden = !offline;
-    if (offline) {
-      banner.textContent = "Offline/geo-blocked — synthetic prices (not live market)"
+    const showOffline = !cfs.isLive && cfs.dm === "OFFLINE" && names.length > 0 && !best;
+    banner.hidden = !showOffline;
+    if (showOffline) {
+      banner.textContent = "Offline/geo-blocked — no live venue (no fake prices)"
         + " · failed: " + failed.join(", ")
         + " · hint: set P11_MARKET_PROXY_URL or HTTPS_PROXY";
     }
@@ -8631,29 +8663,23 @@ function renderVenueBridge(h) {
 // [binance-header-btn] discoverable exchange entry point in the header.
 (() => {
   const b = $("#btn-binance"); if (!b) return;
-  // The MARKETS tape and Binance EXECUTION are two different things, and the
-  // old button only ever opened the execution settings — while the tape chip
-  // said "SIMULATED" with no way to do anything about it. Clicking now tries
-  // the real market feed first (measured, and it reports the error verbatim),
-  // and offers execution settings after.
   b.addEventListener("click", async () => {
     const was = b.textContent;
     b.disabled = true; b.textContent = "⌛ CONNECTING REAL FEED…";
     try {
       const r = await api("/api/feeds/connect", { method: "POST" });
-      const dmNow = r.feed && (r.feed.data_mode
-        || (r.feed.simulated ? "SIM_OPT_IN" : "LIVE"));
-      if (r.ok && (r.mode === "binance" || dmNow === "LIVE")) {
+      const cfs = canonicalFeedState(r.feed || {});
+      const dmNow = cfs.dm;
+      if (r.ok && (r.mode === "binance" || cfs.isLive)) {
         toast(`real tape adopted — ${r.detail || r.source || "exchange"}`, "ok");
+        api("/api/snapshot").then(applySnapshot).catch(() => {});
+        loadCandles().catch(() => {});
         refreshActiveView(true);
       } else {
         toast("real feed unavailable — " + (r.error || r.detail || "unknown") +
               " · data_mode: " + (dmNow || r.mode || "?") +
               " · the tape keeps its honest label", "warn");
       }
-      // execution settings stay reachable regardless
-      document.querySelector('.tab[data-t="settings"]')?.click();
-      setTimeout(() => $("#trade-enable")?.scrollIntoView({behavior:"smooth", block:"center"}), 250);
     } catch (e) {
       toast("connect real feed: " + e.message, "err");
     } finally {

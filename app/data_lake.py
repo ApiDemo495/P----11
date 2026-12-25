@@ -211,6 +211,7 @@ def connect(path: str | None = None) -> sqlite3.Connection:
         os.makedirs(os.path.dirname(p), exist_ok=True)
     conn = sqlite3.connect(p, timeout=30.0, check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA synchronous=NORMAL")
     ensure_schema(conn)
     return conn

@@ -1105,7 +1105,7 @@ def system_status() -> JSONResponse:
         bars = len(st.closes)
         dm = eng.feed.data_mode_state()
         mode = dm["mode"]
-        live = mode == "LIVE"
+        live = mode in ("LIVE", "LIVE_WS", "LIVE_REST")
         # ok:true ONLY for a live real tape or a full cached archive — a
         # simulated or empty tape is never a healthy "ok" row.
         ok = live or (mode == "CACHED_ARCHIVE" and bars >= 30)
@@ -1324,6 +1324,10 @@ async def data_status() -> JSONResponse:
     from . import data_lake
     payload = data_lake.status_payload()
     payload["ingest"] = dict(_ingest_job)
+    try:
+        payload["feed"] = engine.feed.stats()
+    except Exception:
+        payload["feed"] = {}
     return JSONResponse(payload)
 
 
@@ -1722,8 +1726,23 @@ async def candles(symbol: str = "BTC", n: int = 180, tf: str = "tf1") -> JSONRes
          "bucket_minutes": W, "revision": revision,
          "bar_family": active_family, "excluded_foreign_bars": foreign_bars,
          "integrity": integrity,
-         "feed": {"mode": fstats.get("mode"), "source": fstats.get("source"),
-                  "switches": fstats.get("switches")},
+         "feed": {
+             "mode": fstats.get("mode"),
+             "data_mode": fstats.get("data_mode"),
+             "data_mode_reason": fstats.get("data_mode_reason"),
+             "active_venue": fstats.get("active_venue"),
+             "active_source": fstats.get("active_source"),
+             "transport": fstats.get("transport"),
+             "quote_ts": fstats.get("quote_ts"),
+             "last_candle_ts": fstats.get("last_candle_ts"),
+             "age_s": fstats.get("age_s"),
+             "bar_count": fstats.get("bar_count"),
+             "provenance_ok": fstats.get("provenance_ok"),
+             "provenance_reason": fstats.get("provenance_reason"),
+             "source": fstats.get("source"),
+             "switches": fstats.get("switches"),
+             "simulated": fstats.get("simulated"),
+         },
          "bars": bars},
         headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 

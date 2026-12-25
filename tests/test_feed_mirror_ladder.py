@@ -147,7 +147,7 @@ def test_revive_probe_reaches_past_a_dead_binance(monkeypatch):
 
     monkeypatch.setattr(feed_module.httpx, "AsyncClient", Client)
     assert run_sync(feed._probe_real()) is True
-    assert seen[0].startswith("https://data-stream.binance.vision")
+    assert seen[0].startswith("https://data-api.binance.vision")
     assert any("api.binance.com" in u for u in seen)
     assert any("api.bybit.com" in u for u in seen)
 

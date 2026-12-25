@@ -130,7 +130,7 @@ def test_rust_core_ships_the_trailing_ratchet():
 
 def test_feed_is_vision_first_with_rest_fallback():
     from app import feed
-    assert feed.BINANCE_REST_VISION == "https://data-stream.binance.vision"
+    assert feed.BINANCE_REST_VISION == "https://data-api.binance.vision"
     src = _read("app/feed.py")
     assert "BINANCE_REST_VISION, BINANCE_REST" in src   # vision primary
 
