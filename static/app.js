@@ -5639,7 +5639,7 @@ async function loadBrains() {
           .join(" · ") || "—";
         const dop = fw.dopamine || {};
         const fo = fw.formulas || {};
-        const _nCh = (an?.channel_matrix?.matrix?.length) || (bst?.channel_map?.length) || 39;
+        const _nCh = (an?.channel_matrix?.matrix?.length) || 39;
         wx.innerHTML = `
           <div class="logic" style="line-height:1.7">
             <b>1 · Projection (ch1–ch${_nCh}, matches the heatmap rows)</b> — each formula's signed value is written onto its ON/OFF antennal-lobe channels (685 ALPNs, sorted groups). Dominant inputs now: <b>${esc(topIn)}</b><br/>
