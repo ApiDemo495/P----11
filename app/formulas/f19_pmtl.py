@@ -1,22 +1,19 @@
 """Individual formula module: F19_PMTL."""
 from __future__ import annotations
-import numpy as np
+
 import math
+
+import numpy as np
+
 from ._helpers import (
-    abs_changes,
-    clamp,
-    ema,
-    linear_slope,
-    mean,
-    median,
     pct_returns,
     safe_tanh,
     sign,
-    std_pop,
 )
-from ..config import HIST_SA, HIST_STD_R
+
 EPS = 1e-12
 from ..regime import classify_regime  # noqa: F401  (re-export)
+
 
 def f19_pmtl(ctx) -> float:
     W_eff = ctx.W_eff
@@ -42,8 +39,12 @@ def f19_pmtl(ctx) -> float:
         # "value at the last time <= ts" = one searchsorted; computed here in
         # NumPy. Unsorted input keeps the original loop (same results).
         _cap = max(256, len(T) * 4)
-        _times_in = times[-_cap:] if len(times) > _cap else times
-        _prices_in = prices[-_cap:] if len(prices) > _cap else prices
+        if len(times) > _cap and times[-_cap] <= T[0] and times[-1] >= T[-1]:
+            _times_in = times[-_cap:]
+            _prices_in = prices[-_cap:]
+        else:
+            _times_in = times
+            _prices_in = prices
         _t_arr = np.asarray(_times_in, dtype=np.int64)
         _sorted_times = bool(_t_arr.size < 2
                              or np.all(_t_arr[1:] >= _t_arr[:-1]))

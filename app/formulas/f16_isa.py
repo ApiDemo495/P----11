@@ -1,22 +1,19 @@
 """Individual formula module: F16_ISA."""
 from __future__ import annotations
-import numpy as np
+
 import math
+
+from ..config import HIST_SA
 from ._helpers import (
-    abs_changes,
-    clamp,
-    ema,
-    linear_slope,
-    mean,
-    median,
     pct_returns,
     safe_tanh,
     sign,
     std_pop,
 )
-from ..config import HIST_SA, HIST_STD_R
+
 EPS = 1e-12
 from ..regime import classify_regime  # noqa: F401  (re-export)
+
 
 def f16_isa(ctx) -> float:
     W_eff = ctx.W_eff

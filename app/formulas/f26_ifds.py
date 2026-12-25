@@ -1,10 +1,17 @@
 """Individual formula module: F26_IFDS."""
 from __future__ import annotations
+
 import cmath
 import math
+
 import numpy as np
-from ._helpers import ema, linear_slope, mean, median, pct_returns, safe_tanh, sign, std_pop
-from ..config import HIST_R_ANOMALY
+
+from ._helpers import (
+    mean,
+    pct_returns,
+    safe_tanh,
+)
+
 EPS = 1e-12
 
 def f26_ifds(ctx) -> float:

@@ -1,10 +1,13 @@
 """Individual formula module: F31_CLRE."""
 from __future__ import annotations
-import cmath
-import math
-import numpy as np
-from ._helpers import ema, linear_slope, mean, median, pct_returns, safe_tanh, sign, std_pop
+
 from ..config import HIST_R_ANOMALY
+from ._helpers import (
+    mean,
+    safe_tanh,
+    sign,
+)
+
 EPS = 1e-12
 
 def _ar_fit(series: list[float], p: int) -> tuple[float, list[float]]:
@@ -124,8 +127,7 @@ def f31_clre(ctx) -> float:
         return 0.0                              # bootstrap: neutral
     r_base = hist_ring.mean()
     sigma_r = hist_ring.std()
-    if sigma_r < 1e-12:
-        sigma_r = 1e-12
+    sigma_r = max(sigma_r, 1e-12)
 
     d_retro = sign(p_forward - p_now) * sign(mean([b_ - a_ for a_, b_ in zip(act, ret)]))
     if d_retro == 0:

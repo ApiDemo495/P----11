@@ -1,8 +1,11 @@
 """Individual formula module: F42_MDC."""
 from __future__ import annotations
+
 import math
+
 EPS = 1e-12
-from ._f36_44_shared import _px, _clamp, _sma, _ret, _stdev, _diffs, _z_move, _minute_series
+from ._f36_44_shared import _clamp, _diffs, _px
+
 
 def f42_mdc(ctx) -> float:
     """F42 MDC — has the impulse already spent itself?

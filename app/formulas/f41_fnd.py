@@ -1,8 +1,11 @@
 """Individual formula module: F41_FND."""
 from __future__ import annotations
+
 import math
+
 EPS = 1e-12
-from ._f36_44_shared import _px, _clamp, _sma, _ret, _stdev, _diffs, _z_move, _minute_series
+from ._f36_44_shared import _clamp
+
 
 def f41_fnd(ctx) -> float:
     """F41 FND — who pays whom to hold this position.

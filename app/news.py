@@ -556,6 +556,8 @@ class NewsSystem:
             # Fill each configured asset's minimum independently. A random
             # asset draw could leave one symbol under-covered after 24 tries,
             # and counting `items[-1]` after a dedupe could count a stale row.
+            if _os.environ.get("P11_ALLOW_SIM", "").strip().lower() not in ("1", "true", "yes"):
+                return
             for _ in range(max(100, 20 * len(SYMBOL_ORDER))):
                 missing = [s for s in SYMBOL_ORDER if by_sym.get(s, 0) < 3]
                 if not missing:
@@ -738,6 +740,8 @@ class NewsSystem:
     # -- backup source: deterministic simulator -----------------------------
     def _sim_tick(self, now: float, force: bool = False,
                   symbol: str | None = None) -> None:
+        if _os.environ.get("P11_ALLOW_SIM", "").strip().lower() not in ("1", "true", "yes"):
+            return
         # roughly one new headline every 1.5 minutes on average (forced when
         # the feed runs thin so the News tab is never empty)
         if not force and self._rng.random() > 0.12:

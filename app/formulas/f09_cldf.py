@@ -1,28 +1,16 @@
 """Individual formula module: F09_CLDF."""
 from __future__ import annotations
-import collections
-import math
-import numpy as np
+
+from ..config import (
+    HIST_TAU,
+)
 from ._helpers import (
-    abs_changes,
-    clamp,
-    excess_kurtosis,
-    linear_slope,
     mean,
     pct_returns,
     safe_tanh,
     sign,
-    skewness,
-    std_pop,
 )
-from ..config import (
-    HIST_CWP,
-    HIST_GAMMA_MAX,
-    HIST_IDIV,
-    HIST_IRECENT_MAX,
-    HIST_SS,
-    HIST_TAU,
-)
+
 EPS = 1e-12
 _FIB_SCALES = [1, 2, 3, 5, 8, 13, 21]
 
@@ -43,7 +31,7 @@ def f09_cldf(ctx) -> float:
     acf: list[float] = []
     for k in range(1, l_max + 1):
         num = 0.0
-        for i in range(0, n - k):
+        for i in range(n - k):
             num += (r[i] - r_mean) * (r[i + k] - r_mean)
         acf.append(num / denom)
 

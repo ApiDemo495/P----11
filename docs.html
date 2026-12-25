@@ -504,7 +504,7 @@ node --check static/app.js
 <p><b>Rejected / skipped (kept this branch&#x27;s behavior):</b> 83d3 engine Hunk 1 (would drop <code>only=only</code> from <code>_recompute</code>, undoing the P19 selected-pass speedup); e6aa <code>compute_selected</code>/<code>_compute_ids</code> refactor across <code>app/formulas/__init__.py</code>, <code>app/physics.py</code>, <code>app/warmup.py</code>, <code>app/engine_analyse.py</code> (duplicates the top-5 <code>only=</code> optimization); e6aa flywire CCSv2 (this branch keeps the signed <code>tanh(bal·(1+lh_n))</code> brain contrast, pinned in <code>tests/test_flywire_brain.py</code>); raw sibling README/docs.html (regenerated below); unnamed sibling UI hunks (simTape <code>simulated</code> flag, boot-chip <code>--tabs-h</code> offset, index.html TF-copy rewording).</p>
 <p>Final gate on this tree (2026-12-21): pytest <b>1,748 passed / 0 failed / 6 skipped</b> (1,305 s); <code>ruff check .</code> <b>1,651</b> legacy findings (debt-budgeted, exit 1 by design); <code>node --check</code> on <code>static/app.js</code> + <code>static/LineChart.js</code> clean; <code>git diff --check</code> clean; fast-core ctypes parity + batch <b>23/23</b>; solo <code>:8000</code> reboot with <b>0</b> <code>/v1/models</code> 404 lines in the boot log; <code>scripts/p5_live_verify.py</code> <b>14/14</b> after the 2160 h warm replay; live lock identity verified on card + 4 explain views (identical <code>(pl-…, SELL, entry, TP, SL, 2.00:1)</code>); NEWS SIM-mode line and TOP CONTRIBUTORS present; <code>scripts/browser_check.mjs</code> 11 tabs at 390×844 with zero clipped elements, zero stuck loaders and zero page errors, screenshots visually inspected (DASH, PA, FORMULAS WHY, NEWS, MIND, DB BRAIN). The PAXG/BTC/ETH/BNB hourly tapes under <code>backtest/cache/</code> are gitignored and rehydrated with <code>scripts/fetch_binance_mirror.py</code> (GitHub mirror) whenever the workspace is rebuilt.</p>
 <h4>Data lake &amp; tape honesty (2026-12)</h4>
-<p>Real bars land in a local SQLite lake (<code>data/market_store/lake.db</code>, gitignored \u2014 never committed):</p>
+<p>Real bars land in a local SQLite lake (<code>data/market_store/lake.db</code>, gitignored — never committed):</p>
 <pre><code>
 .venv/bin/python scripts/ingest_massive_history.py --dry-run            # print the plan, write nothing
 .venv/bin/python scripts/ingest_massive_history.py --profile standard   # 3 months spot+futures (deep 12, max 36)
@@ -512,10 +512,10 @@ node --check static/app.js
 <p>Every artefact is checksum-verified with a manifest row; downloads resume</p>
 <p>and land atomically; offline runs print <code>SKIP</code> per artefact and exit 0</p>
 <p>without fabricating a bar. Caps: <code>P11_MAX_HIST_MONTHS</code>, <code>P11_DISK_CAP_GB</code></p>
-<p>(default 2 GB). The tape state is authoritative \u2014 <code>LIVE</code> only with a</p>
-<p>named venue and a real tick \u226460 s old; otherwise <code>CONNECTING</code>,</p>
+<p>(default 2 GB). The tape state is authoritative — <code>LIVE</code> only with a</p>
+<p>named venue and a real tick ≤60 s old; otherwise <code>CONNECTING</code>,</p>
 <p><code>CACHED_ARCHIVE</code>, opt-in <code>SIMULATED TAPE</code> (<code>P11_ALLOW_SIM=1</code>), or <code>OFFLINE</code></p>
-<p>(<code>GET /api/data/status</code>). Full detail: <code>API_SETUP.md</code> \u00a78.</p></article><article><h1 class="doc-title">API_SETUP.md</h1><h3>API Setup Guide</h3>
+<p>(<code>GET /api/data/status</code>). Full detail: <code>API_SETUP.md</code> §8.</p></article><article><h1 class="doc-title">API_SETUP.md</h1><h3>API Setup Guide</h3>
 <h4>1. Gemini API (Primary Agent)</h4>
 <p>1. Go to https://aistudio.google.com/app/apikey</p>
 <p>2. Click &quot;Create API Key&quot;</p>
@@ -531,7 +531,7 @@ node --check static/app.js
 <p>curl fallback), built into <code>flywire_783.npz</code> in a worker process, and</p>
 <p>cached outside the repo:</p>
 <pre><code>
-~/.cache/drosophila-trader/connectome/     (override: $CONNECTOME_CACHE)
+&lt;repo&gt;/data/connectome/     (override: $CONNECTOME_CACHE)
   Connectivity_783.parquet
   Supplemental_file1_neuron_annotations.tsv
   flywire_783.npz          ~192 MB, BUILD_VERSION inside — never committed
@@ -576,8 +576,8 @@ node --check static/app.js
 <p>The app uses the Binance public API for real-time price and volume data. No API key is required for public market data endpoints.</p>
 <p>Endpoints used:</p>
 <ul>
-<li>WebSocket: wss://stream.binance.com:9443/ws/btcusdt@kline_1m (1-minute candlestick stream)</li>
-<li>REST: https://api.binance.com/api/v3/ticker/24hr (24-hour statistics)</li>
+<li>WebSocket: wss://data-stream.binance.vision:443/stream?streams=btcusdt@kline_1m (1-minute candlestick stream)</li>
+<li>REST: https://data-api.binance.vision/api/v3/ticker/24hr (24-hour statistics)</li>
 </ul>
 <p>For PAXG: use PAXGUSDT pair</p>
 <p>For ETH: use ETHUSDT pair</p>
@@ -598,7 +598,7 @@ node --check static/app.js
 <ul>
 <li>≥14 GB RAM → Phi-3-mini-4k-instruct Q4_K_M</li>
 <li>≥7 GB RAM → TinyLlama-1.1B-Chat Q4_K_M</li>
-<li>else → Qwen2-0.5B-Instruct Q4_K_M (~2.5 GB disk, 5–10 min)</li>
+<li>else → Qwen2-0.5B-Instruct Q4_K_M (~400 MB disk, 1–2 min)</li>
 </ul>
 <h5>5b. Quant debugger + tab explainer — Ollama <code>qwen2.5-coder:3b</code></h5>
 <p>Used by <code>app/auditor.py</code> (formula exceptions / accuracy audits) and</p>
@@ -727,15 +727,15 @@ node --check static/LineChart.js
 <p>Profiles: <code>standard</code> 3 months + 7 daily days, <code>deep</code> 12 + 30, <code>max</code> 36 + 90.</p>
 <p>Hard caps: <code>P11_MAX_HIST_MONTHS</code> (positive int, overrides the profile) and</p>
 <p><code>P11_DISK_CAP_GB</code> (default <code>2.0</code>, floored at 64 MB). <code>PAXGUSDT</code> has no</p>
-<p>USD\u24c8-M future: those rungs are recorded <code>n/a</code>, never silently omitted.</p>
+<p>USDⓈ-M future: those rungs are recorded <code>n/a</code>, never silently omitted.</p>
 <p>Offline the ingest prints <code>SKIP</code> per artefact with the transport error,</p>
 <p>exits 0, and never fabricates a bar.</p>
 <p><b>data_mode (what the tape actually is).</b> <code>/api/data/status</code> and the feed</p>
 <p>state are authoritative:</p>
 <table>
 <tr><td>Mode</td><td>Meaning</td></tr>
-<tr><td>`LIVE`</td><td>binance mode + a named venue + a real tick \u226460 s old \u2014 the only state allowed to say "live"</td></tr>
-<tr><td>`CONNECTING`</td><td>live tape adopted but ticks stale/absent \u2014 reconnecting, never shown as live</td></tr>
+<tr><td>`LIVE`</td><td>binance mode + a named venue + a real tick ≤60 s old — the only state allowed to say "live"</td></tr>
+<tr><td>`CONNECTING`</td><td>live tape adopted but ticks stale/absent — reconnecting, never shown as live</td></tr>
 <tr><td>`CACHED_ARCHIVE`</td><td>disk archive bars (lake/cache), labelled as archive</td></tr>
 <tr><td>`SIM_OPT_IN`</td><td>`P11_ALLOW_SIM=1` (or explicit `FEED_MODE=sim` in tests): on-screen label is exactly `SIMULATED TAPE`</td></tr>
 <tr><td>`OFFLINE`</td><td>no venue, no archive: NO LIVE VENUE banner, cells abstain, nothing fabricated</td></tr>
@@ -743,12 +743,81 @@ node --check static/LineChart.js
 <p><b>FlyWire recovery.</b> The connectome downloads once into</p>
 <p><code>CONNECTOME_CACHE</code> (resumable, size-checked, curl fallback) and builds its</p>
 <p>npz locally; a repo bundle, when present, restores without network. If the</p>
-<p>cache file is corrupt or truncated, delete it and restart \u2014 the download</p>
+<p>cache file is corrupt or truncated, delete it and restart — the download</p>
 <p>resumes and re-verifies. While the brain is absent its vote is withheld</p>
 <p>(the DB BRAIN <code>STATUS</code> row says so) and the app runs keyless on formulas;</p>
 <p>a fake vote is never substituted.</p>
 <p><b>Free LLM keys.</b> Gemini (AI Studio free tier) and Groq</p>
-<p>(<code>console.groq.com</code>) keys are free \u2014 no card needed (see \u00a77 for Groq /</p>
+<p>(<code>console.groq.com</code>) keys are free — no card needed (see §7 for Groq /</p>
 <p>OpenRouter). OpenAI / Anthropic slots are paid. The local Ollama /</p>
-<p>llama.cpp models need no key at all. Keys pasted under Settings \u2192 Secrets</p>
-<p>are stored masked and never echoed into status text or logs.</p></article></body></html>
+<p>llama.cpp models need no key at all. Keys pasted under Settings → Secrets</p>
+<p>are stored masked and never echoed into status text or logs.</p>
+<h4>8. Master Rebuild Updates (2026-12-25)</h4>
+<ul>
+<li><b>Codespaces Auto-Start (No Permission Popup):</b> <code>.vscode/tasks.json</code> no</li>
+</ul>
+<p>  longer sets <code>&quot;runOn&quot;: &quot;folderOpen&quot;</code>. Codespaces auto-starts via</p>
+<p>  <code>.devcontainer/devcontainer.json</code> calling <code>python3 start.py --detach</code>.</p>
+<p>  Local VS Code users can run the task manually from the Command Palette.</p>
+<ul>
+<li><b>Restored <code>SETTINGS</code> Navigation:</b> Top bar exposes <code>#btn-settings-top</code></li>
+</ul>
+<p>  (<code>⚙ SETTINGS</code>) and <code>#tabs</code> is compact and scrollable at <code>390×844</code> mobile</p>
+<p>  width so all 11 tabs stay reachable. The initial boot overlay collapses</p>
+<p>  into a non-blocking <code>#boot-chip</code> instead of blocking the dashboard.</p>
+<ul>
+<li><b>Data Lake (<code>lake.db</code>, ≥30-day minimum):</b> <code>app/data_lake.py</code> tracks</li>
+</ul>
+<p>  <code>MIN_30D_1M_BARS = 43200</code> per symbol across all 5 assets (<code>min_1m_per_symbol</code>,</p>
+<p>  <code>has_30d</code>) and exposes <code>GET /api/data/bars</code> (native-TF resampler from <code>1m</code></p>
+<p>  with <code>1h</code> fallback). On non-pytest boot, when <code>has_30d</code> is false (and</p>
+<p>  <code>P11_NO_AUTO_INGEST != &quot;1&quot;</code>), the app launches a non-blocking background</p>
+<p>  ingest (<code>scripts/ingest_massive_history.py --profile standard --days 35</code>,</p>
+<p>  including current-month daily klines).</p>
+<ul>
+<li><b>Local Paper Trading Book (<code>$10</code> default) &amp; TradingView Webhook:</b></li>
+</ul>
+<p>  <code>app/paper_book.py</code> persists SQLite WAL trades in <code>data/paper_book.db</code></p>
+<p>  (default <code>equity_usdt = 10.0</code>, Binance <code>$5</code> <code>MIN_NOTIONAL</code> warning, taker</p>
+<p>  fees, slippage, <code>+1R</code> breakeven ratchet, TP/SL fills). Endpoints:</p>
+<p>  <code>GET /api/paper/status</code>, <code>POST /api/paper/open</code>, <code>POST /api/paper/close</code>,</p>
+<p>  <code>POST /api/integrations/tradingview/webhook</code>,</p>
+<p>  <code>GET /api/integrations/tradingview/alerts</code>.</p>
+<ul>
+<li><b>Individual Formula Files (<code>F01–F44</code>):</b> Every formula now lives in its</li>
+</ul>
+<p>  own module (<code>app/formulas/f01_rpic.py</code> … <code>app/formulas/f44_hdg.py</code>), with</p>
+<p>  thin re-export shims (<code>f01_f10.py</code>, <code>f11_f20.py</code>, <code>f22_f31.py</code>, <code>f32_f35.py</code>,</p>
+<p>  <code>f36_f44.py</code>) declaring <code>__all__</code> for full backward compatibility.</p>
+<ul>
+<li><b>News (Offline-First Real RSS):</b> <code>app/news.py</code> defaults to <code>source = &quot;offline&quot;</code>,</li>
+</ul>
+<p>  gates simulated seeding behind <code>P11_ALLOW_SIM=1</code>, fetches public keyless RSS</p>
+<p>  feeds (CoinDesk, CoinTelegraph, Decrypt, CryptoSlate, BitcoinMag), reconciles</p>
+<p>  <code>total_dropped_count == relevance_dropped</code>, and exposes</p>
+<p>  <code>brain_shock_inputs(symbol)</code>.</p>
+<ul>
+<li><b>Agents &amp; Local Failover Roster:</b> Gemini defaults to <code>gemini-2.5-flash</code></li>
+</ul>
+<p>  (<code>gemini-2.5-flash-lite</code>, <code>gemini-flash-latest</code>, <code>gemini-2.0-flash</code>).</p>
+<p>  <code>scripts/download_models.py --all</code> fetches up to 5 CPU-friendly GGUF models</p>
+<p>  (<code>Qwen2.5-Coder-3B</code>, <code>Qwen2.5-1.5B</code>, <code>Llama-3.2-1B</code>, <code>SmolLM2-1.7B</code>,</p>
+<p>  <code>Qwen2.5-0.5B</code>) with mirror failover and SHA-256 verification.</p>
+<ul>
+<li><b>Real Brain Provenance &amp; Honey/Fire Protocol:</b> <code>app/real_brains.py</code></li>
+</ul>
+<p>  honestly reports disk provenance (<code>1 full FlyWire v783 CSR connectome</code></p>
+<p>  partitioned into 4 real functional sub-circuits + <code>1 Hemibrain v1.2</code></p>
+<p>  structural summary JSON) and <code>honey_fire_protocol</code> (<code>honey</code> = PAM/Profit,</p>
+<p>  <code>fire</code> = PPL1/Loss, <code>flat</code> = neutral).</p>
+<ul>
+<li><b>Real Walk-Forward Backtest Runner:</b> <code>scripts/run_real_backtest.py</code> reads</li>
+</ul>
+<p>  <code>data/market_store/lake.db</code> and writes post-fix results strictly to</p>
+<p>  gitignored <code>backtest/out/hydrated/real_backtest_summary.json</code> (preserving</p>
+<p>  committed <code>backtest/results/</code>).</p>
+<ul>
+<li><b>Runtime Toolchain:</b> Runs in <code>.venv/</code> (Python 3.12) with compiled Rust</li>
+</ul>
+<p>  <code>p11_fast_core/_native.so</code> (<code>ctypes</code> parity preserved). <code>R</code> / Rattle is not</p>
+<p>  installed in this environment.</p></article></body></html>

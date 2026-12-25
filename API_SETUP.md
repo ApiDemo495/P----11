@@ -279,3 +279,54 @@ a fake vote is never substituted.
 OpenRouter). OpenAI / Anthropic slots are paid. The local Ollama /
 llama.cpp models need no key at all. Keys pasted under Settings → Secrets
 are stored masked and never echoed into status text or logs.
+
+## 8. Master Rebuild Updates (2026-12-25)
+
+- **Codespaces Auto-Start (No Permission Popup):** `.vscode/tasks.json` no
+  longer sets `"runOn": "folderOpen"`. Codespaces auto-starts via
+  `.devcontainer/devcontainer.json` calling `python3 start.py --detach`.
+  Local VS Code users can run the task manually from the Command Palette.
+- **Restored `SETTINGS` Navigation:** Top bar exposes `#btn-settings-top`
+  (`⚙ SETTINGS`) and `#tabs` is compact and scrollable at `390×844` mobile
+  width so all 11 tabs stay reachable. The initial boot overlay collapses
+  into a non-blocking `#boot-chip` instead of blocking the dashboard.
+- **Data Lake (`lake.db`, ≥30-day minimum):** `app/data_lake.py` tracks
+  `MIN_30D_1M_BARS = 43200` per symbol across all 5 assets (`min_1m_per_symbol`,
+  `has_30d`) and exposes `GET /api/data/bars` (native-TF resampler from `1m`
+  with `1h` fallback). On non-pytest boot, when `has_30d` is false (and
+  `P11_NO_AUTO_INGEST != "1"`), the app launches a non-blocking background
+  ingest (`scripts/ingest_massive_history.py --profile standard --days 35`,
+  including current-month daily klines).
+- **Local Paper Trading Book (`$10` default) & TradingView Webhook:**
+  `app/paper_book.py` persists SQLite WAL trades in `data/paper_book.db`
+  (default `equity_usdt = 10.0`, Binance `$5` `MIN_NOTIONAL` warning, taker
+  fees, slippage, `+1R` breakeven ratchet, TP/SL fills). Endpoints:
+  `GET /api/paper/status`, `POST /api/paper/open`, `POST /api/paper/close`,
+  `POST /api/integrations/tradingview/webhook`,
+  `GET /api/integrations/tradingview/alerts`.
+- **Individual Formula Files (`F01–F44`):** Every formula now lives in its
+  own module (`app/formulas/f01_rpic.py` … `app/formulas/f44_hdg.py`), with
+  thin re-export shims (`f01_f10.py`, `f11_f20.py`, `f22_f31.py`, `f32_f35.py`,
+  `f36_f44.py`) declaring `__all__` for full backward compatibility.
+- **News (Offline-First Real RSS):** `app/news.py` defaults to `source = "offline"`,
+  gates simulated seeding behind `P11_ALLOW_SIM=1`, fetches public keyless RSS
+  feeds (CoinDesk, CoinTelegraph, Decrypt, CryptoSlate, BitcoinMag), reconciles
+  `total_dropped_count == relevance_dropped`, and exposes
+  `brain_shock_inputs(symbol)`.
+- **Agents & Local Failover Roster:** Gemini defaults to `gemini-2.5-flash`
+  (`gemini-2.5-flash-lite`, `gemini-flash-latest`, `gemini-2.0-flash`).
+  `scripts/download_models.py --all` fetches up to 5 CPU-friendly GGUF models
+  (`Qwen2.5-Coder-3B`, `Qwen2.5-1.5B`, `Llama-3.2-1B`, `SmolLM2-1.7B`,
+  `Qwen2.5-0.5B`) with mirror failover and SHA-256 verification.
+- **Real Brain Provenance & Honey/Fire Protocol:** `app/real_brains.py`
+  honestly reports disk provenance (`1 full FlyWire v783 CSR connectome`
+  partitioned into 4 real functional sub-circuits + `1 Hemibrain v1.2`
+  structural summary JSON) and `honey_fire_protocol` (`honey` = PAM/Profit,
+  `fire` = PPL1/Loss, `flat` = neutral).
+- **Real Walk-Forward Backtest Runner:** `scripts/run_real_backtest.py` reads
+  `data/market_store/lake.db` and writes post-fix results strictly to
+  gitignored `backtest/out/hydrated/real_backtest_summary.json` (preserving
+  committed `backtest/results/`).
+- **Runtime Toolchain:** Runs in `.venv/` (Python 3.12) with compiled Rust
+  `p11_fast_core/_native.so` (`ctypes` parity preserved). `R` / Rattle is not
+  installed in this environment.

@@ -1,28 +1,14 @@
 """Individual formula module: F10_DVDI."""
 from __future__ import annotations
-import collections
-import math
-import numpy as np
+
+from ..config import (
+    HIST_IDIV,
+)
 from ._helpers import (
-    abs_changes,
-    clamp,
-    excess_kurtosis,
-    linear_slope,
-    mean,
-    pct_returns,
     safe_tanh,
     sign,
-    skewness,
-    std_pop,
 )
-from ..config import (
-    HIST_CWP,
-    HIST_GAMMA_MAX,
-    HIST_IDIV,
-    HIST_IRECENT_MAX,
-    HIST_SS,
-    HIST_TAU,
-)
+
 EPS = 1e-12
 _FIB_SCALES = [1, 2, 3, 5, 8, 13, 21]
 

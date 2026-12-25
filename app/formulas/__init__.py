@@ -11,7 +11,17 @@
 """
 from __future__ import annotations
 
-from ..config import HIST_CWP, HIST_GAMMA_MAX, HIST_IDIV, HIST_IRECENT_MAX, HIST_R_ANOMALY, HIST_SA, HIST_SS, HIST_STD_R, HIST_TAU
+from ..config import (
+    HIST_CWP,
+    HIST_GAMMA_MAX,
+    HIST_IDIV,
+    HIST_IRECENT_MAX,
+    HIST_R_ANOMALY,
+    HIST_SA,
+    HIST_SS,
+    HIST_STD_R,
+    HIST_TAU,
+)
 from ..models import FormulaContext
 from .f01_rpic import f01_rpic
 from .f02_cdif import f02_cdif

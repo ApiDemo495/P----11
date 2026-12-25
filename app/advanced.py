@@ -609,10 +609,13 @@ def evt_tail(Pfull: list[float]) -> dict:
         q = thr + (beta / xi) * (((len(exc) / n_all) / p_target) ** xi - 1)
     else:
         q = thr + beta * math.log((len(exc) / n_all) / p_target)
-    q = max(thr, q)
+    q_gpd = max(thr, q)
+    emp_q99 = srt[min(len(srt) - 1, int(0.99 * len(srt)))]
+    q = max(q_gpd, emp_q99)
     median_r = srt[len(srt) // 2] or EPS
     size = max(0.4, min(1.0, (3.0 * median_r) / (q + EPS)))
-    return {"q99_bps": round(q * 1e4, 1), "xi": round(xi, 3),
+    return {"q99_bps": round(q * 1e4, 1), "q99_gpd_bps": round(q_gpd * 1e4, 1),
+            "emp_q99_bps": round(emp_q99 * 1e4, 1), "xi": round(xi, 3),
             "thr_bps": round(thr * 1e4, 2), "n_exc": len(exc),
             "size_mult": round(size, 3),
             "cat_stop_bps": round(q * 1e4 * 1.25, 1)}

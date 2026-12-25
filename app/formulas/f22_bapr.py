@@ -1,10 +1,13 @@
 """Individual formula module: F22_BAPR."""
 from __future__ import annotations
-import cmath
+
 import math
-import numpy as np
-from ._helpers import ema, linear_slope, mean, median, pct_returns, safe_tanh, sign, std_pop
-from ..config import HIST_R_ANOMALY
+
+from ._helpers import (
+    ema,
+    safe_tanh,
+)
+
 EPS = 1e-12
 
 def f22_bapr(ctx) -> float:

@@ -1,10 +1,16 @@
 """Individual formula module: F25_TMDM."""
 from __future__ import annotations
-import cmath
+
 import math
-import numpy as np
-from ._helpers import ema, linear_slope, mean, median, pct_returns, safe_tanh, sign, std_pop
-from ..config import HIST_R_ANOMALY
+
+from ._helpers import (
+    linear_slope,
+    mean,
+    pct_returns,
+    safe_tanh,
+    std_pop,
+)
+
 EPS = 1e-12
 
 def f25_tmdm(ctx) -> float:
@@ -23,8 +29,7 @@ def f25_tmdm(ctx) -> float:
             break
         seg_r = r[start:end]                  # 3 returns inside the sub-window
         sigma_local = std_pop(seg_r)
-        if sigma_local < EPS:
-            sigma_local = EPS
+        sigma_local = max(sigma_local, EPS)
         momentum_q = (P[end] - P[start]) / (3.0 * sigma_local)
         momenta.append(momentum_q)
 

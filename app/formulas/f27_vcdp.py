@@ -1,10 +1,16 @@
 """Individual formula module: F27_VCDP."""
 from __future__ import annotations
-import cmath
+
 import math
-import numpy as np
-from ._helpers import ema, linear_slope, mean, median, pct_returns, safe_tanh, sign, std_pop
-from ..config import HIST_R_ANOMALY
+
+from ._helpers import (
+    mean,
+    median,
+    pct_returns,
+    safe_tanh,
+    sign,
+)
+
 EPS = 1e-12
 
 def analyze_vol_clusters(ctx) -> dict:

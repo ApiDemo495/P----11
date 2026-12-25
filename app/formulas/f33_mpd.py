@@ -1,9 +1,12 @@
 """Individual formula module: F33_MPD."""
 from __future__ import annotations
+
 from ..book import DepthBook  # noqa: F401   (docs/typing only)
+
 _BK_MIN = 10           # ring samples before a book formula may speak
 _LIQ_MIN = 1           # one real forceOrder print is enough to move it
 from ._f32_35_shared import _book, _mean_last
+
 
 def f33_mpd(ctx) -> float:
     """F33 MPD — inventory-weighted micro-price position inside the

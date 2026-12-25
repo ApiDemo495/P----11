@@ -1,13 +1,13 @@
 """Individual formula module: F06_SSBD."""
 from __future__ import annotations
-import collections
+
 import math
-import numpy as np
+
+from ..config import (
+    HIST_SS,
+)
 from ._helpers import (
-    abs_changes,
     clamp,
-    excess_kurtosis,
-    linear_slope,
     mean,
     pct_returns,
     safe_tanh,
@@ -15,14 +15,7 @@ from ._helpers import (
     skewness,
     std_pop,
 )
-from ..config import (
-    HIST_CWP,
-    HIST_GAMMA_MAX,
-    HIST_IDIV,
-    HIST_IRECENT_MAX,
-    HIST_SS,
-    HIST_TAU,
-)
+
 EPS = 1e-12
 _FIB_SCALES = [1, 2, 3, 5, 8, 13, 21]
 
@@ -69,8 +62,7 @@ def f06_ssbd(ctx) -> float:
         return 0.0
     ss_baseline = ss_hist.mean()
     sigma_ss = ss_hist.std()
-    if sigma_ss < 1e-9:
-        sigma_ss = 1e-9
+    sigma_ss = max(sigma_ss, 1e-9)
 
     # most anomalous segment
     m_star = max(range(M), key=lambda i: dists[i])

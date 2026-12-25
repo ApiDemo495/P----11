@@ -1,6 +1,8 @@
 """Shared pure helpers for F36-F44 formulas."""
 from __future__ import annotations
+
 import math
+
 EPS = 1e-12
 
 
@@ -11,7 +13,7 @@ def _px(ctx) -> list[float]:
 def _clamp(x: float, lo: float = -1.0, hi: float = 1.0) -> float:
     if x != x:
         return 0.0
-    return lo if x < lo else (hi if x > hi else x)
+    return lo if x < lo else (min(x, hi))
 
 
 def _sma(xs: list[float], n: int) -> float | None:
