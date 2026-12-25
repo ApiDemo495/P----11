@@ -440,23 +440,39 @@ CROSS_TF_KEYS: tuple[tuple[str, int], ...] = (
 
 
 def _cross_tf_agree(symbol: str, bars_1m: list[dict]) -> dict:
-    """Close agreement between Vision-cached TF bars and the tape.
-
-    Per interval: Vision CSV (when the cache file exists) versus our own
-    1m resample over the newest overlapping slots. Missing cache files
-    report ``status: "unavailable"`` — never a fake agreement.
-    """
+    """Per-TF structure state and close agreement (Vision CSV or lake.db)."""
     out: dict[str, dict] = {}
     for key, minutes in CROSS_TF_KEYS:
+        ours = resample(bars_1m, minutes) if bars_1m else []
         cached = _cache_csv(symbol, key)
         if not cached:
-            out[key] = {"status": "unavailable",
-                        "why": "no Vision cache file"}
+            try:
+                from . import data_lake as _dl
+                _c = _dl.connect()
+                try:
+                    cached = _dl.load_resampled_bars(
+                        _c, symbol=symbol, interval=key.lower(), limit=120)
+                finally:
+                    _c.close()
+            except Exception:
+                cached = []
+        trend = "n/a"
+        if len(ours) >= 4:
+            _d = ours[-1]["c"] - ours[-min(4, len(ours))]["c"]
+            trend = "BULL" if _d > 0 else ("BEAR" if _d < 0 else "RANGE")
+        elif len(cached) >= 4:
+            _d = cached[-1]["c"] - cached[-min(4, len(cached))]["c"]
+            trend = "BULL" if _d > 0 else ("BEAR" if _d < 0 else "RANGE")
+        if not cached:
+            out[key] = {"status": "local-only" if ours else "unavailable",
+                        "trend": trend,
+                        "bars": len(ours),
+                        "why": "no Vision CSV / lake cache for delta check"}
             continue
-        ours = resample(bars_1m, minutes)
-        agree = _source_agree(ours, cached, n=8)
-        out[key] = {"status": "compared" if agree["compared"] else
-                    "no-overlap",
+        agree = _source_agree(ours, cached, n=8) if ours else {"compared": 0, "max_bps": None, "agree": False}
+        out[key] = {"status": "compared" if agree["compared"] else "local-only",
+                    "trend": trend,
+                    "bars": len(ours) or len(cached),
                     "compared": agree["compared"],
                     "max_bps": agree["max_bps"],
                     "agree": bool(agree["agree"])}
@@ -1297,27 +1313,31 @@ def verify_events(events: list[dict], bars_a: list[dict],
         after = max(0, min(3, len(bars_a) - 1 - start))
         ev["bars_after"] = after
         if confirms is None:
-            # nothing followed within the window — pending, not fake
-            ev["step2_ok"] = False
-            ev["status"] = "STEP-1 ONLY (PENDING CLOSE/FLOW)"
+            ev["step2_ok"] = None if after == 0 else False
+            ev["step2_state"] = "pending"
+            ev["status"] = ("FORMING (LIVE BAR)" if after == 0
+                            else f"STEP-1 ONLY (PENDING {after}/3 BARS)")
             ev["step2_reason"] = (
-                "no forward bar yet (event sits on the live edge)"
+                "forming on the live candle — awaiting bar close + 1–3 confirmation bars"
                 if after == 0 else
-                f"no close beyond the trigger in {after} bar(s)")
+                f"awaiting close beyond trigger ({after}/3 confirmation bars seen)")
             ev["step2_decided"] = False
             continue
         ev["step2_ok"] = bool(confirms and (vol_confirm in (True, None)))
         if not confirms or vol_confirm is False:
+            ev["step2_state"] = "rejected"
             ev["status"] = "REJECTED (FAKEOUT)"
             ev["step2_reason"] = ("close confirmed but volume under "
                                   f"{_VOL_MULT:g}x its 20-bar mean")
             ev["step2_decided"] = True
         elif vol_confirm is None:
+            ev["step2_state"] = "pending"
             ev["status"] = "STEP-1 ONLY (PENDING CLOSE/FLOW)"
             ev["step2_reason"] = ("close confirmed; volume evidence "
                                   "unavailable for this bar")
             ev["step2_decided"] = False
         else:
+            ev["step2_state"] = "verified"
             ev["status"] = "VERIFIED (2/2)"
             ev["step2_reason"] = ("close beyond trigger + volume >= "
                                   f"{_VOL_MULT:g}x its 20-bar mean")
