@@ -340,7 +340,41 @@ def _spawn_history_seed() -> None:
                 except Exception:
                     log.exception("replay bucket seeding failed")
             _os.makedirs("data", exist_ok=True)
-            open(stamp, "a").close()
+            with open(stamp, "a"):
+                pass
+            if (not _os.environ.get("PYTEST_CURRENT_TEST")
+                    and _os.environ.get("P11_NO_AUTO_INGEST") != "1"
+                    and not _ingest_job.get("running")):
+                try:
+                    from . import data_lake as _dl
+                    _c = _dl.connect()
+                    try:
+                        _need_30d = not _dl.has_minimum_30d(_c)
+                    finally:
+                        _c.close()
+                    if _need_30d:
+                        import subprocess as _sp
+                        import sys as _sys
+                        _ingest_job["running"] = True
+                        _ingest_job["profile"] = "standard"
+                        _ingest_job["started_at"] = time.time()
+                        try:
+                            _out = _sp.run(
+                                [_sys.executable,
+                                 _os.path.join(_os.path.dirname(_os.path.dirname(
+                                     _os.path.abspath(__file__))),
+                                     "scripts", "ingest_massive_history.py"),
+                                 "--profile", "standard", "--days", "35"],
+                                capture_output=True, text=True, timeout=1800,
+                                check=False)
+                            _ingest_job["last"] = {
+                                "rc": _out.returncode,
+                                "tail": (_out.stdout or "")[-2000:],
+                                "at": time.time()}
+                        finally:
+                            _ingest_job["running"] = False
+                except Exception:
+                    log.exception("auto lake bootstrap failed")
         except Exception:
             log.exception("warm history replay failed")
             engine.seed_info = {"state": "failed"}
@@ -1273,9 +1307,34 @@ _ingest_job: dict[str, Any] = {"running": False, "last": None,
 
 @app.get("/api/data/status")
 async def data_status() -> JSONResponse:
-    """DATA STORE card backbone: per-asset coverage, disk, gaps, caps."""
+    """DATA STORE card backbone: per-asset coverage, disk, gaps, caps, ingest job."""
     from . import data_lake
-    return JSONResponse(data_lake.status_payload())
+    payload = data_lake.status_payload()
+    payload["ingest"] = dict(_ingest_job)
+    return JSONResponse(payload)
+
+
+@app.get("/api/data/bars")
+async def data_bars(symbol: str = "BTC", interval: str = "1h",
+                    limit: int = 300) -> JSONResponse:
+    """Serve real resampled OHLCV bars straight from data/market_store/lake.db."""
+    from . import data_lake
+    sym = symbol.upper().strip()
+    if sym not in SYMBOL_ORDER and sym.removesuffix("USDT") in SYMBOL_ORDER:
+        sym = sym.removesuffix("USDT")
+    try:
+        conn = data_lake.connect()
+        try:
+            bars = data_lake.load_resampled_bars(
+                conn, symbol=sym, interval=interval, limit=limit)
+        finally:
+            conn.close()
+        return JSONResponse({"ok": True, "symbol": sym, "interval": interval,
+                             "count": len(bars), "bars": bars,
+                             "source": "lake.db" if bars else "empty"})
+    except Exception as exc:                   # noqa: BLE001
+        return JSONResponse({"ok": False, "symbol": sym, "interval": interval,
+                             "count": 0, "bars": [], "error": str(exc)[:160]})
 
 
 @app.post("/api/data/ingest")

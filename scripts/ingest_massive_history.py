@@ -290,10 +290,81 @@ def gap_fill(conn, args, log) -> dict:
     return total
 
 
+def current_month_daily_keys() -> list[str]:
+    """Completed UTC days of the current incomplete month (01..yesterday)."""
+    today = dt.datetime.now(dt.UTC).date()
+    start = today.replace(day=1)
+    out: list[str] = []
+    cur = start
+    while cur < today:
+        out.append(cur.isoformat())
+        cur += dt.timedelta(days=1)
+    return out
+
+
+def ingest_spot_daily(conn, args, daily_keys: list[str], log) -> dict:
+    stats = {"ok": 0, "skipped": 0, "failed": 0, "rows_new": 0}
+    daily_base = "https://data.binance.vision/data/spot/daily/klines"
+    for sym in args.symbols:
+        for iv in args.intervals:
+            for day in daily_keys:
+                base = f"{daily_base}/{sym}/{iv}/{sym}-{iv}-{day}"
+                if args.dry_run:
+                    log(f"[dry-run] spot-daily {sym} {iv} {day}: {base}.zip")
+                    stats["ok"] += 1
+                    continue
+                if not dl.cap_ok():
+                    log(f"[cap] disk cap reached before daily {sym} {iv} {day}")
+                    stats["failed"] += 1
+                    return stats
+                cache = os.path.join(dl.lake_dir(), "zips_daily")
+                os.makedirs(cache, exist_ok=True)
+                zip_path = os.path.join(cache, f"{sym}-{iv}-{day}.zip")
+                ok, status = fetch_bytes(base + ".zip", zip_path)
+                if not ok:
+                    stats["skipped"] += 1
+                    continue
+                blob = load_artifact(zip_path)
+                if blob is None:
+                    stats["failed"] += 1
+                    continue
+                checksum = None
+                cs_path = zip_path + ".CHECKSUM"
+                ok_cs, _ = fetch_bytes(base + ".CHECKSUM", cs_path)
+                if ok_cs:
+                    sidecar = load_artifact(cs_path)
+                    checksum = dl.parse_checksum_sidecar(
+                        sidecar.decode("utf-8", "replace") if sidecar else "")
+                if checksum and dl.verify_checksum(blob, checksum) is False:
+                    log(f"[reject] spot-daily {sym} {iv} {day}: SHA-256 mismatch")
+                    try:
+                        os.remove(zip_path)
+                    except OSError:
+                        pass
+                    stats["failed"] += 1
+                    continue
+                try:
+                    rows = dl.parse_klines_zip(blob)
+                except Exception as exc:       # noqa: BLE001
+                    log(f"[reject] spot-daily {sym} {iv} {day}: {type(exc).__name__}")
+                    stats["failed"] += 1
+                    continue
+                res = dl.ingest_klines(
+                    conn, symbol=sym, market="spot", interval=iv,
+                    rows=rows, source="binance.vision-daily", period=day,
+                    checksum=checksum,
+                    status="ok" if checksum else "unverified")
+                stats["rows_new"] += res["rows_new"]
+                stats["ok"] += 1
+    return stats
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--profile", choices=("standard", "deep", "max"),
                     default="standard")
+    ap.add_argument("--days", type=int, default=0,
+                    help="minimum recent days override (0 = profile months + current month daily)")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--symbols", default=",".join(dl.LAKE_SYMBOLS),
                     help="comma-separated (default: the lake set)")
@@ -311,10 +382,14 @@ def main() -> int:
     def log(msg: str) -> None:
         print(msg, flush=True)
 
-    months = month_keys(dl.max_hist_months(args.profile))
-    days = day_keys(dl.max_hist_days(args.profile))
+    months_n = dl.max_hist_months(args.profile)
+    if args.days and args.days > 0:
+        months_n = max(months_n, (args.days + 27) // 28)
+    months = month_keys(months_n)
+    days = day_keys(max(dl.max_hist_days(args.profile), args.days or 0))
+    cur_daily = current_month_daily_keys()
     log(f"[plan] profile={args.profile} months={len(months)} "
-        f"({months[0]}..{months[-1]}) days={len(days)} "
+        f"({months[0]}..{months[-1]}) cur_month_days={len(cur_daily)} days={len(days)} "
         f"symbols={','.join(args.symbols)} "
         f"intervals={','.join(args.intervals)} "
         f"disk_cap={dl.disk_cap_bytes() / 1e9:.1f}GB "
@@ -322,6 +397,7 @@ def main() -> int:
     if args.dry_run:
         if args.market in ("spot", "both"):
             ingest_spot(conn=None, args=args, months=months, log=log)
+            ingest_spot_daily(conn=None, args=args, daily_keys=cur_daily, log=log)
         if args.market in ("futures", "both"):
             ingest_futures(conn=None, args=args, months=months, days=days,
                            log=log)
@@ -333,6 +409,8 @@ def main() -> int:
     try:
         spot = (ingest_spot(conn, args, months, log)
                 if args.market in ("spot", "both") else {})
+        spot_daily = (ingest_spot_daily(conn, args, cur_daily, log)
+                      if args.market in ("spot", "both") and cur_daily else {})
         fut = (ingest_futures(conn, args, months, days, log)
                if args.market in ("futures", "both") else {})
         gaps = (gap_fill(conn, args, log)
@@ -340,12 +418,13 @@ def main() -> int:
     finally:
         st = dl.status_payload(conn)
         conn.close()
-    log(f"[done] spot={spot} futures={fut} gaps={gaps} "
+    log(f"[done] spot={spot} spot_daily={spot_daily} futures={fut} gaps={gaps} "
         f"elapsed={time.time() - t0:.1f}s")
     log(f"[lake] bars={st['bars']} funding={st['funding_rows']} "
         f"metrics={st['metrics_rows']} manifest={st['manifest_rows']} "
         f"(skipped={st['manifest_skipped']}) "
         f"pending_gaps={st['pending_gaps']} "
+        f"has_30d={st.get('has_30d')} "
         f"disk={st['disk_mb']}MB/{st['disk_cap_mb']}MB")
     return 0
 

@@ -251,35 +251,58 @@ def parse_checksum_sidecar(text: str) -> str | None:
 
 
 def resumable_download(url: str, dest: str, *, opener=None,
-                       timeout: float = 30.0) -> tuple[bool, str]:
+                       timeout: float = 30.0,
+                       retries: int = 2,
+                       sleep=time.sleep) -> tuple[bool, str]:
     """Fetch ``url`` to ``dest`` via a resumable ``.part`` + atomic
     rename. Returns (ok, status). ``opener(url, headers, timeout)`` is
-    injectable for mocked-HTTP tests (returns a file-like .read() with
-    a ``status`` attribute)."""
+    injectable for mocked-HTTP tests."""
     tmp = dest + ".part"
     opener = opener or _urllib_opener
-    have = os.path.getsize(tmp) if os.path.exists(tmp) else 0
-    headers = {"Range": f"bytes={have}-"} if have else {}
-    try:
-        fh = opener(url, headers, timeout)
-        status = int(getattr(fh, "status", 200) or 200)
-        body = fh.read()
-        if status == 206 and have:
-            data, mode = body, "ab"            # resumed chunk
-        elif status == 200:
-            data, mode = body, "wb"            # full body
-            have = 0
-        elif status == 416 and have:
-            os.replace(tmp, dest)              # part already complete
-            return True, "HTTP 416 part complete"
-        else:
-            return False, f"HTTP {status}"
-        with open(tmp, mode) as out:
-            out.write(data)
-        os.replace(tmp, dest)
-        return True, ("HTTP 206 resumed" if have else "HTTP 200")
-    except Exception as exc:                   # noqa: BLE001 — status text
-        return False, f"{type(exc).__name__}: {str(exc)[:80]}"
+    last_status = ""
+    for attempt in range(max(1, retries + 1)):
+        have = os.path.getsize(tmp) if os.path.exists(tmp) else 0
+        headers = {"Range": f"bytes={have}-"} if have else {}
+        try:
+            fh = opener(url, headers, timeout)
+            status = int(getattr(fh, "status", 200) or 200)
+            body = fh.read()
+            if status == 206 and have:
+                data, mode = body, "ab"
+            elif status == 200:
+                data, mode = body, "wb"
+                have = 0
+            elif status == 416 and have:
+                os.replace(tmp, dest)
+                return True, "HTTP 416 part complete"
+            elif status in (429, 500, 502, 503, 504) and attempt < retries:
+                last_status = f"HTTP {status}"
+                sleep(REST_BACKOFF_S[min(attempt, len(REST_BACKOFF_S) - 1)])
+                continue
+            else:
+                if status in (400, 404, 410) and os.path.exists(tmp):
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+                return False, f"HTTP {status}"
+            with open(tmp, mode) as out:
+                out.write(data)
+            os.replace(tmp, dest)
+            return True, ("HTTP 206 resumed" if have else "HTTP 200")
+        except Exception as exc:                   # noqa: BLE001 — status text
+            code = getattr(exc, "code", None)
+            if code in (429, 500, 502, 503, 504) and attempt < retries:
+                last_status = f"HTTP {code}"
+                sleep(REST_BACKOFF_S[min(attempt, len(REST_BACKOFF_S) - 1)])
+                continue
+            if code:
+                return False, f"HTTP {code}"
+            last_status = f"{type(exc).__name__}: {str(exc)[:80]}"
+            if attempt < retries:
+                sleep(REST_BACKOFF_S[min(attempt, len(REST_BACKOFF_S) - 1)])
+                continue
+    return False, last_status or "download failed"
 
 
 def _urllib_opener(url: str, headers: dict, timeout: float):
@@ -705,7 +728,113 @@ def status_payload(conn: sqlite3.Connection | None = None) -> dict:
             "data_mode_hint": ("LAKE" if rows else
                                "no lake data — backtest/cache fallback "
                                "stamped CACHED_ARCHIVE"),
+            "min_1m_per_symbol": min_1m_bars_per_symbol(conn),
+            "has_30d": has_minimum_30d(conn),
         }
     finally:
         if own:
             conn.close()
+
+
+MIN_30D_1M_BARS = 30 * 1440  # 43,200 1-minute bars per asset
+
+_INTERVAL_MS_MAP = {
+    "1m": 60_000,
+    "5m": 5 * 60_000,
+    "15m": 15 * 60_000,
+    "40m": 40 * 60_000,
+    "1h": 60 * 60_000,
+    "60m": 60 * 60_000,
+    "2h": 120 * 60_000,
+    "130m": 130 * 60_000,
+    "4h": 240 * 60_000,
+    "247m": 247 * 60_000,
+    "6h": 360 * 60_000,
+    "360m": 360 * 60_000,
+    "1d": 1440 * 60_000,
+    "3d": 3 * 1440 * 60_000,
+    "1w": 7 * 1440 * 60_000,
+}
+
+
+def min_1m_bars_per_symbol(conn: sqlite3.Connection) -> int:
+    counts = []
+    for sym in LAKE_SYMBOLS:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM bars WHERE symbol=? AND market='spot' AND interval='1m'",
+            (sym,)).fetchone()
+        counts.append(int(row[0] or 0) if row else 0)
+    return min(counts) if counts else 0
+
+
+def has_minimum_30d(conn: sqlite3.Connection,
+                    min_bars: int = MIN_30D_1M_BARS) -> bool:
+    return min_1m_bars_per_symbol(conn) >= min_bars
+
+
+def load_resampled_bars(conn: sqlite3.Connection, *, symbol: str,
+                        interval: str, limit: int = 400,
+                        market: str = "spot") -> list[dict]:
+    """Return ascending OHLCV dicts for any target TF, preferring stored bars
+    and resampling from 1m (or 1h fallback for coarse TFs) when needed."""
+    pair = symbol if symbol.endswith("USDT") else f"{symbol}USDT"
+    bucket_ms = _INTERVAL_MS_MAP.get(interval)
+    if bucket_ms is None:
+        return []
+    limit = max(1, min(int(limit), 5000))
+    # Direct hit for native stored intervals
+    if interval in ("1m", "5m", "15m", "1h"):
+        cur = conn.execute(
+            "SELECT open_time_ms, open, high, low, close, volume FROM bars"
+            " WHERE symbol=? AND market=? AND interval=?"
+            " ORDER BY open_time_ms DESC LIMIT ?",
+            (pair, market, interval, limit))
+        rows = list(reversed(cur.fetchall()))
+        if rows:
+            return [{"t": int(t) // 1000, "o": float(o), "h": float(h),
+                     "l": float(l), "c": float(c), "v": float(v)}
+                    for (t, o, h, l, c, v) in rows if o and h and l and c]
+    # Resample from 1m (preferred) or 1h (if 1m is absent and interval >= 1h)
+    src_iv = "1m"
+    need_src = min(100_000, max(500, int((limit + 2) * (bucket_ms / 60_000))))
+    cur = conn.execute(
+        "SELECT open_time_ms, open, high, low, close, volume FROM bars"
+        " WHERE symbol=? AND market=? AND interval='1m'"
+        " ORDER BY open_time_ms DESC LIMIT ?",
+        (pair, market, need_src))
+    src = list(reversed(cur.fetchall()))
+    if not src and bucket_ms >= 3_600_000:
+        src_iv = "1h"
+        need_1h = min(20_000, max(64, int((limit + 2) * (bucket_ms / 3_600_000))))
+        cur = conn.execute(
+            "SELECT open_time_ms, open, high, low, close, volume FROM bars"
+            " WHERE symbol=? AND market=? AND interval='1h'"
+            " ORDER BY open_time_ms DESC LIMIT ?",
+            (pair, market, need_1h))
+        src = list(reversed(cur.fetchall()))
+    if not src:
+        return []
+    out: list[dict] = []
+    cur_b = -1
+    bo = bh = bl = bc = bv = 0.0
+    for (t_ms, o, h, l, c, v) in src:
+        if not (o and h and l and c):
+            continue
+        b = (int(t_ms) // bucket_ms) * bucket_ms
+        if b != cur_b:
+            if cur_b >= 0:
+                out.append({"t": cur_b // 1000, "o": bo, "h": bh,
+                            "l": bl, "c": bc, "v": bv, "src_iv": src_iv})
+            cur_b = b
+            bo, bh, bl, bc, bv = float(o), float(h), float(l), float(c), float(v or 0.0)
+        else:
+            if float(h) > bh:
+                bh = float(h)
+            if float(l) < bl:
+                bl = float(l)
+            bc = float(c)
+            bv += float(v or 0.0)
+    if cur_b >= 0:
+        out.append({"t": cur_b // 1000, "o": bo, "h": bh,
+                    "l": bl, "c": bc, "v": bv, "src_iv": src_iv})
+    return out[-limit:]
