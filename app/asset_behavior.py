@@ -39,8 +39,8 @@ _MIN_FACTOR = 0.75
 #: shared reference scale, so "volatile" and "calm" are relative to a
 #: declared yardstick rather than a hard-coded stereotype. The factor is
 #: bounded and disclosed; it can never flip a side.
-NATURE_REF_VOL_BPS = 25.0     # reference realized vol per 1-min bar (bps)
-NATURE_MIN, NATURE_MAX = 0.85, 1.15
+NATURE_REF_VOL_BPS = 7.0      # reference realized vol per 1-min bar (~51% ann)
+NATURE_MIN, NATURE_MAX = 0.85, 1.00
 _NATURE_MIN_BARS = 60
 
 

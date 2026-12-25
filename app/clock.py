@@ -132,6 +132,8 @@ class MasterClock:
                 "silent_for_s": round(silent_for, 1)}
 
     async def start(self) -> None:
+        if self._task is not None and not self._task.done():
+            return
         self._stop = asyncio.Event()
         self._task = asyncio.create_task(self._run())
         self.started_at = time.time()

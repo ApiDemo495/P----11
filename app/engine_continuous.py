@@ -154,9 +154,10 @@ def _record_learning(self, symbol: str, res_pack: dict[str, dict],
                 _pnl = round(_dir * (price / _entry - 1.0) * 100, 4)
             elif cyc and (cyc.tp if target_hit else cyc.sl):
                 _hit = float(cyc.tp if target_hit else cyc.sl)
-                _pnl = round(abs(_hit - price) / max(price, 1e-9) * 100, 4)
+                _mag = abs(_hit - price) / max(price, 1e-9) * 100
+                _pnl = round(_mag if target_hit else -_mag, 4)
             else:
-                _pnl = 0.0
+                _pnl = None
         else:
             _pnl = 0.0
         record["outcomes"][tf] = {
@@ -174,7 +175,9 @@ def _record_learning(self, symbol: str, res_pack: dict[str, dict],
             "state_dist": res.get("brain", {}).get("state_dist"),
         }
         record["emotion_composite"] = round(
-            (res.get("emotion", {}).get("cerc") or 0.0), 5)
+            (res.get("emotion", {}).get("emotion_composite")
+             if res.get("emotion", {}).get("emotion_composite") is not None
+             else (res.get("emotion", {}).get("cerc") or 0.0)), 5)
         record["physics_composite"] = round(
             (res.get("physics", {}).get("ufp") or 0.0), 5)
         record["news_impact"] = round(res.get("news_value") or 0.0, 5)
@@ -207,8 +210,17 @@ def learn_from_prediction_lock(self, lock: dict) -> None:
         if outcome not in ("won", "lost"):
             self._grade_thought_by_lock(lock)
             return
-        move_sign = (1 if outcome == "won" else -1) * int(
-            lock.get("direction") or 1)
+        raw_dir = lock.get("direction")
+        try:
+            lock_dir = int(raw_dir) if raw_dir is not None else 0
+        except (TypeError, ValueError):
+            lock_dir = 0
+        if lock_dir not in (-1, 1):
+            log.warning("skip learning lock %s with neutral direction=%r",
+                        lock.get("id"), raw_dir)
+            self._grade_thought_by_lock(lock)
+            return
+        move_sign = (1 if outcome == "won" else -1) * lock_dir
         ev = lock.get("evidence") or {}
         signals = {}
         for k, v in (ev.get("formula_signs") or {}).items():
@@ -254,7 +266,7 @@ def learn_from_prediction_lock(self, lock: dict) -> None:
             record_id=str(lock.get("id") or ""),
             features=(getattr(self, "_nn_stash", None) or {}).pop(
                 (symbol, tf), None),
-            side=int(lock.get("direction") or 1),
+            side=lock_dir,
             rung=self._nn_rung_idx(lock))
         self.predlocks.mark_learned(str(lock.get("id")))
     except Exception:

@@ -316,10 +316,19 @@ def editor_extras() -> None:
 
 
 def make_port_public() -> None:
-    """Best-effort Codespaces port visibility helper (opt-in via env)."""
+    """Keep Codespaces port PRIVATE by default; public requires explicit opt-in.
+
+    Earlier code forced port 8000 public unless P11_PRIVATE_PORT=1, exposing
+    Settings/keys/webhooks/execution controls to the public internet.
+    """
     name = os.environ.get("CODESPACE_NAME")
-    if not name or os.environ.get("P11_PRIVATE_PORT") == "1":
+    if not name:
         return
+    if os.environ.get("P11_ALLOW_PUBLIC_PORT", "").strip() != "1":
+        log("port visibility: keeping PRIVATE (default safe). "
+            "Set P11_ALLOW_PUBLIC_PORT=1 only if you explicitly want public access.")
+        return
+    log("SECURITY WARNING: P11_ALLOW_PUBLIC_PORT=1 — exposing port 8000 publicly!")
     def attempt() -> bool:
         try:
             r = subprocess.run(

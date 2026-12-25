@@ -107,6 +107,7 @@ class BgnSynchronizer:
 
     def matrix(self, symbol: str) -> dict[str, dict[str, float]]:
         """Final coupling s_ij = base_coupling_ij * coherence_ij (diagonal = 1.0)."""
+        self.unmeasured = 0
         m: dict[str, dict[str, float]] = {}
         for tf_i in TF_ORDER:
             row: dict[str, float] = {}
@@ -161,5 +162,6 @@ class BgnSynchronizer:
                     _rv = raws.get(t, 0.0)
                     if _rv == 0.0:
                         continue            # neutral row: nothing to inhibit
-                    out[t] = out[t] * (1.18 if _rv * _ws > 0 else 0.65)
+                    _scaled = out[t] * (1.18 if _rv * _ws > 0 else 0.65)
+                    out[t] = max(-1.0, min(1.0, _scaled))
         return out

@@ -878,6 +878,8 @@ def advanced_block(symbol: str, tf: str, ctx, others: dict | None = None,
             if 0.0 < abs(_s) < 0.5:
                 _s = 0.5 if _s > 0 else -0.5
             weights[_k] = weights[_k] * _s
+    if "signature" in weights:
+        weights["signature"] = max(-0.15, min(0.15, float(weights["signature"])))
     num = den = 0.0
     signs: dict[str, int] = {}
     for name, blk in mods.items():

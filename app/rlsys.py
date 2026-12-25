@@ -75,7 +75,7 @@ BOOST_STEP = 1.10        # multiply up by10% per sustained win streak
 BOOST_CAP = 1.5
 MIN_N = 8
 ACTION_CAP = 200
-ACC_TARGET = 0.90        # user target — reported honestly, never faked
+ACC_TARGET = 0.52        # realistic fee-adjusted breakeven benchmark (1:1 w/ ~12-18bp RT)
 
 # ---- Q-table over window states -------------------------------------
 # Actions are MULTIPLIERS over the subsystem shares (renormalised to

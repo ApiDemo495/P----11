@@ -457,7 +457,9 @@ def note_closed_bar(symbol: str, market: str, interval: str,
     """feed hook: ONE closed 1m bar (fail-open, never raises)."""
     import contextlib
     with contextlib.suppress(Exception):
-        _BAR_SINK.note_bar((symbol, market, interval, int(open_ms),
+        from .data_lake import canonical_symbol
+        sym = canonical_symbol(symbol)
+        _BAR_SINK.note_bar((sym, market, interval, int(open_ms),
                             float(o), float(h), float(l), float(c),
                             float(v), int(close_ms), float(quote_v),
                             int(trades), float(tbb), float(tbq)))

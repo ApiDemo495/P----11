@@ -208,7 +208,7 @@ def breakeven_ratchet(entry: float, stop: float, target: float,
             "progress": round(progress, 4),
             "note": (f"{progress * 100:.0f}% to target — stop ratcheted "
                      f"to entry + {rt:g}bp round trip"
-                     + (f" + {excess / max(t - e, 1e-12) * 100:.0f}% "
+                     + (f" + {excess / max(abs(t - e), 1e-12) * 100:.0f}% "
                         "trailing progress" if excess > 0 else ""))}
 
 

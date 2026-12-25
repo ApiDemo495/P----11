@@ -85,7 +85,19 @@ def load_cfg() -> dict:
 
 def save_cfg(cfg: dict) -> dict:
     DATA.mkdir(parents=True, exist_ok=True)
-    CFG_PATH.write_text(json.dumps(cfg, indent=1))
+    tmp = CFG_PATH.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(cfg, indent=1), encoding="utf-8")
+    try:
+        import os
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    tmp.replace(CFG_PATH)
+    try:
+        import os
+        os.chmod(CFG_PATH, 0o600)
+    except OSError:
+        pass
     return cfg
 
 

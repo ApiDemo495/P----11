@@ -1532,9 +1532,18 @@ class PredictionEngine:
             em = emotion_res[tf]
             state_dir = STATE_DIRECTIONS.get(br["dominant"], 0)
             aligned = state_dir != 0 and state_dir == _sign(pack["cci_adjusted"])
+            # Roast 2 fix: never feed saturated lateral-horn activation (~0.982)
+            # into confidence calibration as if it were measured experience quality
+            # when zero live graded outcomes exist.
+            try:
+                _graded_n = int(self.ledger.stats().get("graded") or 0) if hasattr(self, "ledger") and self.ledger else 0
+            except Exception:
+                _graded_n = 0
+            _exp_measured = _graded_n > 0
+            _exp_q = float(br["experience"]) if _exp_measured else 0.5
             fin = finalize_confidence(
                 pack,
-                experience_quality=br["experience"],
+                experience_quality=_exp_q,
                 p_dominant=br["p_dominant"],
                 state_aligned=aligned,
                 rtp=em["rtp"],
@@ -1543,19 +1552,11 @@ class PredictionEngine:
                 drpt=phys["drpt"],
                 gspi=phys["gspi"],
             )
-            # CONFIDENCE CALIBRATION (precision fix): the raw chain
-            # |CCI| x DRHE x penalties lands at ~0.001-0.03 in normal
-            # markets, so the 0.35 floor demanded near-unanimous
-            # extremes and NOTHING could ever issue ("no prediction
-            # for a day"). Confidence is now the MEASURED percentile
-            # of this score within its own recent history for this
-            # asset+TF: 0.35 means "stronger than ~65% of its own
-            # recent scores" — reachable when the signal is relatively
-            # strong, still gated by every check below. Until 50
-            # samples exist the raw value is used (legacy behaviour).
             _hist = self._conf_hist.setdefault((symbol, tf), [])
             _base_conf = float(pack["confidence"])
             fin["confidence_raw"] = round(float(fin["confidence"]), 5)
+            fin["experience_measured"] = _exp_measured
+            fin["experience_graded_n"] = _graded_n
             # percentile pool: the ladder's own |score| history when it
             # has >= 20 entries (it accumulates from the first GRC),
             # else this run's base-confidence history. Either way the
@@ -1574,26 +1575,15 @@ class PredictionEngine:
             if len(_pool) < 8:
                 _pool = list(_hist)
                 _rank_val = _base_conf
-            # Percentile of this score inside its own history — kept as a
-            # DIAGNOSTIC only. It used to be the displayed confidence,
-            # which meant ANALYSING printed a rank (0.285) while the
-            # CONFIDENCE CHAIN printed the raw product (0.0002): two
-            # formulas, two numbers, same window. (audit §2.3)
             if len(_pool) >= 8:
                 _pct = sum(1 for v in _pool if v <= _rank_val) / len(_pool)
                 fin["conf_percentile"] = round(_pct, 4)
             else:
                 fin["conf_percentile"] = None
             fin["conf_hist_n"] = len(_pool)
-            # ── CALIBRATED CONFIDENCE (audit §2.1/§2.2) ──────────────
-            # ONE number, computed once, displayed everywhere. Base is an
-            # SNR→tanh mapping of |CCI_adj| over its measured noise floor;
-            # every modulator is bounded, so six dampers can no longer
-            # multiply a real setup into 0.0002 and jam RECHECK at
-            # NO TRADE forever.
             _cal = calibrate_confidence(
                 pack,
-                experience_quality=br["experience"],
+                experience_quality=_exp_q,
                 p_dominant=br["p_dominant"],
                 state_aligned=aligned,
                 rtp=em["rtp"],
@@ -1609,14 +1599,9 @@ class PredictionEngine:
             fin["snr"] = _cal["snr"]
             fin["noise_floor"] = _cal["noise_floor"]
             fin["issued"] = _cal["issued"]
-            # The INPUTS of the chain, published with it. A later stage
-            # (the agent/brain fusion at the GRC) rescales `cci_adjusted`
-            # and must be able to re-run this exact calibration on the
-            # fused number instead of leaving the published confidence
-            # describing a stale CCI. Without these, the recompute would
-            # silently use defaults and invent a different chain.
             fin["fusion_inputs"] = {
-                "experience_quality": br["experience"],
+                "experience_quality": _exp_q,
+                "experience_measured": _exp_measured,
                 "p_dominant": br["p_dominant"],
                 "state_aligned": bool(aligned),
                 "rtp": em["rtp"], "pcv": pcv,
@@ -1633,23 +1618,20 @@ class PredictionEngine:
             _hist.append(_base_conf)
             if len(_hist) > 400:
                 del _hist[:-400]
+            from .config import asset_issue_floor as _issue_floor
+            _shared_floor = float(_issue_floor(symbol))
             # advice §5.1: the emotion fusion weight is a CONFIDENCE
             # MODULATOR of ±15 %, never the direction ("formulas over
-            # emotions" — after emotions out-voted the tape). Agreement
-            # with the pick lifts conf up to +15 %, disagreement cuts it
-            # up to −15 %; the direction itself never moves here.
+            # emotions" — after emotions out-voted the tape).
             _dir0 = _sign(pack["cci_adjusted"])
             _band = 0.15 * float(cerc_sync[tf]) * _dir0
             if _band:
                 fin = dict(fin)
                 fin["confidence"] = max(0.0, min(
                     1.0, float(fin["confidence"]) * (1.0 + _band)))
-                fin["issued"] = fin["confidence"] > CONFIDENCE_FLOOR
+                fin["issued"] = fin["confidence"] > _shared_floor
                 fin["emotion_band"] = round(_band, 4)
-            # exchange-physics micro band (Chrono-Sieve-inspired gauges):
-            # net forced-flow share ±10 % on confidence, SAME doctrine as
-            # the emotion band — never the direction; silent (0) whenever
-            # the tape has no live microstructure (sim)
+            # exchange-physics micro band: net forced-flow share ±10 % on confidence
             try:
                 _mflow = self.feed.micro_flow(symbol)
                 if _mflow:
@@ -1658,29 +1640,24 @@ class PredictionEngine:
                         fin = dict(fin)
                         fin["confidence"] = max(0.0, min(
                             1.0, float(fin["confidence"]) * (1.0 + _mb)))
-                        fin["issued"] = fin["confidence"] > CONFIDENCE_FLOOR
+                        fin["issued"] = fin["confidence"] > _shared_floor
                         fin["micro_band"] = round(_mb, 4)
             except Exception:
                 pass
 
-            # CALIBRATION shrinkage: once enough settled pairs exist,
-            # scale confidence by realised/stated hit-rate (clipped —
-            # a learned multiplier, same family as hindsight; silent
-            # below n=40 or when stated confidence is noise)
+            # CALIBRATION shrinkage: once enough settled pairs exist
             try:
                 cf = self.calibration_factor()
                 if cf is not None and abs(cf - 1.0) > 0.01:
                     fin = dict(fin)
                     fin["confidence"] = max(0.0, min(
                         1.0, float(fin["confidence"]) * cf))
-                    fin["issued"] = fin["confidence"] > CONFIDENCE_FLOOR
+                    fin["issued"] = fin["confidence"] > _shared_floor
                     fin["calibration_factor"] = round(cf, 3)
             except Exception:
                 pass
 
-            # RL ISSUE BANDIT: learned confidence threshold (fresh state
-            # =0.35 → identical to the legacy floor until data moves it);
-            # a context with its own settled history speaks for itself.
+            # RL ISSUE BANDIT: learned confidence threshold
             try:
                 fin["issued"] = (float(fin["confidence"])
                                  > self.rl.issue_threshold(
@@ -1689,13 +1666,9 @@ class PredictionEngine:
             except Exception:
                 pass
 
-            # One shared confidence floor: asset-specific multipliers
-            # stay neutral until measured outcomes support differences.
-            # The separately published volatility factor is dynamic and
-            # evidence-based; descriptive profiles cannot alter the gate.
+            # One shared confidence floor
             _prof = asset_profile(symbol)
-            from .config import asset_issue_floor as _issue_floor
-            fin["asset_floor"] = _issue_floor(symbol)
+            fin["asset_floor"] = _shared_floor
             fin["asset_nature"] = _prof["nature"]
             if float(fin["confidence"]) <= fin["asset_floor"]:
                 fin["issued"] = False

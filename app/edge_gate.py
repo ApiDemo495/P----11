@@ -308,8 +308,13 @@ def sleeve_gate(
         fails.append(f"PF {res.profit_factor:.2f} <= {MIN_PROFIT_FACTOR}")
     if not res.folds or res.positive_folds * 2 <= len(res.folds):
         fails.append(f"positive folds {res.positive_folds}/{len(res.folds)} not a majority")
-    if abs(res.t_effective) < MIN_ABS_T:
-        fails.append(f"|t| {abs(res.t_effective):.2f} < {MIN_ABS_T} (correlation-adjusted)")
+    t_bonf = float(res.details["t_bonferroni_threshold"])
+    if abs(res.t_effective) < max(MIN_ABS_T, t_bonf):
+        fails.append(f"|t| {abs(res.t_effective):.2f} < {max(MIN_ABS_T, t_bonf):.2f} "
+                     f"(Bonferroni k={k}, correlation-adjusted)")
+    if res.folds and len(big_folds) < len(res.folds):
+        fails.append(f"folds with >= {MIN_TRADES_PER_FOLD} trades: "
+                     f"{len(big_folds)}/{len(res.folds)}")
     if n < MIN_TRADES_PER_SLEEVE:
         fails.append(f"n {n} < {MIN_TRADES_PER_SLEEVE}")
     if h_n < MIN_HOLDOUT_TRADES:

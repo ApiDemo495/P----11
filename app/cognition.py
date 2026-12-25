@@ -90,6 +90,7 @@ def brier_decompose(pairs: Iterable[tuple[float, int]], bins: int = 5) -> dict:
                 "resolution": None, "uncertainty": None,
                 "state": "insufficient",
                 "why": f"needs {MIN_GRADED_CALIB} graded outcomes, has {n}"}
+    ps.sort(key=lambda pair: pair[0])
     base = sum(y for _, y in ps) / n
     brier = sum((p - y) ** 2 for p, y in ps) / n
     binsz = max(1, math.ceil(n / bins))

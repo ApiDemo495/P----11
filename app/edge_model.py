@@ -416,7 +416,7 @@ class EdgeNet:
         g["ln4_g"] += dG4
         g["ln4_b"] += dB4
         dmoe = apply_drop(du3, m3)
-        dx2 = np.asarray(dmoe, dtype=np.float32).copy()   # residual x2+
+        dx2 = np.asarray(du3, dtype=np.float32).copy()   # unmasked residual x2+
         g_mix = np.asarray(cache["g_mix"], dtype=np.float32)
         e_pre = cache["e_pre"]
         d_g = np.array(
@@ -492,14 +492,15 @@ class EdgeNet:
         p_short = _sigmoid(f["dir"][1])
         p_rung = _softmax(f["rung"])
         best = int(np.argmax(p_rung))
+        gate_raw = f.get("gate")
+        gate_arr = gate_raw if gate_raw is not None else np.zeros(N_EXPERTS)
         return {
             "p_tp_long": [round(float(x), 4) for x in p_long],
             "p_tp_short": [round(float(x), 4) for x in p_short],
             "p_rung": [round(float(x), 4) for x in p_rung],
             "rungs": list(RUNGS),
             "best_rung": RUNGS[best],
-            "gate": [round(float(x), 4)
-                     for x in (f.get("gate") or np.zeros(N_EXPERTS))],
+            "gate": [round(float(x), 4) for x in gate_arr],
             "horizon_frac": round(f["hor"], 4),
             "attributions": {
                 FEATURE_NAMES[i]: round(float(f["attr"][i]), 5)
@@ -526,16 +527,16 @@ class EdgeNet:
         if not os.path.exists(path):
             return None
         try:
-            blob = np.load(path)
-            net = cls()
-            for key in list(net.p):
-                if key not in blob.files:
-                    return None      # stale artifact (v1 → v2 architecture)
-                arr = np.asarray(blob[key], dtype=np.float32)
-                if arr.shape != net.p[key].shape:
-                    return None      # shape mismatch = wrong architecture
-                net.p[key] = arr
-            return net
+            with np.load(path) as blob:
+                net = cls()
+                for key in list(net.p):
+                    if key not in blob.files:
+                        return None      # stale artifact (v1 → v2 architecture)
+                    arr = np.asarray(blob[key], dtype=np.float32)
+                    if arr.shape != net.p[key].shape:
+                        return None      # shape mismatch = wrong architecture
+                    net.p[key] = arr
+                return net
         except Exception:
             return None
 
@@ -672,28 +673,33 @@ def _hl_rng(closes: Any) -> np.ndarray:
 
 
 def _hurst(c: np.ndarray) -> float:
-    """Range-scaling Hurst exponent over the last ≤256 bars (0..1).
+    """Rescaled-range (R/S) Hurst exponent on log-returns (0..1).
 
-    One mean RS value per window length (16/32/64/128) — the earlier
-    per-segment accumulation made x/y lengths mismatch and silently
-    collapsed every reading to the 0.5 fallback.
+    For a random walk, R/S scales as w**0.5 (H ~ 0.5). Earlier code ran
+    (max-min)/std directly on raw price levels, where both scale as sqrt(w)
+    so the ratio stayed flat and H collapsed toward 0.0.
     """
     try:
-        s = c[-256:]
-        n = len(s)
-        if n < 32:
+        s = np.asarray(c[-257:], dtype=np.float64)
+        s = s[np.isfinite(s) & (s > 0)]
+        if len(s) < 33:
             return 0.5
+        lr = np.diff(np.log(s))
+        n = len(lr)
         labels: list[float] = []
         vals: list[float] = []
-        for w in (16, 32, 64, 128):
+        for w in (8, 16, 32, 64, 128):
             if n < 2 * w:
                 continue
             acc: list[float] = []
             for i in range(0, n - w + 1, w):
-                seg = s[i:i + w]
-                r = float(seg.max() - seg.min())
-                sd = float(seg.std())
-                if sd > 1e-12 and r > 0:
+                seg = lr[i:i + w]
+                sd = float(seg.std(ddof=1)) if w > 1 else float(seg.std())
+                if sd <= 1e-12:
+                    continue
+                dev = np.cumsum(seg - seg.mean())
+                r = float(dev.max() - dev.min())
+                if r > 0:
                     acc.append(np.log(r / sd))
             if acc:
                 labels.append(float(w))
@@ -721,7 +727,7 @@ def _reynolds(c: np.ndarray) -> float:
 
 
 def _vpin(closes: Any, volumes: Any) -> float:
-    """Simplified volume-simbalance VPIN over the last 60 bars (0..1)."""
+    """Simplified volume-imbalance VPIN over the last 60 bars (0..1); flat bars split 50/50."""
     try:
         c = np.asarray(closes, dtype=np.float64)
         v = (np.asarray(volumes, dtype=np.float64)
@@ -729,10 +735,10 @@ def _vpin(closes: Any, volumes: Any) -> float:
         n = min(60, len(c) - 1)
         if n < 10:
             return 0.5
-        up = np.diff(c[-(n + 1):]) > 0
+        diffs = np.diff(c[-(n + 1):])
         vv = v[-n:]
-        buy = float(vv[up].sum()) if up.any() else 0.0
-        sell = float(vv[~up].sum()) if (~up).any() else 0.0
+        buy = float(vv[diffs > 0].sum()) + 0.5 * float(vv[diffs == 0].sum())
+        sell = float(vv[diffs < 0].sum()) + 0.5 * float(vv[diffs == 0].sum())
         tot = buy + sell
         return float(abs(buy - sell) / tot) if tot > 0 else 0.5
     except Exception:

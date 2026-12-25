@@ -91,8 +91,10 @@ def build_ladder(entry: float, direction: int, horizon_tp: float,
     e = _num(entry)
     tp = _num(horizon_tp)
     try:
-        d = 1 if int(direction) >= 0 else -1
+        d = int(direction)
     except (TypeError, ValueError):
+        return []
+    if d not in (-1, 1):
         return []
     if e is None or e <= 0 or tp is None or tp <= 0:
         return []
@@ -164,8 +166,10 @@ def build_contract(*, symbol: str, timeframe: str, direction: int,
     tp = _num(horizon_tp)
     stop = _num(sl)
     try:
-        d = 1 if int(direction) >= 0 else -1
+        d = int(direction)
     except (TypeError, ValueError):
+        return {}
+    if d not in (-1, 1):
         return {}
     if e is None or e <= 0 or tp is None or stop is None or tp <= 0 or stop <= 0:
         return {}
@@ -297,7 +301,12 @@ def rung_level(entry: float, direction: int, horizon_tp: float,
     tp = _num(horizon_tp)
     if e is None or e <= 0 or tp is None or tp <= 0:
         return None
-    d = 1 if int(direction or 0) >= 0 else -1
+    try:
+        d = int(direction)
+    except (TypeError, ValueError):
+        return None
+    if d not in (-1, 1):
+        return None
     mins = [int(m) for m in (minutes or []) if m]
     if not mins:
         return None
@@ -310,10 +319,6 @@ def rung_level(entry: float, direction: int, horizon_tp: float,
         return None
     stop = _num(sl)
     if stop is not None and stop > 0:
-        # A rung is unreachable if the STOP is already inside it: for a long
-        # the stop sits BELOW the entry, for a short ABOVE it. Keep a hair on
-        # the profitable side of the stop, and never place a rung on the wrong
-        # side of its own entry.
         head = abs(stop - e) * 0.02
         if d > 0 and level <= stop:                 # long: rung behind the stop
             level = max(e, stop + head)
@@ -325,20 +330,17 @@ def rung_level(entry: float, direction: int, horizon_tp: float,
 def clamp_rung(level: float | None, entry: float, direction: int,
                sl: float | None = None, fallback: float | None = None,
                fallback_sl: float | None = None) -> float | None:
-    """Keep a projected rung inside (entry, stop] on the trade's own side.
-
-    Rung 1 refreshes at every GRC by design (it is the lowest lock
-    strength), so its price is allowed to move — but it must stay on the
-    profitable side of the entry and reachable before the stop. Without this
-    the refresh wrote rung 1 to the WRONG side of the trade: 11 of 16 lanes
-    in data/locks.json carried a target that argued with their own contract
-    (BNB tf4: short at 443.06, rung 1 at 493.50, stop at 466.46).
-    """
+    """Keep a projected rung inside (entry, stop] on the trade's own side."""
     lv = _num(level)
     e = _num(entry)
     if lv is None or e is None or e <= 0:
         return None
-    d = 1 if int(direction or 0) >= 0 else -1
+    try:
+        d = int(direction)
+    except (TypeError, ValueError):
+        return None
+    if d not in (-1, 1):
+        return None
     stop = _num(sl)
     # The stop always sits on the LOSING side of the entry (below it for a
     # long, above it for a short), so a rung is unreachable when it is not

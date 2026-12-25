@@ -2026,13 +2026,13 @@ class AgentInstaller:
 # ══════════════════════════════════════════════════════════════════════
 AGENT_CATALOG = [
     {"id": "gemini", "name": "Google Gemini", "slot": "gemini",
-     "model": "gemini-3.8-flash", "setup": "https://aistudio.google.com/apikey"},
+     "model": "gemini-2.5-flash", "setup": "https://aistudio.google.com/apikey"},
     {"id": "openai", "name": "OpenAI GPT", "slot": "backup2",
      "model": "gpt-4o", "setup": "https://platform.openai.com/api-keys"},
     {"id": "anthropic", "name": "Anthropic Claude", "slot": "backup3",
-     "model": "claude-3-5-sonnet", "setup": "https://console.anthropic.com"},
+     "model": "claude-3-5-sonnet-20241022", "setup": "https://console.anthropic.com"},
     {"id": "gemini-free", "name": "Gemini backup", "slot": "backup1",
-     "model": "gemini-3.5-flash-lite", "setup": "https://aistudio.google.com/apikey"},
+     "model": "gemini-2.5-flash-lite", "setup": "https://aistudio.google.com/apikey"},
     {"id": "groq-70b", "name": "Groq Llama 3.3 70B", "slot": "groq",
      "model": "llama-3.3-70b-versatile",
      "setup": "https://console.groq.com/keys"},
@@ -2428,7 +2428,7 @@ class AgentManager:
             # starts there. Transport failures skip the retries — the
             # offline budget below still applies.
             _chain = [model]
-            for _fm in ("gemini-2.5-flash", "gemini-3.5-flash-lite"):
+            for _fm in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
                 if _fm not in _chain:
                     _chain.append(_fm)
             # Phase-3 (AQ.A… key symptom): connect 5 s / read 15 s —

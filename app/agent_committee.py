@@ -78,7 +78,10 @@ class CommitteeResult:
 # ══════════════════════════════════════════════════════════════════════
 def flow_vote(market: dict) -> AgentVote:
     """OFI/CMP/flow-direction read of the tape."""
-    ofti = float(market.get("ofti") or 0.0)
+    ofi_raw = market.get("ofi")
+    if ofi_raw is None:
+        ofi_raw = market.get("ofti")
+    ofi = float(ofi_raw or 0.0)
     cmp_ = float(market.get("cmp_divergence") or market.get("cmp") or 0.0)
     spread = float(market.get("spread_bps") or 0.0)
     closes = list(market.get("closes") or [])
@@ -97,12 +100,12 @@ def flow_vote(market: dict) -> AgentVote:
             climax_dir = _clamp((v5 / v30 - 1.0), -1.0, 1.0) * (
                 1.0 if mom >= 0 else -1.0)
 
-    raw = _clamp(0.45 * _clamp(ofti * 2.5, -1, 1)
+    raw = _clamp(0.45 * _clamp(ofi * 2.5, -1, 1)
                  + 0.30 * _clamp(cmp_ * 2.0, -1, 1)
                  + 0.25 * climax_dir, -1.0, 1.0)
     # thin/illiquid tape (wide spread) → low conviction, never a veto
     conf = _clamp(0.55 + 0.30 * abs(raw) - min(spread, 30.0) / 60.0, 0.05, 0.95)
-    reason = (f"ofti {ofti:+.2f}, cmp {cmp_:+.2f}, climax "
+    reason = (f"ofi {ofi:+.2f}, cmp {cmp_:+.2f}, climax "
               f"{climax_dir:+.2f}, spread {spread:.1f}bp")
     return AgentVote("flow", raw, conf, reason)
 
@@ -144,11 +147,11 @@ def lead_lag_vote(market: dict, symbol: str = "BTC") -> AgentVote:
         # follower: leader's LAST return predicts our NEXT move
         lead = peer_prev
         raw = _clamp(lead * 300.0, -1.0, 1.0)
-        # and our own last move already absorbed some of it — dampen
+        # and our own prior move already absorbed some of it — dampen
         raw *= _clamp(1.0 - abs(own_prev) * 100.0, 0.3, 1.0)
         conf = _clamp(0.35 + 0.30 * abs(raw), 0.05, 0.85)
         reason = (f"leader lag {lead:+.4f} → expected follow "
-                  f"(own absorbed {own_now:+.4f})")
+                  f"(own absorbed {own_prev:+.4f})")
     return AgentVote("lead_lag", raw, conf, reason)
 
 
@@ -168,13 +171,15 @@ def contrarian_vote(emotion: dict | None) -> AgentVote:
     emos = emotion.get("emotions") or {}
 
     # chase-fatigue / FOMO extremes: the more extended the crowd, the
-    # stronger the fade direction
+    # stronger the fade direction. `retail_herd` is signed in [-1, +1]
+    # (0 = neutral, never 0.5 — old 0.6*(0.5-retail)*2 injected +0.60 bias).
     chase = float(emos.get(18) or 0.5) - 0.5     # + = crowd chasing up
     fomo = float(emos.get(20) or 0.0)            # event magnitude
     panic = float(emos.get(1) or 0.0)            # event magnitude
 
-    fade = _clamp(-2.0 * chase - 0.5 * math.copysign(fomo, chase or 1.0)
-                  + 0.6 * (0.5 - retail) * 2.0, -1.0, 1.0)
+    fomo_term = -0.5 * math.copysign(fomo, chase) if abs(chase) > 1e-9 else 0.0
+    fade = _clamp(-2.0 * chase + fomo_term - 0.6 * _clamp(retail, -1.0, 1.0),
+                  -1.0, 1.0)
     # panic high → contrarian BIAS up (buy fear)
     if panic > 0.5:
         fade = _clamp(fade + 0.4, -1.0, 1.0)
@@ -311,15 +316,20 @@ class AgentCommittee:
         # the shipped behaviour).
         wts = MOE_WEIGHTS.get(str((regime or {}).get("state") or ""),
                               WEIGHTS)
-        total_w = sum(wts.get(v.agent, 0.0) for v in votes) or 1.0
-        consensus = sum(wts.get(v.agent, 0.0) * v.direction
+        active_votes = [v for v in votes if abs(v.direction) > 1e-9]
+        total_w = sum(wts.get(v.agent, 0.0) * max(0.05, float(v.confidence))
+                      for v in votes) or 1.0
+        consensus = sum(wts.get(v.agent, 0.0) * max(0.05, float(v.confidence)) * v.direction
                         for v in votes) / total_w
-        # agreement: 1 − (spread of signed directions around consensus)
-        spread = _mean([abs(v.direction - consensus) for v in votes])
-        agreement = _clamp(1.0 - spread, 0.0, 1.0)
+        # Agreement over active (non-abstaining) voters so neutral 0.0 doesn't dilute
+        if active_votes:
+            spread = _mean([abs(v.direction - consensus) for v in active_votes])
+            agreement = _clamp(1.0 - spread, 0.0, 1.0)
+        else:
+            agreement = 0.0
 
         vetoes = [v.veto_reason or f"{v.agent} veto"
-                  for v in votes if v.veto and v.veto_reason]
+                  for v in votes if v.veto]
         notes: list[str] = []
         may_issue = not vetoes
         if may_issue and abs(consensus) < 0.12:
@@ -330,9 +340,6 @@ class AgentCommittee:
             may_issue = False
             notes.append(f"board agreement {agreement:.2f} < 0.35 — "
                          f"agents divided, ship as WATCH")
-        for v in votes:
-            if v.veto and v.veto_reason and v.veto_reason not in vetoes:
-                vetoes.append(v.veto_reason)
 
         result = CommitteeResult(
             votes=votes, consensus=consensus, agreement=agreement,

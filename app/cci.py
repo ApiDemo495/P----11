@@ -187,12 +187,14 @@ class CCIEngine:
         raw_weights: dict[int, float] | None = None,
     ) -> dict:
         from .rlsys import damp_all
-        # RL error-finder: broken components contribute with a learned
-        # damp factor (default1.0 = untouched legacy behaviour)
-        raw_w = damp_all(raw_weights or self.get_weights(symbol, tf))
-        # two-tier weighting (Section 14) applies when the engine supplies
-        # the live subsystem shares; plain calls keep the flat ω semantics
-        w = self.effective_weights(raw_w, shares) if shares else raw_w
+        base_w = dict(raw_weights or self.get_weights(symbol, tf))
+        if shares:
+            # Apply RL damps/inversions AFTER effective_weights so subsystems
+            # 97..102 are not overwritten back to raw shares[...].
+            eff_w = self.effective_weights(base_w, shares)
+            w = damp_all(eff_w)
+        else:
+            w = damp_all(base_w)
         # P9: the physics component's effective weight is base * TME
         scaled = {
             fid: (val * tme if fid == PHYSICS_COMPONENT_ID else val)
@@ -478,42 +480,95 @@ def calibrate_confidence(
     independent probabilities.  The returned ``steps`` list is exactly
     what the CONFIDENCE CHAIN panel renders — no second formula.
     """
-    cci_adj = float(pack.get("cci_adjusted") or 0.0)
-    drhe = _clamp01(float(pack.get("drhe", 1.0) or 1.0))
-    floor = max(float(noise_floor or NOISE_FLOOR), 1e-4)
-    # Bug fixed 2026-11-26: a non-finite CCI (NaN/inf from any upstream
-    # division or over/underflow) used to propagate into `snr` and then into
-    # tanh, producing confidence 0.98 - the HIGHEST possible - because
-    # math.tanh(inf) == 1.0 and `max(0.02, min(0.98, nan))` returns 0.98
-    # (min/max silently discard NaN). So a broken calculation was displayed
-    # as maximum conviction, which is the worst possible failure mode for a
-    # prediction panel: it looks like the most confident call the system can
-    # make. A failed computation must yield NO confidence, not all of it.
-    if not math.isfinite(cci_adj):
-        return {"confidence": 0.0, "base": 0.0, "cci_adjusted": None,
-                "snr": 0.0, "modulator": 0.0,
-                "steps": [("input", "non-finite CCI — confidence withheld")],
+    raw_cci = pack.get("cci_adjusted", 0.0)
+    raw_drhe = pack.get("drhe", 1.0)
+    try:
+        cci_adj = float(0.0 if raw_cci is None else raw_cci)
+        drhe_raw = float(1.0 if raw_drhe is None else raw_drhe)
+        eq_raw = float(experience_quality)
+        pdom_raw = float(p_dominant)
+        rtp_raw = float(rtp)
+        pcv_raw = float(pcv)
+        wfcp_raw = float(wfcp)
+        drpt_raw = float(drpt)
+        gspi_raw = float(gspi)
+        floor_raw = float(NOISE_FLOOR if noise_floor is None else noise_floor)
+        agr_raw = float(agreement) if agreement is not None else None
+    except (TypeError, ValueError):
+        return {"confidence": 0.0, "base_confidence": 0.0, "cci_adjusted": None,
+                "snr": 0.0, "modulator": 0.0, "issued": False,
+                "steps": [{"step": 0, "label": "input", "value": 0.0,
+                           "detail": "non-numeric input — confidence withheld"}],
                 "invalid": True}
+
+    all_nums = [cci_adj, drhe_raw, eq_raw, pdom_raw, rtp_raw, pcv_raw,
+                wfcp_raw, drpt_raw, gspi_raw, floor_raw]
+    if agr_raw is not None:
+        all_nums.append(agr_raw)
+    if not all(math.isfinite(v) for v in all_nums):
+        return {"confidence": 0.0, "base_confidence": 0.0, "cci_adjusted": None,
+                "snr": 0.0, "modulator": 0.0, "issued": False,
+                "steps": [{"step": 0, "label": "input", "value": 0.0,
+                           "detail": "non-finite input (NaN/inf) — confidence withheld"}],
+                "invalid": True}
+
+    drhe = _clamp01(drhe_raw)
+    floor = max(floor_raw, 1e-4)
     snr = abs(cci_adj) / floor
     base = math.tanh(BASE_GAIN * snr) * min(1.0, drhe)
 
-    eq_f = 0.90 + 0.10 * _clamp01(experience_quality)
-    p_dom = _clamp01(p_dominant)
+    eq_f = 0.90 + 0.10 * _clamp01(eq_raw)
+    p_dom = _clamp01(pdom_raw)
     align_bonus = 0.05 * base * p_dom if (state_aligned and p_dom > 0) else 0.0
-    rtp_f = 1.0 - 0.12 * _clamp01((rtp - 0.6) / 0.4)
-    pcv_f = 1.0 - 0.10 * _clamp01(abs(pcv))
-    wfcp_f = 0.92 + 0.08 * _clamp01(wfcp)
-    drpt_f = 1.0 - 0.08 * _clamp01(drpt)
-    gspi_f = 1.0 - 0.06 * _clamp01(gspi)
+    rtp_f = 1.0 - 0.12 * _clamp01((rtp_raw - 0.6) / 0.4)
+    pcv_f = 1.0 - 0.10 * _clamp01(abs(pcv_raw))
+    wfcp_f = 0.92 + 0.08 * _clamp01(wfcp_raw)
+    drpt_f = 1.0 - 0.08 * _clamp01(drpt_raw)
+    gspi_f = 1.0 - 0.06 * _clamp01(gspi_raw)
 
     modulator = eq_f * rtp_f * pcv_f * wfcp_f * drpt_f * gspi_f
     modulator = max(MOD_MIN, min(MOD_MAX, modulator))
     conf = base * modulator + align_bonus
-    if agreement is not None:
+    agr_factor = 1.0
+    if agr_raw is not None:
         # bounded ±5 % voter-agreement band (never the direction)
-        band = 0.05 * (2.0 * _clamp01(agreement) - 1.0)
-        conf *= 1.0 + band
-    conf = max(CONF_MIN, min(CONF_MAX, conf))
+        band = 0.05 * (2.0 * _clamp01(agr_raw) - 1.0)
+        agr_factor = 1.0 + band
+        conf *= agr_factor
+    conf = max(CONF_MIN, min(CONF_MAX, conf)) if base > 0.0 else 0.0
+    steps = [
+        {"step": 1, "label": "|CCI_ADJ| × MIN(1, DRHE) — SNR → tanh",
+         "value": round(base, 5),
+         "detail": f"|{cci_adj:+.4f}| / floor {floor:.3f} = snr "
+                   f"{snr:.2f} → tanh({BASE_GAIN}·snr)·DRHE "
+                   f"{drhe:.2f}"},
+        {"step": 2, "label": "×(0.90 + 0.10 · EQ) [brain B2]",
+         "value": round(eq_f, 4), "detail": f"EQ {eq_raw:.2f}"},
+        {"step": 3, "label": "+0.05 · base · P(dominant) [brain B3, aligned]",
+         "value": round(align_bonus, 5),
+         "detail": f"P(dom) {p_dom:.2f} · aligned {bool(state_aligned)}"},
+        {"step": 4, "label": "×(1 − 0.12·ramp RTP) × (1 − 0.10·|PCV|)",
+         "value": round(rtp_f * pcv_f, 4),
+         "detail": f"RTP {rtp_raw:.3f} · PCV {pcv_raw:+.3f}"},
+        {"step": 5, "label": "×(0.92 + 0.08 · WFCP) [P2]",
+         "value": round(wfcp_f, 4), "detail": f"WFCP {wfcp_raw:.3f}"},
+        {"step": 6, "label": "×(1 − 0.08 · DRPT) [P6]",
+         "value": round(drpt_f, 4), "detail": f"DRPT {drpt_raw:.3f}"},
+        {"step": 7, "label": "×(1 − 0.06 · GSPI) [P19]",
+         "value": round(gspi_f, 4), "detail": f"GSPI {gspi_raw:.3f}"},
+    ]
+    if agr_raw is not None:
+        steps.append({
+            "step": 8, "label": "×(1 ± 0.05 · voter agreement)",
+            "value": round(agr_factor, 4),
+            "detail": f"agreement {agr_raw:.3f}",
+        })
+    steps.append({
+        "step": len(steps) + 1, "label": "clip(base·modulator, 0.02, 0.98)",
+        "value": round(conf, 5),
+        "detail": f"base {base:.4f} × modulator {modulator:.4f}"
+                  + (f" + align {align_bonus:.4f}" if align_bonus else ""),
+    })
     return {
         "confidence": round(conf, 4),
         "confidence_exact": conf,
@@ -524,33 +579,9 @@ def calibrate_confidence(
         "modulator_bounded": True,
         "issued": conf > CONFIDENCE_FLOOR,
         "aligned": bool(state_aligned),
-        "wfcp": wfcp, "drpt": drpt, "gspi": gspi, "rtp": rtp, "pcv": pcv,
-        # exactly what the CHAIN panel prints, step by step
-        "steps": [
-            {"step": 1, "label": "|CCI_ADJ| × MIN(1, DRHE) — SNR → tanh",
-             "value": round(base, 5),
-             "detail": f"|{cci_adj:+.4f}| / floor {floor:.3f} = snr "
-                       f"{snr:.2f} → tanh({BASE_GAIN}·snr)·DRHE "
-                       f"{drhe:.2f}"},
-            {"step": 2, "label": "×(0.90 + 0.10 · EQ) [brain B2]",
-             "value": round(eq_f, 4), "detail": f"EQ {experience_quality:.2f}"},
-            {"step": 3, "label": "+0.05 · base · P(dominant) [brain B3, aligned]",
-             "value": round(align_bonus, 5),
-             "detail": f"P(dom) {p_dom:.2f} · aligned {bool(state_aligned)}"},
-            {"step": 4, "label": "×(1 − 0.12·ramp RTP) × (1 − 0.10·|PCV|)",
-             "value": round(rtp_f * pcv_f, 4),
-             "detail": f"RTP {rtp:.3f} · PCV {pcv:+.3f}"},
-            {"step": 5, "label": "×(0.92 + 0.08 · WFCP) [P2]",
-             "value": round(wfcp_f, 4), "detail": f"WFCP {wfcp:.3f}"},
-            {"step": 6, "label": "×(1 − 0.08 · DRPT) [P6]",
-             "value": round(drpt_f, 4), "detail": f"DRPT {drpt:.3f}"},
-            {"step": 7, "label": "×(1 − 0.06 · GSPI) [P19]",
-             "value": round(gspi_f, 4), "detail": f"GSPI {gspi:.3f}"},
-            {"step": 8, "label": "clip(base·modulator, 0.02, 0.98)",
-             "value": round(conf, 5),
-             "detail": f"base {base:.4f} × modulator {modulator:.4f}"
-                       + (f" + align {align_bonus:.4f}" if align_bonus else "")},
-        ],
+        "wfcp": wfcp_raw, "drpt": drpt_raw, "gspi": gspi_raw,
+        "rtp": rtp_raw, "pcv": pcv_raw,
+        "steps": steps,
     }
 
 

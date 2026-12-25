@@ -365,12 +365,12 @@ def build_features(bars: Bars, need: int = 200,
                     if hf else np.zeros(24))
         ti = _ewma(imb_hist, 6.0)
         persist = float(np.mean(np.sign(imb_hist[-12:])))
-        # large-print asymmetry: avg trade size now vs 96-bar median,
-        # signed by the bar's own direction (who is trading big)
-        tsz = float(np.mean(tr[i - 5:i + 1]))
-        tsz_med = (float(_tr_med[i - _W]) if _tr_med is not None and i - _W >= 0
-                   else float(np.median(tr[max(0, i - 96):i + 1]))) or 1e-12
-        size_rel = math.log(max(tsz, 1e-9) / tsz_med)
+        # large-print asymmetry: avg trade size (volume / trades) now vs
+        # 96-bar median, signed by the bar's own direction
+        avg_sz_arr = vol / tr
+        tsz = float(np.mean(avg_sz_arr[i - 5:i + 1]))
+        tsz_med = float(np.median(avg_sz_arr[max(0, i - 96):i + 1])) or 1e-12
+        size_rel = math.log(max(tsz, 1e-12) / tsz_med)
         trade_size = _safe(math.tanh(size_rel) * math.copysign(1.0, r[i] or 1.0))
         # volume-weighted price deviation
         if qv[i] > 0 and vol[i] > 0:
@@ -394,9 +394,17 @@ def build_features(bars: Bars, need: int = 200,
             s_sin = s_cos = 0.0
         if market is not None and market.t.size:
             k = int(np.searchsorted(market.t, bars.t[i], side="right")) - 1
-            k = max(XASSET_BARS, min(k, market.t.size - 1))
-            xa = _safe((market.c[k] / market.c[max(0, k - XASSET_BARS)] - 1.0)
-                       / (sd96 * math.sqrt(XASSET_BARS)))
+            if k < XASSET_BARS:
+                # Strict causality: never clamp missing early history forward
+                xa = 0.0
+            else:
+                k = min(k, market.t.size - 1)
+                m_seg = market.c[max(0, k - 95):k + 1]
+                m_r = (np.diff(m_seg) / np.maximum(m_seg[:-1], 1e-12)
+                       if m_seg.size >= 10 else np.zeros(1))
+                m_sd = float(np.std(m_r)) or sd96
+                xa = _safe((market.c[k] / market.c[k - XASSET_BARS] - 1.0)
+                           / (m_sd * math.sqrt(XASSET_BARS)))
         else:
             xa = 0.0
         rows.append([mom_z, eff, vol_reg, jump, ti, persist, trade_size,
@@ -417,21 +425,50 @@ def build_features(bars: Bars, need: int = 200,
 
 
 def triple_barrier(bars: Bars, i: int, horizon: int,
-                   pt_frac: float, sl_frac: float) -> dict:
-    """First-touch settlement. SL wins ties (conservative)."""
+                   pt_frac: float, sl_frac: float,
+                   direction: int = 1) -> dict:
+    """Direction-aware first-touch settlement; SL ALWAYS wins ties for both sides.
+
+    Earlier code checked ``l <= dn`` before ``h >= up`` and returned ``-1``
+    regardless of trade side, letting shorts win every ambiguous dual-barrier
+    candle while longs lost them (and giving shorts inverted R:R).
+    """
+    if direction not in (-1, 1):
+        raise ValueError(f"direction must be -1 or 1, got {direction!r}")
     entry = float(bars.c[i])
-    up, dn = entry * (1 + pt_frac), entry * (1 - sl_frac)
     end = min(i + horizon, len(bars) - 1)
+    if direction == 1:
+        tp_px = entry * (1.0 + pt_frac)
+        sl_px = entry * (1.0 - sl_frac)
+        for j in range(i + 1, end + 1):
+            hit_sl = bars.l[j] <= sl_px
+            hit_tp = bars.h[j] >= tp_px
+            if hit_sl:
+                return {"label": -1, "ret": -sl_frac, "bars": j - i,
+                        "barrier": "sl", "ambiguous": bool(hit_tp)}
+            if hit_tp:
+                return {"label": 1, "ret": pt_frac, "bars": j - i,
+                        "barrier": "tp", "ambiguous": False}
+        px = float(bars.c[end])
+        signed_ret = px / entry - 1.0
+        return {"label": int(np.sign(signed_ret)), "ret": signed_ret,
+                "bars": end - i, "barrier": "time", "ambiguous": False}
+    # Short: TP below entry, SL above entry; SL still checked first.
+    tp_px = entry * (1.0 - pt_frac)
+    sl_px = entry * (1.0 + sl_frac)
     for j in range(i + 1, end + 1):
-        if bars.l[j] <= dn:
+        hit_sl = bars.h[j] >= sl_px
+        hit_tp = bars.l[j] <= tp_px
+        if hit_sl:
             return {"label": -1, "ret": -sl_frac, "bars": j - i,
-                    "barrier": "sl"}
-        if bars.h[j] >= up:
+                    "barrier": "sl", "ambiguous": bool(hit_tp)}
+        if hit_tp:
             return {"label": 1, "ret": pt_frac, "bars": j - i,
-                    "barrier": "tp"}
+                    "barrier": "tp", "ambiguous": False}
     px = float(bars.c[end])
-    return {"label": int(np.sign(px / entry - 1.0)), "ret": px / entry - 1.0,
-            "bars": end - i, "barrier": "time"}
+    signed_ret = 1.0 - px / entry
+    return {"label": int(np.sign(signed_ret)), "ret": signed_ret,
+            "bars": end - i, "barrier": "time", "ambiguous": False}
 
 
 def vol_sigma(bars: Bars, i: int, horizon: int, lookback: int = 200) -> float:
@@ -803,22 +840,22 @@ def evaluate_deep(bars, horizon: int, tf: str = "TF1",
         for kpt in (1.0, 1.5, 2.0):
             for ksl in (0.75, 1.0, 1.5):
                 ev = 0.0
-                for j in tr[:200]:
+                for j in tr[-min(250, tr.size):]:
+                    d = 1 if after[j] >= 0 else -1
                     tb = triple_barrier(bars, int(idx[j]), horizon,
                                         max(1e-5, kpt * sig[j]),
-                                        max(1e-5, ksl * sig[j]))
-                    d = np.sign(after[j]) or 1.0
-                    won = (d * tb["label"]) > 0
-                    r = abs(tb["ret"]) if won else -abs(tb["ret"])
-                    ev += r * 1e4 - max(floor, hurdle[j])
+                                        max(1e-5, ksl * sig[j]),
+                                        direction=d)
+                    ev += tb["ret"] * 1e4 - max(floor, hurdle[j])
                 if ev > best[2]:
                     best = (kpt, ksl, ev)
         barrier_choices.append((best[0], best[1]))
-        # ── tradability: the LANE's typical move must clear friction ──
-        # (dynamic horizon selection: a 20-minute window whose σ is below
-        # 3x the round trip cannot be traded at any hit rate, so it is not
-        # a candidate regardless of how confident the score looks)
+        # ── fold-local quantile gate threshold (ZERO future-fold leakage) ──
+        tr_tradable = (sig[tr] * 1e4) >= (friction_mult * hurdle[tr])
+        fold_top = (float(np.quantile(p_net_all[tr][tr_tradable], 1.0 - gate_top))
+                    if np.any(tr_tradable) else 1.0)
         tradable = (sig[te] * 1e4) >= (friction_mult * hurdle[te])
+        fold_gate = tradable & (p_net_all[te] >= max(gate_p, fold_top))
         oos["before"].extend(before[te].tolist())
         oos["after"].extend(after[te].tolist())
         oos["p_net"].extend(p_net_all[te].tolist())
@@ -828,40 +865,43 @@ def evaluate_deep(bars, horizon: int, tf: str = "TF1",
         oos["hurdle"].extend(hurdle[te].tolist())
         oos["idx"].extend(idx[te].tolist())
         oos["trade"].extend(tradable.tolist())
+        oos.setdefault("gate", []).extend(fold_gate.tolist())
+        oos.setdefault("kpt", []).extend([best[0]] * len(te))
+        oos.setdefault("ksl", []).extend([best[1]] * len(te))
         oos.setdefault("sigma_bps", []).extend((sig[te] * 1e4).tolist())
 
     bf = np.asarray(oos["before"]); af = np.asarray(oos["after"])
     pn = np.asarray(oos["p_net"]); y = np.asarray(oos["y"], dtype=float)
     fw = np.asarray(oos["fwd"]); sg = np.asarray(oos["sig"])
     hu = np.asarray(oos["hurdle"]); ix = np.asarray(oos["idx"])
-    trade = np.asarray(oos["trade"], dtype=bool)
+    kpt_arr = np.asarray(oos["kpt"], dtype=float)
+    ksl_arr = np.asarray(oos["ksl"], dtype=float)
+    gate = np.asarray(oos["gate"], dtype=bool)
     up = y > 0.5
-    kpt = float(np.median([b[0] for b in barrier_choices])) if barrier_choices else 2.0
-    ksl = float(np.median([b[1] for b in barrier_choices])) if barrier_choices else 1.0
 
     def acc(s, mask=None):
         mm = np.ones(y.size, bool) if mask is None else mask
         return float(np.mean((s[mm] > 0) == up[mm])) if np.any(mm) else float("nan")
 
-    def ev(s, mask=None, k_p=kpt, k_s=ksl):
+    def ev(s, mask=None, k_p=None, k_s=None):
         mm = np.ones(y.size, bool) if mask is None else mask
-        ii = np.nonzero(mm)[0][:500]
+        ii = np.nonzero(mm)[0]
         if ii.size == 0:
             return float("nan")
         tot = 0.0
         for j in ii:
-            d = np.sign(s[j]) or 1.0
+            d = 1 if s[j] >= 0 else -1
+            kp_j = float(k_p if k_p is not None else kpt_arr[j])
+            ks_j = float(k_s if k_s is not None else ksl_arr[j])
             tb = triple_barrier(bars, int(ix[j]), horizon,
-                                max(1e-5, k_p * sg[j]), max(1e-5, k_s * sg[j]))
-            won = (d * tb["label"]) > 0
-            tot += (abs(tb["ret"]) if won else -abs(tb["ret"])) * 1e4 - max(floor, hu[j])
+                                max(1e-5, kp_j * sg[j]), max(1e-5, ks_j * sg[j]),
+                                direction=d)
+            tot += tb["ret"] * 1e4 - max(floor, hu[j])
         return float(tot / ii.size)
 
-    # cost-aware gate: trade the top slice of P(net > hurdle) among lanes
-    # whose typical move clears friction (quantile gate, so it adapts to
-    # each lane's probability scale instead of assuming p is a hit rate)
-    top = float(np.quantile(pn[trade], 1.0 - gate_top)) if np.any(trade) else 1.0
-    gate = trade & (pn >= max(gate_p, top)) if np.any(trade) else np.zeros_like(pn, bool)
+    trade = np.asarray(oos["trade"], dtype=bool)
+    kpt = float(np.mean([c[0] for c in barrier_choices])) if barrier_choices else 2.0
+    ksl = float(np.mean([c[1] for c in barrier_choices])) if barrier_choices else 1.0
     out = {
         "n": int(y.size), "tf": tf, "horizon_bars": horizon,
         "before": {"sign_acc": acc(bf), "ic": spearman(bf, fw),

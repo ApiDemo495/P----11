@@ -3885,10 +3885,11 @@ function renderWhy() {
   if (!lastC || Math.abs(lastC.v - confNow) > 1e-9) S.confHist.push({ v: confNow });
   S.confHist = S.confHist.slice(-40);
   const chv = S.confHist.map(pp => pp.v);
-  const cmin = Math.min(0, ...chv), cmax = Math.max(0.35, ...chv);
+  const _authFloor = Number(bd.floor ?? s.asset_floor ?? 0.385);
+  const cmin = Math.min(0, ...chv), cmax = Math.max(_authFloor, ...chv);
   const pts = chv.map((vv, i) =>
     `${(i / Math.max(1, chv.length - 1)) * 100},${28 - ((vv - cmin) / (cmax - cmin || 1)) * 26}`).join(" ");
-  const sparkHtml = `<div style="text-align:right"><svg viewBox="0 0 100 30" preserveAspectRatio="none" style="width:130px;height:26px;vertical-align:middle"><polyline points="${pts}" fill="none" stroke="${confNow > 0.35 ? "#22c55e" : "#38bdf8"}" stroke-width="1.5"/></svg><span class="dim" style="margin-left:6px">confidence trend</span></div>`;
+  const sparkHtml = `<div style="text-align:right"><svg viewBox="0 0 100 30" preserveAspectRatio="none" style="width:130px;height:26px;vertical-align:middle"><polyline points="${pts}" fill="none" stroke="${confNow > _authFloor ? "#22c55e" : "#38bdf8"}" stroke-width="1.5"/></svg><span class="dim" style="margin-left:6px">confidence trend</span></div>`;
   // contribution ticks for this window
   const tk = s.ticks || {};
   const cnt = (g) => g ? Object.values(g).filter(x => x.on).length + "/" + Object.values(g).length : "—";
@@ -3943,8 +3944,8 @@ function renderWhy() {
       <div class="why-dir ${dir > 0 ? "up" : dir < 0 ? "down" : "flat"}">
         ${dir > 0 ? "▲ BULLISH" : dir < 0 ? "▼ BEARISH" : "● NO CALL"}<span class="sym">${S.symbol} · ${tf.toUpperCase()} · ${TF_META[tf].mins}m</span>${_cf ? ` <span class="acc-warn" title="${esc(_cf.state)} (conf ${num(_cf.regime_conf)}) opposes this side — the call stands and is graded, no order is routed">· ${esc(_cf.state)} opposes · no routing</span>` : ""}</div>
       <div class="why-conf">CONFIDENCE
-        <div class="bar"><i class="${s.confidence > 0.35 ? "pos" : "neg"}" style="width:${clamp((s.confidence || 0) * 100, 0, 100)}%"></i></div>
-        <b>${fx(s.confidence, 3)}</b> / floor ${bd.floor ?? 0.35}</div>
+        <div class="bar"><i class="${s.confidence > _authFloor ? "pos" : "neg"}" style="width:${clamp((s.confidence || 0) * 100, 0, 100)}%"></i></div>
+        <b>${fx(s.confidence, 3)}</b> / floor ${_authFloor.toFixed(3)}</div>
       <div class="why-badge ${s.issued && !_cf ? "ok" : ""}">${_cf
         ? `⚠ REGIME DISAGREEMENT · ${esc(_cf.state)} vs the certified side — call stands and is graded, no order routed`
         : s.issued
@@ -4458,7 +4459,7 @@ async function loadFormulas() {
       <div class="kv"><span>CCI raw</span><b>${fmt(s.cci, 4)}</b></div>
       <div class="kv"><span>CCI adjusted</span><b>${fmt(s.cci_adjusted, 4)}</b></div>
       <div class="kv"><span>base confidence</span><b>${fmt(bd.base_confidence, 4)}</b></div>
-      <div class="kv"><span>final confidence</span><b>${fmt(s.confidence, 4)} ${s.confidence > 0.35 ? "✓" : ""}</b></div>
+      <div class="kv"><span>final confidence</span><b>${fmt(s.confidence, 4)} ${s.confidence > Number(bd.floor ?? s.asset_floor ?? 0.385) ? "✓" : ""}</b></div>
       ${(() => {
         // 2026-12 mandate: a BASE→FINAL jump like 0.0572 → 0.8422 (14.7×)
         // must be TRACEABLE on the card — print the published chain step

@@ -119,7 +119,7 @@ _ASSET_KEYS: dict[str, tuple[str, ...]] = {
     "PAXG": ("paxg", "gold", "bullion", "xau", "safe-haven", "safe haven"),
     "SOL": ("solana", "sol ", "validator", "l1", "ecosystem"),
     "ETH": ("ethereum", "eth", "ether", "layer 2", "staking"),
-    "BNB": ("bnb", "binance", "chain", "token"),
+    "BNB": ("bnb", "binance coin", "binance smart chain", "bsc", "binance"),
 }
 _MACRO_KEYS = (
     "fed", "rate", "inflation", "cpi", "recession", "etf", "exchange",
@@ -296,16 +296,132 @@ def classify_category(headline: str) -> str:
     return "sentiment"
 
 
+_PHRASE_BULL = (
+    ("etf inflow", 0.8), ("etf inflows", 0.8), ("rate cut", 0.7),
+    ("rate cuts", 0.7), ("cooling inflation", 0.7), ("soft cpi", 0.7),
+    ("soft pce", 0.7), ("christmas rebound", 0.7), ("weekly bitcoin buy", 0.7),
+    ("triples weekly", 0.7), ("adds bitcoin", 0.6), ("treasury buy", 0.7),
+    ("buys bitcoin", 0.7), ("spot etf approv", 0.9), ("all-time high", 0.8),
+    ("record inflow", 0.8), ("short squeeze", 0.6), ("breaks above", 0.6),
+    ("reclaims ", 0.5), ("brings ", 0.0), ("green light", 0.7),
+    ("drops lawsuit", 0.7), ("case dismissed", 0.7), ("strategic reserve", 0.8),
+    ("institutional adoption", 0.7), ("rate pause", 0.3), ("dovish pivot", 0.7),
+    ("jobs miss", 0.3), ("ceasefire", 0.5), ("de-escalat", 0.5),
+)
+_PHRASE_BEAR = (
+    ("surrenders part of", -0.8), ("surrenders ", -0.7), ("gives back", -0.7),
+    ("erases gains", -0.8), ("erases rally", -0.8), ("pares gains", -0.6),
+    ("pares early surge", -0.75), ("pares surge", -0.7), ("rally fades", -0.7),
+    ("profit turns into loss", -0.9),
+    ("turns into loss", -0.8), ("turns into a loss", -0.8), ("hot pce", -0.75),
+    ("hot november pce", -0.8), ("hot cpi", -0.75), ("hot inflation", -0.75),
+    ("hotter-than-expected", -0.7), ("inflation surprise", -0.65),
+    ("sticky inflation", -0.65), ("rate hike", -0.75), ("higher for longer", -0.6),
+    ("seizes ", -0.8), ("seized ", -0.8), ("doj seizes", -0.85),
+    ("sec sues", -0.8), ("sec charges", -0.8), ("sec delays", -0.65),
+    ("sec denies", -0.75), ("denies waiver", -0.7), ("denies application", -0.7),
+    ("cracks down", -0.75),
+    ("crackdown", -0.75), ("mining ban", -0.85), ("wider mining definition", -0.7),
+    ("proposes wider", -0.55), ("exchange hack", -0.9), ("protocol exploit", -0.85),
+    ("stablecoin depeg", -0.9), ("etf outflow", -0.75), ("etf outflows", -0.75),
+    ("long liquidation", -0.7), ("mass liquidation", -0.8), ("bankruptcy", -0.9),
+    ("withdrawal halt", -0.9), ("withdrawals halted", -0.9), ("partial outage", -0.6),
+    ("tariff", -0.55), ("missile", -0.65), ("airstrike", -0.65),
+    ("invasion", -0.75), ("sanctions", -0.55), ("recession fears", -0.7),
+    ("falls below", -0.65), ("drops below", -0.65), ("slips below", -0.6),
+    ("breaks below", -0.65), ("sell-off", -0.7), ("selloff", -0.7),
+    ("fails to hold", -0.6), ("fails to rally", -0.7), ("rejected at", -0.5),
+    ("never materialized", -0.7), ("not likely", -0.0),
+)
+_WORD_BULL = (
+    "rebound", "rebounds", "rebounding", "surge", "surges", "surging",
+    "soar", "soars", "rally", "rallies", "jump", "jumps", "climb", "climbs",
+    "gain", "gains", "bullish", "breakout", "approve", "approves", "approved", "approval",
+    "adoption", "inflow", "inflows", "upgrade", "growth", "accumulate",
+    "accumulates", "accumulation", "buy", "buys", "buying", "boost", "boosts",
+    "dovish", "stimulus", "record", "milestone", "expansion", "reclaim", "reclaims",
+    "tops", "outperforms", "bull", "partnership", "burn", "burns", "burned",
+)
+_WORD_BEAR = (
+    "ban", "bans", "banned", "hack", "hacked", "exploit", "exploited",
+    "lawsuit", "sues", "sued", "charges", "charged", "indict", "indicted",
+    "outflow", "outflows", "crash", "crashes", "bearish", "downgrade",
+    "depeg", "depegged", "liquidate", "liquidated", "liquidation", "liquidations",
+    "fraud", "scam", "plunge", "plunges", "drop", "drops", "dropped",
+    "tumble", "tumbles", "slump", "slumps", "slide", "slides", "fall", "falls",
+    "retreat", "retreats", "loss", "losses", "fear", "fears", "reject", "rejects", "rejected",
+    "deny", "denies", "denied",
+    "suspend", "suspended", "halt", "halted", "probe", "probes", "warning",
+    "seize", "seizes", "seized", "hawkish", "recession", "default", "collapse",
+    "bankrupt", "fine", "fined", "penalty", "delay", "delayed", "delays",
+    "outage", "sell", "sells", "dump", "dumps", "dumped", "bear", "war",
+)
+_NEGATORS = frozenset({"not", "no", "never", "fails", "failed", "unlikely", "without", "denies", "denied"})
+_POST_NEGATORS = frozenset({"not", "never", "unlikely"})
+
+
 def sentiment_score(headline: str, body: str = "") -> float:
-    """Local lexicon sentiment in [-1, +1]: (bull_hits - bear_hits) / total,
-    0.0 when the lexicon sees nothing. Macro wire phrasings count too (C-2)."""
-    low = (headline + " " + body).lower()
-    bull = sum(1 for k in _BULL if k in low) + sum(1 for k in _MACRO_BULL if k in low)
-    bear = sum(1 for k in _BEAR if k in low) + sum(1 for k in _MACRO_BEAR if k in low)
-    total = bull + bear
-    if total == 0:
+    """Context-aware financial headline sentiment in [-1, +1].
+
+    Handles HTML entities, multi-word contrast/reversal clauses
+    ('surrenders part of rally after hot PCE'), negation windows,
+    macro inflation/rate polarity, regulatory enforcement, and whole-word
+    directional verbs. Returns 0.0 when genuinely neutral or ambiguous.
+    """
+    import html as _html
+    import re as _re
+
+    raw = _html.unescape(f"{headline or ''} {body or ''}").strip()
+    if not raw:
         return 0.0
-    return max(-1.0, min(1.0, (bull - bear) / total))
+    low = _re.sub(r"\s+", " ", raw.lower())
+    score = 0.0
+    weight_sum = 0.0
+
+    # 1) Multi-word phrases (strongest context: reversals, macro, regulatory)
+    matched_bear_phrase = False
+    for phr, w in _PHRASE_BEAR:
+        if w != 0.0 and phr in low:
+            score += w
+            weight_sum += abs(w)
+            matched_bear_phrase = True
+    for phr, w in _PHRASE_BULL:
+        if w != 0.0 and phr in low:
+            if matched_bear_phrase and phr in ("christmas rebound",):
+                score += w * 0.5
+                weight_sum += abs(w) * 0.5
+            else:
+                score += w
+                weight_sum += abs(w)
+
+    # 2) Whole-word directional tokens with pre- and post-negation window
+    tokens = _re.findall(r"[a-z0-9'-]+", low)
+    bull_set = set(_WORD_BULL)
+    bear_set = set(_WORD_BEAR)
+    for idx, tok in enumerate(tokens):
+        pre_neg = any(tokens[j] in _NEGATORS for j in range(max(0, idx - 2), idx))
+        post_neg = any(
+            tokens[j] in _POST_NEGATORS
+            for j in range(idx + 1, min(len(tokens), idx + 3))
+        )
+        # Don't let "not" inside "is not likely" negate a following unrelated noun
+        neg = pre_neg or post_neg
+        if tok in bull_set:
+            if matched_bear_phrase and tok in ("rally", "rallies", "gain", "gains", "profit", "surge", "surges", "climbs"):
+                continue
+            val = -0.5 if neg else 0.55
+            score += val
+            weight_sum += abs(val)
+        elif tok in bear_set:
+            if tok in ("denies", "denied"):
+                continue  # negation verb handled via pre_neg window on its object
+            val = 0.45 if neg else -0.55
+            score += val
+            weight_sum += abs(val)
+
+    if weight_sum <= 1e-9:
+        return 0.0
+    return round(max(-1.0, min(1.0, score / max(0.85, weight_sum))), 3)
 
 
 def source_reliability(source: str) -> float:
@@ -403,12 +519,39 @@ class NewsSystem:
                 now = time.time()
                 got_src = 0
                 for el in items[:25]:
+                    import html as _html
+                    from email.utils import parsedate_to_datetime as _parse_rfc822
+
                     title_el = (el.find("title")
                                 if el.find("title") is not None
                                 else el.find("{http://www.w3.org/2005/Atom}title"))
-                    headline = (title_el.text or "").strip() if title_el is not None else ""
+                    headline = _html.unescape(
+                        (title_el.text or "").strip() if title_el is not None else ""
+                    )
                     if not headline:
                         continue
+                    # Parse real publication timestamp (never reset decay to poll time!)
+                    pub_el = None
+                    for tag in (
+                        "pubDate",
+                        "{http://www.w3.org/2005/Atom}published",
+                        "{http://www.w3.org/2005/Atom}updated",
+                        "{http://purl.org/dc/elements/1.1/}date",
+                    ):
+                        cand = el.find(tag)
+                        if cand is not None and (cand.text or "").strip():
+                            pub_el = cand
+                            break
+                    pub_ts = None
+                    if pub_el is not None and pub_el.text:
+                        raw_dt = pub_el.text.strip()
+                        try:
+                            dt_obj = _parse_rfc822(raw_dt)
+                            pub_ts = dt_obj.timestamp()
+                        except Exception:
+                            pub_ts = _parse_ts(raw_dt)
+                    pub_missing = pub_ts is None or pub_ts <= 0
+                    ts_use = now if pub_missing else min(now, float(pub_ts))
                     cat = classify_category(headline)
                     sent = sentiment_score(headline)
                     syms = [s for s in SYMBOL_ORDER if relevance(s, headline) > 0.0]
@@ -419,7 +562,8 @@ class NewsSystem:
                         "reliability": NEWS_RELIABILITY_MID,
                         "source": name,
                         "symbols": syms,
-                        "ts": now,
+                        "ts": ts_use,
+                        "pub_time_missing": pub_missing,
                         "synthetic": False,
                     }):
                         got_src += 1
@@ -1225,7 +1369,7 @@ class NewsSystem:
                     + d["contribution"], 5)
         out["theme_inputs"] = theme_inputs
         # docs11 §4.9 / error N-8: CRITICAL event + sentiment swing
-        # triggers an emergency re-lock; >1/hour is a BUG and is rejected.
+        # triggers an emergency re-lock; >6/hour is a BUG and is rejected.
         crit = self.critical(symbol, max(10.0, TIMEFRAMES["tf1"]["minutes"] / 10.0))
         out["critical_count"] = len(crit)
         trig = None

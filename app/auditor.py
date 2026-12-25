@@ -61,7 +61,7 @@ class FormulaAuditor:
             r = httpx.get(f"{self.url}/api/tags", timeout=2.0)
             tags = (r.json() or {}).get("models") or []
             names = " ".join(m.get("name", "") for m in tags)
-            self._available = r.status_code == 200 and self.model.split(":")[0] in names
+            self._available = r.status_code == 200 and self.model in names
         except Exception:
             self._available = False
         return self._available
@@ -146,7 +146,7 @@ class FormulaAuditor:
             "triggers": dict(self.triggers),
             "accuracy_floor": ACCURACY_FLOOR,
             "window": ACCURACY_WINDOW,
-            "reports": list(reversed(self.reports[:10])),
+            "reports": list(reversed(self.reports[-10:])),
             "hint": ("daemon down — run scripts/setup_local_llm.sh"
                      if not self.available else "watching 75+ formulas"),
         }

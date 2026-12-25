@@ -2598,10 +2598,15 @@ async def analyse_status() -> JSONResponse:
 def backtest_hydrated() -> JSONResponse:
     """Serve real post-fix walk-forward summary from gitignored backtest/out/hydrated/."""
     import json as _json
-    p = os.path.join(
+    base = os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-        "backtest", "out", "hydrated", "real_backtest_summary.json",
+        "backtest", "out", "hydrated",
     )
+    p = os.path.join(base, "real_backtest_summary.json")
+    p75 = os.path.join(base, "continuous_75cell_summary.json")
+    if not os.path.exists(p) and os.path.exists(p75):
+        with open(p75, encoding="utf-8") as fh:
+            return JSONResponse({"ok": True, "continuous75": _json.load(fh)})
     if not os.path.exists(p):
         return JSONResponse(
             {"ok": False, "reason": "no hydrated backtest yet — run scripts/run_real_backtest.py"},
@@ -2610,7 +2615,124 @@ def backtest_hydrated() -> JSONResponse:
     try:
         with open(p, encoding="utf-8") as fh:
             data = _json.load(fh)
+        if os.path.exists(p75):
+            with open(p75, encoding="utf-8") as fh75:
+                c75 = _json.load(fh75)
+            data["continuous75_meta"] = {
+                "n_cells": c75.get("n_cells"),
+                "positive_net_ev_cells": c75.get("positive_net_ev_cells"),
+                "significant_cells": c75.get("significant_cells"),
+                "generated_at_utc": c75.get("generated_at_utc"),
+            }
         return JSONResponse(data)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
+@app.get("/api/backtest/continuous75")
+def backtest_continuous75() -> JSONResponse:
+    """Serve real 75-cell continuous (abstention=False) OOS summary."""
+    import json as _json
+    p = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "backtest", "out", "hydrated", "continuous_75cell_summary.json",
+    )
+    if not os.path.exists(p):
+        return JSONResponse(
+            {"ok": False, "reason": "not computed yet — run scripts/run_continuous_75cell.py"},
+            status_code=200,
+        )
+    try:
+        with open(p, encoding="utf-8") as fh:
+            return JSONResponse({"ok": True, **_json.load(fh)})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
+@app.get("/api/emotion/v2/{symbol}")
+def emotion_v2_endpoint(symbol: str, tf: str = "tf1") -> JSONResponse:
+    """Serve live causal Emotion Engine V2 snapshot + TF1..TF5 strip."""
+    sym = (symbol or "BTC").upper()
+    tf_k = (tf or "tf1").lower()
+    if sym not in SYMBOLS:
+        return JSONResponse({"ok": False, "error": f"unknown asset {sym!r}"}, status_code=400)
+    if tf_k not in TF_ORDER:
+        return JSONResponse({"ok": False, "error": f"unknown tf {tf_k!r}"}, status_code=400)
+    from . import emotion_v2 as _ev2
+    try:
+        st = engine.feed.state(sym)
+        opens = list(getattr(st, "opens", ()) or ())
+        highs = list(getattr(st, "highs", ()) or ())
+        lows = list(getattr(st, "lows", ()) or ())
+        closes = list(getattr(st, "closes", ()) or ())
+        volumes = list(getattr(st, "volumes", ()) or ())
+        peer_rets: dict[str, list[float]] = {}
+        for ps in SYMBOLS:
+            if ps == sym:
+                continue
+            try:
+                pc = list(getattr(engine.feed.state(ps), "closes", ()) or ())[-120:]
+                if len(pc) >= 20:
+                    peer_rets[ps] = [
+                        math.log(pc[i] / pc[i - 1])
+                        for i in range(1, len(pc))
+                        if pc[i] > 0 and pc[i - 1] > 0
+                    ]
+            except Exception:
+                continue
+        book_st = None
+        try:
+            px = float(closes[-1]) if closes else 0.0
+            book_st = engine.book.status(sym, px) if hasattr(engine, "book") and engine.book else None
+        except Exception:
+            book_st = None
+        news_st = None
+        try:
+            if hasattr(engine, "news") and engine.news:
+                ev = engine.news.last_eval.get(sym) or engine.news.evaluate(sym)
+                hz = (ev.get("horizons") or {}).get(tf_k) or {}
+                n_real = sum(
+                    1 for it in (getattr(engine.news, "items", ()) or ())
+                    if not it.get("synthetic") and sym in (it.get("symbols") or ())
+                )
+                news_st = {"niv": hz.get("niv"), "n_real": n_real, "synthetic": False}
+        except Exception:
+            news_st = None
+        fut = None
+        try:
+            if hasattr(engine, "derivs") and engine.derivs and sym != "PAXG":
+                d_st = engine.derivs.get(sym) if hasattr(engine.derivs, "get") else None
+                if isinstance(d_st, dict):
+                    fut = {
+                        "funding_rate": d_st.get("funding_rate"),
+                        "oi_usd": d_st.get("oi_usd"),
+                        "long_short": d_st.get("long_short"),
+                        "oi_change_pct": d_st.get("oi_change_pct"),
+                    }
+        except Exception:
+            fut = None
+        main_snap = _ev2.compute_emotion_v2(
+            symbol=sym, tf=tf_k,
+            opens=opens, highs=highs, lows=lows, closes=closes, volumes=volumes,
+            futures_metrics=fut, book_state=book_st, news_state=news_st,
+            peer_returns=peer_rets,
+        )
+        mtf = {}
+        for t in TF_ORDER:
+            s_t = _ev2.compute_emotion_v2(
+                symbol=sym, tf=t,
+                opens=opens, highs=highs, lows=lows, closes=closes, volumes=volumes,
+                futures_metrics=fut, book_state=book_st, news_state=news_st,
+                peer_returns=peer_rets,
+            )
+            mtf[t] = {
+                "emotion_composite": s_t["emotion_composite"],
+                "market_stress": s_t["axes"]["market_stress"],
+                "crowding_fragility": s_t["axes"]["crowding_fragility"],
+                "uncertainty_entropy": s_t["axes"]["uncertainty_entropy"],
+                "regime_label": s_t["regime_label"],
+            }
+        return JSONResponse({"ok": True, **main_snap, "mtf": mtf})
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
