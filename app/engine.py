@@ -9120,8 +9120,10 @@ class PredictionEngine:
             "flat_watch": self._flat_payload(),
             # §10.3 status chips: every subsystem's honesty state on top
             "chips": {
-                "feed": "simulated" if self.feed.stats().get("simulated")
-                        else "live",
+                "feed": ("simulated" if self.feed.stats().get("simulated")
+                         else "archive" if getattr(self.feed, "mode", "") == "archive"
+                         else "offline" if getattr(self.feed, "mode", "") == "offline"
+                         else "live"),
                 # Phase-2b: three honest states, not on/off. "off" was shown
                 # during boot before the lazy load even ran (the race).
                 "local_model": ("on" if getattr(self.agents.local, "available", False)
@@ -9129,12 +9131,14 @@ class PredictionEngine:
                                 else "loading"),
                 "agents": (self.agents.status().get("mode")
                            if hasattr(self.agents, "status") else "unknown"),
-                "news": "live" if getattr(self.news, "source", "") not in ("", "seed")
-                        else "seed",
+                "news": (str(getattr(self.news, "source", "") or "offline")
+                         if getattr(self.news, "source", "") in ("", "seed", "offline")
+                         else "live"),
                 "keyless": not any(self.agents.settings.get(k) for k in
                                    ("gemini_key", "backup1_key", "backup2_key",
                                     "backup3_key")),
-                "degrade": self.degrade_status()["level"],
+                "degrade": (_deg := self.degrade_status())["level"],
+                "degrade_reasons": list(_deg.get("reasons") or []),
                 "deadline_misses": self.agent_deadline_misses,
             },
             # pass the CURRENT frozen subsystem readings so the panel can

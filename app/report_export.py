@@ -1892,8 +1892,12 @@ def run_self_audit(report: dict,
         # measured-flat guard wins over every marker: a channel that
         # MEASURED its way to neutral is not an n/a.
         _reason7 = str(c.get("abstention_reason") or "")
-        _meas_flat7 = (str(c.get("zero_cause") or "") in ("flat", "equal")
-                       or "exactly at neutral" in _reason7)
+        _neutral7 = _num(c.get("neutral"))
+        _at_neutral7 = (_num(v) is not None and _neutral7 is not None
+                        and abs(float(v) - float(_neutral7)) <= 1e-9)
+        _meas_flat7 = _at_neutral7 and (
+            str(c.get("zero_cause") or "") in ("flat", "equal")
+            or "exactly at neutral" in _reason7)
         _marked7 = bool(c.get("unmeasured")) or (
             c.get("zero_cause") == "abstained")
         _legacy7 = bool(_reason7) and not _meas_flat7

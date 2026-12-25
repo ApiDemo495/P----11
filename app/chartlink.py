@@ -137,8 +137,10 @@ def link_report(feed, symbol: str, now: float | None = None) -> dict[str, Any]:
     now = time.time() if now is None else now
     st = feed.state(symbol)
     mode = str(getattr(feed, "mode", "unknown"))
-    active_family = mode if mode in ("binance", "sim") else "unknown"
+    active_family = mode if mode in ("binance", "archive", "sim") else "unknown"
     indices = st.indices_for_family(active_family)
+    if active_family == "archive" and not indices:
+        indices = list(range(len(st.times)))
     foreign_bars = len(st.times) - len(indices)
     live = float(st.live_price or 0.0)
     chart_indices = indices[-260:]  # same maximum raw window as the dashboard
@@ -149,10 +151,15 @@ def link_report(feed, symbol: str, now: float | None = None) -> dict[str, Any]:
         if i < len(st.opens) and i < len(st.highs)
         and i < len(st.lows) and i < len(st.closes)
     ]
-    source_mix_ok = active_family in ("binance", "sim") and foreign_bars == 0
+    source_mix_ok = active_family in ("binance", "archive", "sim") and foreign_bars == 0
     integrity = candle_tape_integrity(
         chart_bars, live_price=live, family=active_family,
         foreign_bars=foreign_bars, now=now, bucket_minutes=1)
+    sec_px = None
+    sec_map = getattr(feed, "secondary_prices", None)
+    if isinstance(sec_map, dict):
+        sec_px = sec_map.get(symbol)
+    sec_venue = getattr(feed, "secondary_venue", None)
     return {
         "symbol": symbol,
         **integrity,
@@ -164,6 +171,8 @@ def link_report(feed, symbol: str, now: float | None = None) -> dict[str, Any]:
         "source_mix_ok": source_mix_ok,
         "source": getattr(feed, "source", "?"),
         "mode": mode,
+        "cross_venue_bps": cross_venue_delta_bps(live if live > 0 else None, sec_px),
+        "secondary_venue": sec_venue,
     }
 
 

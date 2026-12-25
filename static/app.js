@@ -8111,7 +8111,9 @@ async function pollProfitBook() {
     const refLine = ref
       ? `<div class="hint dim" style="font-size:11px">v3-rule reference, same window: ${Number(ref.net_liquidation_x).toFixed(3)}× · hit ${ref.hits && ref.hits.period_hit_pct != null ? ref.hits.period_hit_pct + "%" : "—"} (previous rule's pick — both walks disclosed)</div>`
       : "";
-    box.innerHTML = `${banner}${holdLine}${hitLine}${refLine}
+    const _univ = Array.isArray(d.universe) && d.universe.length ? d.universe.join(", ") : "";
+    const _archTag = `<div class="hint" style="color:var(--amber,#f5b942);margin-bottom:4px"><b>STATIC RESEARCH ARCHIVE</b> — not the live 5-asset <code>lake.db</code> tape${_univ ? ` · evaluated universe: ${esc(_univ)}` : ""} · live post-fix 35-day walk-forward is in <b>HX HISTORY</b>.</div>`;
+    box.innerHTML = `${_archTag}${banner}${holdLine}${hitLine}${refLine}
       <div class="hint">selected on IS only: <b class="mono">${esc(sel.mode || "?")}${sel.sma_w ? " sma" + sel.sma_w : ""}${sel.vol_target ? " vt" + sel.vol_target : ""}</b>
       · fee ${d.costs?.fee_rt_bps ?? "—"} bps RT · VDA tax ${d.costs ? (100 * d.costs.vda_tax_rate).toFixed(1) : "—"}%</div>
       <table class="tbl"><thead><tr><th>BOOK</th><th>WINDOW</th><th>NET (all-in)</th><th>CAGR</th><th>SHARPE</th><th>MAXDD</th><th>FEES</th><th>TAX</th></tr></thead><tbody>
@@ -8121,7 +8123,7 @@ async function pollProfitBook() {
       <details style="margin-top:6px"><summary class="dim" style="cursor:pointer">disclosures (${(d.disclosures || []).length})</summary>
       ${(d.disclosures || []).map(x => `<div class="hint">• ${esc(x)}</div>`).join("")}</details>`;
     const meta = $("#pb-meta");
-    if (meta) meta.textContent = `artifact ${String(d.artifact || "").split("/").pop()} · generated ${esc(d.generated_at || "")}`;
+    if (meta) meta.textContent = `STATIC ARCHIVE · ${String(d.artifact || "").split("/").pop()} · generated ${esc(d.generated_at || "")}`;
   } catch { /* warming up */ }
 }
 pollProfitBook();   // repeats via the tick loop below
@@ -8275,14 +8277,17 @@ function applySnapshot(snap) {
            : c.local_model === "error" ? "chip-warn" : "",
            c.local_model === "error"
              ? "LOCAL LLM MODEL error — the language model failed to load; "
-               + "this is NOT the market tape (see ▲ SIM FEED for tape state)"
+               + "this is independent of the market tape state"
              : "LOCAL LLM MODEL availability — independent of the market tape") +
       chip("agents " + c.agents, c.keyless ? "" : "chip-ok",
            "cloud/ local/ drosophila mode — keyless runs brain+formulas") +
       chip("news " + c.news, c.news === "live" ? "chip-ok" : "chip-warn",
            "news source state") +
-      (c.degrade > 0 ? chip("L" + c.degrade + " DEGRADED", "chip-warn",
-                            "see /api/degrade") : "") +
+      (c.degrade > 0 ? chip(
+        "L" + c.degrade + " DEGRADED" + (Array.isArray(c.degrade_reasons) && c.degrade_reasons.length ? " · " + c.degrade_reasons.slice(0, 2).join(", ") : ""),
+        "chip-warn",
+        "degraded checks — see /api/degrade or SETTINGS"
+          + (Array.isArray(c.degrade_reasons) && c.degrade_reasons.length ? ": " + c.degrade_reasons.join("; ") : "")) : "") +
       (c.deadline_misses ? chip(c.deadline_misses + " LATE AGENT CALLS",
                                 "chip-warn",
                                 "late answers discarded, never applied (I-3)")

@@ -128,9 +128,24 @@ class HistoryDB:
     def day(self, day: str) -> list[dict]:
         try:
             with open(self._path(day)) as fh:
-                return json.load(fh)
+                raw = json.load(fh)
         except (OSError, ValueError):
             return []
+        if not isinstance(raw, list):
+            return []
+        seen: dict[str, dict] = {}
+        out: list[dict] = []
+        for r in raw:
+            if not isinstance(r, dict):
+                continue
+            key = str(r.get("timestamp") or "")
+            if key:
+                seen[key] = r
+            else:
+                out.append(r)
+        if seen:
+            out = sorted(seen.values(), key=lambda x: str(x.get("timestamp") or "")) + out
+        return out
 
 
 def _day_stats(day: str, rows: list[dict]) -> dict:
@@ -142,6 +157,15 @@ def _day_stats(day: str, rows: list[dict]) -> dict:
     ``pnl_pct`` was summed nowhere, so the realised number the user asked
     about was never published. Coverage is now reported beside accuracy.
     """
+    deduped: dict[str, dict] = {}
+    extra: list[dict] = []
+    for r in rows:
+        key = str(r.get("timestamp") or "") if isinstance(r, dict) else ""
+        if key:
+            deduped[key] = r
+        elif isinstance(r, dict):
+            extra.append(r)
+    rows = list(deduped.values()) + extra
     hits = sls = preds = resolved = 0
     pnl = 0.0
     for r in rows:
