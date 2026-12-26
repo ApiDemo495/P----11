@@ -884,7 +884,7 @@ class FlyWireBrain:
                   and npz.stat().st_size > 0
                   and self.state == "ready")
         step("cache", cached,
-             (f"cached (v{BUILD_VERSION}) · "
+             (f"cached (FlyWire v783 · schema v{BUILD_VERSION}) · "
               f"{npz.stat().st_size // (1 << 20)} MB" if npz.exists()
               else "no npz"),
              round((time.perf_counter() - t0) * 1000, 1))

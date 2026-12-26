@@ -5451,31 +5451,30 @@ class PredictionEngine:
         return rep
 
     def _explain_lock_overlay(self, symbol: str, tf: str) -> dict:
-        """Levels for the WHY panels: the NEWEST analyse lock for
-        (symbol, tf) whatever its status (open, won, lost, expired), so the
-        panels show the same side and levels as the analyse result. Only
-        when no lock exists at all is the periodic card shown, labelled."""
+        """Levels for the WHY panels: match the active cycle lock first so
+        explain views and report card share ONE LockSnapshot (audit A1);
+        fall back to newest manual predlock row, else periodic preview."""
+        cyc = self.cycles.get((symbol, tf))
+        if cyc is not None:
+            c_en = float(getattr(cyc, "entry", 0.0) or 0.0)
+            c_tp = float(getattr(cyc, "tp", 0.0) or 0.0) or None
+            c_sl = float(getattr(cyc, "sl", 0.0) or 0.0) or None
+            c_dir = int(getattr(cyc, "direction", 0) or 0)
+            if c_en > 0 and c_tp and c_sl and c_dir in (-1, 1):
+                c_lbl = "BUY" if c_dir > 0 else "SELL"
+                return {
+                    "source": "active cycle lock",
+                    "lock_id": getattr(cyc, "lock_id", None) or getattr(cyc, "id", None),
+                    "lock_status": "open",
+                    "direction": c_dir, "direction_label": c_lbl,
+                    "signal": c_lbl, "entry": c_en,
+                    "tp": c_tp, "sl": c_sl,
+                    "tps": [{"k": 1, "minutes": int(TIMEFRAMES[tf]["targets"][-1]),
+                             "level": c_tp}],
+                }
         rows = [r for r in self.predlocks.rows
                 if r.get("symbol") == symbol and r.get("tf") == tf]
         if not rows:
-            cyc = self.cycles.get((symbol, tf))
-            if cyc is not None:
-                c_en = float(getattr(cyc, "entry", 0.0) or 0.0)
-                c_tp = float(getattr(cyc, "tp", 0.0) or 0.0) or None
-                c_sl = float(getattr(cyc, "sl", 0.0) or 0.0) or None
-                c_dir = int(getattr(cyc, "direction", 0) or 0)
-                if c_en > 0 and c_tp and c_sl and c_dir in (-1, 1):
-                    c_lbl = "BUY" if c_dir > 0 else "SELL"
-                    return {
-                        "source": "active cycle lock",
-                        "lock_id": getattr(cyc, "lock_id", None) or getattr(cyc, "id", None),
-                        "lock_status": "open",
-                        "direction": c_dir, "direction_label": c_lbl,
-                        "signal": c_lbl, "entry": c_en,
-                        "tp": c_tp, "sl": c_sl,
-                        "tps": [{"k": 1, "minutes": int(TIMEFRAMES[tf]["targets"][-1]),
-                                 "level": c_tp}],
-                    }
             return {"source": "periodic preview — no lock"}
         lock = max(rows, key=lambda r: float(r.get("created_at") or 0.0))
         direction = int(lock.get("direction") or 0)

@@ -280,7 +280,7 @@ OpenRouter). OpenAI / Anthropic slots are paid. The local Ollama /
 llama.cpp models need no key at all. Keys pasted under Settings → Secrets
 are stored masked and never echoed into status text or logs.
 
-## 8. Master Rebuild Updates (2026-12-25)
+## 9. Master Rebuild Updates (2026-12-25)
 
 - **Codespaces Auto-Start (No Permission Popup):** `.vscode/tasks.json` no
   longer sets `"runOn": "folderOpen"`. Codespaces auto-starts via

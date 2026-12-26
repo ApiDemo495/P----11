@@ -2777,6 +2777,26 @@ def backtest_continuous75() -> JSONResponse:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
+@app.get("/api/backtest/net-ev")
+def backtest_net_ev() -> JSONResponse:
+    """Serve real 368-trial 5-family Net-EV OOS research summary (with DSR)."""
+    import json as _json
+    p = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "backtest", "out", "hydrated", "net_ev_research.json",
+    )
+    if not os.path.exists(p):
+        return JSONResponse(
+            {"ok": False, "reason": "not computed yet — run scripts/run_net_ev_research.py"},
+            status_code=200,
+        )
+    try:
+        with open(p, encoding="utf-8") as fh:
+            return JSONResponse({"ok": True, **_json.load(fh)})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
 @app.get("/api/ablation/v1-v2-brain")
 def ablation_v1_v2_brain() -> JSONResponse:
     """Serve real Emotion V1-vs-V2 and FlyWire v783 vs rewired-null ablation."""

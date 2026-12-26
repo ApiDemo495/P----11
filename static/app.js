@@ -1946,7 +1946,14 @@ function tierPassBadge(w) {
 function _worthState(w, cg) {
   const c = cg || S._activeCg || {};
   const blk = String(c.status || "").toLowerCase().includes("block") || (c.net_bps != null && Number(c.net_bps) < 0);
-  if (blk) return { i: "⛔", cls: "worth-no", lbl: `COST-BLOCKED${c.net_bps != null ? ` (${Number(c.net_bps).toFixed(1)} bp)` : ""}` };
+  if (blk) {
+    const takerNet = c.net_bps != null ? Number(c.net_bps) : null;
+    const rt = c.friction_bps != null ? Number(c.friction_bps) : (c.fee_bp != null ? Number(c.fee_bp) : 12);
+    const makerNote = (takerNet != null && rt > 4)
+      ? ` · maker 4bp: ${(takerNet + rt - 4) >= 0 ? "+" : ""}${(takerNet + rt - 4).toFixed(1)} bp`
+      : "";
+    return { i: "⛔", cls: "worth-no", lbl: `COST-BLOCKED${takerNet != null ? ` (${takerNet.toFixed(1)} bp taker${makerNote})` : ""}` };
+  }
   if (w.worth && !w.ev_negative && w.score != null && Number(w.score) < 0)
     return { i: "⚠", cls: "worth-no", lbl: `CAUTION — MIXED EDGE (${fx(w.score, 2)})` };
   return { i: w.ev_negative ? "⚠" : (w.worth ? "✅" : "⛔"), cls: (w.worth && !w.ev_negative) ? "worth-yes" : "worth-no", lbl: String(w.label) };
@@ -8265,6 +8272,9 @@ setInterval(() => {
       const ds = document.getElementById("ds-bars") || document.getElementById("data-store");
       if (ds && /0\s*bars/i.test(ds.textContent || "")) schedRun("ds-auto", loadDataStore);
     }
+  }
+  if (_tickN % 300 === 0 && !document.hidden && typeof loadContinuousMatrix === "function") {
+    schedRun("cwr-5m", loadContinuousMatrix);
   }
   // 1 Hz per-view LIVE badge age — measured from each view's own last
   // successful fetch (S.paFetchAt / S.emLoadedAt / …), never guessed.

@@ -9,7 +9,7 @@
 # ══════════════════════════════════════════════════════════════════════
 set -uo pipefail
 cd "$(dirname "$0")/.."
-MODEL="${OLLAMA_MODEL:-qwen2.5-coder:3b}"
+MODEL="${OLLAMA_MODEL:-gemma3:1b}"
 PORT=11434
 
 if [ "${1:-}" = "--status" ]; then
