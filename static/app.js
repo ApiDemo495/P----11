@@ -4829,7 +4829,22 @@ async function loadEmotionV2() {
       <div class="panel-h" style="margin-top:10px">TOP ACTIVE DRIVERS</div>${drv}
       <div class="dim" style="font-size:10.5px;margin-top:6px">
         Coverage: <b>${cov.active || 0}</b> active · <b>${cov.reduced_basis || 0}</b> reduced-basis · <b>${cov.unavailable_or_empty || 0}</b> unavailable/no-event (never filled with fake 0.0/0.5). Direction fusion weight: <b>${Number(d.direction_weight || 0).toFixed(2)}</b> (modulates risk/vol only until OOS-proven).
-      </div>`;
+      </div>
+      <div id="em-v2-ablation" class="dim" style="font-size:10.5px;margin-top:8px"></div>`;
+    api("/api/ablation/v1-v2-brain").then(ab => {
+      const box = $("#em-v2-ablation");
+      if (!box || !ab || !ab.ok) return;
+      const e = (ab.emotion_v1_vs_v2 || {})[S.symbol];
+      const fw = ab.flywire_vs_rewired_null || {};
+      const lines = [];
+      if (e && e.v2_stress_fwd_vol_ic != null) {
+        lines.push(`<b>OOS V1 vs V2 (${S.symbol}, n=${e.n_samples}):</b> fwd-vol IC V2 <b>${e.v2_stress_fwd_vol_ic >= 0 ? "+" : ""}${Number(e.v2_stress_fwd_vol_ic).toFixed(3)}</b> vs V1 <b>${e.v1_abs_fwd_vol_ic >= 0 ? "+" : ""}${Number(e.v1_abs_fwd_vol_ic).toFixed(3)}</b> · ret IC V2 ${Number(e.v2_composite_ret_ic).toFixed(3)} vs null ${Number(e.v2_shuffled_null_ret_ic).toFixed(3)}`);
+      }
+      if (fw.available) {
+        lines.push(`<b>FlyWire v783 Null Test:</b> real IC ${Number(fw.real_connectome_ic).toFixed(3)} vs rewired null ${Number(fw.rewired_null_ic).toFixed(3)} vs linear ${Number(fw.linear_momentum_ic).toFixed(3)} → <b>weight=${fw.recommended_live_fusion_weight}</b>`);
+      }
+      if (lines.length) box.innerHTML = `<div style="padding-top:6px;border-top:1px solid #1a2133">${lines.join("<br>")}</div>`;
+    }).catch(() => {});
   } catch (e) {
     body.innerHTML = `<div class="dim pad">Emotion V2 load failed: ${esc(String(e))}</div>`;
   }

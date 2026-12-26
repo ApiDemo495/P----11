@@ -2563,6 +2563,22 @@ class AgentManager:
         # starved box must not eat the analysis. Part-3 (2026-12): the
         # wall moved 5 s → 20 s so the Qwen Stage-8 verdict can actually
         # land (the gate is a REAL local answer, not an honest skip).
+        # Roast 5: bounded SHA-256 state-hash response cache (120s TTL) so
+        # identical market states never stall CPU repeatedly on llama.cpp.
+        import hashlib as _hashlib
+        cache = getattr(self, "_local_resp_cache", None)
+        if cache is None:
+            cache = {}
+            self._local_resp_cache = cache
+        ckey = _hashlib.sha256(
+            f"{getattr(self.local, 'model', '')}|{max_tokens}|{prompt}".encode("utf-8", "ignore")
+        ).hexdigest()[:24]
+        now_c = time.time()
+        hit = cache.get(ckey)
+        if hit and now_c - hit[0] < 120.0:
+            cached_out = dict(hit[1])
+            cached_out["cached"] = True
+            return cached_out
         try:
             # positional: this module's _to_thread(fn, *a) has no kwargs
             # slot — temperature=... raised TypeError on EVERY local call
@@ -2589,6 +2605,10 @@ class AgentManager:
         parsed = parse_agent_reply(clean)
         parsed.update(ok=True, slot="local", backend=res.get("backend", ""),
                       model=res.get("model", ""))
+        if len(cache) >= 64:
+            oldest = min(cache, key=lambda k: cache[k][0])
+            cache.pop(oldest, None)
+        cache[ckey] = (now_c, dict(parsed))
         return parsed
 
     # ---------------- main query ----------------

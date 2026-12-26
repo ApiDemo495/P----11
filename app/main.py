@@ -85,6 +85,69 @@ from starlette.middleware.gzip import GZipMiddleware as _GZipMiddleware
 
 app.add_middleware(_GZipMiddleware, minimum_size=1024)
 
+# Roast 6 hardening: auto-provision owner-only (0600) bearer token at
+# data/.auth_token. When P11_REQUIRE_AUTH=1 (recommended for any exposed port),
+# every mutating /api/* call requires Authorization: Bearer <token> or
+# X-P11-Token: <token>. Cross-origin mutating requests with mismatched Origin
+# are also rejected when auth is enabled.
+_AUTH_TOKEN_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "data", ".auth_token",
+)
+
+
+def _ensure_auth_token() -> str:
+    env_tok = os.environ.get("P11_AUTH_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    try:
+        if os.path.exists(_AUTH_TOKEN_PATH):
+            with open(_AUTH_TOKEN_PATH, encoding="utf-8") as fh:
+                existing = fh.read().strip()
+            if existing:
+                try:
+                    os.chmod(_AUTH_TOKEN_PATH, 0o600)
+                except OSError:
+                    pass
+                return existing
+        import secrets as _secrets
+        os.makedirs(os.path.dirname(_AUTH_TOKEN_PATH), exist_ok=True)
+        tok = _secrets.token_urlsafe(32)
+        with open(_AUTH_TOKEN_PATH, "w", encoding="utf-8") as fh:
+            fh.write(tok)
+        try:
+            os.chmod(_AUTH_TOKEN_PATH, 0o600)
+        except OSError:
+            pass
+        return tok
+    except OSError:
+        return ""
+
+
+_AUTH_TOKEN = _ensure_auth_token()
+
+
+@app.middleware("http")
+async def _auth_csrf_guard(request, call_next):
+    if (
+        os.environ.get("P11_REQUIRE_AUTH") == "1"
+        and request.method in ("POST", "PUT", "PATCH", "DELETE")
+        and request.url.path.startswith("/api/")
+        and not request.url.path.startswith("/api/webhook/")
+    ):
+        import hmac as _hmac
+        from urllib.parse import urlparse as _urlparse
+        origin = (request.headers.get("origin") or "").strip()
+        host = (request.headers.get("host") or "").strip()
+        if origin and host and _urlparse(origin).netloc.lower() != host.lower():
+            return JSONResponse({"ok": False, "error": "cross-origin mutating request rejected (CSRF)"}, status_code=403)
+        auth = request.headers.get("authorization") or ""
+        tok_hdr = request.headers.get("x-p11-token") or ""
+        supplied = auth[7:].strip() if auth.lower().startswith("bearer ") else tok_hdr.strip()
+        if not _AUTH_TOKEN or not supplied or not _hmac.compare_digest(supplied, _AUTH_TOKEN):
+            return JSONResponse({"ok": False, "error": "unauthorized (missing/invalid bearer token)"}, status_code=401)
+    return await call_next(request)
+
 
 def _vault_save_all() -> None:
     engine.learning.save(engine)
@@ -2640,6 +2703,26 @@ def backtest_continuous75() -> JSONResponse:
     if not os.path.exists(p):
         return JSONResponse(
             {"ok": False, "reason": "not computed yet — run scripts/run_continuous_75cell.py"},
+            status_code=200,
+        )
+    try:
+        with open(p, encoding="utf-8") as fh:
+            return JSONResponse({"ok": True, **_json.load(fh)})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
+@app.get("/api/ablation/v1-v2-brain")
+def ablation_v1_v2_brain() -> JSONResponse:
+    """Serve real Emotion V1-vs-V2 and FlyWire v783 vs rewired-null ablation."""
+    import json as _json
+    p = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "backtest", "out", "hydrated", "ablation_v1_v2_brain.json",
+    )
+    if not os.path.exists(p):
+        return JSONResponse(
+            {"ok": False, "reason": "not computed yet — run scripts/run_ablation_v1_v2_brain.py"},
             status_code=200,
         )
     try:

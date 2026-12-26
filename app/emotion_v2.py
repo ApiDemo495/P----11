@@ -578,10 +578,10 @@ def compute_emotion_v2(
     tf_min = TF_MINUTES.get(tf_k, 40)
     cs = [float(x) for x in closes if _finite(x) is not None and float(x) > 0.0]
     n = len(cs)
-    opens_u = [float(x) for x in (opens[-n:] if opens and len(opens) >= n else cs)]
-    highs_u = [float(x) for x in (highs[-n:] if highs and len(highs) >= n else cs)]
-    lows_u = [float(x) for x in (lows[-n:] if lows and len(lows) >= n else cs)]
-    vols_u = [max(0.0, float(x)) for x in (volumes[-n:] if volumes and len(volumes) >= n else [0.0] * n)]
+    opens_u = [float(x) for x in (opens[-n:] if opens is not None and len(opens) >= n else cs)]
+    highs_u = [float(x) for x in (highs[-n:] if highs is not None and len(highs) >= n else cs)]
+    lows_u = [float(x) for x in (lows[-n:] if lows is not None and len(lows) >= n else cs)]
+    vols_u = [max(0.0, float(x)) for x in (volumes[-n:] if volumes is not None and len(volumes) >= n else [0.0] * n)]
 
     # Scale bar lookback proportionally to timeframe minutes (bounded cleanly)
     win = int(window) if window is not None else int(max(24, min(180, round(tf_min * 0.75))))

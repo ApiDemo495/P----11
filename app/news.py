@@ -651,6 +651,18 @@ class NewsSystem:
                                                "last_ok": 0.0})
             st["dupes"] += 1
             return False
+        # Near-duplicate detection across syndicated wires (token Jaccard >= 0.72)
+        import re as _re
+        _toks = frozenset(w for w in _re.findall(r"[a-z0-9]+", str(item.get("headline") or "").lower()) if len(w) > 2)
+        if len(_toks) >= 4:
+            for _prev in self.items[-40:]:
+                if now - float(_prev.get("ts") or 0.0) > 600.0:
+                    continue
+                _ptoks = frozenset(w for w in _re.findall(r"[a-z0-9]+", str(_prev.get("headline") or "").lower()) if len(w) > 2)
+                if len(_ptoks) >= 4 and (len(_toks & _ptoks) / max(1, len(_toks | _ptoks))) >= 0.72:
+                    st = self.source_stats.setdefault(item.get("source", "?"), {"ok": 0, "dupes": 0, "errors": 0, "last_ok": 0.0})
+                    st["dupes"] += 1
+                    return False
         self._fingerprints[fp] = now
         dur = NEWS_CATEGORIES[item["category"]]["duration"]
         item["duration"] = dur
