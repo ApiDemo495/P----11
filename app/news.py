@@ -656,6 +656,8 @@ class NewsSystem:
         _toks = frozenset(w for w in _re.findall(r"[a-z0-9]+", str(item.get("headline") or "").lower()) if len(w) > 2)
         if len(_toks) >= 4:
             for _prev in self.items[-40:]:
+                if self._fingerprint(str(_prev.get("headline") or "")) == fp:
+                    continue
                 if now - float(_prev.get("ts") or 0.0) > 600.0:
                     continue
                 _ptoks = frozenset(w for w in _re.findall(r"[a-z0-9]+", str(_prev.get("headline") or "").lower()) if len(w) > 2)

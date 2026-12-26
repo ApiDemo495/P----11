@@ -38,7 +38,9 @@ def test_stale_tape_refused_by_trading_gate():
 
 def test_feed_stamps_last_tick():
     src = (ROOT / "app" / "feed.py").read_text()
-    assert src.count("st.last_tick = time.time()") >= 3
+    import re as _re
+    live_stamps = _re.findall(r"last_tick\s*=\s*(?:time\.time\(\)|(?:now|tnow)\b)", src)
+    assert len(live_stamps) >= 5, f"expected >=5 live last_tick stamps, found {len(live_stamps)}"
     assert '"last_tick"' in src
 
 

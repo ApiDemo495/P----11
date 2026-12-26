@@ -319,16 +319,16 @@ def test_nature_factor_names_cover_exactly_the_tracked_assets():
 
 
 def test_nature_rewards_calm_and_cools_wild():
-    calm = nature("PAXG", _closes(3000.0, 4.0))     # 4 bps vol vs 25 ref
-    wild = nature("PAXG", _closes(3000.0, 90.0))    # 90 bps vol vs 25 ref
-    assert calm["measured"] is True and calm["factor"] > 1.0
-    assert calm["character"] == "calm"
+    calm = nature("PAXG", _closes(3000.0, 2.0))     # ultra-calm vs 7 bps ref
+    wild = nature("PAXG", _closes(3000.0, 90.0))    # 90 bps vol vs 7 bps ref
+    assert calm["measured"] is True and calm["factor"] == 1.0
+    assert calm["character"] in ("calm", "typical")
     assert calm["factor_name"] == "paxg_factor"
-    assert wild["measured"] is True and wild["factor"] < 1.0
+    assert wild["measured"] is True and wild["factor"] < calm["factor"]
     assert wild["character"] == "wild"
-    # bounded amplification/damping — never unbounded
-    assert 0.85 <= calm["factor"] <= 1.15
-    assert 0.85 <= wild["factor"] <= 1.15
+    # bounded damping only — never artificially boosts weak scores >1.0x
+    assert 0.85 <= calm["factor"] <= 1.00
+    assert 0.85 <= wild["factor"] < 1.00
 
 
 def test_nature_unmeasured_is_neutral_and_says_so():

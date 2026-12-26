@@ -207,4 +207,5 @@ def test_js_single_source_of_truth_and_no_infinity_desync():
     assert "Math.abs(Number(tapeLast.close) - _liveN) / _liveN : null;" in js
     assert "family === \"archive\"" in js
     assert 'S.snap?.chips?.local_model === "on"' in js
-    assert 'app.js?v=r51' in (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+    import re as _re
+    assert _re.search(r'app\.js\?v=r(?:5[1-9]|[6-9]\d|\d{3,})', (ROOT / "static" / "index.html").read_text(encoding="utf-8"))

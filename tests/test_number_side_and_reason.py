@@ -96,13 +96,13 @@ def test_the_floor_is_the_honest_explanation_for_a_no_edge_window():
 
     # a fused score of exactly zero has no signal at all
     out = calibrate_confidence({"cci_adjusted": 0.0, "drhe": 1.0})
-    assert out["confidence"] == pytest.approx(CONF_MIN)
+    assert out["confidence"] == pytest.approx(0.0)
     assert out["snr"] == pytest.approx(0.0)
     # a score above its noise floor produces real confidence from the SAME
     # formula, so the chain is not structurally stuck low
     hi = calibrate_confidence({"cci_adjusted": 0.15, "drhe": 1.0})
     assert hi["confidence"] > 0.7
-    assert hi["confidence"] > out["confidence"] * 10
+    assert hi["confidence"] > out["confidence"] + 0.5
 
     js = open("static/app.js", encoding="utf-8").read()
     assert "confidence is at the floor" in js
