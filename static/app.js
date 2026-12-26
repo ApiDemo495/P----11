@@ -382,8 +382,10 @@ function renderMicro() {
           S.microHist.map((v2, i) =>
             `${(i / Math.max(1, S.microHist.length - 1)) * 100},${24 - v2 * 22}`).join(" ")}"
           fill="none" stroke="#00d4f0" stroke-width="1.5"/></svg>` : "";
-    const zline = (v2, n2, name2) => v2 == null
-      ? `<div class="kv"><span>${name2}</span><b class="dim">needs ${m.min_samples} packets (had ${n2})</b></div>`
+    const zline = (v2, n2, name2, isConst) => v2 == null
+      ? (isConst || (n2 != null && m.min_samples != null && n2 >= m.min_samples)
+          ? `<div class="kv"><span>${name2}</span><b class="dim">0 variance · constant stream <span class="dim">(n=${n2})</span></b></div>`
+          : `<div class="kv"><span>${name2}</span><b class="dim">needs ${m.min_samples} packets (had ${n2})</b></div>`)
       : `<div class="kv"><span>${name2}</span><b class="${Math.abs(v2) >= 3 ? "acc-warn" : ""}">z ${v2}${Math.abs(v2) >= 3 ? " ⚠>3" : ""} <span class="dim">n=${n2}</span></b></div>`;
     const clu = (c2, arrow) => c2
       ? `<div class="kv"><span>cluster ${arrow}</span><b>${px(c2.price)} <span class="dim">${c2.bps} bps · ${c2.bias} · mass ${c2.mass}</span></b></div>`
@@ -393,8 +395,8 @@ function renderMicro() {
         <div class="kv" style="min-width:180px"><span>queue stress (τ, Δa)</span>
           <div class="bar" style="margin-top:4px"><i class="${(m.stress || 0) > 0.5 ? "neg" : "pos"}" style="width:${Math.max(2, Math.round((m.stress || 0) * 100))}%"></i></div>
           <b>${m.stress != null ? Math.round(m.stress * 100) + "%" : "—"}</b></div>
-        ${zline(m.z_tau, m.n_tau, "z clock-skew (E−T, ms)")}
-        ${zline(m.z_gap, m.n_gap, "z trade-id gap (Δa)")}
+        ${zline(m.z_tau, m.n_tau, "z clock-skew (E−T, ms)", m.tau_const)}
+        ${zline(m.z_gap, m.n_gap, "z trade-id gap (Δa)", m.gap_const)}
         <div class="kv"><span>net forced flow (session-decayed)</span><b class="${(m.net_flow || 0) >= 0 ? "acc-up" : "acc-dn"}">${m.net_flow != null ? (m.net_flow >= 0 ? "+" : "") + Math.round(m.net_flow * 100) + "% BUY-share" : "—"}</b></div>
         <div class="kv"><span>forceOrder prints</span><b>${m.liq_events} <span class="dim">${spark ? "· stress trace" : ""}</span></b></div>
       </div>
@@ -1396,35 +1398,19 @@ function syncAnalyseButton() {
 function markViewClass(v) {
   document.body.classList.toggle("not-dash", v !== "dashboard");
 }
-const VIEW_GROUP = {
-  formulas: "signals", priceaction: "signals", news: "signals",
-  physics: "lab", brains: "lab", agents: "lab", mind: "lab",
-};
-function _syncNavGroups(v) {
-  const grp = VIEW_GROUP[v] || "";
-  $$(".tab-btn").forEach(x => {
-    const active = x.dataset.group ? (x.dataset.group === grp) : (x.dataset.view === v);
-    x.classList.toggle("active", active);
-  });
-  $$(".tab-sub-btn").forEach(x => x.classList.toggle("active", x.dataset.view === v));
-  const sigBar = document.getElementById("sub-tabs-signals");
-  const labBar = document.getElementById("sub-tabs-lab");
-  if (sigBar) sigBar.classList.toggle("show", grp === "signals");
-  if (labBar) labBar.classList.toggle("show", grp === "lab");
-  document.body.style.paddingBottom = grp ? "calc(var(--tabs-h) + 46px)" : "";
-}
 function setView(v) {
   S.view = v; S.lastViewFetch = 0;
   markViewClass(v);
-  _syncNavGroups(v);
+  $$(".tab-btn").forEach(x => x.classList.toggle("active", x.dataset.view === v));
   $$(".view").forEach(x => x.classList.toggle("active", x.id === "view-" + v));
+  document.body.style.paddingBottom = "";
   syncAnalyseButton();
   refreshActiveView(true);
 }
 function buildTabs() {
   const back = document.getElementById("m-back");
   if (back) back.addEventListener("click", () => setView("dashboard"));
-  $$(".tab-btn, .tab-sub-btn").forEach(b => b.addEventListener("click", () => {
+  $$(".tab-btn").forEach(b => b.addEventListener("click", () => {
     const v = b.dataset.view;
     if (!v) return;
     setView(v);
@@ -1988,8 +1974,9 @@ function lockRrRows(res, a) {
   // CONTRACT wording (2026-12 mandate): the card names the pair for the
   // contract's horizon rung and shows the first rung's interim R — both
   // strings come from the server's ONE LockSnapshot, never typed here.
-  const contractRow = (s.contract_ratio_text || s.interim_r_text)
-    ? `<div class="kv"><span>contract pair</span><b>${esc(s.contract_ratio_text || "")}${s.interim_r_text ? ` <span class="dim" style="font-size:11px">· ${esc(s.interim_r_text)}</span>` : ""}</b></div>`
+  const _rrSrc = (res && res.final_floor && res.final_floor.rr_source) ? String(res.final_floor.rr_source) : "";
+  const contractRow = (s.contract_ratio_text || s.interim_r_text || _rrSrc)
+    ? `<div class="kv"><span>contract pair</span><b>${esc(s.contract_ratio_text || `${ratio.toFixed(2)}:1`)}${s.interim_r_text ? ` <span class="dim" style="font-size:11px">· ${esc(s.interim_r_text)}</span>` : ""}${_rrSrc ? ` <span class="dim" style="font-size:11px">· ${esc(_rrSrc)}</span>` : ""}</b></div>`
     : "";
   const spot = a && Number(a.price) > 0 ? Number(a.price) : null;
   const rLive = spot != null ? sign * (s.tp - spot) / (sign * (spot - s.sl)) : null;
@@ -2143,7 +2130,7 @@ function renderHero() {
         if (!sess || !sess.session) return "";
         return `<div class="kv kv-session"><span>session</span><b>${esc(sess.session)} · fade ${Number(sess.fade).toFixed(2)} · breakout ${Number(sess.breakout).toFixed(2)}<span class="dim" style="font-size:11px"> · UTC ${sess.utc_hour ?? "?"}:00 window — published label; measured gates read settlement, not clock</span></b></div>`;
       })()}
-      ${worthBoxHtml(res.worth)}
+      ${(!_standby && !S.analyseRunning) ? worthBoxHtml(res.worth) : ""}
       <div class="kv"><span>call</span><b class="${_standby || S.analyseRunning ? "dim" : dir > 0 ? (weak ? "flat" : "up") : dir < 0 ? (weak ? "flat" : "down") : "flat"}">${_standby ? `standby — no verified call yet · click ▶ ANALYSE ${S.symbol}` : S.analyseRunning ? "analysis running — no new call yet · results bind on completion" : dir > 0 ? "▲ BULL" : dir < 0 ? "▼ BEAR" : "● FLAT"}${(!_standby && !S.analyseRunning && weak && dir) ? "*" : ""}${conflict ? ' <span class="acc-warn" style="font-size:11px">· ungraded-free: no order routed</span>' : ""}</b></div>
       ${flatMarket ? `<div class="flat-market-notice" role="status"><b>FLAT / RANGE MARKET</b><span>Market may keep ranging. Avoid trading this ${dir > 0 ? "BUY" : dir < 0 ? "SELL" : "signal"}; direction is shown for tracking only.</span></div>` : ""}
       ${conflict ? `<div class="kv"><span>regime disagreement</span><b class="acc-warn">the 5-state chip reads ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) against this ${dir > 0 ? "BUY" : "SELL"} — the side stands and is graded, only routing is held</b></div>` : ""}
@@ -2530,6 +2517,7 @@ function refreshActiveView(force) {
   if (S.view === "formulas") { ensureExplainPanel("formulas"); loadFormulas(); loadExplain("formulas"); }
   else if (S.view === "emotion") { ensureExplainPanel("emotion"); loadEmotion(); loadExplain("emotion"); }
   else if (S.view === "physics") { ensureExplainPanel("physics"); loadPhysics(); loadExplain("physics"); }
+  else if (S.view === "hedge") { loadHedgeFund(); }
   else if (S.view === "news") { ensureExplainPanel("news"); loadNews(); loadExplain("news"); }
   // (news refresh button wired below)
   else if (S.view === "priceaction") loadPriceAction();
@@ -3923,15 +3911,17 @@ function renderWhy() {
   const exBlock = `<div style="margin-top:8px"><button class="btn" id="why-explain-btn" onclick="window.toggleWhyExplain()" style="padding:4px 12px">🧠 explain this + TP/SL math</button><pre id="why-explain" class="logic" style="white-space:pre-wrap;display:none;margin-top:6px"></pre></div>`;
   // WHO DECIDED — subsystem share of |contribution| (old-app inspiration)
   const who = bd.who || {};
-  const whoTotal = Object.values(who).reduce((x2, y) => x2 + (Number(y) || 0), 0);
+  const whoTotal = Object.values(who).reduce((x2, y) => x2 + Math.max(0, Number(y) || 0), 0);
   const whoBlock = whoTotal > 0 ? `
     <div class="lock-block"><b>WHO DECIDED — share of |contribution|</b>
       <div class="votes" style="margin-top:4px">
-        ${Object.entries(who).map(([k, v]) =>
-          `<span class="vote ${(v || 0) > 0.05 ? "pos" : ""}">${esc(k)} ${((Number(v) || 0) * 100).toFixed(1)}%</span>`).join("")}
-        <span class="vote" title="shares are of the summed |contribution| — they must add to 100%">Σ ${(whoTotal * 100).toFixed(1)}%</span>
+        ${Object.entries(who).map(([k, v]) => {
+          const norm = Math.max(0, Number(v) || 0) / whoTotal;
+          return `<span class="vote ${norm > 0.05 ? "pos" : ""}">${esc(k)} ${(norm * 100).toFixed(1)}%</span>`;
+        }).join("")}
+        <span class="vote" title="normalized over active subsystem contributions">Σ 100.0%</span>
       </div>
-      <div class="dim">the money-weight share each subsystem had in the fused score this window (one decimal, Σ shown so a share is never read against an unstated total; subsystem votes still only modulate — never set — the direction).</div>
+      <div class="dim">normalized share of active subsystem |contribution| this window (adds to 100.0%; subsystem votes still modulate rather than override direction).</div>
     </div>` : "";
   // CONVICTION — edge vs noise floor + size advice (old-app inspiration)
   const _score = Number(lad?.score ?? bd.sum_contributions ?? 0);
@@ -4078,8 +4068,12 @@ function renderWhy() {
           const f = s.brain?.flywire;
           if (!f) return "";
           const tip = (f.top_channels || []).map(c => `F${c.fid} ${c.value >= 0 ? "+" : ""}${fmt(c.value, 3)}`).join(" · ");
+          const _bCons = Number(votes.brain || 0);
+          const _diffNote = (_bCons !== 0 && f.vote !== 0 && ((_bCons > 0) !== (f.vote > 0)))
+            ? ` · differs from 4-brain consensus (${_bCons > 0 ? "▲" : "▼"})`
+            : "";
           return f.ready
-            ? `<div class="kv" style="margin-top:6px"><span title="${esc(tip)}">brain ${f.vote >= 0 ? "+" : ""}${fmt(f.vote, 3)} <span class="dim">(FlyWire v783 · conf ${fmt(f.conf, 2)}${tip ? " · hover for top channels" : ""})</span></span><b class="${f.vote >= 0 ? "up" : "down"}">${f.vote >= 0 ? "approach (leans in · bullish)" : "avoid (leans away · bearish)"}</b></div>`
+            ? `<div class="kv" style="margin-top:6px"><span title="${esc(tip)}">brain ${f.vote >= 0 ? "+" : ""}${fmt(f.vote, 3)} <span class="dim">(FlyWire v783 · conf ${fmt(f.conf, 2)}${_diffNote}${tip ? " · hover for top channels" : ""})</span></span><b class="${f.vote >= 0 ? "up" : "down"}">${f.vote >= 0 ? "approach (leans in · bullish)" : "avoid (leans away · bearish)"}</b></div>`
             : `<div class="kv" style="margin-top:6px"><span>brain</span><b class="down" title="${esc(f.reason || "")}">absent (${esc(f.reason || "vote withheld")}) — weight 0</b></div>`;
         })()}
         <div class="hint">4-vote double-check: PCV + agent + brain (+ emotion/physics here) must agree to issue.</div>
@@ -4824,11 +4818,30 @@ async function loadEmotionV2() {
       </div>`;
     }).join("") || `<div class="dim" style="padding:6px 0">No active drivers yet</div>`;
     const cov = d.coverage || {};
+    const domEm = d.dominant_emotion;
+    const emList = d.emotions || [];
+    const emHtml = emList.length ? `<div class="panel-h" style="margin-top:10px">15 BEHAVIORAL EMOTIONS ${domEm ? `<span class="dim">· dominant: ${esc(domEm.name)} (${Math.round((domEm.intensity || 0) * 100)}%)</span>` : ""}</div>
+      <div class="emv2-15">${emList.map(e => {
+        const pct = e.intensity == null ? 0 : Math.round(e.intensity * 100);
+        const col = e.intensity == null ? "#64748b" : e.polarity === "bull" ? "#22c55e" : e.polarity === "bear" ? "#ef4444" : "#38bdf8";
+        return `<div class="emv2-pill" style="${domEm && domEm.id === e.id ? "border-color:var(--gold)" : ""}">
+          <div style="display:flex;justify-content:space-between;gap:4px"><b style="font-size:10.5px">${esc(e.name)}</b><span style="color:${col}">${e.intensity == null ? "n/a" : pct + "%"}</span></div>
+          <div class="emv2-bar"><i style="width:${pct}%;background:${col}"></i></div>
+          <div class="dim" style="font-size:9.5px;margin-top:2px">${esc(e.formulas)} · ${esc(e.why || "")}</div>
+        </div>`;
+      }).join("")}</div>` : "";
+    const fList = d.formulas || [];
+    const fHtml = fList.length ? `<details style="margin-top:10px" open><summary class="panel-h" style="cursor:pointer">30 DEPTH FORMULAS (EF01–EF30 · ${fList.filter(x => x.status === "active").length}/${fList.length} active)</summary>
+      <div class="c75-wrap"><table class="c75-tbl"><thead><tr><th>ID</th><th>Formula</th><th>Val</th><th>Status</th><th>Detail</th></tr></thead><tbody>
+      ${fList.map(f => `<tr><td><b>${esc(f.id)}</b></td><td>${esc(f.name)}</td><td style="color:${f.value == null ? "#64748b" : f.value > 0 ? "#22c55e" : f.value < 0 ? "#ef4444" : "#cbd5e1"}">${f.value == null ? "n/a" : Number(f.value).toFixed(3)}</td><td>${esc(f.status)}</td><td style="text-align:left;white-space:normal" class="dim">${esc(f.detail || "")}</td></tr>`).join("")}
+      </tbody></table></div></details>` : "";
     body.innerHTML = `${svg}${gauges}
       <div class="panel-h" style="margin-top:10px">TF1–TF5 BEHAVIORAL STRIP</div>${mtfHtml}
       <div class="panel-h" style="margin-top:10px">TOP ACTIVE DRIVERS</div>${drv}
+      ${emHtml}
+      ${fHtml}
       <div class="dim" style="font-size:10.5px;margin-top:6px">
-        Coverage: <b>${cov.active || 0}</b> active · <b>${cov.reduced_basis || 0}</b> reduced-basis · <b>${cov.unavailable_or_empty || 0}</b> unavailable/no-event (never filled with fake 0.0/0.5). Direction fusion weight: <b>${Number(d.direction_weight || 0).toFixed(2)}</b> (modulates risk/vol only until OOS-proven).
+        Coverage: <b>${cov.active || 0}</b>/${cov.total || 30} formulas active · <b>${cov.unavailable_or_empty || 0}</b> unavailable/no-event (never filled with fake 0.0/0.5). Direction fusion weight: <b>${Number(d.direction_weight || 0).toFixed(2)}</b> (modulates risk/vol only until OOS-proven).
       </div>
       <div id="em-v2-ablation" class="dim" style="font-size:10.5px;margin-top:8px"></div>`;
     api("/api/ablation/v1-v2-brain").then(ab => {
@@ -4847,6 +4860,46 @@ async function loadEmotionV2() {
     }).catch(() => {});
   } catch (e) {
     body.innerHTML = `<div class="dim pad">Emotion V2 load failed: ${esc(String(e))}</div>`;
+  }
+}
+/* ═══════════ HEDGE FUND (15 TF-SPECIFIC FORMULAS) ═══════════ */
+async function loadHedgeFund() {
+  const body = $("#hf-body");
+  const meta = $("#hf-meta");
+  const scope = $("#hf-scope");
+  if (!body) return;
+  if (scope) scope.textContent = `${S.symbol}`;
+  try {
+    const d = await api(`/api/hedgefund/${S.symbol}`);
+    if (!d || d.ok === false) {
+      body.innerHTML = `<div class="dim pad">Hedge Fund suite unavailable: ${esc(d?.error || "error")}</div>`;
+      return;
+    }
+    if (meta) meta.textContent = `${d.symbol} · ${d.formula_count || 0} formulas · ${d.n_bars || 0} bars`;
+    const dot = $("#hf-live");
+    if (dot) { dot.textContent = "● LIVE"; dot.className = "live-dot on"; }
+    const tfs = d.timeframes || {};
+    body.innerHTML = ["tf1","tf2","tf3","tf4","tf5"].map(tk => {
+      const obj = tfs[tk] || {};
+      const fl = obj.formulas || [];
+      const comp = obj.composite;
+      const cCol = comp == null ? "#64748b" : comp > 0.1 ? "#22c55e" : comp < -0.1 ? "#ef4444" : "#cbd5e1";
+      return `<div class="hf-tf-card" style="${tk === S.focusTf ? "border-color:var(--gold)" : ""}">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <b>${tk.toUpperCase()} (${fl[0]?.horizon || ""})</b>
+          <span style="color:${cCol};font-weight:700">${comp == null ? "n/a" : (comp >= 0 ? "+" : "") + Number(comp).toFixed(3)} · ${obj.active_n || 0}/${obj.total_n || 3} active</span>
+        </div>
+        ${fl.map(f => {
+          const fc = f.value == null ? "#64748b" : f.value > 0.05 ? "#22c55e" : f.value < -0.05 ? "#ef4444" : "#cbd5e1";
+          return `<div style="display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-top:1px solid #1b2234;margin-top:4px;font-size:11px">
+            <span><b>${esc(f.id)}</b> ${esc(f.name)}<br><span class="dim">${esc(f.desc || "")}</span></span>
+            <span style="color:${fc};white-space:nowrap;font-weight:700">${f.value == null ? "n/a" : (f.value >= 0 ? "+" : "") + Number(f.value).toFixed(3)}<br><span class="dim">${esc(f.bias)}</span></span>
+          </div>`;
+        }).join("")}
+      </div>`;
+    }).join("");
+  } catch (e) {
+    body.innerHTML = `<div class="dim pad">Hedge Fund load failed: ${esc(String(e))}</div>`;
   }
 }
 /* ═══════════ EMOTION ═══════════ */
@@ -8060,6 +8113,13 @@ setInterval(() => {
     if (S.view === "priceaction") schedRun("pa-live", loadPriceAction);
     else if (S.view === "emotion") schedRun("emo-live", loadEmotion);
     else if (S.view === "physics") schedRun("phx-live", loadPhysics);
+    else if (S.view === "hedge") schedRun("hf-live", loadHedgeFund);
+  }
+  if (_tickN % 15 === 0 && (S.view === "dashboard" || S.view === "settings")) {
+    if (typeof loadDataStore === "function") {
+      const ds = document.getElementById("ds-bars") || document.getElementById("data-store");
+      if (ds && /0\s*bars/i.test(ds.textContent || "")) schedRun("ds-auto", loadDataStore);
+    }
   }
   // 1 Hz per-view LIVE badge age — measured from each view's own last
   // successful fetch (S.paFetchAt / S.emLoadedAt / …), never guessed.

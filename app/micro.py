@@ -123,12 +123,26 @@ class MicroPhysics:
             out.append((price, mass, side, age))
         return out
 
+    @staticmethod
+    def _ring_const(ring: deque) -> bool:
+        n = len(ring)
+        if n < MicroPhysics.MIN_SAMPLES:
+            return False
+        vals = list(ring)
+        mean = sum(vals) / n
+        var = sum((v - mean) ** 2 for v in vals) / max(1, n - 1)
+        return (var ** 0.5) < 1e-12
+
     def status(self, symbol: str, price: float) -> dict[str, Any]:
         now = time.time()
-        z_tau = self._z(self._tau.get(symbol) or deque())
-        z_gap = self._z(self._gap.get(symbol) or deque())
-        n_tau = len(self._tau.get(symbol) or ())
-        n_gap = len(self._gap.get(symbol) or ())
+        tau_ring = self._tau.get(symbol) or deque()
+        gap_ring = self._gap.get(symbol) or deque()
+        z_tau = self._z(tau_ring)
+        z_gap = self._z(gap_ring)
+        tau_const = self._ring_const(tau_ring)
+        gap_const = self._ring_const(gap_ring)
+        n_tau = len(tau_ring)
+        n_gap = len(gap_ring)
         # composite queue stress in [0,1]: mean of the two available z's
         zs = [z for z in (z_tau, z_gap) if z is not None]
         stress = (round(sum(abs(min(abs(z), 6.0)) for z in zs) / max(1, len(zs)) / 6.0, 4)
@@ -173,6 +187,7 @@ class MicroPhysics:
             "agg_count": self.agg_count,
             "liq_count": self.liq_count,
             "z_tau": z_tau, "z_gap": z_gap,
+            "tau_const": tau_const, "gap_const": gap_const,
             "n_tau": n_tau, "n_gap": n_gap,
             "stress": stress,
             "net_flow": flow_share,

@@ -196,8 +196,8 @@ async def test_warm_retry_ack_skips_full_installer_status(monkeypatch):
 def test_preferred_model_is_qwen25_coder_3b():
 
     repo, fname, label = ag.pick_local_model(8.0)      # Codespace tier
-    assert "Qwen2.5-Coder-3B" in label
-    assert fname == "qwen2.5-coder-3b-instruct-q4_k_m.gguf"
+    assert "Gemma-3-1B" in label
+    assert fname == "google_gemma-3-1b-it-Q4_K_M.gguf"
     # a ~4 GB host still gets a fast lightweight tier that fits
     _, small, label_small = ag.pick_local_model(3.8)
     assert "1B" in label_small and "q4_k_m" in small.lower()

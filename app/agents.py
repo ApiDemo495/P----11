@@ -101,35 +101,41 @@ LLAMA_WHEEL_INDEX = "https://abetlen.github.io/llama-cpp-python/whl/cpu"
 # model tiers (5-model fast CPU roster with automatic failover)
 # ══════════════════════════════════════════════════════════════════════
 LOCAL_MODELS = [
-    # (min_ram_gb, hf repo, filename, label) — ordered by quality/speed trade-off
-    (8.0, "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF",
-     "qwen2.5-coder-3b-instruct-q4_k_m.gguf",
-     "Qwen2.5-Coder-3B-Instruct (Q4_K_M · code/audit)"),
-    (4.0, "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
-     "qwen2.5-1.5b-instruct-q4_k_m.gguf",
-     "Qwen2.5-1.5B-Instruct (Q4_K_M · balanced)"),
+    # (min_ram_gb, hf repo, filename, label) — fast lightweight smart roster
+    # prioritizing Google Gemma (fast CPU, strong instruction following) + backups.
+    (4.0, "bartowski/google_gemma-3-1b-it-GGUF",
+     "google_gemma-3-1b-it-Q4_K_M.gguf",
+     "Gemma-3-1B-Instruct (Q4_K_M · fast & smart)"),
+    (6.0, "bartowski/gemma-2-2b-it-GGUF",
+     "gemma-2-2b-it-Q4_K_M.gguf",
+     "Gemma-2-2B-Instruct (Q4_K_M · balanced)"),
     (3.0, "bartowski/Llama-3.2-1B-Instruct-GGUF",
      "Llama-3.2-1B-Instruct-Q4_K_M.gguf",
      "Llama-3.2-1B-Instruct (Q4_K_M · fast)"),
     (3.0, "bartowski/SmolLM2-1.7B-Instruct-GGUF",
      "SmolLM2-1.7B-Instruct-Q4_K_M.gguf",
-     "SmolLM2-1.7B-Instruct (Q4_K_M · backup)"),
+     "SmolLM2-1.7B-Instruct (Q4_K_M · lightweight)"),
+    (4.0, "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+     "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+     "Qwen2.5-1.5B-Instruct (Q4_K_M · backup)"),
     (0.0, "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
      "qwen2.5-0.5b-instruct-q4_k_m.gguf",
      "Qwen2.5-0.5B-Instruct (Q4_K_M · ultra-fast)"),
 ]
 
 MODEL_SIZE_HINT = {
-    "qwen2.5-coder-3b-instruct-q4_k_m.gguf": "~2.0 GB",
-    "qwen2.5-1.5b-instruct-q4_k_m.gguf": "~1.0 GB",
+    "google_gemma-3-1b-it-Q4_K_M.gguf": "~0.8 GB",
+    "gemma-2-2b-it-Q4_K_M.gguf": "~1.6 GB",
     "Llama-3.2-1B-Instruct-Q4_K_M.gguf": "~0.8 GB",
     "SmolLM2-1.7B-Instruct-Q4_K_M.gguf": "~1.1 GB",
+    "qwen2.5-1.5b-instruct-q4_k_m.gguf": "~1.0 GB",
     "qwen2.5-0.5b-instruct-q4_k_m.gguf": "~0.4 GB",
+    "qwen2.5-coder-3b-instruct-q4_k_m.gguf": "~2.0 GB",
 }
 
 #: Ollama tags to prefer for the local agent (first one present wins).
-OLLAMA_TAGS = ("qwen2.5:1.5b", "llama3.2:1b", "qwen2.5-coder:3b",
-               "qwen2.5:0.5b", "qwen2.5:3b", "llama3.2:3b")
+OLLAMA_TAGS = ("gemma3:1b", "gemma2:2b", "llama3.2:1b", "qwen2.5:1.5b",
+               "qwen2.5-coder:3b", "qwen2.5:0.5b", "qwen2.5:3b", "llama3.2:3b")
 
 
 def pick_local_model(ram_gb: float):

@@ -173,7 +173,7 @@ def test_local_model_reports_why_it_cannot_answer(monkeypatch):
 
 def test_ollama_model_preference_order():
     have = ["llama3.2:1b", "qwen2.5-coder:3b", "qwen2.5:1.5b"]
-    assert ag.pick_ollama_model(have) == "qwen2.5:1.5b"
+    assert ag.pick_ollama_model(have) == "llama3.2:1b"
     assert ag.pick_ollama_model(["llama3.2:1b"]) == "llama3.2:1b"
     assert ag.pick_ollama_model([]) == ""
 

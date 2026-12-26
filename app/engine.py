@@ -2931,9 +2931,9 @@ class PredictionEngine:
                        if fin.get("drpt", 0) > 0.1 else
                        "Physics multipliers near neutral. ")
                     + (f"PCV conflict penalty {pcv:+.2f}. " if pcv < 0 else "")
-                    + ("Confidence cleared the 0.35 issue floor — signal issued."
+                    + (f"Confidence cleared the {float(fin.get('asset_floor') or 0.35):.3f} issue floor — signal issued."
                        if fin["issued"] else
-                       f"Confidence {fin['confidence']:.3f} below the 0.35 floor — "
+                       f"Confidence {fin['confidence']:.3f} below the {float(fin.get('asset_floor') or 0.35):.3f} floor — "
                        "correct action is watch-only until signals align.")
                 )
 

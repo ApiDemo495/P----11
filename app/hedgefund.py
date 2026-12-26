@@ -1,18 +1,13 @@
-"""Section 8 — Hedge Fund and Dark Pool formulas.
+"""Section 8 — Hedge Fund & Dark Pool formulas + per-timeframe institutional suite.
 
-HF1  IFR  Institutional Flow Reconstruction  in [-1, +1]
-HF2  DPAD Dark Pool Accumulation/Distribution in [-1, +1]
-HF3  SMDI Smart Money Divergence Index      in [-1, +1]
-
-The three feed the CCI through ONE combined component (id 101) whose initial
-weight is exactly 0.08 — Section 8: "Their initial combined weight is 0.08
-(8% of total CCI)".  The combination is the plain mean of the three bounded
-signals (the spec fixes the combined weight but not the mixer; mean keeps the
-result inside [-1, +1] and is documented in the README).
+Preserves original HF1/HF2/HF3/combined_signal contracts (used by engine/tests),
+AND adds 15 timeframe-specific institutional formulas (3 distinct formulas per TF:
+tf1=40m, tf2=60m, tf3=130m, tf4=247m, tf5=360m) for the dedicated HEDGE tab.
 """
 from __future__ import annotations
 
 import math
+from typing import Any, Mapping, Sequence
 
 from .models import FormulaContext
 
@@ -20,15 +15,7 @@ EPS = 1e-12
 
 
 def institutional_flow(ctx: FormulaContext) -> dict:
-    """HF1 IFR.
-
-    A minute is *institutional* when V(i) > 3 * avg(V) AND the price move is
-    below 1 * avg(move) (large volume, controlled impact = algorithmic
-    execution).  Classification: close > open with the close in the upper 30%
-    of the range -> buy; close < open with the close in the lower 30% -> sell.
-    V_inst(i) = V(i) * (1 - |close - open| / (high - low + eps)) with
-    exp(-0.05 * age) recency weights.
-    """
+    """HF1 IFR — Institutional Flow Reconstruction in [-1, +1]."""
     n = min(len(ctx.P), len(ctx.V))
     out = {"value": 0.0, "buy": 0.0, "sell": 0.0, "total": 0.0, "events": 0}
     if n < 10:
@@ -52,9 +39,9 @@ def institutional_flow(ctx: FormulaContext) -> dict:
         if rng <= EPS:
             continue
         v_inst = V[i] * (1.0 - abs(P[i] - O[i]) / (rng + EPS))
-        upper = P[i] >= L[i] + 0.7 * rng      # close in upper 30% of range
-        lower = P[i] <= L[i] + 0.3 * rng      # close in lower 30% of range
-        age = (len(P) - 1 - i)                # minutes ago
+        upper = P[i] >= L[i] + 0.7 * rng
+        lower = P[i] <= L[i] + 0.3 * rng
+        age = (len(P) - 1 - i)
         w = math.exp(-0.05 * age)
         if P[i] > O[i] and upper:
             buy += v_inst * w
@@ -71,23 +58,15 @@ def institutional_flow(ctx: FormulaContext) -> dict:
 
 
 def dark_pool_flow(ctx: FormulaContext) -> dict:
-    """HF2 DPAD.
-
-    Dark-pool print: V(i) > 5 * avg(V) AND |r(i)| < 0.3 * sigma_returns.
-    Classification uses the NEXT 3 minutes: cumulative return > 0 ->
-    accumulation, < 0 -> distribution.  A_dark / D_dark = count * average
-    volume of those events.
-    """
+    """HF2 DPAD — strictly causal Dark Pool Accumulation/Distribution in [-1, +1]."""
     n = min(len(ctx.P), len(ctx.V))
-    out = {"value": 0.0, "accumulation": 0.0, "distribution": 0.0,
-           "prints": 0}
+    out = {"value": 0.0, "accumulation": 0.0, "distribution": 0.0, "prints": 0}
     if n < 12:
         return out
     P, V = ctx.P[-n:], ctx.V[-n:]
     vols = V[:-1]
     avg_v = sum(vols) / len(vols) if vols else 0.0
-    rets = [(P[i] - P[i - 1]) / P[i - 1] for i in range(1, len(P))
-            if abs(P[i - 1]) > EPS]
+    rets = [(P[i] - P[i - 1]) / P[i - 1] for i in range(1, len(P)) if abs(P[i - 1]) > EPS]
     if len(rets) < 6:
         return out
     mu = sum(rets) / len(rets)
@@ -97,32 +76,18 @@ def dark_pool_flow(ctx: FormulaContext) -> dict:
 
     acc_vols: list[float] = []
     dist_vols: list[float] = []
-    # ── NO LOOKAHEAD (fixed 2026-11-26) ────────────────────────────────
-    # This used to classify every print by P[i + 3], i.e. by the price
-    # THREE MINUTES IN THE FUTURE relative to the print being classified.
-    # Whatever edge that produced was unearnable — the engine evaluates at
-    # the last bar, where P[i + 3] does not exist — so the signal the LIVE
-    # path could compute was a different (and, measured, near-inverted)
-    # quantity from the one the walk-forward scorecard was grading.
-    # Classification now uses only information available AT the print: the
-    # prior 3 minutes' drift relative to the print's own size. It is a
-    # weaker claim, and it is the only one the app can actually act on.
     for i in range(3, len(P) - 1):
         r = (P[i] - P[i - 1]) / P[i - 1] if abs(P[i - 1]) > EPS else 0.0
         if not (V[i] > 5.0 * avg_v and abs(r) < 0.3 * sigma):
             continue
         prior = (P[i] - P[i - 3]) / P[i - 3] if abs(P[i - 3]) > EPS else 0.0
-        # a quiet print that followed a DOWN move is accumulation (the tape
-        # was sold into without the price giving way), and vice versa
         if prior < 0:
             acc_vols.append(V[i])
         elif prior > 0:
             dist_vols.append(V[i])
 
-    a_dark = (len(acc_vols) * (sum(acc_vols) / len(acc_vols))
-              if acc_vols else 0.0)
-    d_dark = (len(dist_vols) * (sum(dist_vols) / len(dist_vols))
-              if dist_vols else 0.0)
+    a_dark = (len(acc_vols) * (sum(acc_vols) / len(acc_vols)) if acc_vols else 0.0)
+    d_dark = (len(dist_vols) * (sum(dist_vols) / len(dist_vols)) if dist_vols else 0.0)
     out.update({
         "value": math.tanh((a_dark - d_dark) / (a_dark + d_dark + EPS)),
         "accumulation": a_dark, "distribution": d_dark,
@@ -132,9 +97,7 @@ def dark_pool_flow(ctx: FormulaContext) -> dict:
 
 
 def smart_money_divergence(ifr: float, h_signal_avg: float) -> float:
-    """HF3 SMDI = tanh((IFR - retail_flow) / 2) where retail_flow is the
-    NEGATIVE of the average brain hormone signal (the brain simulates retail
-    emotions and its hormone signal is contrarian)."""
+    """HF3 SMDI = tanh((IFR - retail_flow) / 2)."""
     retail_flow = -h_signal_avg
     return math.tanh((ifr - retail_flow) / 2.0)
 
@@ -142,3 +105,160 @@ def smart_money_divergence(ifr: float, h_signal_avg: float) -> float:
 def combined_signal(ifr: float, dpad: float, smdi: float) -> float:
     """Single CCI component (id 101) = mean of the three bounded signals."""
     return max(-1.0, min(1.0, (ifr + dpad + smdi) / 3.0))
+
+
+# ── PER-TIMEFRAME INSTITUTIONAL SUITE (15 formulas: 3 per TF) ───────────
+def _mean(xs: Sequence[float]) -> float:
+    return sum(xs) / len(xs) if xs else 0.0
+
+
+def _std(xs: Sequence[float]) -> float:
+    if len(xs) < 2:
+        return 0.0
+    m = _mean(xs)
+    v = sum((x - m) ** 2 for x in xs) / len(xs)
+    return math.sqrt(v) if v > 0 else 0.0
+
+
+def _clamp(x: float, lo: float = -1.0, hi: float = 1.0) -> float:
+    return lo if x < lo else (hi if x > hi else x)
+
+
+def _rec(fid: str, tf: str, name: str, val: float | None, horizon: str, desc: str, status: str = "active") -> dict[str, Any]:
+    return {
+        "id": fid,
+        "tf": tf,
+        "horizon": horizon,
+        "name": name,
+        "value": round(_clamp(val), 4) if (val is not None and math.isfinite(val)) else None,
+        "status": status if val is not None else ("unavailable" if status == "active" else status),
+        "bias": ("BULL" if (val or 0) > 0.1 else ("BEAR" if (val or 0) < -0.1 else "NEUTRAL")) if val is not None else "N/A",
+        "desc": desc,
+    }
+
+
+def compute_hedgefund_suite(
+    *,
+    symbol: str,
+    opens: Sequence[float],
+    highs: Sequence[float],
+    lows: Sequence[float],
+    closes: Sequence[float],
+    volumes: Sequence[float],
+    futures_metrics: Mapping[str, Any] | None = None,
+    book_state: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compute 15 distinct TF-specialized institutional formulas (3 per TF)."""
+    sym = str(symbol or "BTC").upper()
+    n = min(len(closes), len(highs), len(lows), len(opens), len(volumes))
+    if n < 30:
+        return {"ok": True, "symbol": sym, "n_bars": n, "status": "insufficient_data", "timeframes": {}, "formulas": []}
+    O, H, L, C, V = list(opens[-n:]), list(highs[-n:]), list(lows[-n:]), list(closes[-n:]), list(volumes[-n:])
+    rets = [math.log(C[i] / C[i - 1]) for i in range(1, n) if C[i - 1] > 0 and C[i] > 0]
+    sd = max(_std(rets[-60:]), 1e-9)
+    avg_v = max(_mean(V[-60:]), 1e-9)
+    is_spot = sym in ("PAXG", "PAXGUSDT")
+    f_rate = None if (is_spot or not futures_metrics) else futures_metrics.get("funding_rate")
+    ls_val = None if (is_spot or not futures_metrics) else futures_metrics.get("long_short")
+    dbi = (book_state or {}).get("dbi") if (book_state and book_state.get("book")) else None
+    lam = (book_state or {}).get("lambda") if (book_state and book_state.get("book")) else None
+
+    def _window_stats(w: int):
+        ww = min(w, n)
+        c_w, o_w, h_w, l_w, v_w = C[-ww:], O[-ww:], H[-ww:], L[-ww:], V[-ww:]
+        vs = sum(v_w)
+        vwap = sum(c * v for c, v in zip(c_w, v_w)) / vs if vs > 0 else _mean(c_w)
+        atr = max(_mean([max(h - l, 1e-12) for h, l in zip(h_w, l_w)]), 1e-12)
+        buy_v = sum(v for r, v in zip([c_w[i] - o_w[i] for i in range(ww)], v_w) if r > 0)
+        sel_v = sum(v for r, v in zip([c_w[i] - o_w[i] for i in range(ww)], v_w) if r < 0)
+        imbal = (buy_v - sel_v) / max(buy_v + sel_v, 1e-9)
+        drift = math.log(c_w[-1] / max(c_w[0], 1e-12)) / max(sd * math.sqrt(ww), 1e-9)
+        return vwap, atr, imbal, drift, c_w, o_w, h_w, l_w, v_w
+
+    # TF1 (40m) — Microstructure / Execution Sweeps
+    vw1, atr1, imb1, dr1, c1, o1, h1, l1, v1 = _window_stats(40)
+    kyle_num = sum(abs(math.log(c1[i] / max(c1[i - 1], 1e-12))) for i in range(1, len(c1)))
+    kyle_den = max(sum(v1[i] * c1[i] for i in range(1, len(c1))), 1.0)
+    kyle_dir = math.tanh(dr1 * 0.7) * min(1.0, (kyle_num / kyle_den) * 1e7)
+    sweep_up = sum(1 for i in range(len(c1)) if v1[i] > 2.2 * avg_v and c1[i] > o1[i])
+    sweep_dn = sum(1 for i in range(len(c1)) if v1[i] > 2.2 * avg_v and c1[i] < o1[i])
+    sweep_score = math.tanh((sweep_up - sweep_dn) / 2.5)
+    tf1_f = [
+        _rec("HF-T1A", "tf1", "Kyle-λ Micro Impact Drift", kyle_dir, "40m", "price impact per dollar volume × short drift"),
+        _rec("HF-T1B", "tf1", "Aggressive Sweep Imbalance", sweep_score, "40m", f"up={sweep_up} vs dn={sweep_dn} high-vol bars (>2.2×)"),
+        _rec("HF-T1C", "tf1", "L2 Cancel Elasticity Λ", math.tanh(float(lam) / 2.0) if lam is not None else None, "40m",
+             "live orderbook pull asymmetry" if lam is not None else "needs live L2 @depth20 stream",
+             "active" if lam is not None else "unavailable"),
+    ]
+
+    # TF2 (60m) — Institutional Flow & Dark Pool Prints
+    k2 = min(80, n)
+    ctx2 = FormulaContext(
+        symbol=sym, tf="tf2", W=60,
+        P=C[-k2:], V=V[-k2:], T=list(range(k2)), hist=None,
+        O=O[-k2:], H=H[-k2:], L=L[-k2:],
+    )
+    ifr2 = institutional_flow(ctx2)
+    dp2 = dark_pool_flow(ctx2)
+    ice_buy = sum(1 for i in range(-min(60, n), 0) if V[i] > 2.0 * avg_v and abs(C[i] - O[i]) < 0.35 * max(H[i] - L[i], 1e-12) and C[i] >= (H[i] + L[i]) / 2)
+    ice_sel = sum(1 for i in range(-min(60, n), 0) if V[i] > 2.0 * avg_v and abs(C[i] - O[i]) < 0.35 * max(H[i] - L[i], 1e-12) and C[i] < (H[i] + L[i]) / 2)
+    tf2_f = [
+        _rec("HF-T2A", "tf2", "IFR Institutional Flow", ifr2["value"], "60m", f"events={ifr2['events']} algo low-impact flow"),
+        _rec("HF-T2B", "tf2", "DPAD Dark-Pool Proxy", dp2["value"], "60m", f"prints={dp2['prints']} strictly causal absorption"),
+        _rec("HF-T2C", "tf2", "Iceberg Absorption Ratio", math.tanh((ice_buy - ice_sel) / 2.5), "60m", f"buy={ice_buy} sel={ice_sel} tight-body vol spikes"),
+    ]
+
+    # TF3 (130m) — Multi-Hour Absorption & VWAP Drift
+    vw3, atr3, imb3, dr3, c3, _, _, _, _ = _window_stats(130)
+    vwap_z3 = math.tanh(((c3[-1] - vw3) / atr3) / 3.0)
+    f_carry3 = (-math.tanh((float(f_rate) - 0.0001) / 0.0004)) if f_rate is not None else None
+    tf3_f = [
+        _rec("HF-T3A", "tf3", "TWAP / VWAP Anchor Z", vwap_z3, "130m", f"close {(c3[-1]-vw3)/atr3:+.2f} ATR vs 130m VWAP"),
+        _rec("HF-T3B", "tf3", "Multi-Hour BVC Imbalance", math.tanh(imb3 * 2.2), "130m", f"signed vol imbalance {imb3:+.2f}"),
+        _rec("HF-T3C", "tf3", "Contrarian Funding Skew", f_carry3, "130m",
+             f"funding={float(f_rate)*1e4:+.2f} bps" if f_rate is not None else ("spot-only asset" if is_spot else "funding unavailable"),
+             "active" if f_carry3 is not None else "unavailable"),
+    ]
+
+    # TF4 (247m) — Session Inventory & Positioning
+    vw4, atr4, imb4, dr4, c4, _, h4, l4, _ = _window_stats(247)
+    pos4 = (c4[-1] - min(l4)) / max(max(h4) - min(l4), 1e-12)
+    ls_fade4 = (-math.tanh(math.log(float(ls_val)) / 0.5)) if (ls_val is not None and float(ls_val) > 0) else None
+    tf4_f = [
+        _rec("HF-T4A", "tf4", "Session Inventory Rebalance", math.tanh((0.5 - pos4) * 2.4), "247m", f"session range pos={pos4:.0%} (mean-reversion)"),
+        _rec("HF-T4B", "tf4", "Session VWAP Drift", math.tanh(dr4 * 0.45), "247m", f"standardized drift={dr4:+.2f}σ"),
+        _rec("HF-T4C", "tf4", "Retail L/S Crowd Fade", ls_fade4, "247m",
+             f"L/S={float(ls_val):.2f}" if ls_val is not None else ("spot-only asset" if is_spot else "L/S unavailable"),
+             "active" if ls_fade4 is not None else "unavailable"),
+    ]
+
+    # TF5 (360m) — Macro Trend & Regime Rotation
+    vw5, atr5, imb5, dr5, c5, _, _, _, _ = _window_stats(360)
+    net5 = abs(c5[-1] - c5[0])
+    path5 = max(sum(abs(c5[i] - c5[i - 1]) for i in range(1, len(c5))), 1e-12)
+    ker5 = net5 / path5
+    trend_dir5 = math.tanh(dr5 * 0.5) * (0.4 + 0.6 * ker5)
+    tf5_f = [
+        _rec("HF-T5A", "tf5", "Macro Trend-Quality Carry", trend_dir5, "360m", f"drift={dr5:+.2f}σ × KER={ker5:.2f}"),
+        _rec("HF-T5B", "tf5", "6h Flow Persistence", math.tanh(imb5 * 2.5), "360m", f"6h volume balance {imb5:+.2f}"),
+        _rec("HF-T5C", "tf5", "Book Depth Macro Tilt", math.tanh(float(dbi) * 2.0) if dbi is not None else None, "360m",
+             f"DBI20={float(dbi):+.3f}" if dbi is not None else "needs live L2 book",
+             "active" if dbi is not None else "unavailable"),
+    ]
+
+    by_tf = {}
+    for tk, lst in (("tf1", tf1_f), ("tf2", tf2_f), ("tf3", tf3_f), ("tf4", tf4_f), ("tf5", tf5_f)):
+        vals = [x["value"] for x in lst if x["value"] is not None]
+        comp = round(_mean(vals), 4) if vals else None
+        by_tf[tk] = {"composite": comp, "formulas": lst, "active_n": len(vals), "total_n": len(lst)}
+
+    all_f = tf1_f + tf2_f + tf3_f + tf4_f + tf5_f
+    return {
+        "ok": True,
+        "symbol": sym,
+        "n_bars": n,
+        "status": "active",
+        "formula_count": len(all_f),
+        "timeframes": by_tf,
+        "formulas": all_f,
+    }

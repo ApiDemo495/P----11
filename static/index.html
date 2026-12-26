@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>PREDICT · BTC PAXG ETH BNB</title>
-<link rel="stylesheet" href="/style.css?v=r8" />
+<link rel="stylesheet" href="/style.css?v=r9" />
 </head>
 <body>
 <!-- Live-feed bridge: amber banner shown only when every venue is unreachable -->
@@ -277,9 +277,9 @@
 
   <!-- ═══ VIEW: EMOTION ═══ -->
   <section class="view" id="view-emotion">
-    <div class="tab-head"><div class="tab-title">EMOTION ENGINE V2 <span class="dim" id="em-scope"></span></div><span id="em-live" class="live-dot">○ LIVE</span></div>
+    <div class="tab-head"><div class="tab-title">EMOTION V2 — 15 emotions · 30 formulas <span class="dim" id="em-scope"></span></div><span id="em-live" class="live-dot">○ LIVE</span></div>
     <div class="panel" id="em-v2-panel">
-      <div class="panel-h">4-AXIS BEHAVIORAL STATE <span class="dim" id="em-v2-meta">loading…</span></div>
+      <div class="panel-h">4-AXIS STATE · 15 EMOTIONS · 30 FORMULAS <span class="dim" id="em-v2-meta">loading…</span></div>
       <div id="em-v2-body"><div class="dim pad">loading Emotion Engine V2…</div></div>
     </div>
     <details class="panel" id="em-legacy-drawer">
@@ -325,6 +325,15 @@
       <div class="panel-h">DERIVATION-PRINTING ESTIMATORS (Kramers-Moyal · Ising · FDT · MaxEnt)</div>
       <div id="ph-est" style="margin-bottom:8px"></div>
       <div id="ph-grid" class="card-grid"></div>
+    </div>
+  </section>
+
+  <!-- ═══ VIEW: HEDGE FUND ═══ -->
+  <section class="view" id="view-hedge">
+    <div class="tab-head"><div class="tab-title">HEDGE FUND &amp; DARK POOL — 15 TF-specific formulas <span class="dim" id="hf-scope"></span></div><span id="hf-live" class="live-dot">○ LIVE</span></div>
+    <div class="panel">
+      <div class="panel-h">INSTITUTIONAL FLOW · PER-TIMEFRAME SUITE <span class="dim" id="hf-meta">loading…</span></div>
+      <div id="hf-body"><div class="dim pad">loading Hedge Fund multi-TF formulas…</div></div>
     </div>
   </section>
 
@@ -701,32 +710,25 @@
 
 </main>
 
-<!-- ═════════ CONTEXTUAL SUB-TAB BARS (Signals / Lab) ═════════ -->
-<div id="sub-tabs-signals" class="sub-tabs" style="position:fixed;left:0;right:0;bottom:var(--tabs-h);z-index:69">
-  <button class="sub-tab-btn tab-sub-btn" data-view="formulas">Formulas</button>
-  <button class="sub-tab-btn tab-sub-btn" data-view="priceaction">Price Action</button>
-  <button class="sub-tab-btn tab-sub-btn" data-view="news">News</button>
-</div>
-<div id="sub-tabs-lab" class="sub-tabs" style="position:fixed;left:0;right:0;bottom:var(--tabs-h);z-index:69">
-  <button class="sub-tab-btn tab-sub-btn" data-view="physics">Physics</button>
-  <button class="sub-tab-btn tab-sub-btn" data-view="brains">DB Brain</button>
-  <button class="sub-tab-btn tab-sub-btn" data-view="agents">AI Agents</button>
-  <button class="sub-tab-btn tab-sub-btn" data-view="mind">Mind</button>
-</div>
-
-<!-- ═════════ BOTTOM TAB BAR (6 mobile-first tabs) ═════════ -->
+<!-- ═════════ BOTTOM TAB BAR (separate tabs + HEDGE) ═════════ -->
 <nav id="tabs">
-  <button class="tab-btn active" data-view="dashboard">◉<span>Dash</span></button>
-  <button class="tab-btn" data-group="signals" data-view="formulas">∑<span>Signals</span></button>
-  <button class="tab-btn" data-view="emotion">◐<span>Emotion</span></button>
-  <button class="tab-btn" data-view="history">▤<span>Backtest</span></button>
-  <button class="tab-btn" data-group="lab" data-view="physics">⚗<span>Lab</span></button>
-  <button class="tab-btn" data-view="settings">⚙<span>Settings</span></button>
+  <button class="tab-btn active" data-view="dashboard">DASH<span>board</span></button>
+  <button class="tab-btn" data-view="formulas">∑<span>formulas</span></button>
+  <button class="tab-btn" data-view="emotion">E<span>emotion</span></button>
+  <button class="tab-btn" data-view="physics">P<span>physics</span></button>
+  <button class="tab-btn" data-view="hedge">HF<span>hedge</span></button>
+  <button class="tab-btn" data-view="news">N<span>news</span></button>
+  <button class="tab-btn" data-view="priceaction">PA<span>price action</span></button>
+  <button class="tab-btn" data-view="brains">DB<span>brain</span></button>
+  <button class="tab-btn" data-view="agents">AI<span>agents</span></button>
+  <button class="tab-btn" data-view="mind">Ψ<span>mind</span></button>
+  <button class="tab-btn" data-view="history">HX<span>history</span></button>
+  <button class="tab-btn" data-view="settings">⚙<span>settings</span></button>
 </nav>
 
 <div id="toast-wrap"></div>
 <script src="/LineChart.js?v=3"></script>
 <script src="/vendor/lightweight-charts.standalone.production.js"></script>
-<script type="module" src="/app.js?v=r54"></script>
+<script type="module" src="/app.js?v=r56"></script>
 </body>
 </html>

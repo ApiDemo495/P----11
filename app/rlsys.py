@@ -503,6 +503,65 @@ class RLSystem:
         cur["n"] = int(cur["n"]) + 1
         self.save()
 
+    def seed_from_ledger(self, ledger: Any) -> int:
+        """Idempotently hydrate bandit, contextual bandits, and Q-table from
+        REAL settled ledger rows (win=+1, loss=-1; skips excluded)."""
+        total_b = sum(int(v.get("n") or 0) for v in (self.bandit.get("stats") or {}).values())
+        if total_b > 0 and self.contexts and self.q:
+            return 0
+        rows_map = getattr(ledger, "rows", None) or {}
+        seeded = 0
+        for key, rlist in rows_map.items():
+            if not isinstance(key, tuple) or len(key) != 2:
+                continue
+            sym, tf = str(key[0]), str(key[1])
+            for row in (rlist or [])[-120:]:
+                if not isinstance(row, dict):
+                    continue
+                res = str(row.get("result") or row.get("outcome") or "").lower()
+                if res not in ("win", "loss", "hit", "tp", "sl"):
+                    continue
+                r = 1.0 if res in ("win", "hit", "tp") else -1.0
+                conf = float(row.get("confidence") or 0.35)
+                bi = min(range(len(BUCKETS)), key=lambda i: abs(BUCKETS[i] - conf))
+                st_g = self.bandit["stats"].setdefault(str(bi), {"n": 0, "reward": 0.0})
+                st_g["n"] = int(st_g.get("n", 0)) + 1
+                st_g["reward"] = round(float(st_g.get("reward", 0.0)) + r, 3)
+                regime = str(row.get("regime") or "midvol")
+                ck = context_key(sym, tf, regime)
+                cb = self.contexts.setdefault(
+                    ck, {"bucket": bi, "committed": 0,
+                         "stats": {str(i): {"n": 0, "reward": 0.0} for i in range(len(BUCKETS))}})
+                cs = cb["stats"].setdefault(str(bi), {"n": 0, "reward": 0.0})
+                cs["n"] = int(cs.get("n", 0)) + 1
+                cs["reward"] = round(float(cs.get("reward", 0.0)) + r, 3)
+                cb["bucket"] = max(
+                    range(len(BUCKETS)),
+                    key=lambda i: (float(cb["stats"][str(i)]["reward"]) / cb["stats"][str(i)]["n"]
+                                   if cb["stats"][str(i)]["n"] > 0 else float("-inf")),
+                )
+                q_st = str(row.get("q_state") or f"{regime}-{'trend' if abs(conf - 0.35) > 0.08 else 'chop'}")
+                q_act = str(row.get("mix_action") or "balanced")
+                if q_act not in MIX_ACTIONS:
+                    q_act = "balanced"
+                cell = self.q.setdefault(q_st, {})
+                qcur = cell.setdefault(q_act, {"q": 0.0, "n": 0})
+                qcur["q"] = round(float(qcur["q"]) + Q_ALPHA * (r - float(qcur["q"])), 4)
+                qcur["n"] = int(qcur["n"]) + 1
+                seeded += 1
+        if seeded > 0:
+            self.bandit["bucket"] = max(
+                range(len(BUCKETS)),
+                key=lambda i: (self._bandit_mean(self.bandit, i)
+                               if self.bandit["stats"].get(str(i), {}).get("n") else float("-inf")),
+            )
+            self.actions.append({
+                "at": time.time(), "kind": "seed", "id": 0,
+                "action": f"hydrated from {seeded} real settled ledger rows",
+                "reward": 0.0, "n": seeded, "state": "seeded"})
+            self.save()
+        return seeded
+
     # ------------------------------------------- 3) honest target tracker
     def target_status(self, ledger: Any) -> dict:
         wins = losses = 0

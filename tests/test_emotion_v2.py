@@ -79,7 +79,7 @@ def test_emotion_v2_synthetic_news_rejected_and_bounds_clean():
         if ax_val is not None:
             assert math.isfinite(ax_val)
     assert len(res["channels"]) == 8
-    assert res["coverage"]["total"] == 8
+    assert res["coverage"]["total"] == 30
 
 
 def test_emotion_v2_insufficient_data_honest():

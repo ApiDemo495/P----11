@@ -502,6 +502,39 @@ async def _startup() -> None:
     app.state.link_watchdog.start()
     app.state._vault_task = asyncio.create_task(_vault_loop())
     app.state._news_ticker = asyncio.create_task(_news_ticker())
+    if not os.environ.get("PYTEST_CURRENT_TEST") and os.environ.get("P11_SKIP_AUTO_HYDRATE") != "1":
+        import threading as _th
+        def _auto_hydrate() -> None:
+            import subprocess as _sp
+            import sys as _sys
+            root_d = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            py = _sys.executable
+            try:
+                if hasattr(engine, "rl") and hasattr(engine, "ledger"):
+                    engine.rl.seed_from_ledger(engine.ledger)
+                    engine.rl.audit(engine)
+            except Exception:
+                pass
+            try:
+                from . import data_lake as _dl
+                st_l = _dl.status_payload()
+                if st_l.get("ok") and st_l.get("bars", 0) >= 43200:
+                    # Auto-repair corrupted/missing oi_usd if metrics_daily is empty
+                    c_l = _dl.connect()
+                    try:
+                        oi_nn = c_l.execute("SELECT COUNT(*) FROM metrics_daily WHERE oi_usd IS NOT NULL").fetchone()[0]
+                    finally:
+                        c_l.close()
+                    if oi_nn == 0:
+                        _sp.run([py, os.path.join(root_d, "scripts", "repair_metrics_oi.py")], cwd=root_d, timeout=180, check=False)
+                    out_h = os.path.join(root_d, "backtest", "out", "hydrated")
+                    if not os.path.exists(os.path.join(out_h, "continuous_75cell_summary.json")):
+                        _sp.run([py, os.path.join(root_d, "scripts", "run_continuous_75cell.py")], cwd=root_d, timeout=600, check=False)
+                    if not os.path.exists(os.path.join(out_h, "ablation_v1_v2_brain.json")):
+                        _sp.run([py, os.path.join(root_d, "scripts", "run_ablation_v1_v2_brain.py")], cwd=root_d, timeout=240, check=False)
+            except Exception as _he:
+                log.warning("auto-hydrate skipped: %s", _he)
+        _th.Thread(target=_auto_hydrate, name="p11-auto-hydrate", daemon=True).start()
     log.info("application shell up — engine booting in background")
 
 
@@ -2272,7 +2305,7 @@ async def history_calibration() -> JSONResponse:
     engine's hit-rate rises with the stated confidence — the single
     best accuracy audit. Honest 'needs n' below MIN_N."""
     MIN_N = 40
-    pairs: list[tuple[float, float]] = []
+    all_pairs: list[tuple[float, float]] = []
     for symbol in SYMBOLS:
         for tf in TF_ORDER:
             ps = list(engine.hist.ring(
@@ -2280,7 +2313,10 @@ async def history_calibration() -> JSONResponse:
             hs = list(engine.hist.ring(
                 engine.hist.tf_key(symbol, tf, "calib_h"), 400))
             n = min(len(ps), len(hs))
-            pairs.extend((float(ps[i]), float(hs[i])) for i in range(n))
+            all_pairs.extend((float(ps[i]), float(hs[i])) for i in range(n))
+    issued_pairs = [(p, h) for p, h in all_pairs if p > 0.001]
+    standby_excluded = len(all_pairs) - len(issued_pairs)
+    pairs = issued_pairs if issued_pairs else all_pairs
     buckets = {}
     for b, h in pairs:
         e = buckets.setdefault(int(round(b * 20)),
@@ -2298,9 +2334,11 @@ async def history_calibration() -> JSONResponse:
              if n else None)
     hit_all = (round(sum(h for _b, h in pairs) / n, 4) if n else None)
     return JSONResponse({
-        "ok": True, "n": n, "enough": n >= MIN_N, "min_n": MIN_N,
+        "ok": True, "n": n, "standby_excluded": standby_excluded,
+        "enough": n >= MIN_N, "min_n": MIN_N,
         "bins": out, "brier": brier, "hit_rate": hit_all,
-        "note": ("hit-rate should RISE with stated confidence; "
+        "note": ("issued windows only (standby 0% conf excluded); "
+                 "hit-rate should RISE with stated confidence; "
                  "brier → 0 is perfect, 0.25 is a coin flip")})
 
 
@@ -2728,6 +2766,46 @@ def ablation_v1_v2_brain() -> JSONResponse:
     try:
         with open(p, encoding="utf-8") as fh:
             return JSONResponse({"ok": True, **_json.load(fh)})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
+@app.get("/api/hedgefund/{symbol}")
+def hedgefund_suite_endpoint(symbol: str) -> JSONResponse:
+    """Serve 15 timeframe-specific institutional Hedge Fund formulas (3 per TF)."""
+    sym = (symbol or "BTC").upper()
+    if sym not in SYMBOLS:
+        return JSONResponse({"ok": False, "error": f"unknown asset {sym!r}"}, status_code=400)
+    from . import hedgefund as _hf
+    try:
+        st = engine.feed.state(sym)
+        opens = list(getattr(st, "opens", ()) or ())
+        highs = list(getattr(st, "highs", ()) or ())
+        lows = list(getattr(st, "lows", ()) or ())
+        closes = list(getattr(st, "closes", ()) or ())
+        volumes = list(getattr(st, "volumes", ()) or ())
+        book_st = None
+        try:
+            px = float(closes[-1]) if closes else 0.0
+            book_st = engine.book.status(sym, px) if hasattr(engine, "book") and engine.book else None
+        except Exception:
+            book_st = None
+        fut = None
+        try:
+            if hasattr(engine, "derivs") and engine.derivs and sym != "PAXG":
+                d_st = engine.derivs.get(sym) if hasattr(engine.derivs, "get") else None
+                if isinstance(d_st, dict):
+                    fut = {
+                        "funding_rate": d_st.get("funding_rate"),
+                        "oi_usd": d_st.get("oi_usd"),
+                        "long_short": d_st.get("long_short"),
+                    }
+        except Exception:
+            fut = None
+        return JSONResponse(_hf.compute_hedgefund_suite(
+            symbol=sym, opens=opens, highs=highs, lows=lows,
+            closes=closes, volumes=volumes, futures_metrics=fut, book_state=book_st,
+        ))
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
