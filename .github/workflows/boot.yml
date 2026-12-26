@@ -16,10 +16,9 @@ jobs:
           python3 -c "
           import json
           d = json.load(open('.devcontainer/devcontainer.json'))
-          assert d['waitFor'] == 'onCreateCommand'
-          for h in ('onCreateCommand','postCreateCommand','postStartCommand','postAttachCommand'):
-              assert d[h] == 'python3 start.py --detach', h
-          assert 'visibility' not in d['portsAttributes']['8000']  # spec has no such key; gh CLI in start.py enforces public
+          assert d['postStartCommand'] == 'python3 start.py --detach'
+          assert 'waitFor' not in d
+          assert 'visibility' not in d['portsAttributes']['8000']
           print('devcontainer OK')"
       - name: boot via start.py (the exact Codespace path)
         run: |
