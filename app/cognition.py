@@ -241,9 +241,14 @@ def _working_memory(store: dict, res: dict) -> dict:
                       or _bchk.get("vote") is not None
                       or (_bchk.get("flywire") or {}).get("ready")
                       or (_bchk.get("flywire") or {}).get("vote") is not None),
-        "physics": bool((store.get("physics") or {}).get(res.get("_tf") or "")),
-        "emotion": bool(em),
-        "news": bool(store.get("news")),
+        "physics": bool(isinstance((store.get("physics") or {}).get(res.get("_tf") or ""), dict)
+                        and (store.get("physics") or {}).get(res.get("_tf") or "")),
+        "emotion": bool(isinstance(em, dict) and em and em.get("available", True) is not False),
+        "news": bool((lambda nw: isinstance(nw, dict) and (
+            int(nw.get("live_items") or (nw.get("counts") or {}).get("live_items") or 0) > 0
+            or len(nw.get("items") or ()) > 0
+            or (nw.get("value") is not None and abs(float(nw.get("value") or 0.0)) > 0)
+        ))(store.get("news"))),
         "hedge": bool(
             (store.get("hedge") or {}).get(res.get("_tf") or "")
             or res.get("hedge") is not None
@@ -425,7 +430,7 @@ def _assumptions(res: dict, store: dict, comp: dict) -> list[dict]:
         else (comp.get("trust") == "calibrated"),
         comp.get("how_sure") or "no graded evidence")
 
-    add("no two sources are secretly the same source", True,
+    add("no two sources are secretly the same source", None,
         "sources are counted independently here, but correlation is not "
         f"re-estimated: above \u03c1\u2248{CIRCULAR_RHO} two 'independent' "
         "readings can actually measure the same move.")

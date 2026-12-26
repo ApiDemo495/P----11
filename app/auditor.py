@@ -1,9 +1,9 @@
-"""Local LLM formula auditor — Ollama + qwen2.5-coder:3b.
+"""Local LLM formula auditor — Ollama + gemma3:1b (Gemma-first).
 
-User spec (Prompt 1): a 4-core / 8 GB Codespace runs qwen2.5-coder:3b
-(~2 GB) at decent speed. The model is a QUANT DEBUGGER, invoked ONLY on:
+Runs optionally against local Ollama (default ``gemma3:1b``; override via
+``OLLAMA_MODEL``). The model is a QUANT DEBUGGER, invoked ONLY on:
 
-  a) an unhandled exception or NaN in a formula (any of the 75+),
+  a) an unhandled exception or NaN in a formula (44 core + 30 emotion + 22 physics + 15 HF),
   b) a formula's rolling directional accuracy < 45% over a 50-GRC window.
 
 It is NEVER used for bar-by-bar math or tick processing. Requests are
@@ -93,7 +93,7 @@ class FormulaAuditor:
     def _enqueue(self, symbol: str, tf: str, name: str, kind: str,
                  history: list, err: str | None) -> bool:
         """True when the trigger was actionable (not cooled down)."""
-        key = f"{name}|{kind}"
+        key = f"{symbol}|{tf}|{name}|{kind}"
         now = time.time()
         with self._lock:
             if now - self._cooldown.get(key, 0.0) < COOLDOWN_S:

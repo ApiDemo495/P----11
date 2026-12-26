@@ -31,7 +31,9 @@ import math
 # is smaller.
 #
 # ── THE LANE'S TARGET RATIO IS NOT FREE TO CHOOSE (2026-11-28) ──────────
-# `tf1` IS the 2:1 lane (config.TWO_TO_ONE_LANE) and the card footnotes every
+# `tf5` IS the 2:1 lane (config.TWO_TO_ONE_LANE = "tf5"); contracts.py sets
+# the 1:1 minimum, barriers.vol_scaled() defaults to 2:1, and tier ladders
+# scale targets per WR tier. Every card footnotes its own contract ratio.
 # target as "2:1 (global default)". `TF1` read (1.5, 1.0) here, so the only
 # lane the whole 2:1 thesis is stated about was publishing a 1.5:1 pair —
 # TP:SL 1.61:1 on the live board while the hero advertised 2:1. Whichever
@@ -183,22 +185,23 @@ def breakeven_ratchet(entry: float, stop: float, target: float,
     # entry + round-trip fee buffer: the winner locks a hair over
     # break-even, enough that a reversal closes at ≥ -fees, not -R.
     be_stop = e + d * e * max(rt, 0.0) / 1e4
+    if (be_stop - px) * d >= 0:
+        return {"ratchet": False, "stop": round(s, 8),
+                "progress": round(progress, 4),
+                "note": (f"fee-adjusted break-even ({rt:g}bp) would cross "
+                         f"current price {px:g} — refusing bogus stop-out")}
     # TRAILING (Part-4 mandate): beyond the 60% trigger the stop keeps
     # every further favourable tick — excess progress past the trigger
     # is added to the break-even stop, so at exactly 60% it sits at
     # entry + fees and on any deeper excursion it rides the extreme.
-    # The tighten-only test below makes it a high-water lock: a
-    # pullback never moves the stop back.
-    # (t−e)·d = |target−entry| (the guard above puts the target on the
-    # trade's side), so the trigger distance is direction-safe.
     excess = max(0.0, (px - e) * d - BE_RATCHET_FRAC * (t - e) * d)
     new_stop = be_stop + d * excess
-    # never past the target, never against the trade
+    # never past the target, never past current price, never against the trade
     if d > 0:
-        new_stop = min(new_stop, t)
+        new_stop = min(new_stop, t, px)
         tightened = new_stop > s
     else:
-        new_stop = max(new_stop, t)
+        new_stop = max(new_stop, t, px)
         tightened = new_stop < s
     if not tightened:
         return {"ratchet": False, "stop": round(s, 8),

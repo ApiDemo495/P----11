@@ -100,8 +100,8 @@ def _build(symbol: str, tf: str) -> CellParams:
     h = _HORIZON[tf]
     # initial weight spaces: flat with the horizon tilt applied — the
     # learning rules own the evolution; the registry owns ISOLATION
-    fw = {i: 1.0 for i in range(1, 36)}
-    ew = {i: 1.0 for i in range(1, 23)}
+    fw = {i: 1.0 for i in range(1, 45)}
+    ew = {i: 1.0 for i in range(1, 31)}
     pw = {i: 1.0 for i in range(1, 23)}
     return CellParams(
         symbol=symbol, tf=tf,

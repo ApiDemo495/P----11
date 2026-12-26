@@ -337,6 +337,13 @@ _PHRASE_BEAR = (
     ("toughest competitor", -0.45), ("political battle", -0.35),
     ("quantum exposure", -0.35), ("proposal to destroy", -0.55),
 )
+_PHRASE_BENIGN_MASK = (
+    "quantum-resistant", "quantum resistant", "quantum-safe", "quantum safe",
+    "zero exit fee", "zero exit fees", "no exit fee", "no exit fees",
+    "tax exemption", "tax exempt", "tax-free", "tax free",
+    "short sellers destroyed", "shorts destroyed", "bulls destroy shorts",
+    "bears destroyed", "no breach", "no security breach", "no exploit",
+)
 _WORD_BULL = (
     "rebound", "rebounds", "rebounding", "surge", "surges", "surging",
     "soar", "soars", "rally", "rallies", "jump", "jumps", "climb", "climbs",
@@ -361,7 +368,7 @@ _WORD_BEAR = (
     "seize", "seizes", "seized", "hawkish", "recession", "default", "collapse",
     "bankrupt", "fine", "fined", "penalty", "delay", "delayed", "delays",
     "outage", "sell", "sells", "dump", "dumps", "dumped", "bear", "war",
-    "exit", "exits", "exited", "tax", "taxes", "sold",
+    "exit", "exits", "exited", "sold",
 )
 _NEGATORS = frozenset({"not", "no", "never", "fails", "failed", "unlikely", "without", "denies", "denied"})
 _POST_NEGATORS = frozenset({"not", "never", "unlikely"})
@@ -382,6 +389,9 @@ def sentiment_score(headline: str, body: str = "") -> float:
     if not raw:
         return 0.0
     low = _re.sub(r"\s+", " ", raw.lower())
+    for _bm in _PHRASE_BENIGN_MASK:
+        if _bm in low:
+            low = low.replace(_bm, " ")
     score = 0.0
     weight_sum = 0.0
 

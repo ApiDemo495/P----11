@@ -129,7 +129,9 @@ class CCIEngine:
         rate = ETA_MICRO if eta is None else eta
         key = self._key(symbol, tf)
         prev = self.prev_signals.get(key)
-        prev_price = self.prev_price.get(symbol)
+        prev_price = self.prev_price.get(key)
+        if prev_price is None:
+            prev_price = self.prev_price.get(symbol)
         if not prev or prev_price is None:
             return
         move = current_price - prev_price
@@ -150,7 +152,9 @@ class CCIEngine:
     def store_signals(self, symbol: str, tf: str, adjusted: dict[int, float]) -> None:
         self.prev_signals[self._key(symbol, tf)] = dict(adjusted)
 
-    def store_price(self, symbol: str, price: float) -> None:
+    def store_price(self, symbol: str, price: float, tf: str | None = None) -> None:
+        if tf is not None:
+            self.prev_price[self._key(symbol, tf)] = price
         self.prev_price[symbol] = price
 
     # -- aggregation --------------------------------------------------------

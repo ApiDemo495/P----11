@@ -86,9 +86,9 @@ class DepthBook:
                     exec_sell += q       # sell aggressor eats BIDS
                 else:
                     exec_buy += q        # buy aggressor eats ASKS
-                # consumed rows are dropped — kept only within the window
-            self._agg[symbol] = keep if keep else deque(
-                (ts, q, sa) for ts, q, sa in buf if ts > now - self.WINDOW_S)
+                # consumed rows are dropped — only unconsumed future prints stay
+            self._agg[symbol] = deque(
+                (ts, q, sa) for ts, q, sa in keep if ts > now - self.BUF_TRIM_S)
 
             def _lost(prev_d: dict, cur_d: dict, exec_vol: float,
                       desc: bool) -> float:

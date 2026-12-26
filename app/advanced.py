@@ -153,7 +153,7 @@ def kalman_vote(P: list[float], horizon: int = 1) -> dict:
     p11, p12, p22 = 1e-4, 0.0, 1e-4
     r = max(1e-10, _std([lp[i] - lp[i - 1] for i in range(1, len(lp))]) ** 2)
     q = r * 0.02
-    innov_sd = 0.0
+    innov_sd = math.sqrt(r)
     vels: list[float] = []
     for x in lp[1:]:
         # predict
@@ -440,7 +440,7 @@ def jumps_vote(P: list[float]) -> dict:
     # bipower variation (robust to jumps) vs realised variance
     absr = [abs(x) for x in r]
     bv = (math.pi / 2) * sum(absr[i] * absr[i - 1]
-                             for i in range(1, len(absr))) / len(r)
+                             for i in range(1, len(absr))) / max(1, len(r) - 1)
     rv = sum(x * x for x in r) / len(r)
     jump_share = max(0.0, (rv - bv) / rv) if rv > 0 else 0.0
     # Lee-Mykland style: last significant jump within 8 bars
@@ -453,7 +453,7 @@ def jumps_vote(P: list[float]) -> dict:
         seg = absr[max(1, i - 20):i]
         # local bipower variation: jump-robust local sigma
         local = ((math.pi / 2) * sum(seg[k] * seg[k - 1]
-                 for k in range(1, len(seg))) / max(1, len(seg))) ** 0.5 \
+                 for k in range(1, len(seg))) / max(1, len(seg) - 1)) ** 0.5 \
             if len(seg) > 3 else (absr[i - 1] if i else EPS)
         stat = abs(r[i]) / (local + EPS)
         if stat > 3.0:
@@ -485,17 +485,18 @@ def pairs_vote(symbol: str, P: list[float],
     n = min([len(P)] + [len(x) for x in peers] + [240])
     if n < 60:
         return {"vote": 0.0, "why": "thin"}
-
-    def rebased(series):
-        lp = [math.log(v) for v in series[-n:] if v > 0]
-        return [v - lp[0] for v in lp]
-
-    y = rebased(P)
-    xs = [rebased(x) for x in peers]
-    n = min([len(y)] + [len(x) for x in xs])
-    if n < 60:
+    y_tail = P[-n:]
+    x_tails = [s[-n:] for s in peers]
+    valid = [i for i in range(n) if y_tail[i] > 0 and all(xt[i] > 0 for xt in x_tails)]
+    if len(valid) < 60:
         return {"vote": 0.0, "why": "thin"}
-    y = y[-n:]
+    y_lp = [math.log(y_tail[i]) for i in valid]
+    y = [v - y_lp[0] for v in y_lp]
+    xs = []
+    for xt in x_tails:
+        lp = [math.log(xt[i]) for i in valid]
+        xs.append([v - lp[0] for v in lp])
+    n = len(y)
     basket = [sum(x[i] for x in xs) / len(xs) for i in range(n)]
     x = basket
     mx = sum(x) / n
@@ -879,7 +880,8 @@ def advanced_block(symbol: str, tf: str, ctx, others: dict | None = None,
                 _s = 0.5 if _s > 0 else -0.5
             weights[_k] = weights[_k] * _s
     if "signature" in weights:
-        weights["signature"] = max(-0.15, min(0.15, float(weights["signature"])))
+        _sig_cap = 0.15 if float(sig_weight) <= 0.15 else 0.6
+        weights["signature"] = max(-_sig_cap, min(_sig_cap, float(weights["signature"])))
     num = den = 0.0
     signs: dict[str, int] = {}
     for name, blk in mods.items():

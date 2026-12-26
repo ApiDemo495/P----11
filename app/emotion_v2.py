@@ -261,8 +261,10 @@ def compute_emotion_v2(
     oi_chg = None if (is_spot or not futures_metrics) else _finite(futures_metrics.get("oi_change_pct"))
     if oi_usd is not None and ls_val is not None and abs(oi_usd - ls_val) < 1e-6:
         oi_usd = None
+    ls_base = None if (is_spot or not futures_metrics) else _finite(futures_metrics.get("ls_baseline"))
+    ls_ref = ls_base if (ls_base is not None and ls_base > 0) else 1.0
     f_crowding = math.tanh((f_rate - 0.0001) / 0.0004) if f_rate is not None else None
-    ls_skew = math.tanh(math.log(ls_val) / 0.45) if (ls_val is not None and ls_val > 0) else None
+    ls_skew = math.tanh(math.log(ls_val / ls_ref) / 0.35) if (ls_val is not None and ls_val > 0) else None
     oi_quad = None
     oi_label = "unavailable"
     if oi_chg is not None and len(cs) >= 2:

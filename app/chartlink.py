@@ -142,7 +142,12 @@ def link_report(feed, symbol: str, now: float | None = None) -> dict[str, Any]:
     active_family = mode if mode in ("binance", "archive", "sim") else "unknown"
     indices = st.indices_for_family(active_family)
     if active_family == "archive" and not indices:
-        indices = list(range(len(st.times)))
+        srcs = list(getattr(st, "sources", ()) or ())
+        if not srcs:
+            indices = list(range(len(st.times)))
+        else:
+            indices = [i for i in range(len(st.times))
+                       if i >= len(srcs) or str(srcs[i] or "").lower() in ("", "archive", "lake", "cache")]
     foreign_bars = len(st.times) - len(indices)
     live = float(st.live_price or 0.0)
     chart_indices = indices[-260:]  # same maximum raw window as the dashboard

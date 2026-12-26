@@ -85,7 +85,8 @@ def regime(closes: list[float]) -> dict:
 def nature(symbol: str, closes: list[float]) -> dict:
     """The asset's persistent NATURE factor, named per asset.
 
-    ``factor = clamp(sqrt(ref_vol / asset_long_vol), 0.85, 1.15)`` — a calm
+    ``factor = clamp(sqrt(ref_vol / asset_long_vol), 0.85, 1.00)`` — damp-only
+    conservative clamp (no artificial confidence boost on calm assets).
     tape scores above 1.0 (predictions tightened and confidence lifted a
     little), a wild tape below 1.0 (barriers widened, confidence damped).
     Short tape is explicitly unmeasured and the factor stays neutral: no

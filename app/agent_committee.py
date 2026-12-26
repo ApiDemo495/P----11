@@ -317,10 +317,14 @@ class AgentCommittee:
         wts = MOE_WEIGHTS.get(str((regime or {}).get("state") or ""),
                               WEIGHTS)
         active_votes = [v for v in votes if abs(v.direction) > 1e-9]
-        total_w = sum(wts.get(v.agent, 0.0) * max(0.05, float(v.confidence))
-                      for v in votes) or 1.0
-        consensus = sum(wts.get(v.agent, 0.0) * max(0.05, float(v.confidence)) * v.direction
-                        for v in votes) / total_w
+        if active_votes:
+            total_w = sum(wts.get(v.agent, 0.0) * max(0.05, float(v.confidence))
+                          for v in active_votes) or 1.0
+            consensus = sum(wts.get(v.agent, 0.0) * max(0.05, float(v.confidence)) * v.direction
+                            for v in active_votes) / total_w
+        else:
+            total_w = 0.0
+            consensus = 0.0
         # Agreement over active (non-abstaining) voters so neutral 0.0 doesn't dilute
         if active_votes:
             spread = _mean([abs(v.direction - consensus) for v in active_votes])

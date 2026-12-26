@@ -223,7 +223,9 @@ def compute_hedgefund_suite(
     # TF4 (247m) — Session Inventory & Positioning
     vw4, atr4, imb4, dr4, c4, _, h4, l4, _ = _window_stats(247)
     pos4 = (c4[-1] - min(l4)) / max(max(h4) - min(l4), 1e-12)
-    ls_fade4 = (-math.tanh(math.log(float(ls_val)) / 0.5)) if (ls_val is not None and float(ls_val) > 0) else None
+    ls_base4 = None if (is_spot or not futures_metrics) else futures_metrics.get("ls_baseline")
+    ls_ref4 = float(ls_base4) if (ls_base4 is not None and float(ls_base4) > 0) else 1.0
+    ls_fade4 = (-math.tanh(math.log(float(ls_val) / ls_ref4) / 0.35)) if (ls_val is not None and float(ls_val) > 0) else None
     tf4_f = [
         _rec("HF-T4A", "tf4", "Session Inventory Rebalance", math.tanh((0.5 - pos4) * 2.4), "247m", f"session range pos={pos4:.0%} (mean-reversion)"),
         _rec("HF-T4B", "tf4", "Session VWAP Drift", math.tanh(dr4 * 0.45), "247m", f"standardized drift={dr4:+.2f}σ"),

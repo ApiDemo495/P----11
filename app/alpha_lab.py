@@ -322,7 +322,7 @@ def build_features(bars: Bars, need: int = 200,
     r[1:] = np.diff(c) / np.maximum(c[:-1], 1e-12)
     tb = bars.taker_buy_v if bars.has_flow else np.zeros_like(c)
     vol = np.maximum(bars.v, 1e-12)
-    tr = np.maximum(bars.trades, 1e-12)
+    tr = np.maximum(bars.trades, 1e-12) if bars.trades.size == c.size else np.full_like(c, 1e-12)
     qv = bars.quote_v if bars.quote_v.size == c.size else np.zeros_like(c)
     rows, idxs = [], []
     hours = None
@@ -593,12 +593,12 @@ def evaluate_symbol(bars: Bars, horizon: int, friction_bps: float = 12.0,
             for ksl in (0.75, 1.0, 1.5):
                 ev = 0.0
                 for j in tr[:250]:
+                    d = 1 if after[j] >= 0 else -1
                     tbj = triple_barrier(bars, int(idx[j]), horizon,
                                          max(1e-5, kpt * sig[j]),
-                                         max(1e-5, ksl * sig[j]))
-                    d = np.sign(after[j]) or 1.0
-                    win = (d * tbj["label"]) > 0
-                    ev += (abs(tbj["ret"]) if win else -abs(tbj["ret"]))
+                                         max(1e-5, ksl * sig[j]),
+                                         direction=d)
+                    ev += tbj["ret"]
                 if ev > best[2]:
                     best = (kpt, ksl, ev)
         oos["before"].extend(before[te].tolist())
@@ -632,16 +632,16 @@ def evaluate_symbol(bars: Bars, horizon: int, friction_bps: float = 12.0,
 
     def ev_bp(score, kpt, ksl, mask=None, cost=True):
         m = np.ones(y.size, bool) if mask is None else mask
-        ii = np.nonzero(m)[0][:600]
+        ii = np.nonzero(m)[0]
         if ii.size == 0:
             return float("nan")
         tot = 0.0
         for j in ii:
-            d = 1.0 if score[j] > 0 else -1.0
+            d = 1 if score[j] > 0 else -1
             tbj = triple_barrier(bars, int(ix[j]), horizon,
-                                 max(1e-5, kpt * sg[j]), max(1e-5, ksl * sg[j]))
-            win = (d * tbj["label"]) > 0
-            tot += (abs(tbj["ret"]) if win else -abs(tbj["ret"]))
+                                 max(1e-5, kpt * sg[j]), max(1e-5, ksl * sg[j]),
+                                 direction=d)
+            tot += tbj["ret"]
         bp = tot / ii.size * 1e4
         return bp - (friction_bps if cost else 0.0)
 

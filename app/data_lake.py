@@ -298,8 +298,10 @@ def resumable_download(url: str, dest: str, *, opener=None,
                 mode = "wb"
                 have = 0
             elif status == 416 and have:
-                os.replace(tmp, dest)
-                return True, "HTTP 416 part complete"
+                if os.path.exists(tmp) and os.path.getsize(tmp) > 0:
+                    os.replace(tmp, dest)
+                    return True, "HTTP 416 part complete"
+                return False, "HTTP 416 empty partial file"
             elif status in (429, 500, 502, 503, 504) and attempt < retries:
                 last_status = f"HTTP {status}"
                 sleep(REST_BACKOFF_S[min(attempt, len(REST_BACKOFF_S) - 1)])
@@ -417,14 +419,40 @@ def parse_klines_zip(blob: bytes) -> list[tuple]:
 
 
 def parse_funding_csv(text: str) -> list[tuple]:
+    """Parse Binance Vision fundingRate CSVs (2-col legacy and 3-col with funding_interval_hours)."""
     rows: list[tuple] = []
+    rate_idx: int | None = None
+    mark_idx: int | None = None
+    index_idx: int | None = None
     for rec in csv.reader(io.StringIO(text)):
-        if not rec or not str(rec[0]).strip().isdigit():
+        if not rec:
+            continue
+        first = str(rec[0]).strip()
+        if not first.isdigit():
+            low = [str(c).strip().lower() for c in rec]
+            for i, col in enumerate(low):
+                if col in ("last_funding_rate", "funding_rate", "fundingrate"):
+                    rate_idx = i
+                elif col in ("mark_price", "markprice"):
+                    mark_idx = i
+                elif col in ("index_price", "indexprice"):
+                    index_idx = i
             continue
         try:
-            rows.append((_norm_epoch_ms(int(rec[0])), float(rec[1]),
-                         float(rec[2]) if len(rec) > 2 else None,
-                         float(rec[3]) if len(rec) > 3 else None))
+            ri = rate_idx
+            if ri is None:
+                # Headerless fallback: 3-col files with rec[1] in {1,4,8} put rate at rec[2]
+                if len(rec) >= 3 and rec[1].strip() in ("1", "2", "4", "8") and abs(float(rec[2])) < 0.5:
+                    ri = 2
+                else:
+                    ri = 1
+            rate_val = float(rec[ri])
+            # Sanity guard: funding rate per interval is < 50% (interval_hours=8 must never enter)
+            if abs(rate_val) >= 0.5:
+                continue
+            mp = float(rec[mark_idx]) if mark_idx is not None and mark_idx < len(rec) and rec[mark_idx] else None
+            ip = float(rec[index_idx]) if index_idx is not None and index_idx < len(rec) and rec[index_idx] else None
+            rows.append((_norm_epoch_ms(int(first)), rate_val, mp, ip))
         except (ValueError, IndexError):
             continue
     return rows
@@ -1013,6 +1041,17 @@ def latest_futures_snapshot(symbol: str, path: str | None = None) -> dict | None
                 prev_oi = float(rows_m[1][1])
                 if prev_oi > 0:
                     out["oi_delta_pct"] = round((float(latest[1]) - prev_oi) / prev_oi * 100.0, 3)
+            ls_hist = [
+                float(r[0]) for r in conn.execute(
+                    "SELECT long_short FROM metrics_daily"
+                    " WHERE symbol=? AND long_short IS NOT NULL AND long_short > 0"
+                    " ORDER BY day_ms DESC LIMIT 200",
+                    (pair,),
+                ).fetchall()
+            ]
+            if len(ls_hist) >= 10:
+                ls_hist.sort()
+                out["ls_baseline"] = ls_hist[len(ls_hist) // 2]
         return out if len(out) > 2 else None
     except Exception:
         return None
