@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>PREDICT · BTC PAXG ETH BNB</title>
-<link rel="stylesheet" href="/style.css?v=r9" />
+<link rel="stylesheet" href="/style.css?v=r11" />
 </head>
 <body>
 <!-- Live-feed bridge: amber banner shown only when every venue is unreachable -->
@@ -263,8 +263,9 @@
       <span id="fl-live" class="live-dot">○ LIVE</span>
     </div>
     <div class="panel">
-      <div class="panel-h">CCI summary (F21 master aggregate)</div>
+      <div class="panel-h">CCI summary (aggregates all 44 formulas + 6 subsystems · F21)</div>
       <div id="fl-summary" class="kv-row"></div>
+      <div id="fl-chart" style="margin-top:8px"></div>
       <div id="fl-flat" class="trace-row" style="margin-top:6px"></div>
       <div id="fl-forward" style="margin-top:8px"></div>
       <div class="panel-h" style="margin-top:10px">LIVE VALUE CHANGES <span class="dim">raw → new, newest first</span></div>
@@ -533,7 +534,7 @@
       <button class="btn" id="ag-reload">⟳</button></div>
     <div id="ag-mode" class="mode-banner"></div>
     <div class="panel">
-      <div class="panel-h">Local formula auditor — Ollama · qwen2.5-coder:3b
+      <div class="panel-h">Local formula auditor — Ollama · gemma3:1b (Gemma-first)
         <span class="dim">fires ONLY on exceptions/NaN or accuracy &lt; 45%/50 GRCs</span></div>
       <div id="ag-auditor"><div class="dim">checking daemon…</div></div>
     </div>
@@ -544,7 +545,7 @@
     <div id="ag-packs"></div>
     <div id="ag-slots" class="card-grid"></div>
     <div class="panel-row">
-      <div class="panel"><div class="panel-h">Local model (RAM tier · preferred: Qwen2.5-Coder-3B)</div><div id="ag-local"></div></div>
+      <div class="panel"><div class="panel-h">Local model (RAM tier · preferred: Gemma-3-1B-IT)</div><div id="ag-local"></div></div>
       <div class="panel"><div class="panel-h">Last agent signal</div><div id="ag-signal"></div></div>
     </div>
     <div class="panel">
@@ -729,6 +730,6 @@
 <div id="toast-wrap"></div>
 <script src="/LineChart.js?v=3"></script>
 <script src="/vendor/lightweight-charts.standalone.production.js"></script>
-<script type="module" src="/app.js?v=r56"></script>
+<script type="module" src="/app.js?v=r58"></script>
 </body>
 </html>

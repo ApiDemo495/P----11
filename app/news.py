@@ -332,29 +332,36 @@ _PHRASE_BEAR = (
     ("breaks below", -0.65), ("sell-off", -0.7), ("selloff", -0.7),
     ("fails to hold", -0.6), ("fails to rally", -0.7), ("rejected at", -0.5),
     ("never materialized", -0.7), ("not likely", -0.0),
+    ("security breach", -0.85), ("crypto theft", -0.85), ("crypto thefts", -0.85),
+    ("exits validator", -0.6), ("tax hike", -0.6), ("automate crypto tax", -0.35),
+    ("toughest competitor", -0.45), ("political battle", -0.35),
+    ("quantum exposure", -0.35), ("proposal to destroy", -0.55),
 )
 _WORD_BULL = (
     "rebound", "rebounds", "rebounding", "surge", "surges", "surging",
     "soar", "soars", "rally", "rallies", "jump", "jumps", "climb", "climbs",
     "gain", "gains", "bullish", "breakout", "approve", "approves", "approved", "approval",
-    "adoption", "inflow", "inflows", "upgrade", "growth", "accumulate",
+    "adoption", "mainstream", "inflow", "inflows", "upgrade", "growth", "accumulate",
     "accumulates", "accumulation", "buy", "buys", "buying", "boost", "boosts",
     "dovish", "stimulus", "record", "milestone", "expansion", "reclaim", "reclaims",
     "tops", "outperforms", "bull", "partnership", "burn", "burns", "burned",
+    "treasury", "institutional", "surpasses", "revolutionary", "launch", "launches",
 )
 _WORD_BEAR = (
-    "ban", "bans", "banned", "hack", "hacked", "exploit", "exploited",
+    "ban", "bans", "banned", "hack", "hacked", "exploit", "exploited", "breach", "breached",
+    "theft", "thefts", "stolen", "drain", "drained", "attack", "attacks", "crisis",
     "lawsuit", "sues", "sued", "charges", "charged", "indict", "indicted",
     "outflow", "outflows", "crash", "crashes", "bearish", "downgrade",
     "depeg", "depegged", "liquidate", "liquidated", "liquidation", "liquidations",
     "fraud", "scam", "plunge", "plunges", "drop", "drops", "dropped",
     "tumble", "tumbles", "slump", "slumps", "slide", "slides", "fall", "falls",
     "retreat", "retreats", "loss", "losses", "fear", "fears", "reject", "rejects", "rejected",
-    "deny", "denies", "denied",
+    "deny", "denies", "denied", "brutal", "destroy", "destroyed", "competitor",
     "suspend", "suspended", "halt", "halted", "probe", "probes", "warning",
     "seize", "seizes", "seized", "hawkish", "recession", "default", "collapse",
     "bankrupt", "fine", "fined", "penalty", "delay", "delayed", "delays",
     "outage", "sell", "sells", "dump", "dumps", "dumped", "bear", "war",
+    "exit", "exits", "exited", "tax", "taxes", "sold",
 )
 _NEGATORS = frozenset({"not", "no", "never", "fails", "failed", "unlikely", "without", "denies", "denied"})
 _POST_NEGATORS = frozenset({"not", "never", "unlikely"})

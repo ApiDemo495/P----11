@@ -2144,6 +2144,33 @@ def _price_action_build(symbol: str, tf: str) -> dict:
          "h": float(st.highs[i]), "l": float(st.lows[i]),
          "c": float(st.closes[i]), "v": float(st.volumes[i])}
         for i in indices if st.times[i] > 0]
+    if family != "sim" and len(bars_1m) < 6000:
+        try:
+            from . import data_lake as _dl_pa
+            _dbp = _dl_pa.db_path()
+            if os.path.exists(_dbp):
+                _conn = _dl_pa.connect(_dbp)
+                try:
+                    _pair = _dl_pa.canonical_symbol(symbol)
+                    _rows = list(reversed(_conn.execute(
+                        "SELECT open_time_ms, open, high, low, close, volume FROM bars"
+                        " WHERE symbol=? AND market='spot' AND interval='1m'"
+                        " ORDER BY open_time_ms DESC LIMIT 8000",
+                        (_pair,),
+                    ).fetchall()))
+                finally:
+                    _conn.close()
+                if _rows:
+                    _first_live = bars_1m[0]["t"] if bars_1m else 10**18
+                    _pre = [
+                        {"t": int(r[0]) // 1000, "o": float(r[1]), "h": float(r[2]),
+                         "l": float(r[3]), "c": float(r[4]), "v": float(r[5] or 0.0)}
+                        for r in _rows if (int(r[0]) // 1000) < _first_live and r[1] and r[4]
+                    ]
+                    if _pre:
+                        bars_1m = _pre + bars_1m
+        except Exception:
+            pass
     price = float(st.closes[indices[-1]]) if indices else \
         float(getattr(st, "live_price", 0.0) or 0.0)
     tf_minutes = int((TIMEFRAMES.get(tf) or {}).get("minutes") or 40)
@@ -2802,6 +2829,14 @@ def hedgefund_suite_endpoint(symbol: str) -> JSONResponse:
                     }
         except Exception:
             fut = None
+        if sym != "PAXG" and (not fut or fut.get("funding_rate") is None or fut.get("long_short") is None):
+            try:
+                from . import data_lake as _dl_f
+                _snap_f = _dl_f.latest_futures_snapshot(sym)
+                if _snap_f:
+                    fut = {**(_snap_f), **{k: v for k, v in (fut or {}).items() if v is not None}}
+            except Exception:
+                pass
         return JSONResponse(_hf.compute_hedgefund_suite(
             symbol=sym, opens=opens, highs=highs, lows=lows,
             closes=closes, volumes=volumes, futures_metrics=fut, book_state=book_st,
@@ -2872,6 +2907,16 @@ def emotion_v2_endpoint(symbol: str, tf: str = "tf1") -> JSONResponse:
                     }
         except Exception:
             fut = None
+        if sym != "PAXG" and (not fut or fut.get("funding_rate") is None or fut.get("oi_usd") is None):
+            try:
+                from . import data_lake as _dl_e
+                _snap_e = _dl_e.latest_futures_snapshot(sym)
+                if _snap_e:
+                    if "oi_delta_pct" in _snap_e and "oi_change_pct" not in _snap_e:
+                        _snap_e["oi_change_pct"] = _snap_e["oi_delta_pct"]
+                    fut = {**(_snap_e), **{k: v for k, v in (fut or {}).items() if v is not None}}
+            except Exception:
+                pass
         main_snap = _ev2.compute_emotion_v2(
             symbol=sym, tf=tf_k,
             opens=opens, highs=highs, lows=lows, closes=closes, volumes=volumes,

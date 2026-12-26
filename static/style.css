@@ -165,6 +165,7 @@ code { font-family: var(--mono); background: var(--panel2); padding: 1px 5px; bo
 .hf-tf-card { background: #0f1320; border: 1px solid #202a40; border-radius: 8px; padding: 8px; margin-top: 8px; }
 .btn-settings-top { cursor: pointer; border: 1px solid #35415a; color: var(--gold); font-weight: 700; }
 .btn-settings-top:hover { background: #1b2234; }
+#pa-pchart { height: auto !important; min-height: 260px; overflow: visible; }
 
 /* ── compact non-blocking boot status ──────────────────────── */
 #boot-overlay {
@@ -377,7 +378,9 @@ td b.up { color: var(--green); } td b.down { color: var(--red); } td b.flat { co
 /* ═══════ honesty: feed chip · lock block · ledger ═══════ */
 .feed-chip { margin-left: 0; font: 600 10px/1 var(--mono); letter-spacing: 1px;
   padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line2);
-  color: var(--dim); white-space: nowrap; }
+  background: #0e1320; color: var(--dim); white-space: nowrap; }
+button.feed-chip { color: var(--text); cursor: pointer; }
+button.feed-chip:hover { background: #1a2234; }
 .feed-chip.live { color: var(--green); border-color: var(--green); }
 .feed-chip.sim { color: var(--red); border-color: var(--red); }
 .feed-chip.stale { color: var(--gold); border-color: var(--gold); }

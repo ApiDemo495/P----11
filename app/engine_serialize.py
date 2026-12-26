@@ -275,6 +275,32 @@ def thought_stats(self, ledger_only: bool = True,
                 rows.append({"confidence": rec.get("confidence"),
                              "result": rec["outcome"],
                              "ts": rec.get("ts") or 0.0})
+    source_note = ""
+    if not rows and getattr(self, "ledger", None) is not None:
+        try:
+            lrows = list(getattr(self.ledger, "rows", None) or [])
+            for r in lrows:
+                if symbol and r.get("symbol") != symbol:
+                    continue
+                if tf and r.get("tf") != tf:
+                    continue
+                res_raw = str(r.get("result") or r.get("outcome") or "").lower()
+                if res_raw in ("win", "hit", "tp"):
+                    res_norm = "win"
+                elif res_raw in ("loss", "miss", "sl"):
+                    res_norm = "loss"
+                else:
+                    continue
+                conf_v = r.get("confidence")
+                if conf_v is None:
+                    continue
+                rows.append({"confidence": conf_v,
+                             "result": res_norm,
+                             "ts": r.get("settled_at") or r.get("ts") or 0.0})
+            if rows:
+                source_note = " (from ledger)"
+        except Exception:
+            pass
     rows.sort(key=lambda r: float(r.get("ts") or 0.0))
     claimed = [float(r["confidence"]) for r in rows
                if r.get("confidence") is not None]
@@ -282,7 +308,7 @@ def thought_stats(self, ledger_only: bool = True,
     out = competence(mean_claimed, rows)
     out.update({"open": open_n, "abstained": abstained,
                 "decided": len(rows),
-                "scope": f"{symbol or 'all'}|{tf or 'all'}",
+                "scope": f"{symbol or 'all'}|{tf or 'all'}{source_note}",
                 "rule": ("win/loss only measures the traces that actually "
                          "made a call; abstentions and open traces are "
                          "reported but never folded into the hit-rate")})

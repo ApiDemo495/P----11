@@ -3084,7 +3084,8 @@ class PredictionEngine:
                         "measured_at": em.get("measured_at"),
                         "timeframe": tf,
                         "sample_n": int(em.get("sample_n") or 0),
-                        "aggregate": round(cerc_sync[tf], 5),
+                        "aggregate": round(float(em["cerc"]), 5),
+                        "cerc_sync": round(cerc_sync[tf], 5),
                         "cerc": em["cerc"],
                         "net_emotion": em.get("net_emotion", 0.0),
                         "agreement": em.get("agreement", 0.0),
@@ -5457,6 +5458,24 @@ class PredictionEngine:
         rows = [r for r in self.predlocks.rows
                 if r.get("symbol") == symbol and r.get("tf") == tf]
         if not rows:
+            cyc = self.cycles.get((symbol, tf))
+            if cyc is not None:
+                c_en = float(getattr(cyc, "entry", 0.0) or 0.0)
+                c_tp = float(getattr(cyc, "tp", 0.0) or 0.0) or None
+                c_sl = float(getattr(cyc, "sl", 0.0) or 0.0) or None
+                c_dir = int(getattr(cyc, "direction", 0) or 0)
+                if c_en > 0 and c_tp and c_sl and c_dir in (-1, 1):
+                    c_lbl = "BUY" if c_dir > 0 else "SELL"
+                    return {
+                        "source": "active cycle lock",
+                        "lock_id": getattr(cyc, "lock_id", None) or getattr(cyc, "id", None),
+                        "lock_status": "open",
+                        "direction": c_dir, "direction_label": c_lbl,
+                        "signal": c_lbl, "entry": c_en,
+                        "tp": c_tp, "sl": c_sl,
+                        "tps": [{"k": 1, "minutes": int(TIMEFRAMES[tf]["targets"][-1]),
+                                 "level": c_tp}],
+                    }
             return {"source": "periodic preview — no lock"}
         lock = max(rows, key=lambda r: float(r.get("created_at") or 0.0))
         direction = int(lock.get("direction") or 0)

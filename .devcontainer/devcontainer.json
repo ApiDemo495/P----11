@@ -8,11 +8,7 @@
       "onAutoForward": "openBrowser"
     }
   },
-  "onCreateCommand": "python3 start.py --detach",
-  "postCreateCommand": "python3 start.py --detach",
   "postStartCommand": "python3 start.py --detach",
-  "postAttachCommand": "python3 start.py --detach",
-  "waitFor": "onCreateCommand",
   "customizations": {
     "vscode": {
       "extensions": [

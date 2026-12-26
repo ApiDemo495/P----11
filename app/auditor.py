@@ -21,7 +21,7 @@ import time
 import httpx
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5-coder:3b")
+OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "gemma3:1b")
 ACCURACY_FLOOR = 0.45          # trigger: rolling accuracy below this
 ACCURACY_WINDOW = 50           # GRC samples required before judging
 COOLDOWN_S = 600               # one audit per formula per 10 minutes

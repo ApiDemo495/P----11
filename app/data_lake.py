@@ -974,3 +974,51 @@ def load_resampled_bars(conn: sqlite3.Connection, *, symbol: str,
         out.append({"t": cur_b // 1000, "o": bo, "h": bh,
                     "l": bl, "c": bc, "v": bv, "src_iv": src_iv})
     return out[-limit:]
+
+
+def latest_futures_snapshot(symbol: str, path: str | None = None) -> dict | None:
+    """Return latest real futures funding_rate, oi_usd, long_short from lake.db."""
+    pair = canonical_symbol(symbol)
+    if pair == "PAXGUSDT":
+        return None
+    p = path or db_path()
+    if not os.path.exists(p):
+        return None
+    conn = None
+    try:
+        conn = connect(p)
+        out: dict = {"symbol": pair, "source": "lake.db"}
+        row_f = conn.execute(
+            "SELECT open_time_ms, funding_rate FROM funding"
+            " WHERE symbol=? ORDER BY open_time_ms DESC LIMIT 1",
+            (pair,),
+        ).fetchone()
+        if row_f and row_f[1] is not None:
+            out["funding_ts_ms"] = int(row_f[0])
+            out["funding_rate"] = float(row_f[1])
+        rows_m = conn.execute(
+            "SELECT day_ms, oi_usd, long_short FROM metrics_daily"
+            " WHERE symbol=? AND (oi_usd IS NOT NULL OR long_short IS NOT NULL)"
+            " ORDER BY day_ms DESC LIMIT 2",
+            (pair,),
+        ).fetchall()
+        if rows_m:
+            latest = rows_m[0]
+            out["metrics_ts_ms"] = int(latest[0])
+            if latest[1] is not None:
+                out["oi_usd"] = float(latest[1])
+            if latest[2] is not None:
+                out["long_short"] = float(latest[2])
+            if len(rows_m) > 1 and latest[1] is not None and rows_m[1][1]:
+                prev_oi = float(rows_m[1][1])
+                if prev_oi > 0:
+                    out["oi_delta_pct"] = round((float(latest[1]) - prev_oi) / prev_oi * 100.0, 3)
+        return out if len(out) > 2 else None
+    except Exception:
+        return None
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass

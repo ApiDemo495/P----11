@@ -1354,7 +1354,7 @@ async function loadExplain(view, force) {
     // banner says exactly that — never a pull-in-progress banner (a pull in
     // progress does not make THIS text an LLM output)
     if (src) src.textContent = (out.cached ? "cached · " : "") +
-      (out.source === "qwen2.5-coder" ? "🧠 qwen2.5-coder:3b (local)" :
+      (out.source === "qwen2.5-coder" || out.source === "gemma" ? "🧠 Gemma / local LLM" :
        "LOCAL DETERMINISTIC (no LLM active)");
     return out;
   } catch (e) {
@@ -1943,16 +1943,23 @@ function tierPassBadge(w) {
   const cur = a.calibrated_win_prob;
   return `<span class="tier-pass-badge" title="${esc(String(a.p_source || "calibrated"))}">tier ${esc(a.tier_label || a.tier || "")} ✓ ${cur != null ? (cur * 100).toFixed(1) + "% ≥ " + Math.round((a.target || 0) * 100) + "%" : ""}</span>`;
 }
-function worthBoxHtml(w) {
+function _worthState(w, cg) {
+  const c = cg || S._activeCg || {};
+  const blk = String(c.status || "").toLowerCase().includes("block") || (c.net_bps != null && Number(c.net_bps) < 0);
+  if (blk) return { i: "⛔", cls: "worth-no", lbl: `COST-BLOCKED${c.net_bps != null ? ` (${Number(c.net_bps).toFixed(1)} bp)` : ""}` };
+  if (w.worth && !w.ev_negative && w.score != null && Number(w.score) < 0)
+    return { i: "⚠", cls: "worth-no", lbl: `CAUTION — MIXED EDGE (${fx(w.score, 2)})` };
+  return { i: w.ev_negative ? "⚠" : (w.worth ? "✅" : "⛔"), cls: (w.worth && !w.ev_negative) ? "worth-yes" : "worth-no", lbl: String(w.label) };
+}
+function worthBoxHtml(w, costGate) {
   if (!w || !w.label) return "";
   const reasons = (w.reasons || []).map(x =>
     `<div class="wr wr-${esc(x.kind || "info")}">` +
     `${x.kind === "for" ? "▲" : x.kind === "against" ? "▼" : "·"} ` +
     `${esc(x.text)}</div>`).join("");
-  // Phase-3 (3): a negative replay EV is an amber warning, never a green tick
-  const _icon = w.ev_negative ? "⚠" : (w.worth ? "✅" : "⛔");
-  return `<div class="worth-box ${w.worth && !w.ev_negative ? "worth-yes" : "worth-no"}" style="grid-column:1/-1">
-    <div class="worth-head">${_icon} <b>${esc(w.label)}</b>${tierPassBadge(w)}
+  const s = _worthState(w, costGate);
+  return `<div class="worth-box ${s.cls}" style="grid-column:1/-1">
+    <div class="worth-head">${s.i} <b>${esc(s.lbl)}</b>${tierPassBadge(w)}
       ${w.breakeven != null ? `<span class="worth-be">break-even ${Math.round(w.breakeven * 100)}% wins</span>` : ""}
       <span class="worth-be">score ${fx(w.score ?? 0, 2)}</span>${(w.route && w.route.kind === "sleeve") ? ` <span class="worth-be" title="${esc(String(w.route.why || ""))}">⚖ routes to ${esc(String(w.route.sleeve || "sleeve"))} sleeve</span>` : ""}</div>
     <div class="worth-why">${esc(w.why || "")}</div>
@@ -2130,7 +2137,7 @@ function renderHero() {
         if (!sess || !sess.session) return "";
         return `<div class="kv kv-session"><span>session</span><b>${esc(sess.session)} · fade ${Number(sess.fade).toFixed(2)} · breakout ${Number(sess.breakout).toFixed(2)}<span class="dim" style="font-size:11px"> · UTC ${sess.utc_hour ?? "?"}:00 window — published label; measured gates read settlement, not clock</span></b></div>`;
       })()}
-      ${(!_standby && !S.analyseRunning) ? worthBoxHtml(res.worth) : ""}
+      ${(() => { S._activeCg = res.cost_gate || null; return (!_standby && !S.analyseRunning) ? worthBoxHtml(res.worth) : ""; })()}
       <div class="kv"><span>call</span><b class="${_standby || S.analyseRunning ? "dim" : dir > 0 ? (weak ? "flat" : "up") : dir < 0 ? (weak ? "flat" : "down") : "flat"}">${_standby ? `standby — no verified call yet · click ▶ ANALYSE ${S.symbol}` : S.analyseRunning ? "analysis running — no new call yet · results bind on completion" : dir > 0 ? "▲ BULL" : dir < 0 ? "▼ BEAR" : "● FLAT"}${(!_standby && !S.analyseRunning && weak && dir) ? "*" : ""}${conflict ? ' <span class="acc-warn" style="font-size:11px">· ungraded-free: no order routed</span>' : ""}</b></div>
       ${flatMarket ? `<div class="flat-market-notice" role="status"><b>FLAT / RANGE MARKET</b><span>Market may keep ranging. Avoid trading this ${dir > 0 ? "BUY" : dir < 0 ? "SELL" : "signal"}; direction is shown for tracking only.</span></div>` : ""}
       ${conflict ? `<div class="kv"><span>regime disagreement</span><b class="acc-warn">the 5-state chip reads ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) against this ${dir > 0 ? "BUY" : "SELL"} — the side stands and is graded, only routing is held</b></div>` : ""}
@@ -3478,7 +3485,7 @@ function onAnalyseDone(msg) {
     : "";
   const ai = r.ai || {};
   // ── THE BLUE WORTH-IT BOX (user order 2026-11-29): see worthBoxHtml ──
-  const worthBox = worthBoxHtml(r.worth);
+  const worthBox = worthBoxHtml(r.worth, r.cost_gate);
   const aiWhere = ai.backend ? ` via ${esc(ai.backend)}` : "";
   let aiLine = ai.available
     ? Object.entries(ai.reviews || {}).map(([name, rv]) => {
@@ -4499,6 +4506,46 @@ async function loadFormulas() {
       })()}</b></div>`;
     const contribs = {};
     (bd.components || []).forEach(c => contribs[c.id] = c);
+    const flChart = $("#fl-chart");
+    if (flChart) {
+      const fids = Object.keys(fv.adj || fv.raw || {});
+      let nBull = 0, nBear = 0, nFlat = 0;
+      const movers = [];
+      for (const id of fids) {
+        const v = Number((fv.adj || fv.raw)[id] ?? 0);
+        if (v > 0.02) nBull++;
+        else if (v < -0.02) nBear++;
+        else nFlat++;
+        movers.push({ id, name: (fv.names || {})[id] || `F${id}`, v, c: Number(contribs[id]?.contribution ?? 0) });
+      }
+      const tot = Math.max(1, nBull + nBear + nFlat);
+      movers.sort((a, b) => Math.abs(b.c || b.v * 0.01) - Math.abs(a.c || a.v * 0.01));
+      const top8 = movers.slice(0, 8);
+      const maxAbs = Math.max(0.05, ...top8.map(m => Math.abs(m.v)));
+      const rows = top8.map((m, i) => {
+        const y = i * 16 + 4;
+        const frac = Math.max(-1, Math.min(1, m.v / maxAbs));
+        const mid = 195, mw = 95;
+        const bx = frac >= 0 ? mid : mid + frac * mw;
+        const bw = Math.max(2, Math.abs(frac * mw));
+        const col = m.v > 0.02 ? "#22c55e" : m.v < -0.02 ? "#ef4444" : "#94a3b8";
+        return `<text x="2" y="${y + 10}" fill="#cbd5e1" font-size="9" font-family="monospace">F${esc(m.id)} ${esc(m.name.slice(0, 12))}</text>`
+          + `<line x1="${mid}" y1="${y}" x2="${mid}" y2="${y + 13}" stroke="#334155" stroke-width="1"/>`
+          + `<rect x="${bx}" y="${y + 2}" width="${bw}" height="8" rx="2" fill="${col}"/>`
+          + `<text x="296" y="${y + 10}" fill="${col}" font-size="9" font-family="monospace">${(m.v >= 0 ? "+" : "") + m.v.toFixed(2)}</text>`;
+      }).join("");
+      flChart.innerHTML = `<div style="display:flex;height:8px;border-radius:4px;overflow:hidden;background:#1a2234;margin-bottom:4px">
+          <i style="width:${(nBull / tot * 100).toFixed(1)}%;background:#22c55e"></i>
+          <i style="width:${(nFlat / tot * 100).toFixed(1)}%;background:#475569"></i>
+          <i style="width:${(nBear / tot * 100).toFixed(1)}%;background:#ef4444"></i>
+        </div>
+        <div class="dim" style="font-size:10px;display:flex;justify-content:space-between;margin-bottom:6px">
+          <span style="color:#22c55e">▲ ${nBull} bullish</span>
+          <span>● ${nFlat} neutral</span>
+          <span style="color:#ef4444">▼ ${nBear} bearish</span>
+        </div>
+        ${top8.length ? `<svg viewBox="0 0 345 ${top8.length * 16 + 6}" style="width:100%;height:auto;display:block;background:#0b101b;border:1px solid #1c2438;border-radius:6px">${rows}</svg>` : ""}`;
+    }
     const cards = $("#fl-cards"); cards.innerHTML = "";
     const core = fv.raw || {};
     // advice §2.1-2.4: per-formula trace (µs, span, guard, zero reason,
@@ -4820,6 +4867,35 @@ async function loadEmotionV2() {
     const cov = d.coverage || {};
     const domEm = d.dominant_emotion;
     const emList = d.emotions || [];
+    const domBanner = domEm ? (() => {
+      const dp = Math.round((domEm.intensity || 0) * 100);
+      const dCol = domEm.polarity === "bull" ? "#22c55e" : domEm.polarity === "bear" ? "#ef4444" : "#f59e0b";
+      const meaning = domEm.polarity === "bull"
+        ? "Buyers/optimism lead this window — watch for chase exhaustion."
+        : domEm.polarity === "bear"
+        ? "Fear/stress/distribution lead this window — respect downside risk."
+        : "Indecision/compression dominates — choppy tape, wait for breakout.";
+      return `<div style="margin:8px 0;padding:8px 10px;border-radius:8px;border:1px solid ${dCol};background:#101522">
+        <div style="font-size:10px;color:var(--dim);letter-spacing:.6px">EMOTION IN POWER RIGHT NOW (${esc(S.symbol)} · ${esc(S.focusTf.toUpperCase())})</div>
+        <div style="font-size:15px;font-weight:800;color:${dCol};margin-top:2px">${esc(domEm.name)} · ${dp}%</div>
+        <div class="dim" style="font-size:10.5px;margin-top:2px">${esc(domEm.why || "")} — ${meaning}</div>
+      </div>`;
+    })() : "";
+    const emSorted = [...emList].filter(e => e.intensity != null).sort((a, b) => (b.intensity || 0) - (a.intensity || 0));
+    const emChartSvg = emSorted.length ? (() => {
+      const rh = 16, h = emSorted.length * rh + 8;
+      const bars = emSorted.map((e, i) => {
+        const y = i * rh + 4;
+        const pct = Math.max(0, Math.min(1, e.intensity || 0));
+        const col = e.polarity === "bull" ? "#22c55e" : e.polarity === "bear" ? "#ef4444" : "#38bdf8";
+        return `<text x="0" y="${y + 11}" fill="#cbd5e1" font-size="9.5" font-family="monospace">${esc(e.name.slice(0, 18))}</text>`
+          + `<rect x="118" y="${y + 3}" width="190" height="9" rx="2" fill="#1a2234"/>`
+          + `<rect x="118" y="${y + 3}" width="${Math.round(pct * 190)}" height="9" rx="2" fill="${col}"/>`
+          + `<text x="314" y="${y + 11}" fill="${col}" font-size="9.5" font-family="monospace">${Math.round(pct * 100)}%</text>`;
+      }).join("");
+      return `<div class="panel-h" style="margin-top:10px">EMOTION STRENGTH CHART (15 EMOTIONS)</div>
+        <svg viewBox="0 0 350 ${h}" style="width:100%;height:auto;display:block;background:#0b101b;border:1px solid #1c2438;border-radius:6px;padding:4px">${bars}</svg>`;
+    })() : "";
     const emHtml = emList.length ? `<div class="panel-h" style="margin-top:10px">15 BEHAVIORAL EMOTIONS ${domEm ? `<span class="dim">· dominant: ${esc(domEm.name)} (${Math.round((domEm.intensity || 0) * 100)}%)</span>` : ""}</div>
       <div class="emv2-15">${emList.map(e => {
         const pct = e.intensity == null ? 0 : Math.round(e.intensity * 100);
@@ -4835,8 +4911,9 @@ async function loadEmotionV2() {
       <div class="c75-wrap"><table class="c75-tbl"><thead><tr><th>ID</th><th>Formula</th><th>Val</th><th>Status</th><th>Detail</th></tr></thead><tbody>
       ${fList.map(f => `<tr><td><b>${esc(f.id)}</b></td><td>${esc(f.name)}</td><td style="color:${f.value == null ? "#64748b" : f.value > 0 ? "#22c55e" : f.value < 0 ? "#ef4444" : "#cbd5e1"}">${f.value == null ? "n/a" : Number(f.value).toFixed(3)}</td><td>${esc(f.status)}</td><td style="text-align:left;white-space:normal" class="dim">${esc(f.detail || "")}</td></tr>`).join("")}
       </tbody></table></div></details>` : "";
-    body.innerHTML = `${svg}${gauges}
+    body.innerHTML = `${domBanner}${svg}${gauges}
       <div class="panel-h" style="margin-top:10px">TF1–TF5 BEHAVIORAL STRIP</div>${mtfHtml}
+      ${emChartSvg}
       <div class="panel-h" style="margin-top:10px">TOP ACTIVE DRIVERS</div>${drv}
       ${emHtml}
       ${fHtml}
@@ -4879,7 +4956,36 @@ async function loadHedgeFund() {
     const dot = $("#hf-live");
     if (dot) { dot.textContent = "● LIVE"; dot.className = "live-dot on"; }
     const tfs = d.timeframes || {};
-    body.innerHTML = ["tf1","tf2","tf3","tf4","tf5"].map(tk => {
+    const tfKeys = ["tf1","tf2","tf3","tf4","tf5"];
+    const tfVals = tfKeys.map(k => ({ k, lbl: k.toUpperCase(), h: (tfs[k]?.formulas?.[0]?.horizon || ""), v: tfs[k]?.composite }));
+    const activeVals = tfVals.filter(x => x.v != null).map(x => Number(x.v));
+    const avg = activeVals.length ? activeVals.reduce((a, b) => a + b, 0) / activeVals.length : 0;
+    const hfCol = avg > 0.12 ? "#22c55e" : avg < -0.12 ? "#ef4444" : "#f59e0b";
+    const hfHead = avg > 0.12 ? "INSTITUTIONAL ACCUMULATION (BULLISH)" : avg < -0.12 ? "INSTITUTIONAL DISTRIBUTION (BEARISH)" : "BALANCED / MIXED FLOW";
+    const hfEnglish = avg > 0.12
+      ? "Across timeframes, big-money footprints lean toward quiet buying and upward pressure. Favor buying pullbacks over chasing breakdowns."
+      : avg < -0.12
+      ? "Across timeframes, aggressive selling and distribution outweigh buying. Caution on longs — rallies may face institutional supply."
+      : "No strong institutional conviction right now. Some timeframes buy dips while others sell spikes — range/chop risk is elevated.";
+    const summaryBox = `<div style="padding:8px 10px;border-radius:8px;border:1px solid ${hfCol};background:#101522;margin-bottom:8px">
+      <div style="font-size:10px;color:var(--dim);letter-spacing:.6px">PLAIN-ENGLISH READOUT (${esc(d.symbol)})</div>
+      <div style="font-size:14px;font-weight:800;color:${hfCol};margin-top:2px">${hfHead} · ${(avg >= 0 ? "+" : "") + avg.toFixed(3)}</div>
+      <div class="dim" style="font-size:10.5px;margin-top:2px">${hfEnglish}</div>
+    </div>`;
+    const svgRows = tfVals.map((x, i) => {
+      const y = i * 20 + 6;
+      const v = x.v == null ? 0 : Math.max(-1, Math.min(1, Number(x.v)));
+      const col = x.v == null ? "#64748b" : v > 0.05 ? "#22c55e" : v < -0.05 ? "#ef4444" : "#cbd5e1";
+      const mid = 190, maxW = 105;
+      const bx = v >= 0 ? mid : mid + v * maxW;
+      const bw = Math.abs(v * maxW);
+      return `<text x="2" y="${y + 11}" fill="#cbd5e1" font-size="10" font-family="monospace">${x.lbl} ${esc(x.h)}</text>`
+        + `<line x1="${mid}" y1="${y}" x2="${mid}" y2="${y + 15}" stroke="#334155" stroke-width="1"/>`
+        + `<rect x="${bx}" y="${y + 3}" width="${Math.max(2, bw)}" height="9" rx="2" fill="${col}"/>`
+        + `<text x="302" y="${y + 11}" fill="${col}" font-size="10" font-family="monospace">${x.v == null ? "n/a" : (v >= 0 ? "+" : "") + v.toFixed(2)}</text>`;
+    }).join("");
+    const chartSvg = `<svg viewBox="0 0 350 112" style="width:100%;height:auto;display:block;background:#0b101b;border:1px solid #1c2438;border-radius:6px;margin-bottom:8px;padding:2px">${svgRows}</svg>`;
+    body.innerHTML = summaryBox + chartSvg + tfKeys.map(tk => {
       const obj = tfs[tk] || {};
       const fl = obj.formulas || [];
       const comp = obj.composite;
@@ -6017,7 +6123,7 @@ async function loadAgents() {
     $("#ag-auditor").innerHTML = `
       <div class="kv-row">
         <div class="kv"><span>formula-auditor daemon<br/><i class="dim" style="font-size:9px">an optional extra — NOT your agent</i></span><b class="${aud.available ? "acc-up" : (audLocal ? "dim" : "acc-dn")}">${aud.available ? "● online" : audLocal ? "○ idle (optional) — fine to ignore. Your active agent is the LOCAL MODEL card below." : "○ offline"}</b></div>
-        <div class="kv"><span>model</span><b>${aud.model || "qwen2.5-coder:3b"}</b></div>
+        <div class="kv"><span>model</span><b>${aud.model || "gemma3:1b"}</b></div>
         <div class="kv"><span>triggers (exc / low-acc)</span><b>${aud.triggers?.exceptions ?? 0} / ${aud.triggers?.accuracy ?? 0}</b></div>
         <div class="kv"><span>audits run</span><b>${aud.triggers?.audits ?? 0}</b></div>
       </div>
@@ -7342,108 +7448,146 @@ async function drawPaStructChart(rep, sym, tf) {
   const host = $("#pa-pchart");
   if (!host) return;
   try {
-    if (!host._pc) { host.innerHTML = ""; host._pc = new PriceChart(host); }
-    const pc = host._pc;
     let bars = [];
     try {
-      const cb = await api(`/api/candles?symbol=${sym}&tf=${tf}&n=240`);
+      const cb = await api(`/api/candles?symbol=${sym}&tf=${tf}&n=120`);
       bars = (cb && cb.bars) || [];
     } catch (e) { bars = []; }
-    if (!Array.isArray(bars) || bars.length < 2) {
-      pc.setModel({ series: [], emptyText: "waiting for candles…" });
+    const ohlc = bars
+      .map(b => ({ t: Number(b.t), o: Number(b.o), h: Number(b.h), l: Number(b.l), c: Number(b.c), v: Number(b.v) || 0 }))
+      .filter(b => Number.isFinite(b.t) && b.o > 0 && b.h > 0 && b.l > 0 && b.c > 0)
+      .slice(-48);
+    if (ohlc.length < 2) {
+      host.innerHTML = `<div class="dim pad">waiting for OHLC candles…</div>`;
       return;
     }
-    const pts = bars
-      .map(b => ({ t: Number(b.t), p: Number(b.c), v: Number(b.v) || 0 }))
-      .filter(p => Number.isFinite(p.t) && p.p > 0);
-    if (pts.length < 2) {
-      pc.setModel({ series: [], emptyText: "waiting for candles…" });
-      return;
-    }
-    const last = pts[pts.length - 1];
-    // ── OB/FVG zones: time-bounded, fill% vs the last close ──
-    const zones = [];
-    for (const e of (rep.events || [])) {
-      const st = String(e.status || "");
-      if (!st.startsWith("VERIFIED") && !st.startsWith("STEP-1")) continue;
-      if (!Array.isArray(e.zone) || e.zone.length !== 2) continue;
-      const zlo = Number(e.zone[0]), zhi = Number(e.zone[1]);
-      const bt = Number(e.bar_t);
-      if (!(zhi > zlo) || !Number.isFinite(bt)) continue;
-      const bull = Number(e.direction || 0) > 0;
-      const fill = Math.max(0, Math.min(1,
-        bull ? (zhi - last.p) / (zhi - zlo) : (last.p - zlo) / (zhi - zlo)));
-      const ty = String(e.type || "zone");
-      zones.push({
-        from: zlo, to: zhi, t0: bt, t1: last.t, bull,
-        fillPct: fill,
-        color: bull ? "rgba(38,166,154,.13)" : "rgba(239,83,80,.13)",
-        fillColor: bull ? "rgba(38,166,154,.34)" : "rgba(239,83,80,.34)",
-        label: `${ty.toUpperCase()}${e.step2_ok ? "" : " ·pend"}`,
-      });
-    }
-    // ── multi-day swings (1D/3D/7D) + P/E/D lines ──
     const levels = [];
     const sw = rep.swings || {};
-    const dayMeta = [["1d", 1, "#667eea"], ["3d", 3, "#e6b93d"], ["7d", 7, "#2eb67d"]];
-    for (const [k, n, color] of dayMeta) {
+    for (const [k, n, color] of [["1d", 1, "#667eea"], ["3d", 3, "#e6b93d"], ["7d", 7, "#2eb67d"]]) {
       const w = sw[k];
       if (!w || !w.available) continue;
       const hiV = Number(w.high), loV = Number(w.low);
-      if (!Number.isFinite(hiV) || !Number.isFinite(loV)) continue;
-      levels.push({ p: hiV, color, label: `${n}D H`, dash: true });
-      levels.push({ p: loV, color, label: `${n}D L`, dash: true });
-      levels.push({ p: (hiV + loV) / 2, color, label: `${n}D EQ`, dash: true });
+      if (Number.isFinite(hiV)) levels.push({ p: hiV, color, label: `${n}D H` });
+      if (Number.isFinite(loV)) levels.push({ p: loV, color, label: `${n}D L` });
     }
     const f = rep.fib || {};
     if (f.available) {
-      if (Number.isFinite(Number(f.premium_from)))
-        levels.push({ p: Number(f.premium_from), color: "#f472b6", label: "PREMIUM", dash: true });
+      if (Number.isFinite(Number(f.premium_from))) levels.push({ p: Number(f.premium_from), color: "#f472b6", label: "PREM" });
       if (Number.isFinite(Number(f.low)) && Number.isFinite(Number(f.high)))
-        levels.push({ p: (Number(f.low) + Number(f.high)) / 2, color: "#e6b93d", label: "EQUILIBRIUM", dash: true });
-      if (Number.isFinite(Number(f.low)))
-        levels.push({ p: Number(f.low), color: "#60a5fa", label: "DISCOUNT", dash: true });
+        levels.push({ p: (Number(f.low) + Number(f.high)) / 2, color: "#e6b93d", label: "EQ" });
+      if (Number.isFinite(Number(f.low))) levels.push({ p: Number(f.low), color: "#60a5fa", label: "DISC" });
     }
-    // ── liquidity-sweep markers ──
-    const sweepPts = [];
-    for (const e of (rep.events || [])) {
-      const hay = `${e.type || ""} ${e.kind || ""} ${e.detail || ""}`.toLowerCase();
-      if (!hay.includes("sweep")) continue;
-      let p = Number(e.level);
-      if (!Number.isFinite(p) && Array.isArray(e.zone) && e.zone.length === 2)
-        p = (Number(e.zone[0]) + Number(e.zone[1])) / 2;
-      const bt = Number(e.bar_t);
-      if (Number.isFinite(p) && Number.isFinite(bt)) sweepPts.push({ t: bt, p });
+    const W = Math.max(340, host.clientWidth || 360), H = 260;
+    const pL = 8, pR = 64, pT = 16, pB = 22;
+    const plotW = W - pL - pR, plotH = H - pT - pB;
+    let lo = Math.min(...ohlc.map(b => b.l));
+    let hi = Math.max(...ohlc.map(b => b.h));
+    const pad = Math.max((hi - lo) * 0.08, hi * 0.001);
+    lo -= pad; hi += pad;
+    const yOf = p => pT + (1 - (p - lo) / Math.max(1e-9, hi - lo)) * plotH;
+    const xStep = plotW / ohlc.length;
+    const cw = Math.max(3, Math.floor(xStep * 0.65));
+
+    host.innerHTML = `<canvas class="pa-candle-cv" width="${W}" height="${H}" style="width:100%;height:${H}px;display:block;background:#0a0f1a;border-radius:6px;border:1px solid #1e293b"></canvas>
+      <div class="pa-lvl-strip" style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;font:600 9.5px/1.2 var(--mono)"></div>
+      <div class="pa-why-list" style="margin-top:6px;font-size:11px"></div>`;
+    const cv = host.querySelector(".pa-candle-cv");
+    const ctx = cv.getContext("2d");
+
+    // Grid & right-axis price ticks
+    ctx.strokeStyle = "#162033"; ctx.lineWidth = 1;
+    ctx.fillStyle = "#94a3b8"; ctx.font = "10px monospace";
+    for (let i = 0; i <= 4; i++) {
+      const val = lo + (hi - lo) * (i / 4);
+      const y = yOf(val);
+      ctx.beginPath(); ctx.moveTo(pL, y); ctx.lineTo(W - pR, y); ctx.stroke();
+      ctx.fillText(val >= 1000 ? val.toFixed(0) : val.toFixed(2), W - pR + 4, y + 3);
     }
-    const overlays = sweepPts.length
-      ? [{ mark: true, pts: sweepPts, color: "#f472b6", label: "SWEEP" }]
-      : [];
-    // ── projected future-candle trigger zone (countdown drawn inside) ──
-    const fc = rep.forecast || {};
-    const tzv = fc.trigger_price_zone || rep.trigger_price_zone;
-    const pT = Number(fc.projected_at_epoch || rep.projected_at_epoch);
-    let triggerZone = null;
-    if (Array.isArray(tzv) && tzv.length === 2
-        && Number.isFinite(Number(tzv[0])) && Number.isFinite(Number(tzv[1]))
-        && Number.isFinite(pT) && pT > 0) {
-      triggerZone = {
-        t0: last.t, t1: pT,
-        lo: Math.min(Number(tzv[0]), Number(tzv[1])),
-        hi: Math.max(Number(tzv[0]), Number(tzv[1])),
-      };
-    }
-    pc.setModel({
-      series: [{ pts, color: "#e8e8f2" }],
-      zones,
-      levels,
-      overlays,
-      triggerZone,
-      nowT: last.t,
-      ma: 20,
-      ariaLabel: "PA structure chart: OB and FVG zones with fill, "
-        + "1D/3D/7D swing levels, premium equilibrium discount, "
-        + "liquidity sweeps, projected trigger zone",
+
+    // Shaded OB/FVG zones visible in range
+    const activeEvs = (rep.events || []).filter(e => {
+      const st = String(e.status || "");
+      return st.startsWith("VERIFIED") || st.startsWith("STEP-1");
     });
+    for (const e of activeEvs.slice(0, 6)) {
+      if (!Array.isArray(e.zone) || e.zone.length !== 2) continue;
+      const zlo = Math.min(Number(e.zone[0]), Number(e.zone[1]));
+      const zhi = Math.max(Number(e.zone[0]), Number(e.zone[1]));
+      if (!(zhi > lo && zlo < hi)) continue;
+      const y1 = Math.max(pT, yOf(zhi)), y2 = Math.min(H - pB, yOf(zlo));
+      const bull = Number(e.direction || 0) > 0;
+      ctx.fillStyle = bull ? "rgba(34,197,94,0.14)" : "rgba(239,68,68,0.14)";
+      ctx.fillRect(pL, y1, plotW, Math.max(2, y2 - y1));
+    }
+
+    // Non-overlapping horizontal levels (only those inside visible range, ≥18px apart)
+    const usedYs = [];
+    for (const lv of levels) {
+      if (lv.p < lo || lv.p > hi) continue;
+      const y = yOf(lv.p);
+      if (usedYs.some(yy => Math.abs(yy - y) < 18)) continue;
+      usedYs.push(y);
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = lv.color;
+      ctx.globalAlpha = 0.7;
+      ctx.beginPath(); ctx.moveTo(pL, y); ctx.lineTo(W - pR, y); ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = lv.color;
+      ctx.font = "bold 9px monospace";
+      ctx.fillText(`${lv.label}`, pL + 3, Math.max(pT + 9, y - 3));
+    }
+
+    // Real OHLC Candlesticks (wick + body)
+    ohlc.forEach((b, i) => {
+      const cx = pL + (i + 0.5) * xStep;
+      const up = b.c >= b.o;
+      const col = up ? "#22c55e" : "#ef4444";
+      ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(cx, yOf(b.h)); ctx.lineTo(cx, yOf(b.l)); ctx.stroke();
+      const yO = yOf(b.o), yC = yOf(b.c);
+      const top = Math.min(yO, yC), bh = Math.max(2, Math.abs(yC - yO));
+      ctx.fillRect(cx - cw / 2, top, cw, bh);
+    });
+
+    // Time labels (start / mid / last)
+    ctx.fillStyle = "#64748b"; ctx.font = "9px monospace";
+    for (const idx of [0, Math.floor(ohlc.length / 2), ohlc.length - 1]) {
+      const d = new Date(ohlc[idx].t * 1000);
+      const txt = `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+      const tx = Math.min(W - pR - 28, Math.max(pL, pL + idx * xStep - 10));
+      ctx.fillText(txt, tx, H - 6);
+    }
+
+    // Clean legend pills (ALL levels, zero overlap)
+    const strip = host.querySelector(".pa-lvl-strip");
+    if (strip) {
+      strip.innerHTML = levels.map(lv =>
+        `<span style="padding:2px 6px;border-radius:4px;border:1px solid ${lv.color};color:${lv.color};background:#0e1320">${esc(lv.label)} ${px(lv.p)}</span>`
+      ).join("") + `<span style="padding:2px 6px;border-radius:4px;border:1px solid #334155;color:#cbd5e1">LAST ${ohlc.length} OHLC (${esc(tf.toUpperCase())})</span>`;
+    }
+
+    // Plain-English pattern explanation cards (top 6 live detections)
+    const whyBox = host.querySelector(".pa-why-list");
+    if (whyBox) {
+      const show = activeEvs.slice(0, 6);
+      const nAll = (rep.counts && rep.counts.total) || (rep.events || []).length;
+      const detCount = (rep.counts && rep.counts.detectors) || 152;
+      if (!show.length) {
+        whyBox.innerHTML = `<div class="dim" style="padding:4px 0">Audited <b>${detCount}</b> PA detectors across ${ohlc.length} candles (${nAll} raw events). No verified formation currently open — market is consolidating inside range.</div>`;
+      } else {
+        whyBox.innerHTML = `<div class="dim" style="margin-bottom:4px">Audited <b>${detCount}</b> PA detectors · showing top ${show.length} active formations:</div>` + show.map(e => {
+          const dir = Number(e.direction || 0);
+          const col = dir > 0 ? "#22c55e" : dir < 0 ? "#ef4444" : "#f59e0b";
+          const nm = String(e.pattern || e.type || "structure").replace(/_/g, " ");
+          return `<div style="padding:4px 6px;margin-top:3px;border-left:2px solid ${col};background:#0e1320;border-radius:3px">
+            <b style="color:${col}">${esc(nm.toUpperCase())} ${dir > 0 ? "▲ BULL" : dir < 0 ? "▼ BEAR" : "● NEUTRAL"}</b>
+            <span class="dim">· ${esc(e.status || "")}</span><br/>
+            <span class="dim">${esc(e.detail || e.reason || "Detected from completed OHLC candle geometry.")}</span>
+          </div>`;
+        }).join("");
+      }
+    }
   } catch (err) {
     /* overlays are additive — never break the PA tab for them */
   }
@@ -7946,18 +8090,19 @@ function drawPaChart(rep) {
   }
   const evs = (rep.events || []).filter(e =>
     (e.status || "").startsWith("VERIFIED"));
-  let x = 120;
-  evs.slice(0, 8).forEach(e => {
+  const colW = Math.max(112, Math.floor((W - 20) / 3));
+  let x = 10, y = 136;
+  evs.slice(0, 6).forEach(e => {
     const up = (e.direction || 0) > 0;
     ctx.fillStyle = up ? "#22c55e" : "#ef4444";
-    ctx.fillText(`${(e.pattern || e.type || "").slice(0, 12)} ${up ? "▲" : "▼"}`, x, 150);
-    x += 130;
-    if (x > W - 110) x = 120;
+    ctx.fillText(`${(e.pattern || e.type || "").slice(0, 14)} ${up ? "▲" : "▼"}`, x, y);
+    x += colW;
+    if (x + colW > W) { x = 10; y += 16; }
   });
   const trig = (rep.forecast || {}).trigger_price_zone;
   if (trig && trig.length === 2) {
     ctx.fillStyle = "#e6c76e";
-    ctx.fillText(`trigger ${fmt(trig[0])}–${fmt(trig[1])}`, W - 170, 60);
+    ctx.fillText(`trigger ${fmt(trig[0])}–${fmt(trig[1])}`, 10, 56);
   }
 }
 
