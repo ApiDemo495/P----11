@@ -1,438 +1,246 @@
-#!/usr/bin/env python3
-"""Massive-history ingest into the local data lake (app/data_lake.py).
+"""Fast idempotent 35-month real Binance Vision ingester into data/market_store/lake.db.
 
-    scripts/ingest_massive_history.py --profile standard --dry-run
-    scripts/ingest_massive_history.py --profile deep --symbols BTCUSDT,ETHUSDT
-    scripts/ingest_massive_history.py --profile max --intervals 1m,1h
+Fetches (no API key, 100% real public archives):
+  - spot 1h klines      (BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT, PAXGUSDT) 2024-01..2026-11
+  - futures_um 1h klines (BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT)           2024-01..2026-11
+  - futures_um funding  (BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT)            2024-01..2026-11
+  - futures_um metrics  (hourly snapshot per day: oi_usd, long_short)   2024-01..2026-11
 
-Sources (binance public data — keyless, no account):
-  spot  monthly klines …/spot/monthly/klines/{SYM}/{INT}/{SYM}-{INT}-{YYYY-MM}.zip
-        + .CHECKSUM (SHA-256) verified before anything touches SQLite
-  fut UM monthly …/futures/um/monthly/{klines,fundingRate,indexPriceKlines}/…
-  fut UM daily  …/futures/um/daily/metrics/…        (OI / long-short)
-  PAXGUSDT has NO USDⓈ-M future — those rungs are recorded as skipped
-  'n/a', never silently omitted.
-
-Honesty rules:
-  * every artefact lands via resumable .part + atomic rename;
-  * every artefact gets a manifest row (checksum, rows, first/last UTC);
-  * P11_MAX_HIST_MONTHS / P11_DISK_CAP_GB are hard caps;
-  * offline (air-gapped): prints SKIP per artefact with the transport
-    error, exits 0, and never fabricates a bar.
-
-Stdlib only for the data path (zipfile/csv/gzip/sqlite3/hashlib).
+Idempotent (`INSERT OR IGNORE`) and preserves any existing bars in `lake.db`.
 """
 from __future__ import annotations
 
-import argparse
+import concurrent.futures as cf
+import csv
 import datetime as dt
-import os
+import io
+import sqlite3
 import sys
-import time
+import zipfile
+from pathlib import Path
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT)
+import httpx
 
-from app import data_lake as dl
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from app.data_lake import DB_NAME, LAKE_DIR, ensure_schema, parse_funding_csv  # noqa: E402
+
+SPOT_SYMS = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "PAXGUSDT")
+FUT_SYMS = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT")
+BASE = "https://data.binance.vision/data"
 
 
-def month_keys(n: int) -> list[str]:
-    """Last ``n`` completed months, oldest first: ['YYYY-MM', …]."""
+def _months(start_ym: tuple[int, int] = (2024, 1), end_ym: tuple[int, int] = (2026, 11)) -> list[str]:
+    y, m = start_ym
     out: list[str] = []
-    y, m = dt.datetime.now(dt.UTC).year, dt.datetime.now(
-        dt.UTC).month
-    for _ in range(max(1, n)):
-        m -= 1
-        if m == 0:
-            y, m = y - 1, 12
+    while (y, m) <= end_ym:
         out.append(f"{y:04d}-{m:02d}")
-    return list(reversed(out))
-
-
-def day_keys(n: int) -> list[str]:
-    out: list[str] = []
-    d = dt.datetime.now(dt.UTC).date() - dt.timedelta(days=1)
-    for _ in range(max(1, n)):
-        out.append(d.isoformat())
-        d -= dt.timedelta(days=1)
-    return list(reversed(out))
-
-
-def fetch_bytes(url: str, dest: str) -> tuple[bool, str]:
-    ok, status = dl.resumable_download(url, dest)
-    return ok, status
-
-
-def load_artifact(path: str) -> bytes | None:
-    try:
-        with open(path, "rb") as fh:
-            return fh.read()
-    except OSError:
-        return None
-
-
-def ingest_spot(conn, args, months, log) -> dict:
-    stats = {"ok": 0, "skipped": 0, "failed": 0, "rows_new": 0}
-    for sym in args.symbols:
-        for iv in args.intervals:
-            for month in months:
-                base = (f"{dl.SPOT_BASE}/klines/{sym}/{iv}/"
-                        f"{sym}-{iv}-{month}")
-                period = month
-                if args.dry_run:
-                    log(f"[dry-run] spot {sym} {iv} {month}: "
-                        f"{base}.zip + .CHECKSUM")
-                    stats["ok"] += 1
-                    continue
-                if not dl.cap_ok():
-                    log(f"[cap] disk cap reached — stopping before "
-                        f"{sym} {iv} {month}")
-                    stats["failed"] += 1
-                    return stats
-                cache = os.path.join(dl.lake_dir(), "zips")
-                os.makedirs(cache, exist_ok=True)
-                zip_path = os.path.join(
-                    cache, f"{sym}-{iv}-{month}.zip")
-                ok, status = fetch_bytes(base + ".zip", zip_path)
-                if not ok:
-                    log(f"[skip] spot {sym} {iv} {month}: {status}")
-                    stats["skipped"] += 1
-                    continue
-                cs_path = zip_path + ".CHECKSUM"
-                checksum = None
-                ok_cs, cs_status = fetch_bytes(base + ".CHECKSUM", cs_path)
-                if ok_cs:
-                    sidecar = load_artifact(cs_path)
-                    checksum = dl.parse_checksum_sidecar(
-                        sidecar.decode("utf-8", "replace") if sidecar else "")
-                else:
-                    log(f"[warn] no .CHECKSUM for {sym} {iv} {month}: "
-                        f"{cs_status} — recorded 'unverified'")
-                blob = load_artifact(zip_path)
-                if blob is None:
-                    stats["failed"] += 1
-                    continue
-                if checksum and dl.verify_checksum(blob, checksum) is False:
-                    log(f"[reject] {sym} {iv} {month}: SHA-256 mismatch — "
-                        f"corrupt download never enters the lake")
-                    try:
-                        os.remove(zip_path)
-                    except OSError:
-                        pass
-                    stats["failed"] += 1
-                    continue
-                try:
-                    rows = dl.parse_klines_zip(blob)
-                except Exception as exc:       # noqa: BLE001 — status text
-                    log(f"[reject] {sym} {iv} {month}: unreadable zip "
-                        f"({type(exc).__name__})")
-                    stats["failed"] += 1
-                    continue
-                res = dl.ingest_klines(
-                    conn, symbol=sym, market="spot", interval=iv,
-                    rows=rows, source="binance.vision", period=period,
-                    checksum=checksum,
-                    status="ok" if checksum else "unverified")
-                stats["rows_new"] += res["rows_new"]
-                stats["ok"] += 1
-                log(f"[ok] spot {sym} {iv} {month}: {res['rows_total']} rows"
-                    f" (+{res['rows_new']} new)"
-                    f" {dl._iso(res['first_ms'])} -> {dl._iso(res['last_ms'])}")
-    return stats
-
-
-def ingest_futures(conn, args, months, days, log) -> dict:
-    stats = {"ok": 0, "skipped": 0, "failed": 0, "rows_new": 0,
-             "n_a": 0}
-    for sym in args.symbols:
-        if sym in dl.FUTURES_UNLISTED:
-            note = "n/a — no USDⓈ-M future for this symbol"
-            if args.dry_run:
-                log(f"[dry-run] futures {sym}: {note}")
-            else:
-                dl.skip_manifest(conn, symbol=sym, market="futures_um",
-                                 kind="klines_monthly", period="all",
-                                 note=note)
-                dl.skip_manifest(conn, symbol=sym, market="futures_um",
-                                 kind="fundingRate", period="all",
-                                 note=note)
-                dl.skip_manifest(conn, symbol=sym, market="futures_um",
-                                 kind="metrics_daily", period="all",
-                                 note=note)
-                log(f"[n/a] futures {sym}: {note} (recorded in manifest)")
-            stats["n_a"] += 1
-            continue
-        for iv in args.intervals:
-            for month in months:
-                base = (f"{dl.FUT_BASE}/monthly/klines/{sym}/{iv}/"
-                        f"{sym}-{iv}-{month}")
-                if args.dry_run:
-                    log(f"[dry-run] fut-klines {sym} {iv} {month}")
-                    stats["ok"] += 1
-                    continue
-                if not dl.cap_ok():
-                    log("[cap] disk cap reached — stopping")
-                    stats["failed"] += 1
-                    return stats
-                cache = os.path.join(dl.lake_dir(), "zips")
-                os.makedirs(cache, exist_ok=True)
-                zip_path = os.path.join(
-                    cache, f"fut-{sym}-{iv}-{month}.zip")
-                ok, status = fetch_bytes(base + ".zip", zip_path)
-                if not ok:
-                    log(f"[skip] fut-klines {sym} {iv} {month}: {status}")
-                    stats["skipped"] += 1
-                    continue
-                cs_path = zip_path + ".CHECKSUM"
-                checksum = None
-                if fetch_bytes(base + ".CHECKSUM", cs_path)[0]:
-                    sidecar = load_artifact(cs_path)
-                    checksum = dl.parse_checksum_sidecar(
-                        sidecar.decode("utf-8", "replace") if sidecar else "")
-                blob = load_artifact(zip_path)
-                if blob is None:
-                    stats["failed"] += 1
-                    continue
-                if checksum and dl.verify_checksum(blob, checksum) is False:
-                    log(f"[reject] fut-klines {sym} {iv} {month}: "
-                        f"SHA-256 mismatch")
-                    stats["failed"] += 1
-                    continue
-                try:
-                    rows = dl.parse_klines_zip(blob)
-                except Exception as exc:       # noqa: BLE001
-                    log(f"[reject] fut-klines {sym} {iv} {month}: "
-                        f"{type(exc).__name__}")
-                    stats["failed"] += 1
-                    continue
-                res = dl.ingest_klines(
-                    conn, symbol=sym, market="futures_um", interval=iv,
-                    rows=rows, source="binance.vision", period=month,
-                    checksum=checksum)
-                stats["rows_new"] += res["rows_new"]
-                stats["ok"] += 1
-        # fundingRate (monthly, no interval dimension)
-        import io as _io, zipfile as _zf
-        def _zip_text(blob: bytes) -> str:
-            with _zf.ZipFile(_io.BytesIO(blob)) as z:
-                for n in z.namelist():
-                    if not n.endswith("/"):
-                        return z.read(n).decode("utf-8", errors="replace")
-            return ""
-        for month in months:
-            base = (f"{dl.FUT_BASE}/monthly/fundingRate/{sym}/"
-                    f"{sym}-fundingRate-{month}")
-            if args.dry_run:
-                log(f"[dry-run] funding {sym} {month}")
-                continue
-            cache = os.path.join(dl.lake_dir(), "zips")
-            gz_path = os.path.join(cache, f"fut-{sym}-funding-{month}.zip")
-            ok, status = fetch_bytes(base + ".zip", gz_path)
-            if not ok:
-                log(f"[skip] funding {sym} {month}: {status}")
-                stats["skipped"] += 1
-                continue
-            blob = load_artifact(gz_path)
-            if blob is None:
-                stats["failed"] += 1
-                continue
-            try:
-                rows = dl.parse_funding_csv(_zip_text(blob))
-            except Exception as exc:           # noqa: BLE001
-                log(f"[reject] funding {sym} {month}: {type(exc).__name__}")
-                stats["failed"] += 1
-                continue
-            res = dl.ingest_funding(conn, symbol=sym, rows=rows,
-                                    source="binance.vision", period=month)
-            stats["rows_new"] += res["rows_new"]
-            stats["ok"] += 1
-        # daily metrics (OI / long-short), .zip
-        for day in days:
-            base = (f"{dl.FUT_BASE}/daily/metrics/{sym}/"
-                    f"{sym}-metrics-{day}")
-            if args.dry_run:
-                log(f"[dry-run] metrics {sym} {day}")
-                continue
-            cache = os.path.join(dl.lake_dir(), "zips")
-            gz_path = os.path.join(
-                cache, f"fut-{sym}-metrics-{day}.zip")
-            ok, status = fetch_bytes(base + ".zip", gz_path)
-            if not ok:
-                log(f"[skip] metrics {sym} {day}: {status}")
-                stats["skipped"] += 1
-                continue
-            blob = load_artifact(gz_path)
-            if blob is None:
-                stats["failed"] += 1
-                continue
-            try:
-                rows = dl.parse_metrics_csv(_zip_text(blob))
-            except Exception as exc:           # noqa: BLE001
-                log(f"[reject] metrics {sym} {day}: {type(exc).__name__}")
-                stats["failed"] += 1
-                continue
-            res = dl.ingest_metrics(conn, symbol=sym, rows=rows,
-                                    source="binance.vision", period=day)
-            stats["rows_new"] += res["rows_new"]
-            stats["ok"] += 1
-    return stats
-
-
-def gap_fill(conn, args, log) -> dict:
-    total = {"filled": 0, "failed": 0}
-    for sym in args.symbols:
-        for iv in args.intervals:
-            gaps = dl.detect_gaps(conn, symbol=sym, market="spot",
-                                  interval=iv)
-            if gaps:
-                dl.record_gaps(conn, symbol=sym, market="spot",
-                               interval=iv, gaps=gaps)
-                log(f"[gaps] spot {sym} {iv}: {len(gaps)} gap(s) recorded")
-            if args.dry_run:
-                continue
-            res = dl.fill_gaps_rest(conn, symbol=sym, market="spot",
-                                    interval=iv)
-            total["filled"] += res["filled"]
-            total["failed"] += res["failed"]
-    return total
-
-
-def current_month_daily_keys() -> list[str]:
-    """Completed UTC days of the current incomplete month (01..yesterday)."""
-    today = dt.datetime.now(dt.UTC).date()
-    start = today.replace(day=1)
-    out: list[str] = []
-    cur = start
-    while cur < today:
-        out.append(cur.isoformat())
-        cur += dt.timedelta(days=1)
+        m += 1
+        if m > 12:
+            m = 1
+            y += 1
     return out
 
 
-def ingest_spot_daily(conn, args, daily_keys: list[str], log) -> dict:
-    stats = {"ok": 0, "skipped": 0, "failed": 0, "rows_new": 0}
-    daily_base = "https://data.binance.vision/data/spot/daily/klines"
-    for sym in args.symbols:
-        for iv in args.intervals:
-            for day in daily_keys:
-                base = f"{daily_base}/{sym}/{iv}/{sym}-{iv}-{day}"
-                if args.dry_run:
-                    log(f"[dry-run] spot-daily {sym} {iv} {day}: {base}.zip")
-                    stats["ok"] += 1
+def _norm_ms(raw: str | int | float) -> int:
+    v = int(float(raw))
+    if v > 10**14:   # microseconds (Binance Vision 2025+ spot archives)
+        return v // 1000
+    if v < 10**11:   # seconds
+        return v * 1000
+    return v
+
+
+def _parse_kline_zip(data: bytes, symbol: str, market: str, interval: str = "1h") -> list[tuple]:
+    rows: list[tuple] = []
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        name = zf.namelist()[0]
+        with zf.open(name) as fh:
+            for rec in csv.reader(io.TextIOWrapper(fh, encoding="utf-8")):
+                if not rec or not rec[0][0].isdigit():
                     continue
-                if not dl.cap_ok():
-                    log(f"[cap] disk cap reached before daily {sym} {iv} {day}")
-                    stats["failed"] += 1
-                    return stats
-                cache = os.path.join(dl.lake_dir(), "zips_daily")
-                os.makedirs(cache, exist_ok=True)
-                zip_path = os.path.join(cache, f"{sym}-{iv}-{day}.zip")
-                ok, status = fetch_bytes(base + ".zip", zip_path)
-                if not ok:
-                    stats["skipped"] += 1
-                    continue
-                blob = load_artifact(zip_path)
-                if blob is None:
-                    stats["failed"] += 1
-                    continue
-                checksum = None
-                cs_path = zip_path + ".CHECKSUM"
-                ok_cs, _ = fetch_bytes(base + ".CHECKSUM", cs_path)
-                if ok_cs:
-                    sidecar = load_artifact(cs_path)
-                    checksum = dl.parse_checksum_sidecar(
-                        sidecar.decode("utf-8", "replace") if sidecar else "")
-                if checksum and dl.verify_checksum(blob, checksum) is False:
-                    log(f"[reject] spot-daily {sym} {iv} {day}: SHA-256 mismatch")
-                    try:
-                        os.remove(zip_path)
-                    except OSError:
-                        pass
-                    stats["failed"] += 1
+                rows.append((
+                    symbol, market, interval,
+                    _norm_ms(rec[0]),
+                    float(rec[1]), float(rec[2]), float(rec[3]), float(rec[4]), float(rec[5]),
+                    _norm_ms(rec[6]),
+                    float(rec[7]), int(float(rec[8])), float(rec[9]), float(rec[10]),
+                ))
+    return rows
+
+
+def _parse_funding_zip(data: bytes, symbol: str) -> list[tuple]:
+    out: list[tuple] = []
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        name = zf.namelist()[0]
+        text = zf.read(name).decode("utf-8", errors="replace")
+    for ts_ms, rate, mp, ip in parse_funding_csv(text):
+        out.append((symbol, "futures_um", ts_ms, rate, mp, ip))
+    return out
+
+
+def _parse_metrics_zip(data: bytes, symbol: str) -> list[tuple]:
+    """Sample top-of-hour rows from daily metrics zip to keep DB compact & aligned with 1h bars."""
+    out: list[tuple] = []
+    seen_h: set[int] = set()
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        name = zf.namelist()[0]
+        with zf.open(name) as fh:
+            reader = csv.DictReader(io.TextIOWrapper(fh, encoding="utf-8"))
+            for rec in reader:
+                ts_s = rec.get("create_time") or ""
+                if not ts_s:
                     continue
                 try:
-                    rows = dl.parse_klines_zip(blob)
-                except Exception as exc:       # noqa: BLE001
-                    log(f"[reject] spot-daily {sym} {iv} {day}: {type(exc).__name__}")
-                    stats["failed"] += 1
+                    t_dt = dt.datetime.strptime(ts_s.strip(), "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc)
+                except ValueError:
                     continue
-                res = dl.ingest_klines(
-                    conn, symbol=sym, market="spot", interval=iv,
-                    rows=rows, source="binance.vision-daily", period=day,
-                    checksum=checksum,
-                    status="ok" if checksum else "unverified")
-                stats["rows_new"] += res["rows_new"]
-                stats["ok"] += 1
-    return stats
+                ts_ms = int(t_dt.timestamp() * 1000)
+                hr_key = ts_ms // 3_600_000
+                if hr_key in seen_h:
+                    continue
+                seen_h.add(hr_key)
+                oi_raw = rec.get("sum_open_interest_value") or ""
+                ls_raw = rec.get("count_long_short_ratio") or rec.get("sum_toptrader_long_short_ratio") or ""
+                oi_v = float(oi_raw) if oi_raw else None
+                ls_v = float(ls_raw) if ls_raw else None
+                out.append((symbol, "futures_um", hr_key * 3_600_000, oi_v, ls_v, "binance-vision-metrics"))
+    return out
+
+
+def _fetch(client: httpx.Client, url: str) -> bytes | None:
+    try:
+        r = client.get(url)
+        if r.status_code == 200 and r.content:
+            return r.content
+        return None
+    except httpx.HTTPError:
+        return None
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--profile", choices=("standard", "deep", "max"),
-                    default="standard")
-    ap.add_argument("--days", type=int, default=0,
-                    help="minimum recent days override (0 = profile months + current month daily)")
-    ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--symbols", default=",".join(dl.LAKE_SYMBOLS),
-                    help="comma-separated (default: the lake set)")
-    ap.add_argument("--intervals", default=",".join(dl.SPOT_INTERVALS),
-                    help="comma-separated (default: 1m,5m,15m,1h)")
-    ap.add_argument("--market", choices=("spot", "futures", "both"),
-                    default="both")
-    ap.add_argument("--no-gap-fill", action="store_true")
-    args = ap.parse_args()
-    args.symbols = [s.strip().upper() for s in args.symbols.split(",")
-                    if s.strip()]
-    args.intervals = [s.strip() for s in args.intervals.split(",")
-                      if s.strip()]
+    db_path = Path(LAKE_DIR) / DB_NAME
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(db_path), timeout=30.0)
+    ensure_schema(con)
 
-    def log(msg: str) -> None:
-        print(msg, flush=True)
+    months = _months((2024, 1), (2026, 11))
+    print(f"Ingesting {len(months)} months ({months[0]}..{months[-1]}) into {db_path}")
 
-    months_n = dl.max_hist_months(args.profile)
-    if args.days and args.days > 0:
-        months_n = max(months_n, (args.days + 27) // 28)
-    months = month_keys(months_n)
-    days = day_keys(max(dl.max_hist_days(args.profile), args.days or 0))
-    cur_daily = current_month_daily_keys()
-    log(f"[plan] profile={args.profile} months={len(months)} "
-        f"({months[0]}..{months[-1]}) cur_month_days={len(cur_daily)} days={len(days)} "
-        f"symbols={','.join(args.symbols)} "
-        f"intervals={','.join(args.intervals)} "
-        f"disk_cap={dl.disk_cap_bytes() / 1e9:.1f}GB "
-        f"dry_run={args.dry_run}")
-    if args.dry_run:
-        if args.market in ("spot", "both"):
-            ingest_spot(conn=None, args=args, months=months, log=log)
-            ingest_spot_daily(conn=None, args=args, daily_keys=cur_daily, log=log)
-        if args.market in ("futures", "both"):
-            ingest_futures(conn=None, args=args, months=months, days=days,
-                           log=log)
-        log("[dry-run] nothing was written")
-        return 0
+    limits = httpx.Limits(max_connections=16, max_keepalive_connections=16)
+    with httpx.Client(timeout=15.0, limits=limits) as client:
+        # 1. Spot & Futures 1h klines + Funding (monthly zips)
+        jobs: list[tuple[str, str, str, str]] = []
+        for ym in months:
+            for sym in SPOT_SYMS:
+                jobs.append(("spot_1h", sym, "", f"{BASE}/spot/monthly/klines/{sym}/1h/{sym}-1h-{ym}.zip"))
+            for sym in FUT_SYMS:
+                jobs.append(("fut_1h", sym, "", f"{BASE}/futures/um/monthly/klines/{sym}/1h/{sym}-1h-{ym}.zip"))
+                jobs.append(("funding", sym, "", f"{BASE}/futures/um/monthly/fundingRate/{sym}/{sym}-fundingRate-{ym}.zip"))
 
-    conn = dl.connect()
-    t0 = time.time()
-    try:
-        spot = (ingest_spot(conn, args, months, log)
-                if args.market in ("spot", "both") else {})
-        spot_daily = (ingest_spot_daily(conn, args, cur_daily, log)
-                      if args.market in ("spot", "both") and cur_daily else {})
-        fut = (ingest_futures(conn, args, months, days, log)
-               if args.market in ("futures", "both") else {})
-        gaps = (gap_fill(conn, args, log)
-                if not args.no_gap_fill else {"filled": 0, "failed": 0})
-    finally:
-        st = dl.status_payload(conn)
-        conn.close()
-    log(f"[done] spot={spot} spot_daily={spot_daily} futures={fut} gaps={gaps} "
-        f"elapsed={time.time() - t0:.1f}s")
-    log(f"[lake] bars={st['bars']} funding={st['funding_rows']} "
-        f"metrics={st['metrics_rows']} manifest={st['manifest_rows']} "
-        f"(skipped={st['manifest_skipped']}) "
-        f"pending_gaps={st['pending_gaps']} "
-        f"has_30d={st.get('has_30d')} "
-        f"disk={st['disk_mb']}MB/{st['disk_cap_mb']}MB")
+        bar_batch: list[tuple] = []
+        fund_batch: list[tuple] = []
+        ok_cnt = 0
+        with cf.ThreadPoolExecutor(max_workers=12) as pool:
+            futs = {pool.submit(_fetch, client, url): (kind, sym, url) for kind, sym, _, url in jobs}
+            for fut in cf.as_completed(futs):
+                kind, sym, _url = futs[fut]
+                raw = fut.result()
+                if not raw:
+                    continue
+                ok_cnt += 1
+                try:
+                    if kind == "spot_1h":
+                        bar_batch.extend(_parse_kline_zip(raw, sym, "spot", "1h"))
+                    elif kind == "fut_1h":
+                        bar_batch.extend(_parse_kline_zip(raw, sym, "futures_um", "1h"))
+                    elif kind == "funding":
+                        fund_batch.extend(_parse_funding_zip(raw, sym))
+                except Exception as exc:  # noqa: BLE001
+                    print(f"warn parse {kind} {sym}: {exc}")
+
+        if bar_batch:
+            con.executemany(
+                "INSERT OR IGNORE INTO bars "
+                "(symbol,market,interval,open_time_ms,open,high,low,close,volume,"
+                "close_time_ms,quote_volume,trades,taker_buy_base,taker_buy_quote) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                bar_batch,
+            )
+        if fund_batch:
+            con.executemany(
+                "INSERT OR IGNORE INTO funding "
+                "(symbol,market,open_time_ms,funding_rate,mark_price,index_price) "
+                "VALUES (?,?,?,?,?,?)",
+                fund_batch,
+            )
+        con.commit()
+        print(f"Monthly archives done: {ok_cnt}/{len(jobs)} ok | bars+={len(bar_batch)} funding+={len(fund_batch)}")
+
+        # 2. Daily metrics (hourly-sampled oi_usd & long_short) for 2024-01-01..2026-11-30
+        d0 = dt.date(2024, 1, 1)
+        d1 = dt.date(2026, 11, 30)
+        days: list[str] = []
+        cur = d0
+        while cur <= d1:
+            days.append(cur.strftime("%Y-%m-%d"))
+            cur += dt.timedelta(days=1)
+
+        met_jobs = [
+            (sym, ds, f"{BASE}/futures/um/daily/metrics/{sym}/{sym}-metrics-{ds}.zip")
+            for sym in FUT_SYMS
+            for ds in days
+        ]
+        # Skip already-present days (idempotent resume)
+        existing = set(
+            con.execute(
+                "SELECT symbol, CAST(day_ms / 86400000 AS INT) FROM metrics_daily"
+            ).fetchall()
+        )
+        met_jobs_todo = []
+        for sym, ds, url in met_jobs:
+            d_epoch = int(dt.datetime.strptime(ds, "%Y-%m-%d").replace(tzinfo=dt.timezone.utc).timestamp() // 86400)
+            if (sym, d_epoch) not in existing:
+                met_jobs_todo.append((sym, ds, url))
+        print(f"Metrics daily zips to fetch: {len(met_jobs_todo)} (skipping {len(met_jobs)-len(met_jobs_todo)} cached)")
+
+        met_batch: list[tuple] = []
+        met_ok = 0
+        with cf.ThreadPoolExecutor(max_workers=16) as pool:
+            futs = {pool.submit(_fetch, client, url): sym for sym, _ds, url in met_jobs_todo}
+            for i, fut in enumerate(cf.as_completed(futs), 1):
+                sym = futs[fut]
+                raw = fut.result()
+                if not raw:
+                    continue
+                met_ok += 1
+                try:
+                    met_batch.extend(_parse_metrics_zip(raw, sym))
+                except Exception:  # noqa: BLE001
+                    pass
+                if len(met_batch) >= 5000:
+                    con.executemany(
+                        "INSERT OR IGNORE INTO metrics_daily "
+                        "(symbol,market,day_ms,oi_usd,long_short,source) VALUES (?,?,?,?,?,?)",
+                        met_batch,
+                    )
+                    con.commit()
+                    met_batch.clear()
+                if i % 800 == 0:
+                    print(f"  metrics progress: {i}/{len(met_jobs_todo)} ({met_ok} ok)")
+
+        if met_batch:
+            con.executemany(
+                "INSERT OR IGNORE INTO metrics_daily "
+                "(symbol,market,day_ms,oi_usd,long_short,source) VALUES (?,?,?,?,?,?)",
+                met_batch,
+            )
+            con.commit()
+        print(f"Metrics done: {met_ok}/{len(met_jobs_todo)} ok")
+
+    con.close()
     return 0
 
 

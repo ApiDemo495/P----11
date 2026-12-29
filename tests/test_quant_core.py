@@ -117,3 +117,24 @@ def test_api_quant_status_endpoint() -> None:
     assert data["ok"] is True
     assert data["mode"] == "lean_quant_core"
     assert "sizing" in data
+
+
+def test_funding_pnl_bp_signs_exact() -> None:
+    f_ts = np.array([1000, 2000, 3000], dtype=np.int64)
+    f_rate = np.array([0.0001, 0.0002, -0.0001], dtype=float)
+    # Crosses 2000 (+2bp) and 3000 (-1bp) => net sum +1bp => long pays -1bp, short earns +1bp
+    assert np.isclose(qc.funding_pnl_bp(1000, 3000, 1, f_ts, f_rate), -1.0)
+    assert np.isclose(qc.funding_pnl_bp(1000, 3000, -1, f_ts, f_rate), +1.0)
+    assert qc.funding_pnl_bp(1000, 1500, 1, f_ts, f_rate) == 0.0
+
+
+def test_apply_maker_stress_is_strictly_worse() -> None:
+    trades = np.array([50.0, 40.0, 30.0, 20.0, 10.0, -15.0, -25.0, -5.0, 15.0, 25.0])
+    stressed = qc.apply_maker_stress(trades, miss_win_frac=0.30, loss_slip_bp=2.0)
+    assert stressed.size < trades.size
+    assert float(np.mean(stressed)) < float(np.mean(trades))
+    assert qc.PROMO_MIN_N == 300
+    assert qc.PROMO_MIN_DSR == 0.95
+    assert qc.PROMO_MAX_BRIER == 0.25
+    assert qc.PROMO_MIN_POS_YEARS == 2
+
