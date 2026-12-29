@@ -556,8 +556,6 @@ def evaluate_symbol(bars: Bars, horizon: int, friction_bps: float = 12.0,
         Z = np.column_stack([_z(X[:, c], X[tr, c]) for c in range(X.shape[1])])
         # ── BEFORE: published momentum tilt, equal weight ──
         before = Z[:, ta_cols].mean(axis=1)
-        # ── AFTER: thesis-signed composite, equal weight ──
-        S = Z * prior
         # ── prior-anchored IC weighting ──
         # magnitude from the TRAIN fold's IC, direction from the prior.
         # A feature whose train IC contradicts its prior gets zero weight

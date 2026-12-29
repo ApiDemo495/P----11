@@ -108,9 +108,12 @@ def test_api_quant_status_endpoint() -> None:
     from app.main import app
 
     client = TestClient(app)
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/paper/status").status_code == 200
+    assert client.get("/api/cost-gate?asset=BTC&tf=tf3").status_code == 200
     r = client.get("/api/quant/status?asset=BTC")
     assert r.status_code == 200
     data = r.json()
     assert data["ok"] is True
     assert data["mode"] == "lean_quant_core"
-    assert "sizing_10usd" in data
+    assert "sizing" in data

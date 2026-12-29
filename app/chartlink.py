@@ -93,7 +93,7 @@ def candle_tape_integrity(
                 delta_bps = raw_delta
                 if delta_bps > OK_BPS:
                     reasons.append("quote-candle-desync")
-        for prev, curr in zip(normalized, normalized[1:]):
+        for prev, curr in zip(normalized, normalized[1:], strict=False):
             prev_t, _, _, _, prev_close = prev
             curr_t, o, h, low, close = curr
             body_bps = abs(close - o) / o * 10_000.0

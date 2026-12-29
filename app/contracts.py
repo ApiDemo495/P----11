@@ -109,7 +109,7 @@ def build_ladder(entry: float, direction: int, horizon_tp: float,
     if len(fr) != len(mins):
         return []
     rows: list[dict] = []
-    for k, (m, f) in enumerate(zip(mins, fr), start=1):
+    for k, (m, f) in enumerate(zip(mins, fr, strict=False), start=1):
         level = e + span * f if k < len(mins) else tp
         rows.append({
             "k": k,

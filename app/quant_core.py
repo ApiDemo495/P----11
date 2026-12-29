@@ -341,7 +341,7 @@ def isotonic_fit(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         else:
             i += 1
     kx = np.array(blocks_max, dtype=float)
-    ky = np.clip(np.array([s / c for s, c in zip(blocks_sum, blocks_cnt)], dtype=float), 0.01, 0.99)
+    ky = np.clip(np.array([s / c for s, c in zip(blocks_sum, blocks_cnt, strict=True)], dtype=float), 0.01, 0.99)
     return kx, ky
 
 
