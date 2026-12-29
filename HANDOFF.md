@@ -80,5 +80,36 @@ Editable from **Settings → EXECUTION VENUE PROFILE** and `GET /api/venue-profi
 - `GET /api/venue-profiles?equity=10` / `PUT /api/venue-profiles/active` — Pluggable venue switching & `$10` eligibility badges
 - `GET /api/profit-engines` / `GET /api/profit-engines/block-check` — `126dd77` baseline snapshots
 
+## Live Screenshot Audit Upgrade Summary (`arena/cd3d9df2-p-11`)
+| Phase | Commit SHA | Key Verified Changes & Metrics |
+|---|---|---|
+| **Phase 1** | `4739cf9` | `lake.db` hydrated to **`26,245` 1h bars/asset** (`2026-12-29 12:00 UTC`), `3,281` funding, `29,715` metrics + fast boot `top_up_recent_lake()`; fixed Mind↔Ledger dict/`conf` bugs (`0 graded` → `81 decided: 36W/45L, 154 skipped`); removed `CALLS & TARGETS`; restored `TF1–TF5` `Expiry UTC`/`Status` in report; live-only WR matrix; `skipped_reasons` + `BACKFILL_BARS=4320`. |
+| **Phase 2** | `707c862` | Stage 8 `llama_cpp` strict JSON Schema (`sanitize_local_reply: OK` on real `google_gemma-3-1b-it-Q4_K_M.gguf` in `7.5s`); News v2 (`GOLD 1.0 / SILVER 0.7 / BRONZE 0.4`, category half-lives `12h/6h/45m`, pause/resume polarity, alias fuzzy dedupe, live RSS verified); Forex Factory `>=60m` + `forecast_vs_previous` (raw weekly JSON omits `actual`); keyless multi-venue hedge (`6/6` live BTC incl. Deribit HV `59.13%`; Fear & Greed **`display_only: True, vote_weight: 0.0`**; CoinGlass optional). |
+| **Phase 3** | `d2929c7` | **Removed Genesis completely** (`-1,246` lines, `0` matches in `app/` & `static/`); fixed PA `PREM != EQ` (`discount_to < equilibrium < premium_from`) + `protected`/`weak` mutual exclusion + Top-7 FVG dedupe; warm-seeded shared Pearson+Spearman 50-GRC correlation matrix (`9 nodes · 21 edges` on cold boot); fixed `canonical_cell_metrics()` `TFCycle`/dict guards; fixed `/api/news/macro-calendar` route shadowing above `/api/news/{symbol}`; added dual ledger grading (A3). |
+| **Phase 4** | *(this commit)* | Removed dead Genesis refs from `scripts/run_real_backtest.py`, `scripts/p5_live_verify.py`, and `backtest/predictor.py`; updated stale `explainer` test pin (`qwen2.5-coder:3b` → `gemma3:1b`) in `tests/test_ux_sync.py:50`; confirmed `/api/genesis/formulas/d01` → HTTP 404 and `/api/genesis/status` → HTTP 404; ran `390×844` 5-tab headless browser check (`0` console/page errors, `0` horizontal overflow); stopped `:8000` uvicorn cleanly. |
+
+### Phase 3 Audit Metrics (`data/ledger.json`, `n=81` decided / `235` total)
+- **`time_expiry`:** `64/81 (79.0%)` hit neither TP nor SL before expiry.
+- **`barrier_only` WR (TP vs SL only):** `1/17 (5.9%)`.
+- **`MTM_all` (all 81 decided incl. time-expiries):** `36/81 (44.4%)`, mean **`-0.83 bp` GROSS** *(before 10–12 bp RT taker futures fees & funding; `app/ledger.py:444` computes `side * (settle/entry - 1) * 1e4`)*.
+- **Calibration Brier & Reliability Curve:**
+  - **BEFORE (raw `conf`):** `Brier = 0.4141` (inverted: bucket 1 `0.010 → 51.9%`, bucket 2 `0.031 → 44.4%`, bucket 3 `0.079 → 37.0%`).
+  - **AFTER (Wilson-shrunk `p_cal = 0.3756`, base rate `44.44%`):** **`Brier = 0.2517`** (`-0.1624` improvement, no confidence inflation).
+- **Mind competence (`thought_stats()` global last-60):** `n=60, hit_rate=45.0%, wilson_lo=33.1%, brier=0.41669, dangling=-0.41, trust="underconfident"`.
+- **Known test/runtime notes:**
+  - `test_advice_guards.py::test_e12_midwindow_refash_never_relocks` timed out at `60s` (`faulthandler_timeout=15`) inside `app/engine.py:1024 _warmup_baselines` → `app/formulas/f24_fbps.py:33 fractal_boundary_levels` (triggered by Phase 1's `BACKFILL_BARS = 4320` increase — unrelated to Genesis removal).
+  - `app/explainer.py:28` inherits `OLLAMA_MODEL = "gemma3:1b"` from `app/auditor.py`; `tests/test_ux_sync.py:50` updated from stale `"qwen2.5-coder:3b"` pin.
+
+### Phase 4 Mobile `390×844` 5-Tab Browser Check (Headless Chromium on `http://127.0.0.1:8000`)
+- **Console / page errors:** `0` across all 5 tabs (`0` referencing `genesis` or `/api/genesis`).
+- **Horizontal overflow:** `0` on all 5 tabs (`html`/`body`/`#main` = `382px` inside `390×844` viewport w/ `8px` scrollbar, `maxChildRight = 370px`).
+- **Dashboard:** `#trigger-hero-panel` live (`WAIT (100% CASH — NO SETUP)`, 5 rows BTC/ETH/BNB/SOL/PAXG w/ honest `$10` badges); `#calls-panel` count = `0`; `#fl-genesis` count = `0`; `#cm-dash` live-only (`showing LIVE settled only · refreshes every 5m · n=0`, `ALL25` count = `0`).
+- **News:** `28` rows rendered across all `7` categories w/ non-zero sentiments/impacts (`+1.00` to `-1.00`, live polarity `0.2096`, NIV `0.1378`).
+  - *Honest minor UI gaps observed:* (1) all `28` rendered rows showed `SILVER 0.70` (no `GOLD`/`BRONZE` badge visible in that live snapshot — `CoinDesk` t1 was `429 rate_limited`, `BitcoinMag` t3 `idle`, `CryptoSlate` t2 `error`); (2) Forex Factory macro calendar is live at `GET /api/news/macro-calendar` (HTTP `200`), but no macro calendar widget is wired into the News-tab HTML yet.
+- **Price Action:** `2` interactive `<canvas>` charts + `7` SVG thumbnails; `#pa-top7` shows `7` diverse formations with only `1` FVG total (bearish `#5`, `0` bullish, zero duplicate overlapping FVGs); **`PREM 48,769 != EQ 48,710 != DISC 48,119`** (`zone: discount`).
+- **Mind:** Wired to Ledger (`11` graded outcomes for `BTC|tf1`, `55%` hit rate, `95% floor 28%`, `trust: provisional`, `scope: BTC|tf1 (from ledger)` — no longer `0 graded`).
+- **History / TF5:** `#cm-hist` live-settled only (`ALL25` count = `0`); Settlement Ledger live (`245` settles · `48W / 63L / 134 skipped` · TF5: `BTC 0W/1L`, `PAXG 0W/1L`, `ETH 0W/1L`, `BNB 0W/1L`, `SOL 0W/0L/1 SKIP` · TF5 pooled `4 settled 0%`).
+- **Route checks:** `/api/genesis/formulas/d01` → HTTP `404`; `/api/genesis/status` → HTTP `404`; `/api/news/macro-calendar` → HTTP `200`; `/api/hedge/sources?symbol=BTC` → HTTP `200`.
+
 ## Removed Components
-- **Genesis Engine (removed completely in Phase 3):** Deleted `app/genesis.py` and `data/genesis.json`; removed all hooks from `app/engine.py`, `app/engine_tiers.py`, `app/main.py` (`/api/genesis/*` returns HTTP 404), and `app/report_export.py`; removed `#fl-genesis` UI/JS/CSS from `static/index.html`, `static/app.js` (`?v=r67`), and `static/style.css`. All 10 Genesis domains failed strict `2024–2025` IS + blind `2026` promotion gates (`HIT>=52%, IC>0.015, max|rho|<0.60, EV>0`). Learner-fanout tests, Selective Trigger Engine, VenueProfile system, and formulas F01–F44 are preserved intact.
+- **Genesis Engine (removed completely in `d2929c7`):** Deleted `app/genesis.py` and `data/genesis.json`; removed all hooks from `app/engine.py`, `app/engine_tiers.py`, `app/main.py` (`/api/genesis/*` returns HTTP 404), `app/report_export.py`, `scripts/run_real_backtest.py`, `scripts/p5_live_verify.py`, and `backtest/predictor.py`; removed `#fl-genesis` UI/JS/CSS from `static/index.html`, `static/app.js` (`?v=r67`), and `static/style.css`. All 10 tested Genesis domains (including quant replacements `d06–d09`) failed the strict `2024–2025` IS + blind `2026` promotion gates (`HIT>=52%, IC>0.015, max|rho|<0.60, EV>0`; only `d09 quant.adx_ker_thrust` stayed net-EV+ in both IS `+2.6 bp` & blind 2026 `+0.5 bp` at `50.2%/47.7%` WR). Learner-fanout tests, Selective Trigger Engine, VenueProfile system, and formulas F01–F44 are preserved intact.

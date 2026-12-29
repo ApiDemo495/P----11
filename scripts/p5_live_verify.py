@@ -98,27 +98,7 @@ try:
 except Exception as e:  # noqa: BLE001
     check("seed status", False, repr(e))
 
-# 5) genesis walk-forward: verify a real out-of-sample evaluation, not
-# a forced surviving candidate. Admission must follow metrics; this live
-# 90-day replay left 8 retired, 2 probation and 0 active formulas because
-# none cleared the OOS/live lifecycle thresholds.
-try:
-    g = get("/api/genesis/walkforward?symbol=BTC&horizon=22", timeout=120)
-    n_is = int(g.get("n_is") or 0)
-    n_oos = int(g.get("n_oos") or 0)
-    scored = int(g.get("scored") or 0)
-    gs = get("/api/genesis/status")
-    states = gs.get("states") or {}
-    check("genesis walk-forward OOS sample",
-          g.get("ok") is True and n_is > 0 and n_oos > 0 and scored > 0,
-          f"n_total={g.get('n_total')} IS={n_is} OOS={n_oos} "
-          f"scored={scored} promoted={g.get('promoted')} "
-          f"retired={g.get('retired')} states={states}")
-except Exception as e:  # noqa: BLE001
-    check("genesis walk-forward sample", False, repr(e))
-
-# 6) brain GEN/MUT: genesis generations + the mutator store the boot
-#    fan-out routes into (tier OFF at seed time -> continuous checkpoint)
+# 5) brain mutator store the boot fan-out routes into
 try:
     b = get("/api/brain/status")
     check("flywire state present", "flywire" in b, str(b.get("flywire"))[:80])
@@ -127,16 +107,12 @@ try:
     if os.path.exists(p):
         with open(p) as fh:
             mut_cont = json.load(fh)
-    g = get("/api/genesis/status")
-    gen_n = int(g.get("generation_count") or 0)
     mut_n = int(mut_cont.get("mutations_applied") or 0)
-    check("GEN>0 (genesis generations)", gen_n > 0,
-          f"generation_count={gen_n}")
     check("MUT>0 (mutator applied)", mut_n > 0,
           f"continuous mutator gen={mut_cont.get('generation')} "
           f"mutations={mut_n}")
 except Exception as e:  # noqa: BLE001
-    check("brain/genesis counters", False, repr(e))
+    check("brain counters", False, repr(e))
 
 # 7) nn online updates + loss EMA from boot
 try:

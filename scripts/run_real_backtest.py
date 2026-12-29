@@ -21,7 +21,6 @@ from app import data_lake as dl
 from app.advanced import advanced_block
 from app.config import SYMBOL_ORDER, TIMEFRAMES
 from app.formulas import compute_all
-from app.genesis import GenesisLayer
 from app.history import HistoryStore
 from app.models import FormulaContext
 
@@ -118,13 +117,6 @@ def run_backtest(stride: int = 360, max_bars: int = 50_400) -> dict:
             }
         print(f"[bt] {sym} done windows={windows} elapsed={time.time()-t0:.1f}s", flush=True)
 
-    # Also evaluate Genesis walkforward on first symbol with enough bars
-    gen_rep = {}
-    if tapes:
-        first_sym = next(iter(tapes))
-        g = GenesisLayer()
-        gen_rep = g.evaluate_pool_walkforward(tapes[first_sym][-3000:], horizon=40)
-
     first_bars = next(iter(tapes.values()), [])
     start_ts = int(first_bars[0]["t"]) if first_bars else 0
     end_ts = int(first_bars[-1]["t"]) if first_bars else 0
@@ -154,12 +146,6 @@ def run_backtest(stride: int = 360, max_bars: int = 50_400) -> dict:
         "formula_scoreboard": {
             f"F{fid}": {"n": v["n"], "wins": v["w"], "hit_rate": round(v["w"] / v["n"], 4) if v["n"] else None}
             for fid, v in sorted(formula_scores.items())
-        },
-        "genesis_walkforward": {
-            "ok": gen_rep.get("ok"),
-            "scored": gen_rep.get("scored"),
-            "promoted": gen_rep.get("promoted"),
-            "retired": gen_rep.get("retired"),
         },
     }
     out_path = os.path.join(OUT_DIR, "real_backtest_summary.json")

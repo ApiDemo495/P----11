@@ -47,7 +47,7 @@ def test_explainer_status_shape_and_offline_safety():
     st = explainer.status()
     for key in ("available", "model", "url", "source", "fallback_only"):
         assert key in st, key
-    assert st["model"] == "qwen2.5-coder:3b"
+    assert st["model"] == "gemma3:1b"
     # never raises, never blocks on a missing daemon
     assert isinstance(st["source"], str) and st["source"]
 
