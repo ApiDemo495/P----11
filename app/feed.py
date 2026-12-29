@@ -1991,6 +1991,10 @@ class MarketFeed:
                                     self.book.on_depth(
                                         _bs, _bb or [], _aa or [],
                                         int(data.get("E") or 0))
+                                    from . import orderflow_engine as _ofe
+                                    _ofe.record_depth_snapshot(
+                                        _bs, _bb or [], _aa or [],
+                                        src="ws_depth20")
                                 except Exception:
                                     pass
                             continue
@@ -2009,6 +2013,13 @@ class MarketFeed:
                                     self.book.on_aggtrade(
                                         _sym,
                                         int(data.get("T") or 0),
+                                        float(data.get("q") or 0),
+                                        bool(data.get("m")))
+                                    from . import orderflow_engine as _ofe
+                                    _ofe.record_aggtrade(
+                                        _sym,
+                                        int(data.get("T") or 0),
+                                        float(data.get("p") or 0),
                                         float(data.get("q") or 0),
                                         bool(data.get("m")))
                                     # data-lake bridge (engine_ws): the

@@ -86,16 +86,24 @@ class LocalPaperBook:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(SCHEMA)
+        # Idempotent TP1-TP4 ladder column migration (preserves existing history)
+        for tbl in ("positions", "pending_triggers"):
+            existing = {r[1] for r in self._conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+            for col in ("tp1", "tp2", "tp3", "tp4"):
+                if col not in existing:
+                    self._conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} REAL")
         row = self._conn.execute("SELECT id FROM account WHERE id=1").fetchone()
         if row is None:
             self._conn.execute(
                 "INSERT INTO account (id, equity, cash, realized, fees_paid, updated_at)"
                 " VALUES (1, ?, ?, 0.0, 0.0, ?)",
                 (self.initial_equity, self.initial_equity, time.time()))
-            self._conn.commit()
+        self._conn.commit()
 
     def open_position(self, *, symbol: str, tf: str, side: str,
                       entry: float, tp: float, sl: float,
+                      tp1: float | None = None, tp2: float | None = None,
+                      tp3: float | None = None, tp4: float | None = None,
                       notional: float | None = None,
                       risk_pct: float = 1.0,
                       lock_id: str | None = None,
@@ -113,6 +121,11 @@ class LocalPaperBook:
             return {"ok": False, "error": "SELL requires TP < entry < SL"}
         sign = 1.0 if side_u == "BUY" else -1.0
         fill_entry = e * (1.0 + sign * slip_bps / 10_000.0)
+        rdist = abs(fill_entry - s)
+        _tp1 = float(tp1) if tp1 else round(fill_entry + sign * rdist * 1.0, 6)
+        _tp2 = float(tp2) if tp2 else round(fill_entry + sign * rdist * 2.0, 6)
+        _tp3 = float(tp3) if tp3 else round(fill_entry + sign * rdist * 3.5, 6)
+        _tp4 = float(tp4) if tp4 else round(t, 6)
         with self._lock:
             acct = dict(self._conn.execute(
                 "SELECT * FROM account WHERE id=1").fetchone())
@@ -130,17 +143,18 @@ class LocalPaperBook:
             now = time.time()
             self._conn.execute(
                 "INSERT INTO positions (id, symbol, tf, side, entry, tp, sl, qty,"
-                " notional, fee_open, opened_at, lock_id, status)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'open')",
+                " notional, fee_open, opened_at, lock_id, status, tp1, tp2, tp3, tp4)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?)",
                 (pid, symbol.upper(), tf, side_u, fill_entry, t, s, qty,
-                 notional, fee_open, now, lock_id))
+                 notional, fee_open, now, lock_id, _tp1, _tp2, _tp3, _tp4))
             self._conn.execute(
                 "UPDATE account SET cash = ?, fees_paid = fees_paid + ?, updated_at = ? WHERE id=1",
                 (max(0.0, cash - notional - fee_open), fee_open, now))
             self._conn.commit()
             return {"ok": True, "id": pid, "symbol": symbol.upper(), "tf": tf,
                     "side": side_u, "entry": round(fill_entry, 6),
-                    "tp": t, "sl": s, "qty": round(qty, 8),
+                    "tp": t, "tp1": _tp1, "tp2": _tp2, "tp3": _tp3, "tp4": _tp4,
+                    "sl": s, "qty": round(qty, 8),
                     "notional": round(notional, 4), "fee_open": round(fee_open, 6)}
 
     def mark_and_settle(self, prices: dict[str, float], *,
@@ -265,6 +279,10 @@ class LocalPaperBook:
         invalidation_price: float,
         sl: float,
         tp: float,
+        tp1: float | None = None,
+        tp2: float | None = None,
+        tp3: float | None = None,
+        tp4: float | None = None,
         rr_ratio: float = 1.5,
         expiry_hours: float = 36.0,
         notional: float | None = None,
@@ -284,6 +302,12 @@ class LocalPaperBook:
             return {"ok": False, "error": "BUY trigger requires SL < trigger < TP"}
         if side_u == "SELL" and not (t < trig < s):
             return {"ok": False, "error": "SELL trigger requires TP < trigger < SL"}
+        sign = 1.0 if side_u == "BUY" else -1.0
+        rd = abs(trig - s)
+        _tp1 = float(tp1) if tp1 else round(trig + sign * rd * 1.0, 6)
+        _tp2 = float(tp2) if tp2 else round(trig + sign * rd * 2.0, 6)
+        _tp3 = float(tp3) if tp3 else round(trig + sign * rd * 3.5, 6)
+        _tp4 = float(tp4) if tp4 else round(t, 6)
         now = float(now_ts if now_ts is not None else time.time())
         tid = f"tr-{uuid.uuid4().hex[:10]}"
         exp_at = now + max(0.05, float(expiry_hours)) * 3600.0
@@ -291,14 +315,18 @@ class LocalPaperBook:
             self._conn.execute(
                 "INSERT INTO pending_triggers (id, symbol, action, side, order_type,"
                 " trigger_price, invalidation_price, sl, tp, rr_ratio, notional, risk_pct,"
-                " armed_at, expires_at, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'armed')",
+                " armed_at, expires_at, status, tp1, tp2, tp3, tp4)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'armed',?,?,?,?)",
                 (tid, symbol.upper(), str(action), side_u, otype_u,
-                 trig, inv, s, t, float(rr_ratio), notional, float(risk_pct), now, exp_at),
+                 trig, inv, s, t, float(rr_ratio), notional, float(risk_pct), now, exp_at,
+                 _tp1, _tp2, _tp3, _tp4),
             )
             self._conn.commit()
         return {"ok": True, "id": tid, "symbol": symbol.upper(), "action": action,
                 "side": side_u, "order_type": otype_u, "trigger_price": trig,
-                "invalidation_price": inv, "sl": s, "tp": t, "expires_at": exp_at}
+                "invalidation_price": inv, "sl": s, "tp": t,
+                "tp1": _tp1, "tp2": _tp2, "tp3": _tp3, "tp4": _tp4,
+                "expires_at": exp_at}
 
     def cancel_trigger(self, trig_id: str, reason: str = "manual", now_ts: float | None = None) -> dict:
         now = float(now_ts if now_ts is not None else time.time())
@@ -370,6 +398,7 @@ class LocalPaperBook:
                 opened = self.open_position(
                     symbol=sym, tf="trigger", side=side,
                     entry=trig, tp=float(tr["tp"]), sl=float(tr["sl"]),
+                    tp1=tr["tp1"], tp2=tr["tp2"], tp3=tr["tp3"], tp4=tr["tp4"],
                     notional=tr["notional"], risk_pct=float(tr["risk_pct"]),
                     lock_id=tr["id"], fee_bps=fee_side, slip_bps=slip_side,
                 )

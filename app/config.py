@@ -57,14 +57,12 @@ EXTREME_OVERRIDE_NEWS = 0.8
 # ---------------------------------------------------------------------------
 # Composite Confidence Index (Formula 21)
 # ---------------------------------------------------------------------------
-N_FORMULAS = 21                   # Formulas 1..21 exist in this part; 22..31 arrive with part 2
+N_FORMULAS = 44                   # Full F01..F44 formula modules in app/formulas/
 # Formulas entering the CCI weighted sum:
-#   F1..F19 (part 1) + F22..F31 (part 2)  = 29 eventual terms.
-#   F20 (DRHE) is EXCLUDED from the sum: it is explicitly "not a directional
-#   signal", is not bounded to [-1,+1], and enters only through
-#   Confidence_final = |CCI_adjusted| * min(1, DRHE).
-#   F21 is the aggregator itself.
-N_FORMULAS_ACTIVE = 19
+#   F1..F19 + F22..F27 + F31..F44 = 39 core signal formulas.
+#   F20 (DRHE) is EXCLUDED from the sum: multiplier only.
+#   F21 (CCI) is the aggregator itself; F28..F30 are risk/level/validator.
+N_FORMULAS_ACTIVE = 39
 LEARNING_RATE_ETA = 0.02
 WEIGHT_MIN = 0.005
 WEIGHT_MAX = 0.15

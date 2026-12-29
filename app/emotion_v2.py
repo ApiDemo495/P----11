@@ -137,6 +137,7 @@ def compute_emotion_v2(
     book_state: Mapping[str, Any] | None = None,
     news_state: Mapping[str, Any] | None = None,
     peer_returns: Mapping[str, Sequence[float]] | None = None,
+    taker_buy_vols: Sequence[float] | None = None,
     window: int | None = None,
     direction_weight: float = 0.0,
 ) -> dict[str, Any]:
@@ -150,6 +151,8 @@ def compute_emotion_v2(
     highs_u = [float(x) for x in (highs[-n:] if highs is not None and len(highs) >= n else cs)]
     lows_u = [float(x) for x in (lows[-n:] if lows is not None and len(lows) >= n else cs)]
     vols_u = [max(0.0, float(x)) for x in (volumes[-n:] if volumes is not None and len(volumes) >= n else [0.0] * n)]
+    has_tb = bool(taker_buy_vols is not None and len(taker_buy_vols) >= n)
+    tb_u = [max(0.0, min(vols_u[i], float(taker_buy_vols[-n + i]))) for i in range(n)] if has_tb else None
     win = int(window) if window is not None else int(max(24, min(180, round(tf_min * 0.75))))
 
     if n < 25:
@@ -206,19 +209,20 @@ def compute_emotion_v2(
     trough_w = min(cs[-w_long:])
     gain_pct = max(0.0, (cs[-1] - trough_w) / max(trough_w, 1e-12))
     gain_cush = math.tanh(gain_pct / max(sd_w * math.sqrt(w) * 1.5, 0.005))
-    # EF04 BNS realized bipower jump share
+    # EF04 Quiet-regime breakout readiness (6y audit: old BNS jump had IC -0.0206 IS / -0.0006 OOS)
     rv = sum(r * r for r in rw)
     bv = (math.pi / 2.0) * sum(abs(rw[i]) * abs(rw[i - 1]) for i in range(1, len(rw)))
     jump_frac = _clamp((rv - bv) / max(rv, 1e-18), 0.0, 1.0)
+    quiet_ready = _clamp(1.0 - jump_frac, 0.0, 1.0)
     # EF05/EF06 Downside & upside 2σ tail shock counts
     dn_shocks = sum(1 for r in rw if r < -2.0 * sd_l) / max(1, len(rw))
     up_shocks = sum(1 for r in rw if r > 2.0 * sd_l) / max(1, len(rw))
     # EF07 Volume climax z-score
     vol_z = _zscore_last(vols_u[-w_long:]) if sum(vols_u[-w_long:]) > 0 else 0.0
-    # EF08 Wick rejection exhaustion (positive = lower wick bounce, negative = upper wick rejection)
+    # EF08 Body-close thrust momentum (6y audit: old counter-trend wick fade had IC -0.0406)
     up_wick = max(0.0, hs_w[-1] - max(os_w[-1], cs_w[-1])) / rng_last
     dn_wick = max(0.0, min(os_w[-1], cs_w[-1]) - ls_w[-1]) / rng_last
-    wick_asym = _clamp(dn_wick - up_wick, -1.0, 1.0)
+    wick_asym = _clamp((cs_w[-1] - os_w[-1]) / rng_last, -1.0, 1.0)
     # EF09 Cross-asset CSAD herding compression
     usable_peers = [pr for pr in (peer_returns or {}).values() if len(pr) >= 16]
     csad_ok = len(usable_peers) >= 2
@@ -282,10 +286,11 @@ def compute_emotion_v2(
         bins[0 if z < -1.0 else (1 if z < -0.25 else (2 if z <= 0.25 else (3 if z <= 1.0 else 4)))] += 1
     tot_b = sum(bins)
     ent = -sum((c / tot_b) * math.log(c / tot_b) for c in bins if c > 0) / math.log(5.0)
-    # EF16 Candle body indecision
-    wick_fracs = [_clamp((max(h - l, 1e-12) - abs(c - o)) / max(h - l, 1e-12), 0.0, 1.0)
-                  for o, h, l, c in zip(os_w, hs_w, ls_w, cs_w)]
-    body_indecision = _mean(wick_fracs)
+    # EF16 Directional body conviction (6y audit: old wick-indecision had IC -0.0103 IS / -0.0313 OOS)
+    body_dirs = [_clamp((c - o) / max(h - l, 1e-12), -1.0, 1.0)
+                 for o, h, l, c in zip(os_w, hs_w, ls_w, cs_w)]
+    body_indecision = _mean([1.0 - abs(b) for b in body_dirs])
+    body_conviction = _mean(body_dirs)
     # EF17 Inside-bar / range-pierce trap ratio
     inside_cnt = 0
     for i in range(1, len(hs_w)):
@@ -300,19 +305,28 @@ def compute_emotion_v2(
     amihuds = [abs(rets[i]) / max(vols_u[i + 1] * max(cs[i + 1], 1e-12), 1.0)
                for i in range(max(0, len(rets) - w_long), len(rets))]
     amihud_z = _zscore_last(amihuds, floor=1e-18) if amihuds else 0.0
-    # EF20/EF21 BVC VPIN & signed orderflow imbalance (50/50 split on flat bars)
+    # EF20/EF21 Real taker_buy_vols VPIN & signed orderflow imbalance (bar-sign fallback if absent)
     buy_v = sell_v = tot_v = 0.0
-    for i in range(-min(w, len(rets)), 0):
-        r = rets[i]
-        v = max(0.0, vols_u[i])
-        if r > 0:
-            buy_v += v
-        elif r < 0:
-            sell_v += v
-        else:
-            buy_v += 0.5 * v
-            sell_v += 0.5 * v
-        tot_v += v
+    if has_tb and tb_u is not None:
+        k_flow = min(w, n)
+        for i in range(-k_flow, 0):
+            v = max(0.0, vols_u[i])
+            bv_i = tb_u[i]
+            buy_v += bv_i
+            sell_v += max(0.0, v - bv_i)
+            tot_v += v
+    else:
+        for i in range(-min(w, len(rets)), 0):
+            r = rets[i]
+            v = max(0.0, vols_u[i])
+            if r > 0:
+                buy_v += v
+            elif r < 0:
+                sell_v += v
+            else:
+                buy_v += 0.5 * v
+                sell_v += 0.5 * v
+            tot_v += v
     vpin = abs(buy_v - sell_v) / max(tot_v, 1e-12) if tot_v > 0 else 0.0
     bvc_imbal = (buy_v - sell_v) / max(tot_v, 1e-12) if tot_v > 0 else 0.0
     # EF22/EF23 Live L2 book metrics
@@ -336,21 +350,21 @@ def compute_emotion_v2(
     vol_ratio = _clamp(sd_w / sd_l, 0.2, 4.0)
     # EF29 Post-shock recovery ratio (how far price bounced off window trough)
     recovery = _clamp((cs_w[-1] - lo_w) / rng_w - 0.5 * dd_pain, -1.0, 1.0)
-    # EF30 Downside-to-upside semivariance fear skew
+    # EF30 Vol-adjusted trend optimism (6y audit: old semivariance skew had IC -0.0221 IS / -0.0018 OOS)
     dn_var = sum(r * r for r in rw if r < 0)
     up_var = sum(r * r for r in rw if r > 0)
-    semi_skew = _clamp((dn_var - up_var) / max(dn_var + up_var, 1e-18), -1.0, 1.0)
+    semi_skew = _clamp((up_var - dn_var) / max(up_var + dn_var, 1e-18), -1.0, 1.0)
 
     # ── 30 FORMULA RECORDS ────────────────────────────────────────────────
     formulas: list[dict[str, Any]] = [
         _frec("EF01", "Prospect-Theory Inventory", "inventory", "active", pt_inv, "[-1,1]", f"{dist_atr:+.2f} ATR vs {w}-bar VWAP (λ=2.25)"),
         _frec("EF02", "Drawdown Pain Ratio", "inventory", "active", dd_pain, "[0,1]", f"-{dd_pct*100:.2f}% from {w_long}-bar high"),
         _frec("EF03", "Gain Cushion (Disposition)", "inventory", "active", gain_cush, "[0,1]", f"+{gain_pct*100:.2f}% off {w_long}-bar low"),
-        _frec("EF04", "BNS Bipower Jump Share", "forced_flow", "active", jump_frac, "[0,1]", f"jump variance {jump_frac:.0%}"),
+        _frec("EF04", "Quiet Breakout Readiness", "forced_flow", "active", quiet_ready, "[0,1]", f"non-jump smooth variance {quiet_ready:.0%} (upgraded)"),
         _frec("EF05", "Downside 2σ Shock Rate", "forced_flow", "active", dn_shocks, "[0,1]", f"{dn_shocks:.1%} bars < -2σ"),
         _frec("EF06", "Upside 2σ Squeeze Rate", "forced_flow", "active", up_shocks, "[0,1]", f"{up_shocks:.1%} bars > +2σ"),
         _frec("EF07", "Volume Climax Z-Score", "forced_flow", "active", math.tanh(vol_z / 3.0), "[-1,1]", f"vol z={vol_z:+.2f}"),
-        _frec("EF08", "Wick Rejection Asymmetry", "forced_flow", "active", wick_asym, "[-1,1]", f"dn={dn_wick:.2f} up={up_wick:.2f}"),
+        _frec("EF08", "Body-Close Thrust Momentum", "forced_flow", "active", wick_asym, "[-1,1]", f"close-open thrust={wick_asym:+.2f} (upgraded)"),
         _frec("EF09", "CSAD Herding Compression", "herding", "active" if csad_ok else "unavailable",
               herd_strength if csad_ok else None, "[0,1]", f"CSAD ratio {csad_ratio:.2f}" if csad_ok else "needs >=3 peer series"),
         _frec("EF10", "Directional Run Persistence", "herding", "active", run_frac, "[-1,1]", f"signed run balance {run_frac:+.2f}"),
@@ -362,14 +376,14 @@ def compute_emotion_v2(
         _frec("EF14", "OI×Price Quadrant Pressure", "crowding", "unavailable" if oi_quad is None else "active",
               oi_quad, "[-1,1]", "spot-only / no OI delta" if oi_quad is None else f"quadrant={oi_label}"),
         _frec("EF15", "Shannon Return Entropy", "indecision", "active", ent, "[0,1]", f"5-bin entropy {ent:.2f}"),
-        _frec("EF16", "Body Indecision (Wick%)", "indecision", "active", body_indecision, "[0,1]", f"mean wick share {body_indecision:.0%}"),
+        _frec("EF16", "Directional Body Conviction", "indecision", "active", body_conviction, "[-1,1]", f"signed body conviction {body_conviction:+.2f} (upgraded)"),
         _frec("EF17", "Inside-Bar Trap Ratio", "indecision", "active", inside_ratio, "[0,1]", f"{inside_ratio:.1%} inside bars"),
         _frec("EF18", "Kaufman Efficiency Ratio", "indecision", "active", ker, "[0,1]", f"net/path={ker:.2f}"),
         _frec("EF19", "Amihud Illiquidity Shock", "liquidity", "active", math.tanh(max(0.0, amihud_z) / 2.5), "[0,1]", f"Amihud z={amihud_z:+.2f}"),
-        _frec("EF20", "Bulk-Volume VPIN", "liquidity", "active" if tot_v > 0 else "insufficient_data",
-              vpin if tot_v > 0 else None, "[0,1]", f"VPIN={vpin:.2f} (50/50 flat split)" if tot_v > 0 else "zero volume"),
-        _frec("EF21", "Signed BVC Flow Imbalance", "liquidity", "active" if tot_v > 0 else "insufficient_data",
-              bvc_imbal if tot_v > 0 else None, "[-1,1]", f"buy-sell={bvc_imbal:+.2f}" if tot_v > 0 else "zero volume"),
+        _frec("EF20", "OrderFlow VPIN", "liquidity", "active" if tot_v > 0 else "insufficient_data",
+              vpin if tot_v > 0 else None, "[0,1]", f"VPIN={vpin:.2f} ({'real taker_buy' if has_tb else '50/50 flat split'})" if tot_v > 0 else "zero volume"),
+        _frec("EF21", "Signed Taker Flow Imbalance", "liquidity", "active" if tot_v > 0 else "insufficient_data",
+              bvc_imbal if tot_v > 0 else None, "[-1,1]", f"{'real taker' if has_tb else 'BVC'} buy-sell={bvc_imbal:+.2f}" if tot_v > 0 else "zero volume"),
         _frec("EF22", "Live L2 Spread Stress", "liquidity", "active" if spread_bps is not None else "unavailable",
               math.tanh(spread_bps / 8.0) if spread_bps is not None else None, "[0,1]",
               f"spread={spread_bps:.2f} bps" if spread_bps is not None else "no live L2 book"),
@@ -383,7 +397,7 @@ def compute_emotion_v2(
         _frec("EF27", "Momentum Deceleration (Δ²)", "exhaustion", "active", math.tanh(decel_z / 2.0), "[-1,1]", f"Δ²={decel_z:+.2f}σ"),
         _frec("EF28", "Vol Compression Ratio", "exhaustion", "active", _clamp((vol_ratio - 0.5) / 1.5, 0.0, 1.0), "[0,1]", f"fast/slow vol={vol_ratio:.2f}×"),
         _frec("EF29", "Post-Shock Recovery Ratio", "exhaustion", "active", recovery, "[-1,1]", f"recovery={recovery:+.2f}"),
-        _frec("EF30", "Downside Semivariance Skew", "fear", "active", semi_skew, "[-1,1]", f"fear skew={semi_skew:+.2f}"),
+        _frec("EF30", "Upside Semivariance Trend", "fear", "active", semi_skew, "[-1,1]", f"upside-downside skew={semi_skew:+.2f} (upgraded)"),
     ]
 
     # ── 8 CANONICAL FAMILY CHANNELS & 4 ORTHOGONAL AXES ───────────────────
@@ -472,9 +486,9 @@ def compute_emotion_v2(
         _em("constructive_optimism", "Constructive Optimism", _clamp(0.50 * max(0.0, pt_inv) + 0.30 * ker + 0.20 * max(0.0, bvc_imbal), 0, 1), "bull", "EF01,EF18,EF21", "clean trend above VWAP"),
         _em("accumulation_conviction", "Accumulation Conviction", _clamp(0.50 * max(0.0, bvc_imbal) + 0.30 * max(0.0, wick_asym) + 0.20 * max(0.0, ac1), 0, 1), "bull", "EF08,EF11,EF21", "lower-wick absorption & buy flow"),
         _em("complacency", "Complacency", _clamp(0.50 * (1.0 - vol_ratio / 2.0) + 0.30 * gain_cush + 0.20 * (1.0 - market_stress), 0, 1), "neutral", "EF03,EF28", "low stress while sitting in gains"),
-        _em("anxiety_unease", "Anxiety / Unease", _clamp(0.40 * max(0.0, semi_skew) + 0.35 * dd_pain + 0.25 * ent, 0, 1), "bear", "EF02,EF15,EF30", "downside skew + drawdown drag"),
+        _em("anxiety_unease", "Anxiety / Unease", _clamp(0.40 * max(0.0, -semi_skew) + 0.35 * dd_pain + 0.25 * ent, 0, 1), "bear", "EF02,EF15,EF30", "downside skew + drawdown drag"),
         _em("fear_loss_pain", "Fear / Loss Pain", _clamp(0.55 * max(0.0, -pt_inv) + 0.45 * dd_pain, 0, 1), "bear", "EF01,EF02", "loss-aversion λ=2.25 underwater"),
-        _em("panic_capitulation", "Panic / Capitulation", _clamp(0.40 * dn_shocks * 4.0 + 0.35 * forced_stress + 0.25 * max(0.0, semi_skew), 0, 1), "bear", "EF04,EF05,EF07", "tail sell shocks & jump stress"),
+        _em("panic_capitulation", "Panic / Capitulation", _clamp(0.40 * dn_shocks * 4.0 + 0.35 * forced_stress + 0.25 * max(0.0, -semi_skew), 0, 1), "bear", "EF04,EF05,EF07", "tail sell shocks & jump stress"),
         _em("exhaustion_fatigue", "Exhaustion / Fatigue", _clamp(0.50 * max(0.0, -decel_z * 0.5) + 0.30 * abs(range_pos - 0.5) * 1.6 + 0.20 * max(0.0, -wick_asym), 0, 1), "neutral", "EF08,EF26,EF27", "momentum deceleration at range extreme"),
         _em("indecision_conflict", "Indecision / Conflict", uncertainty, "neutral", "EF15,EF16,EF17", "entropy, wick chop & inside bars"),
         _em("disbelief_divergence", "Disbelief / Divergence", news_div, "neutral", "EF24,EF25", "price diverging from real news" if news_div is not None else "no fresh real news"),

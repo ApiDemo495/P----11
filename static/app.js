@@ -3,6 +3,8 @@
    One snapshot contract, one tick stream, nine views.
    ═══════════════════════════════════════════════════════════════ */
 
+import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r68";
+
 const TF = ["tf1", "tf2", "tf3", "tf4", "tf5"];
 const TF_META = {
   tf1: { mins: 40, tps: [10, 20, 30, 40] },
@@ -5360,6 +5362,7 @@ function onNewsTicker(msg) {
     if (a.emergency) toast("⚡ auto emergency re-lock fired", "err");
     $("#nw-coverage").textContent = a.coverage || $("#nw-coverage").textContent;
   }
+  loadForexFactoryCalendar().catch(() => {});
 }
 
 function pushNiv(v) {
@@ -7921,6 +7924,7 @@ async function loadPriceAction() {
       : `data mode ${_dm} — computed on the ${_dm === "SIM_OPT_IN" ? "simulated" : _dm === "CACHED_ARCHIVE" ? "cached-archive" : "non-live"} tape, not live venues`;
     drawPaChart(r);
     drawPaStructChart(r, sym, tf);   // Part 6: OB/FVG/swings/sweep/trigger overlays
+    try { renderMalaysianSnrPanel(r); } catch {}
   } catch (e) {
     $("#pa-swings").innerHTML = `<span class="kv">⚠ ${e.message || e}</span>`;
   }
@@ -8138,6 +8142,9 @@ setInterval(() => {
   }
   if (_tickN % 30 === 5 && !document.hidden && S.view === "dashboard" && typeof loadTriggerHero === "function") {
     schedRun("th-30s", loadTriggerHero);
+  }
+  if (_tickN % 15 === 3 && !document.hidden && S.view === "dashboard") {
+    schedRun("of-15s", () => loadOrderFlowPanel(S.symbol, _thLastItems));
   }
   // 1 Hz per-view LIVE badge age — measured from each view's own last
   // successful fetch (S.paFetchAt / S.emLoadedAt / …), never guessed.
@@ -9208,6 +9215,10 @@ async function _armTriggerItem(item, silent = false) {
         invalidation_price: item.invalidation_price,
         sl_price: item.sl_price,
         tp_price: item.tp_price,
+        tp1_price: item.tp1_price,
+        tp2_price: item.tp2_price,
+        tp3_price: item.tp3_price,
+        tp4_price: item.tp4_price,
         rr_ratio: item.rr_ratio,
         entry_expiry_hours: item.entry_expiry_hours || 36,
         risk_pct: 1.0,
@@ -9301,7 +9312,7 @@ async function loadTriggerHero() {
     }
     const sum = d.summary || {};
     if (headEl) headEl.textContent = sum.headline || "WAIT";
-    if (metaEl) metaEl.textContent = `${d.strategy || "BO_stp_d20"} · ker_min=${d.recalibration?.ker_min ?? "—"} · R:R [1:1–3:1]`;
+    if (metaEl) metaEl.textContent = `${d.strategy || "TURTLE_20_10_55_20_6Y"} · ker_min=${d.recalibration?.ker_min ?? "—"} · TP1–TP4 · 6y $10→$179.98 (1x)`;
     if (venueEl && d.venue) {
       venueEl.textContent = `venue: ${d.venue.id} (taker ${Number(d.venue.effective_taker_rt_bps || 0).toFixed(1)}bp)`;
     }
@@ -9315,6 +9326,7 @@ async function loadTriggerHero() {
     const items = Array.isArray(d.triggers) ? d.triggers : [];
     const pending = Array.isArray(d.pending_triggers) ? d.pending_triggers : [];
     _thLastItems = items;
+    loadOrderFlowPanel(S.symbol, items).catch(() => {});
 
     const pendingSyms = new Set(pending.map(p => String(p.symbol || "").toUpperCase()));
     const autoOn = !!(autoCb && autoCb.checked);
@@ -9331,7 +9343,7 @@ async function loadTriggerHero() {
       <thead><tr style="border-bottom:1px solid #334155;text-align:left">
         <th style="padding:3px 4px">Asset</th>
         <th style="padding:3px 4px">State</th>
-        <th style="padding:3px 4px">Levels / Reason</th>
+        <th style="padding:3px 4px">TP1–TP4 / Levels / Reason</th>
         <th style="padding:3px 4px">$10 Elig</th>
         <th style="padding:3px 4px">Action</th>
       </tr></thead>
@@ -9339,15 +9351,16 @@ async function loadTriggerHero() {
         const stColor = it.state === "ACTIVE" ? "var(--up,#22c98a)" : it.state === "ARMED" ? "var(--gold,#f59e0b)" : "#94a3b8";
         const elg = it.eligibility || {};
         const elgBadge = elg.eligible ? `<span style="color:var(--up,#22c98a)">EXECUTABLE</span>` : `<span style="color:#94a3b8">${esc(elg.badge || "n/a")}</span>`;
-        let detail = esc(it.reason || "");
+        const ofTag = it.orderflow_bias_24h != null ? ` · <span style="color:${it.orderflow_bias_24h >= 0 ? "#4ade80" : "#f87171"}">OF ${it.orderflow_bias_24h >= 0 ? "+" : ""}${Number(it.orderflow_bias_24h).toFixed(2)}</span>` : "";
+        let detail = `${esc(it.reason || "")}${ofTag}`;
         let actHtml = `<span class="dim">—</span>`;
         if (it.state === "ARMED") {
-          detail = `<b>${esc(it.action)}</b> @ ${fmt(it.trigger_price, 4)} · inv ${fmt(it.invalidation_price, 4)} · SL ${fmt(it.sl_price, 4)} · TP ${fmt(it.tp_price, 4)} (${fmt(it.rr_ratio, 2)}R) <span class="dim">[1:1 ${fmt(it.tp_1to1_price, 2)} | 2:1 ${fmt(it.tp_2to1_price, 2)}]</span>`;
+          detail = `<b>${esc(it.sleeve || "")} ${esc(it.action)}</b> @ ${fmt(it.trigger_price, 2)} · inv ${fmt(it.invalidation_price, 2)} · SL ${fmt(it.sl_price, 2)} · <b style="color:#22c98a">TP1 ${fmt(it.tp1_price, 2)}</b> · TP2 ${fmt(it.tp2_price, 2)} · TP3 ${fmt(it.tp3_price, 2)} · <b style="color:#facc15">TP4 ${fmt(it.tp4_price, 2)}</b> <span class="dim">(trail ${fmt(it.trail_exit_10d, 2)})</span>${ofTag}`;
           actHtml = pendingSyms.has(it.asset)
             ? `<span class="dim">armed</span>`
             : `<button class="seg-btn" type="button" data-arm-asset="${esc(it.asset)}">Arm Trigger</button>`;
         } else if (it.state === "ACTIVE") {
-          detail = `<b>${esc(it.side)}</b> entry ${fmt(it.entry, 4)} · SL ${fmt(it.sl_price, 4)} · TP ${fmt(it.tp_price, 4)}`;
+          detail = `<b>${esc(it.side)}</b> entry ${fmt(it.entry, 2)} · SL ${fmt(it.sl_price, 2)} · TP1 ${fmt(it.tp1_price, 2)} · TP2 ${fmt(it.tp2_price, 2)} · TP3 ${fmt(it.tp3_price, 2)} · TP4 ${fmt(it.tp4_price, 2)}${ofTag}`;
         }
         return `<tr style="border-bottom:1px solid #1e293b">
           <td style="padding:4px"><b>${esc(it.asset)}</b><div class="dim">${it.price != null ? fmt(it.price, 2) : "—"}</div></td>

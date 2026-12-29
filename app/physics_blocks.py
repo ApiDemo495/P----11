@@ -419,13 +419,20 @@ def diffusion_vote(closes: list[float], W: int) -> dict:
 
 # ── consensus ──────────────────────────────────────────────────────
 
+ARTIFACT_6Y = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "physics_6y_weights.json")
+
+
 def load_artifact() -> dict:
-    try:
-        with open(ARTIFACT) as fh:
-            d = json.load(fh)
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
+    for path in (ARTIFACT_6Y, ARTIFACT):
+        try:
+            with open(path) as fh:
+                d = json.load(fh)
+            if isinstance(d, dict) and d.get("weights"):
+                return d
+        except Exception:
+            continue
+    return {}
 
 
 def blocks(closes: list[float], highs=None, lows=None,

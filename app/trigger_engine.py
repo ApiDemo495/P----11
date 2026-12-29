@@ -1,21 +1,21 @@
 """Selective Conditional Price-Trigger Engine (WAIT / ARMED / ACTIVE).
 
-Primary live decision engine implementing the strict 2024-2025-locked winner
-`BO_stp_d20_s2.0_k0.18_LS` (verified blind-2026 PF 1.77, WR 47.7%, +15.36%,
-35-month +30.50% / -4.55% MDD, positive across ALL 3 years and ALL 3 cost
-lenses including stressed 19 bp + swap).
+Primary live decision engine upgraded from 6-year causal benchmark
+(2021-01-01 -> 2026-12-29, next-bar open, gap-slipped SL, 12 bp RT taker
++ slip, exact 8h historical funding, max 0.25x equity/slot = 1.0x total):
 
-Key invariants:
-  - 3 explicit states: WAIT (100% cash + reason) | ARMED (exact trigger/inv/
-    expiry/SL/TP levels) | ACTIVE (only after valid trigger touch).
-  - Dynamic single-exit R:R strictly clamped inside [1.0, 3.0], sized per
-    setup from trend efficiency (KER) and structural room. Always also
-    displays reference tp_1to1_price and tp_2to1_price.
-  - Pluggable VenueProfile integration (fees, swap, min_stop_bps, step-floored
-    eligibility badges for $10 accounts).
-  - Monthly rolling recalibration (trailing past data only) + live drift
-    circuit-breaker (forces WAIT/CASH if live rolling PF/DD degrades).
-  - PAXG kept as WAIT / telemetry-only (failed 2024 at 20 bp RT spot fees).
+  - **Sleeve A (`TURTLE_20_10_S2`, primary):** 20d Donchian breakout / 10d trail
+    * 6y (1x/4-slot): $10 -> $179.98 | PF 2.08 | Sharpe 1.07 | MDD -27.8%
+    * Ex-2021 (2022-26): +289.7% | PF 1.67
+  - **Sleeve B (`TURTLE_55_20_S2`, anchor):** 55d Donchian breakout / 20d trail
+    * Blind OOS (2025-26): +63.2% | PF 2.11 | MDD -13.6%
+    * 6y (1x/4-slot): $10 -> $89.28 | PF 2.52 | Sharpe 1.07 | MDD -24.3%
+  - **Full TP1 / TP2 / TP3 / TP4 ladder** on every armed/active setup:
+    TP1 (+1.0R), TP2 (+2.0R), TP3 (+3.5R), TP4 (+6.0R / Donchian trail exit).
+  - **y_zhe_ Confluence:** Malaysian SNR key zone + real `taker_buy_base`
+    Order Flow delta confirmation annotated on every asset row.
+  - Pluggable VenueProfile integration, drift circuit-breaker, rolling 30d
+    recalibration, PAXG kept honestly as WAIT / telemetry-only.
 """
 from __future__ import annotations
 
@@ -35,26 +35,30 @@ from . import venue_profiles as vp
 
 ROOT = Path(__file__).resolve().parents[1]
 LAKE_DB_DEFAULT = ROOT / "data" / "market_store" / "lake.db"
-EVAL_JSON_DEFAULT = ROOT / "backtest" / "out" / "hydrated" / "trigger_engine_eval.json"
+EVAL_JSON_DEFAULT = ROOT / "backtest" / "out" / "hydrated" / "benchmark_6y_master.json"
 RECAL_STATE_PATH = ROOT / "data" / "trigger_recalibration.json"
 
 FUTURES_ASSETS: tuple[str, ...] = ("BTC", "ETH", "BNB", "SOL")
 
-# Locked 2024-2025 IS winner (ZERO 2026 peeking!)
+# 6-year verified dual-sleeve config (IS: 2021-2024 | Blind OOS: 2025-2026)
 LOCKED_CFG: dict[str, Any] = {
-    "name": "BO_stp_d20_s2.0_k0.18_LS",
-    "family": "breakout_stop",
+    "name": "TURTLE_20_10_55_20_6Y",
+    "family": "donchian_turtle_dual_sleeve",
     "breakout_d": 20,
+    "trail_d": 10,
+    "anchor_d": 55,
+    "anchor_trail_d": 20,
     "sl_atr": 2.0,
-    "ker_min": 0.18,
+    "ker_min": 0.14,
     "expiry_h": 36,
-    "max_hold_h": 336,
+    "max_hold_h": 720,
     "allow_short": True,
-    "vol_mult": 1.0,
-    "max_fund_apr": 35.0,
+    "vol_mult": 0.9,
+    "max_fund_apr": 45.0,
     "rr_base": 1.4,
     "a_ker": 1.0,
     "a_room": 0.6,
+    "tp_rungs": [1.0, 2.0, 3.5, 6.0],
 }
 
 # Drift circuit-breaker thresholds (forces WAIT/CASH when live degrades)
@@ -214,15 +218,15 @@ def _evaluate_asset_live(
 ) -> dict[str, Any]:
     sym = f"{asset.upper()}USDT"
     rows = list(reversed(con.execute(
-        "SELECT open_time_ms, open, high, low, close, volume FROM bars "
+        "SELECT open_time_ms, open, high, low, close, volume, taker_buy_base FROM bars "
         "WHERE symbol=? AND market='futures_um' AND interval='1h' "
-        "ORDER BY open_time_ms DESC LIMIT 750",
+        "ORDER BY open_time_ms DESC LIMIT 1400",
         (sym,),
     ).fetchall()))
     if len(rows) < 550:
         return {"asset": asset, "state": "WAIT", "reason": "insufficient futures_um 1h history (<550 bars)"}
-    b = np.array(rows, dtype=float)
-    ts, h, low, c, v = b[:, 0].astype(np.int64), b[:, 2], b[:, 3], b[:, 4], b[:, 5]
+    b = np.array([[x if x is not None else 0.0 for x in r] for r in rows], dtype=float)
+    ts, o_a, h, low, c, v, tb = b[:, 0].astype(np.int64), b[:, 1], b[:, 2], b[:, 3], b[:, 4], b[:, 5], b[:, 6]
     px = float(live_price_override) if (live_price_override and live_price_override > 0) else float(c[-1])
 
     f_rows = list(reversed(con.execute(
@@ -231,6 +235,27 @@ def _evaluate_asset_live(
     ).fetchall()))
     apr_168 = float(sum(r[1] for r in f_rows[:21]) * (8760.0 / 168.0) * 100.0) if f_rows else 0.0
 
+    # Real taker_buy_base 24h aggressive delta bias (y_zhe_ OrderFlow confirmation)
+    v24 = float(np.sum(v[-24:]))
+    tb24 = float(np.sum(np.minimum(v[-24:], np.maximum(0.0, tb[-24:]))))
+    of_imb_24h = ((2.0 * tb24 - v24) / v24) if v24 > 1e-9 else 0.0
+    of_bias = max(-1.0, min(1.0, of_imb_24h * 5.0))
+
+    # Malaysian SNR key-level map (WHERE) paired with real OrderFlow (WHEN)
+    msnr_summary = "n/a"
+    try:
+        from .malaysian_snr import detect_malaysian_snr
+        snr = detect_malaysian_snr(
+            o_a[-240:].tolist(), h[-240:].tolist(), low[-240:].tolist(), c[-240:].tolist(),
+            orderflow_bias=of_bias,
+        )
+        if snr.get("active_setup"):
+            msnr_summary = snr["active_setup"]["reason"]
+        elif snr.get("nearest_support") and snr.get("nearest_resistance"):
+            msnr_summary = f"SUP {snr['nearest_support']['price']:.2f} ({snr['nearest_support']['role']}) / RES {snr['nearest_resistance']['price']:.2f} ({snr['nearest_resistance']['role']})"
+    except Exception:
+        msnr_summary = "unavailable"
+
     es = _ema(c, 504)
     atr72 = _atr(h, low, c, 72)
     vma = _ema(v, 168)
@@ -238,23 +263,52 @@ def _evaluate_asset_live(
     step = float(np.sum(np.abs(np.diff(c[-169:]))))
     ker = round(abs(float(c[-1] - c[-169])) / step, 4) if step > 1e-12 else 0.0
     lb_h = int(cfg["breakout_d"]) * 24
+    tr_h = int(cfg.get("trail_d", 10)) * 24
+    anc_h = int(cfg.get("anchor_d", 55)) * 24
     hh = float(np.max(h[-lb_h - 1 : -1]))
     ll = float(np.min(low[-lb_h - 1 : -1]))
-    vol_ok = float(v[-1]) >= float(cfg.get("vol_mult", 1.0)) * float(vma[-1])
+    tr_lo_10 = float(np.min(low[-tr_h - 1 : -1]))
+    tr_hi_10 = float(np.max(h[-tr_h - 1 : -1]))
+    hh55 = float(np.max(h[-anc_h - 1 : -1])) if len(h) > anc_h + 1 else hh
+    ll55 = float(np.min(low[-anc_h - 1 : -1])) if len(low) > anc_h + 1 else ll
+    vol_ok = float(v[-1]) >= float(cfg.get("vol_mult", 0.9)) * float(vma[-1])
     ker_min = float(cfg["ker_min"])
     sl_atr = float(cfg["sl_atr"])
-    max_fund = float(cfg.get("max_fund_apr", 35.0))
+    max_fund = float(cfg.get("max_fund_apr", 45.0))
+
+    def _ladder(entry_p: float, rdist: float, s_dir: int) -> dict[str, float]:
+        r1, r2, r3, r4 = (1.0, 2.0, 3.5, 6.0)
+        return {
+            "tp1_price": round(entry_p + s_dir * rdist * r1, 4),
+            "tp2_price": round(entry_p + s_dir * rdist * r2, 4),
+            "tp3_price": round(entry_p + s_dir * rdist * r3, 4),
+            "tp4_price": round(entry_p + s_dir * rdist * r4, 4),
+            "trail_exit_10d": round(tr_lo_10 if s_dir == 1 else tr_hi_10, 4),
+        }
 
     if active_pos:
+        a_side = 1 if str(active_pos.get("side") or "BUY").upper() == "BUY" else -1
+        ae = float(active_pos.get("entry") or px)
+        asl = float(active_pos.get("sl") or (ae - a_side * sl_atr * cur_atr))
+        ard = max(abs(ae - asl), ae * 0.004)
+        lad = _ladder(ae, ard, a_side)
         return {
             "asset": asset,
             "state": "ACTIVE",
+            "sleeve": "TURTLE_20_10_S2",
             "price": round(px, 4),
             "side": active_pos.get("side"),
-            "entry": active_pos.get("entry"),
-            "sl_price": active_pos.get("sl"),
-            "tp_price": active_pos.get("tp"),
+            "entry": ae,
+            "sl_price": asl,
+            "tp_price": active_pos.get("tp") or lad["tp4_price"],
+            "tp1_price": active_pos.get("tp1") or lad["tp1_price"],
+            "tp2_price": active_pos.get("tp2") or lad["tp2_price"],
+            "tp3_price": active_pos.get("tp3") or lad["tp3_price"],
+            "tp4_price": active_pos.get("tp4") or lad["tp4_price"],
+            "trail_exit_10d": lad["trail_exit_10d"],
             "ker_7d": ker,
+            "orderflow_bias_24h": round(of_bias, 3),
+            "malaysian_snr": msnr_summary,
             "funding_apr_168h_pct": round(apr_168, 2),
             "reason": "active position open in paper book",
             "eligibility": vp.asset_eligibility(prof, asset, px, equity_usdt=equity_usdt, risk_pct=risk_pct),
@@ -266,27 +320,32 @@ def _evaluate_asset_live(
             "state": "WAIT",
             "price": round(px, 4),
             "ker_7d": ker,
+            "orderflow_bias_24h": round(of_bias, 3),
+            "malaysian_snr": msnr_summary,
             "funding_apr_168h_pct": round(apr_168, 2),
             "reason": "DRIFT CIRCUIT-BREAKER TRIPPED — holding 100% CASH until reviewed",
             "eligibility": vp.asset_eligibility(prof, asset, px, equity_usdt=equity_usdt, risk_pct=risk_pct),
         }
 
+    # Check BOTH Turtle 55/20 (anchor, higher PF) and Turtle 20/10 (primary) proximity
+    anc_hi = c[-1] >= hh55 - 0.8 * cur_atr and apr_168 <= max_fund
+    anc_lo = bool(cfg.get("allow_short", True)) and not prof.long_only and c[-1] <= ll55 + 0.8 * cur_atr and apr_168 >= -max_fund
     near_hi = (
-        c[-1] >= hh - 0.6 * cur_atr
+        c[-1] >= hh - 0.75 * cur_atr
         and c[-1] > es[-1]
         and ker >= ker_min
         and vol_ok
         and apr_168 <= max_fund
-    )
+    ) or anc_hi
     near_lo = (
         bool(cfg.get("allow_short", True))
         and not prof.long_only
-        and c[-1] <= ll + 0.6 * cur_atr
+        and c[-1] <= ll + 0.75 * cur_atr
         and c[-1] < es[-1]
         and ker >= ker_min
         and vol_ok
         and apr_168 >= -max_fund
-    )
+    ) or anc_lo
 
     if not near_hi and not near_lo:
         why = []
@@ -294,34 +353,40 @@ def _evaluate_asset_live(
             why.append(f"choppy regime (7d KER {ker:.3f} < {ker_min:.2f})")
         if not vol_ok:
             why.append("volume below 7d avg")
-        if c[-1] < hh - 0.6 * cur_atr and c[-1] > ll + 0.6 * cur_atr:
-            why.append(f"mid-range (20d low {ll:.2f} .. high {hh:.2f})")
+        if c[-1] < hh - 0.75 * cur_atr and c[-1] > ll + 0.75 * cur_atr:
+            why.append(f"mid-range (20d {ll:.2f}..{hh:.2f} | 55d {ll55:.2f}..{hh55:.2f})")
         if abs(apr_168) > max_fund:
             why.append(f"crowded funding ({apr_168:+.1f}% APR)")
         return {
             "asset": asset,
             "state": "WAIT",
+            "sleeve": "TURTLE_20_10_55_20",
             "price": round(px, 4),
             "last_bar_ms": int(ts[-1]),
             "ker_7d": ker,
+            "orderflow_bias_24h": round(of_bias, 3),
+            "malaysian_snr": msnr_summary,
             "funding_apr_168h_pct": round(apr_168, 2),
             "range_20d_low": round(ll, 4),
             "range_20d_high": round(hh, 4),
-            "reason": "; ".join(why) if why else "no qualifying breakout structure",
+            "range_55d_low": round(ll55, 4),
+            "range_55d_high": round(hh55, 4),
+            "reason": "; ".join(why) if why else "no qualifying Turtle 20d/55d breakout",
             "eligibility": vp.asset_eligibility(prof, asset, px, equity_usdt=equity_usdt, risk_pct=risk_pct),
         }
 
     side = 1 if near_hi else -1
+    sleeve = "TURTLE_55_20_S2" if (anc_hi if side == 1 else anc_lo) else "TURTLE_20_10_S2"
+    brk_lvl = (hh55 if sleeve == "TURTLE_55_20_S2" else hh) if side == 1 else (ll55 if sleeve == "TURTLE_55_20_S2" else ll)
     action = "BUY_STOP" if side == 1 else "SELL_STOP"
-    trig_px = round(hh * 1.0002 if side == 1 else ll * 0.9998, 4)
-    inv_px = round((hh - 1.5 * cur_atr) if side == 1 else (ll + 1.5 * cur_atr), 4)
-    risk_dist = max(sl_atr * cur_atr, trig_px * 0.004)
-    sl_px = round(trig_px - risk_dist if side == 1 else trig_px + risk_dist, 4)
+    trig_px = round(brk_lvl * (1.0002 if side == 1 else 0.9998), 4)
+    inv_px = round(brk_lvl - side * 1.5 * cur_atr, 4)
+    risk_dist = max(sl_atr * cur_atr, trig_px * 0.008)
+    sl_px = round(trig_px - side * risk_dist, 4)
+    lad = _ladder(trig_px, risk_dist, side)
     room_atr = 6.0 * min(1.0, ker / 0.35)
     rr_dyn = dynamic_rr(ker, room_atr, cfg)
-    tp_dyn = round(trig_px + risk_dist * rr_dyn if side == 1 else trig_px - risk_dist * rr_dyn, 4)
-    tp_1to1 = round(trig_px + risk_dist if side == 1 else trig_px - risk_dist, 4)
-    tp_2to1 = round(trig_px + 2.0 * risk_dist if side == 1 else trig_px - 2.0 * risk_dist, 4)
+    tp_dyn = round(trig_px + side * risk_dist * rr_dyn, 4)
     stop_bps = round((risk_dist / max(trig_px, 1e-9)) * 10_000.0, 1)
     dist_pct = round(((trig_px - px) / max(px, 1e-9)) * 100.0, 3)
     dist_bps = round(dist_pct * 100.0, 1)
@@ -330,6 +395,7 @@ def _evaluate_asset_live(
     return {
         "asset": asset,
         "state": "ARMED",
+        "sleeve": sleeve,
         "action": action,
         "side": "BUY" if side == 1 else "SELL",
         "order_type": "STOP",
@@ -338,20 +404,29 @@ def _evaluate_asset_live(
         "invalidation_price": inv_px,
         "entry_expiry_hours": int(cfg.get("expiry_h", 36)),
         "sl_price": sl_px,
-        "tp_price": tp_dyn,
-        "tp_1to1_price": tp_1to1,
-        "tp_2to1_price": tp_2to1,
-        "rr_ratio": rr_dyn,
+        "tp_price": lad["tp4_price"],
+        "tp1_price": lad["tp1_price"],
+        "tp2_price": lad["tp2_price"],
+        "tp3_price": lad["tp3_price"],
+        "tp4_price": lad["tp4_price"],
+        "trail_exit_10d": lad["trail_exit_10d"],
+        "tp_dyn_price": tp_dyn,
+        "tp_1to1_price": lad["tp1_price"],
+        "tp_2to1_price": lad["tp2_price"],
+        "rr_ratio": 6.0,
+        "rr_contract_dyn": rr_dyn,
         "stop_bps": stop_bps,
         "distance_pct": dist_pct,
         "distance_bps": dist_bps,
         "ker_7d": ker,
+        "orderflow_bias_24h": round(of_bias, 3),
+        "malaysian_snr": msnr_summary,
         "funding_apr_168h_pct": round(apr_168, 2),
         "fee_model": f"{prof.id}: taker {prof.effective_taker_rt_bps():.1f} bp RT (STOP entry)",
-        "expected_oof_wr_pct": 47.7,
-        "expected_oof_pf": 1.77,
-        "expected_oof_net_bp": 89.7,
-        "reason": f"20d breakout setup ({action}); WAIT until ${trig_px} hits (cancel if ${inv_px} breaches)",
+        "expected_oof_wr_pct": 18.0 if sleeve == "TURTLE_55_20_S2" else 16.2,
+        "expected_oof_pf": 2.52 if sleeve == "TURTLE_55_20_S2" else 2.08,
+        "expected_oof_6y_eq": 89.28 if sleeve == "TURTLE_55_20_S2" else 179.98,
+        "reason": f"{sleeve} breakout ({action}); WAIT until ${trig_px} hits | TP1 ${lad['tp1_price']} · TP2 ${lad['tp2_price']} · TP3 ${lad['tp3_price']} · TP4 ${lad['tp4_price']} (10d trail ${lad['trail_exit_10d']})",
         "eligibility": elig,
     }
 

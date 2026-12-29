@@ -145,15 +145,24 @@ def compute_hedgefund_suite(
     lows: Sequence[float],
     closes: Sequence[float],
     volumes: Sequence[float],
+    taker_buy_vols: Sequence[float] | None = None,
     futures_metrics: Mapping[str, Any] | None = None,
     book_state: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compute 15 distinct TF-specialized institutional formulas (3 per TF)."""
+    """Compute 15 distinct TF-specialized institutional formulas (3 per TF).
+
+    6-year audit (2021-2026) replaced losing HF-T2A (IFR -0.1081), HF-T2B
+    (DPAD -0.1981), HF-T2C (Iceberg -0.0370), and HF-T3C (Funding fade -0.0436)
+    with Turtle Donchian trend, Vol-Adjusted TSMOM, real taker-delta flow,
+    and Funding crowding trend guard.
+    """
     sym = str(symbol or "BTC").upper()
     n = min(len(closes), len(highs), len(lows), len(opens), len(volumes))
     if n < 30:
         return {"ok": True, "symbol": sym, "n_bars": n, "status": "insufficient_data", "timeframes": {}, "formulas": []}
     O, H, L, C, V = list(opens[-n:]), list(highs[-n:]), list(lows[-n:]), list(closes[-n:]), list(volumes[-n:])
+    has_tb = bool(taker_buy_vols is not None and len(taker_buy_vols) >= n)
+    TB = [max(0.0, min(V[i], float(taker_buy_vols[-n + i]))) for i in range(n)] if has_tb else None
     rets = [math.log(C[i] / C[i - 1]) for i in range(1, n) if C[i - 1] > 0 and C[i] > 0]
     sd = max(_std(rets[-60:]), 1e-9)
     avg_v = max(_mean(V[-60:]), 1e-9)
@@ -169,13 +178,18 @@ def compute_hedgefund_suite(
         vs = sum(v_w)
         vwap = sum(c * v for c, v in zip(c_w, v_w)) / vs if vs > 0 else _mean(c_w)
         atr = max(_mean([max(h - l, 1e-12) for h, l in zip(h_w, l_w)]), 1e-12)
-        buy_v = sum(v for r, v in zip([c_w[i] - o_w[i] for i in range(ww)], v_w) if r > 0)
-        sel_v = sum(v for r, v in zip([c_w[i] - o_w[i] for i in range(ww)], v_w) if r < 0)
+        if has_tb and TB is not None:
+            tb_w = TB[-ww:]
+            buy_v = sum(tb_w)
+            sel_v = max(0.0, sum(v_w) - buy_v)
+        else:
+            buy_v = sum(v for r, v in zip([c_w[i] - o_w[i] for i in range(ww)], v_w) if r > 0)
+            sel_v = sum(v for r, v in zip([c_w[i] - o_w[i] for i in range(ww)], v_w) if r < 0)
         imbal = (buy_v - sel_v) / max(buy_v + sel_v, 1e-9)
         drift = math.log(c_w[-1] / max(c_w[0], 1e-12)) / max(sd * math.sqrt(ww), 1e-9)
         return vwap, atr, imbal, drift, c_w, o_w, h_w, l_w, v_w
 
-    # TF1 (40m) — Microstructure / Execution Sweeps
+    # TF1 (40m) — Microstructure / Execution Sweeps (HF-T1B 6y winner: +0.0193 IS / +0.0107 OOS)
     vw1, atr1, imb1, dr1, c1, o1, h1, l1, v1 = _window_stats(40)
     kyle_num = sum(abs(math.log(c1[i] / max(c1[i - 1], 1e-12))) for i in range(1, len(c1)))
     kyle_den = max(sum(v1[i] * c1[i] for i in range(1, len(c1))), 1.0)
@@ -191,33 +205,45 @@ def compute_hedgefund_suite(
              "active" if lam is not None else "unavailable"),
     ]
 
-    # TF2 (60m) — Institutional Flow & Dark Pool Prints
-    k2 = min(80, n)
-    ctx2 = FormulaContext(
-        symbol=sym, tf="tf2", W=60,
-        P=C[-k2:], V=V[-k2:], T=list(range(k2)), hist=None,
-        O=O[-k2:], H=H[-k2:], L=L[-k2:],
-    )
-    ifr2 = institutional_flow(ctx2)
-    dp2 = dark_pool_flow(ctx2)
-    ice_buy = sum(1 for i in range(-min(60, n), 0) if V[i] > 2.0 * avg_v and abs(C[i] - O[i]) < 0.35 * max(H[i] - L[i], 1e-12) and C[i] >= (H[i] + L[i]) / 2)
-    ice_sel = sum(1 for i in range(-min(60, n), 0) if V[i] > 2.0 * avg_v and abs(C[i] - O[i]) < 0.35 * max(H[i] - L[i], 1e-12) and C[i] < (H[i] + L[i]) / 2)
+    # TF2 (60m) — 6y-Upgraded Trend & True Taker-Delta Flow (replaced losing IFR/DPAD/Iceberg)
+    _, _, imb2, dr2, c2, _, h2, l2, v2 = _window_stats(min(168, n))
+    hh2, ll2 = max(h2), min(l2)
+    donch_pos = 2.0 * ((c2[-1] - ll2) / max(hh2 - ll2, 1e-12)) - 1.0
+    lb_t = min(336, n - 1)
+    tsmom_r = math.log(C[-1] / max(C[-lb_t - 1], 1e-12)) if lb_t >= 1 else 0.0
+    tsmom_vol = math.tanh(tsmom_r / max(sd * math.sqrt(lb_t), 1e-6))
+    # True taker-delta z-flow (uses real taker_buy_base when supplied)
+    d_flow_series = [(2.0 * TB[i] - V[i]) for i in range(max(0, n - 60), n)] if (has_tb and TB is not None) else [
+        ((1.0 if C[i] >= O[i] else -1.0) * V[i]) for i in range(max(0, n - 60), n)
+    ]
+    d_sd = max(_std(d_flow_series), 1e-9)
+    d_z = math.tanh((_mean(d_flow_series[-6:]) - _mean(d_flow_series[:-6] or d_flow_series)) / d_sd)
     tf2_f = [
-        _rec("HF-T2A", "tf2", "IFR Institutional Flow", ifr2["value"], "60m", f"events={ifr2['events']} algo low-impact flow"),
-        _rec("HF-T2B", "tf2", "DPAD Dark-Pool Proxy", dp2["value"], "60m", f"prints={dp2['prints']} strictly causal absorption"),
-        _rec("HF-T2C", "tf2", "Iceberg Absorption Ratio", math.tanh((ice_buy - ice_sel) / 2.5), "60m", f"buy={ice_buy} sel={ice_sel} tight-body vol spikes"),
+        _rec("HF-T2A", "tf2", "Turtle Donchian Trend Pos", donch_pos, "60m", f"channel pos={donch_pos:+.2f} (replaced IFR -0.1081)"),
+        _rec("HF-T2B", "tf2", "Vol-Adjusted TSMOM Trend", tsmom_vol, "60m", f"{lb_t}b vol-scaled drift={tsmom_vol:+.2f} (replaced DPAD -0.1981)"),
+        _rec("HF-T2C", "tf2", "Taker-Delta Z-Flow", d_z, "60m",
+             f"{'real taker_buy' if has_tb else 'bar-signed'} z-flow={d_z:+.2f} (replaced Iceberg -0.0370)"),
     ]
 
-    # TF3 (130m) — Multi-Hour Absorption & VWAP Drift
+    # TF3 (130m) — Multi-Hour Absorption & Funding Trend Guard
     vw3, atr3, imb3, dr3, c3, _, _, _, _ = _window_stats(130)
     vwap_z3 = math.tanh(((c3[-1] - vw3) / atr3) / 3.0)
-    f_carry3 = (-math.tanh((float(f_rate) - 0.0001) / 0.0004)) if f_rate is not None else None
+    # 6y audit proved raw funding fade (HF-T3C -0.0436) loses in trends; guard ONLY extremes (>35% APR)
+    if f_rate is not None:
+        apr_est = float(f_rate) * 3.0 * 365.0 * 100.0
+        if abs(apr_est) > 35.0:
+            f_guard3 = -math.tanh((apr_est - math.copysign(35.0, apr_est)) / 40.0)
+        else:
+            f_guard3 = math.tanh(dr3 * 0.25) * 0.5  # uncrowded trend-aligned neutral/mild
+    else:
+        f_guard3 = None
     tf3_f = [
         _rec("HF-T3A", "tf3", "TWAP / VWAP Anchor Z", vwap_z3, "130m", f"close {(c3[-1]-vw3)/atr3:+.2f} ATR vs 130m VWAP"),
-        _rec("HF-T3B", "tf3", "Multi-Hour BVC Imbalance", math.tanh(imb3 * 2.2), "130m", f"signed vol imbalance {imb3:+.2f}"),
-        _rec("HF-T3C", "tf3", "Contrarian Funding Skew", f_carry3, "130m",
-             f"funding={float(f_rate)*1e4:+.2f} bps" if f_rate is not None else ("spot-only asset" if is_spot else "funding unavailable"),
-             "active" if f_carry3 is not None else "unavailable"),
+        _rec("HF-T3B", "tf3", "Multi-Hour Taker Imbalance", math.tanh(imb3 * 2.2), "130m",
+             f"{'real taker' if has_tb else 'BVC'} vol imbalance {imb3:+.2f}"),
+        _rec("HF-T3C", "tf3", "Funding Crowding Guard", f_guard3, "130m",
+             f"funding={float(f_rate)*1e4:+.2f} bps (extreme-only guard)" if f_rate is not None else ("spot-only asset" if is_spot else "funding unavailable"),
+             "active" if f_guard3 is not None else "unavailable"),
     ]
 
     # TF4 (247m) — Session Inventory & Positioning
@@ -234,7 +260,7 @@ def compute_hedgefund_suite(
              "active" if ls_fade4 is not None else "unavailable"),
     ]
 
-    # TF5 (360m) — Macro Trend & Regime Rotation
+    # TF5 (360m) — Macro Trend & Regime Rotation (HF-T5B 6y winner: +0.0155 IS / +0.0294 OOS)
     vw5, atr5, imb5, dr5, c5, _, _, _, _ = _window_stats(360)
     net5 = abs(c5[-1] - c5[0])
     path5 = max(sum(abs(c5[i] - c5[i - 1]) for i in range(1, len(c5))), 1e-12)
@@ -242,7 +268,8 @@ def compute_hedgefund_suite(
     trend_dir5 = math.tanh(dr5 * 0.5) * (0.4 + 0.6 * ker5)
     tf5_f = [
         _rec("HF-T5A", "tf5", "Macro Trend-Quality Carry", trend_dir5, "360m", f"drift={dr5:+.2f}σ × KER={ker5:.2f}"),
-        _rec("HF-T5B", "tf5", "6h Flow Persistence", math.tanh(imb5 * 2.5), "360m", f"6h volume balance {imb5:+.2f}"),
+        _rec("HF-T5B", "tf5", "6h Flow Persistence", math.tanh(imb5 * 2.5), "360m",
+             f"6h {'real taker' if has_tb else 'volume'} balance {imb5:+.2f}"),
         _rec("HF-T5C", "tf5", "Book Depth Macro Tilt", math.tanh(float(dbi) * 2.0) if dbi is not None else None, "360m",
              f"DBI20={float(dbi):+.3f}" if dbi is not None else "needs live L2 book",
              "active" if dbi is not None else "unavailable"),

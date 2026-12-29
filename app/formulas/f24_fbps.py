@@ -28,9 +28,16 @@ def fractal_boundary_levels(ctx) -> tuple[list[float], list[float]]:
     levels = [p_min + k * spacing for k in range(grid_n)]
 
     # local Hölder exponent per level (delta = 2,3,5; delta=1 is singular)
+    # Pre-bucket visits in O(N) instead of scanning P 100× per call.
+    inv_sp = 1.0 / spacing
+    buckets: list[list[int]] = [[] for _ in range(grid_n)]
+    for i, p in enumerate(P):
+        k = int((p - p_min) * inv_sp + 0.5)
+        if 0 <= k < grid_n:
+            buckets[k].append(i)
     h_values: list[float] = []
-    for L_ in levels:
-        visits = [i for i, p in enumerate(P) if abs(p - L_) < spacing / 2]
+    for k in range(grid_n):
+        visits = buckets[k]
         hs: list[float] = []
         for v in visits:
             acc = []

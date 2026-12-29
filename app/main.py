@@ -2181,6 +2181,21 @@ def _price_action_build(symbol: str, tf: str) -> dict:
     rep["tape"] = {"simulated": bool(family == "sim"),
                    "family": family,
                    "minute_bars": len(bars_1m)}
+    try:
+        from . import orderflow_engine as _ofe_pa
+        from . import malaysian_snr as _msnr
+        _dbars = _ofe_pa._load_lake_delta_bars(symbol, limit=240)
+        if len(_dbars) >= 24:
+            _l24 = _dbars[-24:]
+            _of_b = max(-1.0, min(1.0, (sum(x["delta"] for x in _l24) / max(sum(x["v"] for x in _l24), 1e-9)) * 5.0))
+            rep["malaysian_snr"] = _msnr.detect_malaysian_snr(
+                [x["o"] for x in _dbars], [x["h"] for x in _dbars],
+                [x["l"] for x in _dbars], [x["c"] for x in _dbars],
+                timestamps=[x["t"] for x in _dbars],
+                orderflow_bias=_of_b,
+            )
+    except Exception:
+        pass
     return rep
 
 
@@ -2923,6 +2938,10 @@ async def paper_arm_trigger(request: Request) -> JSONResponse:
             invalidation_price=float(body["invalidation_price"]),
             sl=float(body["sl_price"]),
             tp=float(body["tp_price"]),
+            tp1=float(body["tp1_price"]) if body.get("tp1_price") else None,
+            tp2=float(body["tp2_price"]) if body.get("tp2_price") else None,
+            tp3=float(body["tp3_price"]) if body.get("tp3_price") else None,
+            tp4=float(body["tp4_price"]) if body.get("tp4_price") else None,
             rr_ratio=float(body.get("rr_ratio") or 1.5),
             expiry_hours=float(body.get("entry_expiry_hours") or 36.0),
             notional=float(body["notional"]) if body.get("notional") else None,
@@ -2943,6 +2962,20 @@ async def paper_cancel_trigger(request: Request) -> JSONResponse:
         return JSONResponse(res, status_code=200 if res.get("ok") else 400)
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
+@app.get("/api/orderflow/{symbol}")
+def orderflow_endpoint(symbol: str, limit: int = 96) -> JSONResponse:
+    """Real Volumetric Order Flow, Footprint ladder, Bookmap heatmap & Malaysian SNR."""
+    sym = (symbol or "BTC").upper().replace("USDT", "")
+    if sym not in SYMBOLS:
+        return JSONResponse({"ok": False, "error": f"unknown asset {sym!r}"}, status_code=400)
+    from . import orderflow_engine as _ofe
+    try:
+        bk = getattr(engine.feed, "book", None)
+        return JSONResponse(_ofe.orderflow_snapshot(sym, book_obj=bk, bar_limit=max(24, min(240, int(limit)))))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
 @app.get("/api/hedge/sources")
@@ -3023,9 +3056,23 @@ def hedgefund_suite_endpoint(symbol: str) -> JSONResponse:
                     fut = {**(_snap_f), **{k: v for k, v in (fut or {}).items() if v is not None}}
             except Exception:
                 pass
+        _tb_vols = None
+        try:
+            from . import orderflow_engine as _ofe_hf
+            _lb = _ofe_hf._load_lake_delta_bars(sym, limit=360)
+            if len(_lb) >= 60:
+                opens = [x["o"] for x in _lb]
+                highs = [x["h"] for x in _lb]
+                lows = [x["l"] for x in _lb]
+                closes = [x["c"] for x in _lb]
+                volumes = [x["v"] for x in _lb]
+                _tb_vols = [x["buy_vol"] for x in _lb]
+        except Exception:
+            _tb_vols = None
         return JSONResponse(_hf.compute_hedgefund_suite(
             symbol=sym, opens=opens, highs=highs, lows=lows,
-            closes=closes, volumes=volumes, futures_metrics=fut, book_state=book_st,
+            closes=closes, volumes=volumes, taker_buy_vols=_tb_vols,
+            futures_metrics=fut, book_state=book_st,
         ))
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
@@ -3103,11 +3150,24 @@ def emotion_v2_endpoint(symbol: str, tf: str = "tf1") -> JSONResponse:
                     fut = {**(_snap_e), **{k: v for k, v in (fut or {}).items() if v is not None}}
             except Exception:
                 pass
+        _tb_e = None
+        try:
+            from . import orderflow_engine as _ofe_em
+            _lbe = _ofe_em._load_lake_delta_bars(sym, limit=360)
+            if len(_lbe) >= 60:
+                opens = [x["o"] for x in _lbe]
+                highs = [x["h"] for x in _lbe]
+                lows = [x["l"] for x in _lbe]
+                closes = [x["c"] for x in _lbe]
+                volumes = [x["v"] for x in _lbe]
+                _tb_e = [x["buy_vol"] for x in _lbe]
+        except Exception:
+            _tb_e = None
         main_snap = _ev2.compute_emotion_v2(
             symbol=sym, tf=tf_k,
             opens=opens, highs=highs, lows=lows, closes=closes, volumes=volumes,
             futures_metrics=fut, book_state=book_st, news_state=news_st,
-            peer_returns=peer_rets,
+            peer_returns=peer_rets, taker_buy_vols=_tb_e,
         )
         mtf = {}
         for t in TF_ORDER:
@@ -3115,7 +3175,7 @@ def emotion_v2_endpoint(symbol: str, tf: str = "tf1") -> JSONResponse:
                 symbol=sym, tf=t,
                 opens=opens, highs=highs, lows=lows, closes=closes, volumes=volumes,
                 futures_metrics=fut, book_state=book_st, news_state=news_st,
-                peer_returns=peer_rets,
+                peer_returns=peer_rets, taker_buy_vols=_tb_e,
             )
             mtf[t] = {
                 "emotion_composite": s_t["emotion_composite"],
