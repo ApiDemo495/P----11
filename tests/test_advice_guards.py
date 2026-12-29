@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import inspect
 import json
-import os
 import time
 
 
@@ -279,47 +278,6 @@ def test_hindsight_min_decided_wording():
             assert "hits" in entry and "multiplier" in entry
 
 
-# ── §7 genesis: lifecycle, OOS rules, endpoints ────────────────────────
-def test_genesis_lifecycle_and_endpoints():
-    from app.genesis import (
-        ACTIVE_CAP,
-        DOMAINS,
-        GenesisLayer,
-        build_features,
-        fitness,
-    )
-    assert len(DOMAINS) == 10, "ten mathematical domains required"
-    # seven metrics present
-    m = fitness([0.2, -0.1, 0.3, -0.2, 0.1, -0.4, 0.2, -0.1],
-                [1, -1, 1, -1, 1, -1, -1, 1], {}, 12.5)
-    for k in ("hit_rate", "ic", "stability", "turnover", "max_corr",
-              "latency_us", "n"):
-        assert k in m, k
-    # pool -> probation -> active with admission rules, cap enforced
-    import tempfile
-    with tempfile.TemporaryDirectory() as td:
-        g = GenesisLayer(path=os.path.join(td, "g.json"))
-        feats = build_features([100 + i * 0.5 for i in range(40)],
-                               [10.0] * 40)
-        g.generation_pass(feats)
-        assert len(g.formulas) == 10
-        ids = list(g.formulas.keys())
-        for i in range(30):
-            vals = {fid: (0.3 if (i + hash(fid)) % 2 == 0 else -0.3)
-                    for fid in ids}
-            g.score_walk_forward(vals, move=0.01 if i % 2 == 0 else -0.01)
-        states = {e["state"] for e in g.formulas.values()}
-        assert states & {"probation", "active"}, states
-        n_active = sum(1 for e in g.formulas.values() if e["state"] == "active")
-        assert n_active <= ACTIVE_CAP
-        # endpoints exist
-        from app.main import app
-        routes = {getattr(r, "path", "") for r in app.routes}
-        for p in ("/api/genesis/status", "/api/genesis/formulas",
-                  "/api/genesis/domains"):
-            assert p in routes
-
-
 def test_8_6_learners_present():
     from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine()
@@ -415,13 +373,11 @@ def test_vault_saves_real_state():
     assert callable(getattr(eng.cci, "save", None))
     assert callable(getattr(eng.physics, "save", None))
     assert callable(getattr(eng.forward, "save", None))
-    assert callable(getattr(eng.genesis, "save", None))
     # they actually write without raising
     eng.learning.save(eng)
     eng.cci.save()
     eng.physics.save()
     eng.forward.save()
-    eng.genesis.save()
 
 
 def test_flat_analysis_survives_having_no_levels():

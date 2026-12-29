@@ -4602,45 +4602,6 @@ async function loadFormulas() {
           <div class="hint">Forward P(up) is a walked-forward frequency from this ledger. n≥30 in the exact reading bucket → plain %; below that the reading is POOLED with neighbouring buckets (±0.5 then ±1.0) and marked, and if the whole table is still thin the cell shows a Laplace-smoothed (up+1)/(n+2) frequency tagged <b>thin</b> — never an unexplained dash. Cells with no live-settled rows fall back to grading buckets seeded from the hydrated 1h cache, tagged <b>replay-seeded</b> (separate rows — never mixed into live-settled counts). Current value beside it: superposition (§2.8).</div>`;
       }
     } catch (e) { console.warn("forward/flat:", e); }
-    // §7 genesis: pool counts, next generation, top formula + 7 metrics
-    try {
-      const [gs, gf] = await Promise.all([
-        api("/api/genesis/status"), api("/api/genesis/formulas"),
-      ]);
-      const ge = $("#fl-genesis");
-      if (ge) {
-        const st = gs.states || {};
-        const rows = (gf.formulas || []).slice(0, 6);
-        ge.innerHTML = `<div class="kv-row">
-          <div class="kv"><span>pool</span><b>${gs.pool}</b></div>
-          <div class="kv"><span>states</span><b>${Object.entries(st).map(([k, v]) => `${k} ${v}`).join(" · ") || "empty"}</b></div>
-          <div class="kv"><span>next generation</span><b>in ${gs.next_generation_in_s}s</b></div>
-          <div class="kv"><span>passes</span><b>${gs.generation_count}</b></div>
-        </div>
-        <table class="tbl" style="margin-top:6px">
-          <thead><tr><th>ID</th><th>DOMAIN</th><th>STATE</th><th>HIT</th><th>IC</th><th>STAB</th><th>TURN</th><th>max|ρ|</th><th>µs</th><th>n</th></tr></thead>
-          <tbody>${rows.map(f => (f.metrics.skipped
-            ? `<tr><td>${esc(f.id.split(":")[1] || f.id)}</td>
-                <td>${esc(f.domain_name)}</td><td>${f.state}</td>
-                <td colspan="7" class="dim">OOS walk skipped — ${esc(f.metrics.skipped)} (n=0)</td></tr>`
-            : `<tr class="${f.state === "retired" ? "acc-dn" : ""}">
-            <td title="${esc(f.definition)}">${esc(f.id.split(":")[1] || f.id)}</td>
-            <td>${esc(f.domain_name)}</td><td>${f.state}</td>
-            <td>${f.metrics.hit_rate ?? "—"}</td><td>${f.metrics.ic ?? "—"}</td>
-            <td>${f.metrics.stability ?? "—"}</td><td>${f.metrics.turnover ?? "—"}</td>
-            <td>${f.metrics.max_corr ?? "—"}</td><td>${f.metrics.latency_us ?? "—"}</td>
-            <td>${f.metrics.n ?? 0}</td></tr>`)
-            + (f.autopsy ? `<tr><td colspan="10" class="dim">🩺 ${esc(f.autopsy)}</td></tr>` : "")).join("")}</tbody>
-        </table>
-        <div class="hint">${esc(gs.rules || "")}</div>`;
-      }
-    } catch (e) {
-      // issue 7: never leave the panel on "loading…" — show the error
-      // and a retry link instead (console.warn alone was invisible)
-      console.warn("genesis:", e);
-      const ge = $("#fl-genesis");
-      if (ge) ge.innerHTML = `<div class="dim pad">genesis status unavailable: ${esc(e.message)} — <a href="#" onclick="loadFormulas();return false">retry</a></div>`;
-    }
     // live series rings: backfill from the GRC history, then every
     // snapshot pushes the current raw — charts read a LONG, live series
     // instead of6 stale points (old-app style jagged tiles)
@@ -7725,13 +7686,27 @@ function renderPaTop7(r) {
   // Dedupe: same structure on several bars produced identical cards.
   // Key on name+direction+level, never the live distance (it moves each tick).
   const seen = new Set();
+  const isFvg = (e) => /fvg|fair value gap|imbalance/i.test(`${e.pattern || ""} ${e.kind || ""} ${e.type || ""}`);
+  const fvgRanges = [];
+  const fvgDirCnt = { up: 0, dn: 0, flat: 0 };
   const uniq = [...verified.sort(byProx), ...forming.sort(byProx)].filter(e => {
+    if (e.mitigated === true) return false;
     const t = Number(e.required_trigger_price), z = Array.isArray(e.zone) ? e.zone : null;
+    const dr = (e.direction || 0) > 0 ? "up" : (e.direction || 0) < 0 ? "dn" : "flat";
+    if (isFvg(e)) {
+      if (fvgDirCnt[dr] >= 1) return false;
+      if (z && z.length >= 2) {
+        const lo = Math.min(Number(z[0]), Number(z[1]));
+        const hi = Math.max(Number(z[0]), Number(z[1]));
+        if (hi > lo && fvgRanges.some(([a, b]) => lo <= b && hi >= a)) return false;
+        if (hi > lo) fvgRanges.push([lo, hi]);
+      }
+      fvgDirCnt[dr] += 1;
+    }
     const lvl = t > 0 ? t.toFixed(2) : (z && z[0] > 0 && z[1] > 0)
       ? `${Number(z[0]).toFixed(2)}-${Number(z[1]).toFixed(2)}`
       : Number(e.level || 0).toFixed(2);
     const nm = String(e.pattern || e.detail || e.type || "").trim().toLowerCase();
-    const dr = (e.direction || 0) > 0 ? "up" : (e.direction || 0) < 0 ? "dn" : "flat";
     const k = `${nm}|${dr}|${lvl}`;
     if (seen.has(k)) return false;
     seen.add(k);
@@ -9203,10 +9178,6 @@ async function loadHydratedBacktest() {
     const adv = d.advanced_scoreboard || {};
     const chips = Object.entries(adv).map(([k, v]) =>
       `<span class="kv"><span>${esc(k)}</span><b>${v.hit_rate != null ? (v.hit_rate * 100).toFixed(1) + "%" : "—"} (n=${v.n})</b></span>`);
-    const g = d.genesis_walkforward || {};
-    if (g.scored != null) {
-      chips.push(`<span class="kv"><span>genesis</span><b>${g.promoted || 0}/${g.scored} promoted</b></span>`);
-    }
     el.innerHTML = chips.join("") || `<span class="dim">no graded rows</span>`;
   } catch (e) {
     el.innerHTML = `<span class="dim">backtest endpoint unavailable (${esc(e.message)})</span>`;

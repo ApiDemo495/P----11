@@ -340,33 +340,49 @@ def canonical_cell_metrics(self, symbol: str, tf: str) -> dict:
     Ensures Dashboard periodic card, locked ANALYSE card, MIND, and Explain
     never disagree on confidence, calibrated WR, entry, TP, SL, or ratio.
     """
+    def _num(v):
+        if isinstance(v, dict):
+            for k in ("p", "p_correct", "value", "wr", "rate"):
+                if k in v:
+                    v = v[k]
+                    break
+            else:
+                return None
+        try:
+            f = float(v)
+            return f if f == f else None
+        except (TypeError, ValueError):
+            return None
+
     last = self.last_result.get((symbol, tf)) or {}
     disp = self.display_systems.get((symbol, tf)) or {}
     cyc = self.cycles.get((symbol, tf))
     lock_snap = last.get("lock_snapshot") or disp.get("lock_snapshot") or {}
-    pl = (dict(cyc.prediction_lock) if (cyc is not None and cyc.prediction_lock) else {}) or last.get("prediction_lock") or disp.get("prediction_lock") or {}
+    pl = (dict(getattr(cyc, "prediction_lock", None) or {}) if cyc is not None else {}) or last.get("prediction_lock") or disp.get("prediction_lock") or {}
     src = last if last else disp
-    conf = (lock_snap.get("confidence") if lock_snap.get("confidence") is not None
-            else (src.get("confidence") if src.get("confidence") is not None else disp.get("confidence")))
-    cal_wr = (lock_snap.get("p_correct") if lock_snap.get("p_correct") is not None
-              else (src.get("p_correct") if src.get("p_correct") is not None
-                    else (src.get("calib_iso") if src.get("calib_iso") is not None else disp.get("p_correct"))))
-    entry = lock_snap.get("entry") or pl.get("entry") or (cyc.entry if cyc is not None else None) or src.get("entry")
-    sl = lock_snap.get("sl") or pl.get("sl") or (cyc.sl if cyc is not None else None) or src.get("sl")
-    tp = lock_snap.get("tp4") or lock_snap.get("tp") or pl.get("tp4") or pl.get("tp") or (cyc.tp if cyc is not None else None)
-    ratio = lock_snap.get("contract_ratio") or lock_snap.get("ratio") or (cyc.ratio if cyc is not None else None) or src.get("ratio")
-    if ratio is None and entry and sl and tp and abs(float(entry) - float(sl)) > 1e-12:
-        ratio = round(abs(float(tp) - float(entry)) / abs(float(entry) - float(sl)), 2)
+    conf = (_num(lock_snap.get("confidence"))
+            if _num(lock_snap.get("confidence")) is not None
+            else (_num(src.get("confidence")) if _num(src.get("confidence")) is not None else _num(disp.get("confidence"))))
+    cal_wr = (_num(lock_snap.get("p_correct"))
+              if _num(lock_snap.get("p_correct")) is not None
+              else (_num(src.get("p_correct")) if _num(src.get("p_correct")) is not None
+                    else (_num(src.get("calib_iso")) if _num(src.get("calib_iso")) is not None else _num(disp.get("p_correct")))))
+    entry = _num(lock_snap.get("entry")) or _num(pl.get("entry")) or _num(getattr(cyc, "entry", None)) or _num(src.get("entry"))
+    sl = _num(lock_snap.get("sl")) or _num(pl.get("sl")) or _num(getattr(cyc, "sl", None)) or _num(src.get("sl"))
+    tp = _num(lock_snap.get("tp4")) or _num(lock_snap.get("tp")) or _num(pl.get("tp4")) or _num(pl.get("tp")) or _num(getattr(cyc, "tp", None))
+    ratio = _num(lock_snap.get("contract_ratio")) or _num(lock_snap.get("ratio")) or _num(getattr(cyc, "ratio", None)) or _num(src.get("ratio"))
+    if ratio is None and entry and sl and tp and abs(entry - sl) > 1e-12:
+        ratio = round(abs(tp - entry) / abs(entry - sl), 2)
     return {
         "symbol": symbol,
         "tf": tf,
-        "confidence": round(float(conf), 4) if conf is not None else None,
-        "calibrated_wr": round(float(cal_wr), 4) if cal_wr is not None else None,
-        "entry": float(entry) if entry is not None else None,
-        "tp": float(tp) if tp is not None else None,
-        "sl": float(sl) if sl is not None else None,
-        "ratio": round(float(ratio), 2) if ratio is not None else None,
-        "verdict": (cyc.verdict if (cyc is not None and cyc.verdict) else src.get("verdict")),
+        "confidence": round(conf, 4) if conf is not None else None,
+        "calibrated_wr": round(cal_wr, 4) if cal_wr is not None else None,
+        "entry": entry,
+        "tp": tp,
+        "sl": sl,
+        "ratio": round(ratio, 2) if ratio is not None else None,
+        "verdict": (getattr(cyc, "verdict", None) if (cyc is not None and getattr(cyc, "verdict", None)) else src.get("verdict")),
         "source": "lock_snapshot" if lock_snap else ("last_result" if last else "display_systems"),
     }
 

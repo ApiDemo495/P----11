@@ -86,11 +86,11 @@ code { font-family: var(--mono); background: var(--panel2); padding: 1px 5px; bo
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; }
 /* issue 10: dynamic panels that never received data must not reserve a
    blank block — collapse them (and their headers) instead */
-#fl-genesis:empty, #fl-forward:empty, #fl-ticker:empty, #fl-flat:empty,
+#fl-forward:empty, #fl-ticker:empty, #fl-flat:empty,
 #hs-days:empty, #hs-leader:empty, #hs-detail:empty, #hs-calib:empty,
 #hs-advanced:empty, #an-stages:empty, #rl-panel:empty,
 #br-verify:empty, #seed-banner:empty { display: none; }
-.panel-h:has(+ #fl-genesis:empty), .panel-h:has(+ #fl-ticker:empty) {
+.panel-h:has(+ #fl-ticker:empty) {
   display: none;
 }
 .panel-h { font-size: 11.5px; letter-spacing: 1.2px; text-transform: uppercase; color: var(--dim); margin-bottom: 8px; display: flex; justify-content: space-between; }
@@ -126,7 +126,7 @@ code { font-family: var(--mono); background: var(--panel2); padding: 1px 5px; bo
    width300px → chart went out of the screen on mobile) */
 .spark { display: block; width: 100%; max-width: 100%; height: 46px; }
 /* wide tables scroll INSIDE their panel instead of stretching the page */
-#fl-forward, #fl-genesis, #ph-mech{ overflow-x: auto; }
+#fl-forward, #ph-mech{ overflow-x: auto; }
 .card h4 { font: 600 11px/1 var(--mono); letter-spacing: 1px; color: var(--gold); margin-bottom: 8px; display: flex; justify-content: space-between; }
 .card .logic { font-size: 11.5px; color: var(--dim); line-height: 1.45; margin-top: 6px; }
 

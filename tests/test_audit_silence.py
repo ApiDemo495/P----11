@@ -142,7 +142,7 @@ def test_guard_counts_repeated_failures_in_one_site():
 def test_settle_learners_are_counted_not_silently_passed():
     """The three learning calls in _settle_and_lock were bare `pass`."""
     src = (ROOT / "app" / "engine.py").read_text()
-    for site in ("settle.meta_learn", "settle.genesis_score",
+    for site in ("settle.meta_learn",
                  "settle.forward_record"):
         assert 'guard("%s")' % site in src, site
 
@@ -160,42 +160,6 @@ def test_deep_audit_never_probes_side_effecting_functions():
     assert audit._SIDE_EFFECT.search("download_gguf")
     assert audit._SIDE_EFFECT.search("ensure_model")
     assert not audit._SIDE_EFFECT.search("kyle_lambda")
-
-
-# ─────────────── 5. no future bars in the d08 smoothing ──────────────────
-def test_d08_smoothing_is_causal():
-    """`np.convolve(..., 'same')` is centred: the score of a window ending
-    at t moved when only a LATER bar changed, which is a look-ahead leak."""
-    import numpy as np
-    from app.genesis import _d08_category
-
-    _ = _d08_category({})[0][1]
-    rs = np.random.RandomState(3)
-    x = rs.randn(20)
-    later = x.copy()
-    later[10] += 1000.0
-
-    # a leak-free score must be identical up to the bar that changed
-    # reproduce the internal smoothing the feature uses
-    src = (ROOT / "app" / "genesis.py").read_text()
-    block = src.split("def _d08_category")[1][:1600]
-    # comments explain the bug; they are not the bug. Strip them or this
-    # assertion matches its own explanation (a trap already hit once).
-    code = "\n".join(ln.split("#", 1)[0] for ln in block.splitlines())
-    assert 'mode="same"' not in code, "centred convolution is back in d08"
-    assert 'np.convolve(x, k, mode="full")[:x.size]' in code
-
-
-def test_d08_score_is_stable_against_appended_bars():
-    """Appending bars after the window must not rewrite the score of the
-    window, beyond the documented window length."""
-    import numpy as np
-    from app.genesis import _d08_category
-    fn = _d08_category({})[0][1]
-    rs = np.random.RandomState(5)
-    r = rs.randn(32)
-    assert fn({"returns": r}) == fn({"returns": r})
-    assert -1.0 <= fn({"returns": r}) <= 1.0
 
 
 # ───────────────── 6. multiple-testing correction actually corrects ───────

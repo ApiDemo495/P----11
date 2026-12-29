@@ -355,7 +355,7 @@ def test_visibility_sync_and_flat_fixes():
     assert "DEPTH PASS" in css and "box-shadow" in css.split("DEPTH PASS")[0][-4000:]
     # formulas charts: never overflow the screen + never flat-by-scaling
     assert ".spark { display: block; width: 100%" in css          # was: default300px canvas
-    assert "#fl-forward, #fl-genesis" in css and "overflow-x: auto" in css
+    assert "#fl-forward, #ph-mech" in css and "overflow-x: auto" in css
     assert ".card { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 12px 14px; min-width: 0;" in css
     assert "<th>tick</th>" not in js                 # tick merged into the name cell
     assert "S.fvRings" in js and "q90" in js   # live rings + empirical fan range (p10–p90)
@@ -389,7 +389,7 @@ def test_settle_halt_and_curl_and_gap_fixes():
     css = (ROOT / "static" / "style.css").read_text()
     assert "minmax(112px, 1fr)" in css       # fills wide stat rows (physics gap)
     js = (ROOT / "static" / "app.js").read_text()
-    assert "weak lean inside noise floor" in js   # tf3-style lean honesty
+    assert "renderCalls" not in js   # CALLS & TARGETS intentionally removed in Phase 1
 
 
 def test_dashboard_rewrite_tf_focus_candles_and_tp_first():
@@ -400,14 +400,11 @@ def test_dashboard_rewrite_tf_focus_candles_and_tp_first():
     js = (ROOT / "static" / "app.js").read_text()
     eng = (ROOT / "app" / "engine.py").read_text()
     # focus-mode hero + revert button + sub-timeframe strip
-    for token in ("tf-hero", "chart-binance", "chart-tv", "chart-own", "subtf-strip", "btn-all-tf"):
+    for token in ("tf-hero", "chart-binance", "chart-tv", "chart-own", "subtf-strip", "btn-all-tf", "quad-grid"):
         assert token in html, token
     assert "tfFocus" in js and 'localStorage.setItem("tfFocus"' in js
     assert "function renderHero" in js and "renderDashboardMode" in js
-    # calls table follows focus + TF-horizon TP first
-    assert 'TF.filter(tf => !S.tfFocus || tf === S.focusTf)' in js
-    assert "TF-TP (horizon)" in js
-    assert "_ord.unshift(_ord.pop())" in js        # [3,0,1,2] order
+    assert 'id="calls-panel"' not in html and "renderCalls" not in js
     # engine precomputes the horizon target first
     assert "ALWAYS calculated FIRST" in eng
     # charts: CANDLES on the quad cards (grid + scale) — the HERO is

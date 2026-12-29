@@ -187,9 +187,7 @@ def _direction_ladder(self, symbol: str, tf: str, score: float,
              for c in (comps or []) if c.get("id") is not None})
     except Exception:
         _fwd_c = {"side": 0, "edge": 0.0}
-    # window-formula lean (non-directional components excluded) +
-    # the genesis fusion vote, which earns its weight from its own
-    # active-set record
+    # window-formula lean (non-directional components excluded)
     _lean_c = 0.0
     for c in comps or []:
         try:
@@ -198,16 +196,6 @@ def _direction_ladder(self, symbol: str, tf: str, score: float,
             _lean_c += float(c.get("contribution") or 0.0)
         except (TypeError, ValueError):
             continue
-    try:
-        self.genesis.vote()
-        _g_vals = self._genesis_values.get((symbol, tf)) or {}
-        _gscore = self.genesis.live_score(_g_vals)
-        _g_term = float(_gscore.get("score") or 0.0) * float(
-            _gscore.get("weight") or 0.0)
-        if _g_term:
-            _lean_c += _g_term
-    except Exception:
-        pass
     try:
         _cl_l = list(self.feed.state(symbol).closes or [])
         _last_l = (1 if _cl_l[-1] >= _cl_l[-2] else -1) \

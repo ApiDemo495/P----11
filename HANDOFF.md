@@ -79,3 +79,6 @@ Editable from **Settings → EXECUTION VENUE PROFILE** and `GET /api/venue-profi
 - `POST /api/paper/arm-trigger` / `POST /api/paper/cancel-trigger` — Manual-first (opt-in auto-arm OFF by default) SQLite WAL pending trigger lifecycle
 - `GET /api/venue-profiles?equity=10` / `PUT /api/venue-profiles/active` — Pluggable venue switching & `$10` eligibility badges
 - `GET /api/profit-engines` / `GET /api/profit-engines/block-check` — `126dd77` baseline snapshots
+
+## Removed Components
+- **Genesis Engine (removed completely in Phase 3):** Deleted `app/genesis.py` and `data/genesis.json`; removed all hooks from `app/engine.py`, `app/engine_tiers.py`, `app/main.py` (`/api/genesis/*` returns HTTP 404), and `app/report_export.py`; removed `#fl-genesis` UI/JS/CSS from `static/index.html`, `static/app.js` (`?v=r67`), and `static/style.css`. All 10 Genesis domains failed strict `2024–2025` IS + blind `2026` promotion gates (`HIT>=52%, IC>0.015, max|rho|<0.60, EV>0`). Learner-fanout tests, Selective Trigger Engine, VenueProfile system, and formulas F01–F44 are preserved intact.

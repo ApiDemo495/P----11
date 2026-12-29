@@ -29,7 +29,6 @@ from typing import Any
 
 import numpy as np
 
-from . import genesis as genesis_mod
 from . import loadgov as _gov
 from .bgn import BgnSynchronizer
 from .brain import BrainSystem
@@ -745,9 +744,6 @@ class PredictionEngine:
         # forward expectancy tables + flat watch (advice §2.7 / §2.9)
         self.forward = ForwardTables()
         self.meta = MetaCombiner()          # §8.4 meta-combiner + §8.5 ledger
-        # §7 genesis: generated formulas under a hard fitness regime
-        self.genesis = genesis_mod.GenesisLayer()
-        self._genesis_values: dict[tuple[str, str], dict[str, float]] = {}
         # §11.2 agent call discipline: one call per window + hard deadline
         # (lead ≈ agent_timeout + 1.5s + formula pass, ≤2% of W → 20s at 22m)
         self._agent_cache: dict = {}
@@ -927,7 +923,6 @@ class PredictionEngine:
     # lifecycle
     # ==================================================================
     async def start(self) -> None:
-        self.genesis.start_worker()
         self.cci.load()
         # brain.md B-11: never block first prediction — load the cached
         # connectome now or build it in the background (absent until then)
@@ -951,7 +946,6 @@ class PredictionEngine:
         self._tasks.append(asyncio.create_task(self._tick_loop()))
 
     async def stop(self) -> None:
-        self.genesis.stop()
         self._stop.set()
         for t in self._tasks:
             t.cancel()
@@ -1060,15 +1054,6 @@ class PredictionEngine:
             self.last_traces[(symbol, tf)] = _traces
             if _anoms:
                 self.auditor.report_anomalies(symbol, tf, _anoms, raws[tf])
-            # §7 genesis: evaluate admitted candidates on this window
-            # (features from the same tape — one shared feature build)
-            _gfeat = genesis_mod.build_features(ctx.P, ctx.V)
-            # Candidate/probation formulas must be frozen at lock time too;
-            # otherwise they never receive walk-forward samples and can
-            # never reach the active lifecycle state.
-            _gids = self.genesis.walk_forward_ids()
-            self._genesis_values[(symbol, tf)] = \
-                genesis_mod.evaluate_active(_gfeat, _gids)
 
         # 2) Bgn synchronization of every registered formula across timeframes
         adj: dict[str, dict[int, float]] = {tf: {} for tf in TF_ORDER}
@@ -2973,13 +2958,6 @@ class PredictionEngine:
                         "coverage": (round(_cf["hits"] / _cf["n"], 3)
                                      if _cf.get("n") else None),
                         "target_coverage": 0.8}
-                try:
-                    _gv = self.genesis.live_score(
-                        self._genesis_values.get((symbol, tf)) or {})
-                    results[tf]["genesis"] = _gv
-                except Exception:
-                    results[tf]["genesis"] = {"score": 0.0, "weight": 0.0,
-                                              "n_active": 0}
 
                 # ── WHY THIS DICT IS NO LONGER A HAND-WRITTEN WHITELIST ──
                 # A whitelist that is maintained by hand next to a producer
@@ -3076,7 +3054,6 @@ class PredictionEngine:
                         .get("mode_share"),
                         "conformal": results[tf].get("conformal"),
                     },
-                    "genesis": dict(results[tf].get("genesis") or {}),
                     "learners": dict(results[tf].get("learners") or {}),
                     "brain": brain_consensus,
                     "emotion": {
@@ -3418,9 +3395,21 @@ class PredictionEngine:
     # visualization data (Section 9)
     # ==================================================================
     def _corelation_dict(self, symbol: str, tf: str) -> dict:
-        """System Co-relation network: pairwise correlation of every major
-        subsystem's output over the last 50 GRCs (green = positive,
-        red = negative; thickness is drawn client-side from |corr|)."""
+        """System Co-relation network: shared Pearson + Spearman matrix across
+        subsystem series. Uses live 50-GRC rings once populated (>=3 samples),
+        warm-seeded from real lake.db 1h bars when cold so edges never render 0."""
+        def _rank(vs: list[float]) -> list[float]:
+            order = sorted(range(len(vs)), key=lambda i: vs[i])
+            rk = [0.0] * len(vs)
+            for pos, idx in enumerate(order):
+                rk[idx] = float(pos)
+            return rk
+
+        def _spearman(xs: list[float], ys: list[float]) -> float:
+            if len(xs) < 3 or len(ys) < 3:
+                return 0.0
+            return _pearson(_rank(xs), _rank(ys))
+
         def series(name: str) -> list[float]:
             return list(self.hist.ring(self.hist.tf_key(symbol, tf, name), 50))
 
@@ -3430,17 +3419,72 @@ class PredictionEngine:
             "EMOTION": series("corr_em"), "PHYSICS": series("corr_ph"),
             "CORE": series("corr_cci"),
         }
+        source = "live_50grc"
+        n_live = max((len(v) for v in local.values()), default=0)
+        if n_live < 3:
+            # Warm-seed causal proxy series from real lake.db 1h OHLCV (never fake)
+            try:
+                import sqlite3 as _sq
+                from pathlib import Path as _P
+                _db = _P(__file__).resolve().parents[1] / "data" / "market_store" / "lake.db"
+                _sym_pair = f"{symbol.upper()}USDT"
+                _mkt = "spot" if symbol.upper() == "PAXG" else "futures_um"
+                if _db.exists():
+                    _con = _sq.connect(str(_db))
+                    try:
+                        _rows = list(reversed(_con.execute(
+                            "SELECT close, high, low, volume, taker_buy_base FROM bars "
+                            "WHERE symbol=? AND market=? AND interval='1h' "
+                            "ORDER BY open_time_ms DESC LIMIT 90",
+                            (_sym_pair, _mkt),
+                        ).fetchall()))
+                    finally:
+                        _con.close()
+                    if len(_rows) >= 60:
+                        _c = [float(r[0]) for r in _rows]
+                        _h = [float(r[1]) for r in _rows]
+                        _l = [float(r[2]) for r in _rows]
+                        _v = [float(r[3]) for r in _rows]
+                        _tb = [float(r[4] or 0.0) for r in _rows]
+                        _ret = [(_c[i] / _c[i - 1] - 1.0) if _c[i - 1] > 0 else 0.0 for i in range(1, len(_c))]
+                        _m5 = [(_c[i] / _c[i - 5] - 1.0) if _c[i - 5] > 0 else 0.0 for i in range(5, len(_c))]
+                        _m12 = [(_c[i] / _c[i - 12] - 1.0) if _c[i - 12] > 0 else 0.0 for i in range(12, len(_c))]
+                        _rng = [(_h[i] - _l[i]) / _c[i] if _c[i] > 0 else 0.0 for i in range(1, len(_c))]
+                        _ofi = [((2.0 * _tb[i] - _v[i]) / _v[i]) if _v[i] > 0 else 0.0 for i in range(1, len(_c))]
+                        _vol = [_v[i] / max(1e-9, sum(_v[max(0, i - 12):i]) / max(1, min(12, i))) for i in range(1, len(_c))]
+                        _k = 50
+                        local = {
+                            "DB-1": _ret[-_k:],
+                            "DB-2": _m5[-_k:],
+                            "DB-3": _m12[-_k:],
+                            "DB-4": _ofi[-_k:],
+                            "EMOTION": _rng[-_k:],
+                            "PHYSICS": _vol[-_k:],
+                            "CORE": [(_m5[-_k + i] + _ofi[-_k + i]) * 0.5 for i in range(_k)],
+                        }
+                        source = "lake_warm_seed"
+            except Exception:
+                pass
         edges: list[dict] = []
+        redundant: list[dict] = []
         keys = list(local)
+        max_n = 0
         for i in range(len(keys)):
             for j in range(i + 1, len(keys)):
                 a, b = keys[i], keys[j]
                 xs, ys = local[a], local[b]
                 n = min(len(xs), len(ys))
                 if n >= 3:
+                    max_n = max(max_n, n)
                     corr = _pearson(xs[-n:], ys[-n:])
-                    edges.append({"a": a, "b": b, "corr": round(corr, 4)})
+                    sp = _spearman(xs[-n:], ys[-n:])
+                    edges.append({"a": a, "b": b, "corr": round(corr, 4), "spearman": round(sp, 4), "n": n})
+                    if abs(corr) >= 0.70:
+                        redundant.append({"a": a, "b": b, "rho": round(corr, 4)})
         return {
+            "source": source,
+            "n": max_n,
+            "redundant_pairs": redundant,
             "nodes": [
                 {"id": "DB-1", "kind": "brain"}, {"id": "DB-2", "kind": "brain"},
                 {"id": "DB-3", "kind": "brain"}, {"id": "DB-4", "kind": "brain"},
@@ -6536,16 +6580,6 @@ class PredictionEngine:
                                             price, record_id=_record_id)
                 except Exception:
                     pass
-            # §7 genesis: score the admitted set walk-forward on the
-            # settled move (never in-sample)
-            if prev.get("genesis_values"):
-                try:
-                    with guard("settle.genesis_score"):
-                        self.genesis.score_walk_forward(
-                            prev["genesis_values"],
-                            price - float(prev.get("price") or 0.0))
-                except Exception:
-                    pass
             # meta-combiner + evidence ledger: settle the previous lock's
             # frozen subsystem inputs (advice §8.4/§8.5)
             if prev.get("inputs"):
@@ -6622,7 +6656,6 @@ class PredictionEngine:
             "relocks": 0, "relock_at": None,
             "fv": fv,
             "inputs": inputs,
-            "genesis_values": dict(self._genesis_values.get((symbol, tf)) or {}),
         }
         # calibration: remember this window's confidence for the settle
         # pass at the NEXT boundary (paired with the realised move)
@@ -8108,21 +8141,6 @@ class PredictionEngine:
                     self.heal()
             except Exception:
                 pass
-            # GENESIS PERIODIC WALK-FORWARD (Part-5): re-score the pool on
-            # the kline cache every 30 min — promote/retire hot-swap into
-            # the live formula set (the boot pass covers the first run;
-            # pytest skips it like the boot pass does).
-            if (not os.environ.get("PYTEST_CURRENT_TEST")
-                    and now - float(getattr(self, "_last_genesis_wf", 0.0))
-                    >= 1800.0):
-                self._last_genesis_wf = now
-                try:
-                    for _gs in SYMBOL_ORDER:
-                        self.genesis.evaluate_pool_walkforward(
-                            self._bars_1m(_gs))
-                    self.genesis.save()
-                except Exception:
-                    log.exception("periodic genesis walkforward failed")
             await self.tick_settle(now)
     # ==================================================================
     # manual override (per timeframe)

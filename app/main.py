@@ -154,7 +154,6 @@ def _vault_save_all() -> None:
     engine.cci.save()
     engine.physics.save()
     engine.forward.save()
-    engine.genesis.save()
     engine.vault_last_write = time.time()
     engine.hindsight()          # reads rings; keeps payload warm
 
@@ -376,23 +375,6 @@ def _spawn_history_seed() -> None:
                 info["why"] = ("rings re-seeded on boot; durable tables "
                                "already fresh")
             engine.seed_info = info
-            # GENESIS WALK-FORWARD AT BOOT (2026-12 order): replay the
-            # kline cache through all 10 domain candidates, promote what
-            # clears the OOS rule, retire net-negative actives. Skipped
-            # under pytest — the suite boots the app many times and the
-            # walkforward itself is pinned by unit tests.
-            if not _os.environ.get("PYTEST_CURRENT_TEST"):
-                try:
-                    for _gsym in SYMBOL_ORDER:
-                        try:
-                            engine.genesis.evaluate_pool_walkforward(
-                                engine._bars_1m(_gsym))
-                        except Exception:
-                            log.exception(
-                                "boot genesis walkforward failed %s", _gsym)
-                    engine.genesis.save()
-                except Exception:
-                    log.exception("boot genesis walkforward failed")
             # REPLAY-SEEDED GRADING BUCKETS (Block-3): seed the FORMULA
             # LAB's tf2–tf5 forward table from the hydrated 1h cache
             # (backtest/cache/*_1h.csv). Tagged replay-seeded and stored
@@ -1675,6 +1657,13 @@ async def news_emergency(payload: dict) -> JSONResponse:
     return JSONResponse(out)
 
 
+@app.get("/api/news/macro-calendar")
+def news_macro_calendar(force: bool = False) -> JSONResponse:
+    """Forex Factory USD High/Medium macro calendar (60m rate limit + 24h cache)."""
+    from . import news_macro as _nm
+    return JSONResponse(_nm.fetch_macro_calendar(force=force))
+
+
 @app.get("/api/news/{symbol}")
 async def news_feed(symbol: str) -> JSONResponse:
     """Section-7 news feed: categories, aggregate, per-TF impacts, items."""
@@ -1712,21 +1701,6 @@ def _candle_history_revision(bars: list[dict], *, mode: str = "",
                          allow_nan=False).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()[:20]
 
-
-@app.get("/api/genesis/walkforward")
-async def genesis_walkforward(symbol: str = "BTC", horizon: int = 22) -> JSONResponse:
-    """guide §3.4 — replay the 1-minute tape through the pool and score it
-    strictly out-of-sample (60 % IS / 40 % OOS)."""
-    if symbol not in SYMBOLS:
-        return JSONResponse({"ok": False, "error": "unknown symbol"},
-                            status_code=400)
-    try:
-        bars = engine._bars_1m(symbol)
-        rep = engine.genesis.evaluate_pool_walkforward(
-            bars, horizon=max(2, min(240, int(horizon))))
-    except Exception as exc:
-        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
-    return JSONResponse({"ok": True, "symbol": symbol, **rep})
 
 
 @app.get("/api/tf-charts")
@@ -2971,13 +2945,6 @@ async def paper_cancel_trigger(request: Request) -> JSONResponse:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
 
-@app.get("/api/news/macro-calendar")
-def news_macro_calendar(force: bool = False) -> JSONResponse:
-    """Forex Factory USD High/Medium macro calendar (45m rate limit + 24h cache)."""
-    from . import news_macro as _nm
-    return JSONResponse(_nm.fetch_macro_calendar(force=force))
-
-
 @app.get("/api/hedge/sources")
 def hedge_sources_endpoint(symbol: str = "BTC", force: bool = False) -> JSONResponse:
     """Pluggable multi-venue hedge sources (Binance lake, Deribit DVOL, Bybit, OKX, DefiLlama, optional CoinGlass)."""
@@ -3516,33 +3483,6 @@ async def analyses_journal(limit: int = 100) -> JSONResponse:
                          "rule": ("every ANALYSE run is appended here — "
                                   "success, duplicate, queue or failure")})
 
-
-@app.get("/api/genesis/status")
-async def genesis_status() -> JSONResponse:
-    """§7 pool counts, next generation time, rules (NumPy only)."""
-    return JSONResponse({"ok": True, **engine.genesis.status(),
-                         "vote": engine.genesis.live_score({})})
-
-
-@app.get("/api/genesis/formulas")
-async def genesis_formulas() -> JSONResponse:
-    """§7 every candidate with its seven metrics + lifecycle state."""
-    return JSONResponse({"ok": True, "formulas": engine.genesis.formulas_payload()})
-
-
-@app.get("/api/genesis/formulas/{fid:path}")
-async def genesis_formula(fid: str) -> JSONResponse:
-    d = engine.genesis.formula_detail(fid)
-    if not d:
-        return JSONResponse({"ok": False, "error": "unknown formula"},
-                            status_code=404)
-    return JSONResponse({"ok": True, "formula": d})
-
-
-@app.get("/api/genesis/domains")
-async def genesis_domains() -> JSONResponse:
-    """§7 the ten domains with the maths of each."""
-    return JSONResponse({"ok": True, "domains": engine.genesis.domains_payload()})
 
 
 @app.get("/api/ops")

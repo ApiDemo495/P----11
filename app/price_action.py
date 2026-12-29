@@ -521,16 +521,23 @@ def swing_matrix(daily: list[dict], intraday: list[dict]) -> dict:
 
 def fib_zones(swing_hi: float, swing_lo: float,
               price: float) -> dict:
-    """Premium / Equilibrium / Discount of the active swing leg."""
+    """Distinct Premium / Equilibrium / Discount zones of the active swing leg."""
     span = swing_hi - swing_lo
     if span <= 0 or price <= 0:
         return {"available": False}
+    eq = swing_lo + 0.5 * span
+    band = 0.05 * span
+    disc_to = eq - band
+    prem_from = eq + band
     pos = (price - swing_lo) / span
     return {"available": True, "low": swing_lo, "high": swing_hi,
             "retracement": round(pos, 4),
-            "premium_from": round(swing_lo + 0.5 * span, 8),
-            "zone": ("premium" if pos > 0.5 + 1e-9
-                     else "discount" if pos < 0.5 - 1e-9
+            "equilibrium": round(eq, 8),
+            "equilibrium_band": [round(disc_to, 8), round(prem_from, 8)],
+            "discount_to": round(disc_to, 8),
+            "premium_from": round(prem_from, 8),
+            "zone": ("premium" if price > prem_from
+                     else "discount" if price < disc_to
                      else "equilibrium")}
 
 
@@ -2396,9 +2403,11 @@ def _d_prot_high(ctx: _PaRegCtx) -> list[dict]:
     if len(after) < 4:
         return []
     tested = [b for b in after if abs(float(b["h"]) - lvl) <= 0.5 * ctx.atr]
-    if tested and all(float(b["c"]) < lvl for b in tested[-2:]):
+    touches_all = sum(1 for b in ctx.bars[ctx.base:] if abs(float(b["h"]) - lvl) <= 0.35 * ctx.atr)
+    # >=3 repeated tests defines a WEAK high (resting liquidity), never protected.
+    if tested and touches_all < 3 and all(float(b["c"]) < lvl for b in tested[-2:]):
         return [_pev(ctx, "PROTECTED", -1, level=lvl, kind="protected-high",
-                    detail=f"protected high: {lvl:.6g} tested and held",
+                    detail=f"protected high: {lvl:.6g} tested ({touches_all}×) and held",
                     bar=int(tested[-1]["t"]), step1_kind="structure")]
     return []
 
@@ -2413,9 +2422,10 @@ def _d_prot_low(ctx: _PaRegCtx) -> list[dict]:
     if len(after) < 4:
         return []
     tested = [b for b in after if abs(float(b["l"]) - lvl) <= 0.5 * ctx.atr]
-    if tested and all(float(b["c"]) > lvl for b in tested[-2:]):
+    touches_all = sum(1 for b in ctx.bars[ctx.base:] if abs(float(b["l"]) - lvl) <= 0.35 * ctx.atr)
+    if tested and touches_all < 3 and all(float(b["c"]) > lvl for b in tested[-2:]):
         return [_pev(ctx, "PROTECTED", 1, level=lvl, kind="protected-low",
-                    detail=f"protected low: {lvl:.6g} tested and held",
+                    detail=f"protected low: {lvl:.6g} tested ({touches_all}×) and held",
                     bar=int(tested[-1]["t"]), step1_kind="structure")]
     return []
 

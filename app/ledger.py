@@ -467,6 +467,14 @@ class SettlementLedger:
             "tp_first_n": len(resolved),
             "tp_first_pct": round(target_first / len(resolved), 4)
                              if resolved else None,
+            # Decision A3: dual honest grading — barrier-only WR vs full MTM expiry return
+            "barrier_n": len(resolved),
+            "barrier_wr": round(target_first / len(resolved), 4) if resolved else None,
+            "mtm_n": len(bps),
+            "mtm_wr": round(sum(1 for b in bps if b > 0) / len(bps), 4) if bps else None,
+            "mtm_mean_bp": round(sum(bps) / len(bps), 2) if bps else None,
+            "time_expiry_n": touch_counts.get("neither", 0),
+            "time_expiry_pct": round(touch_counts.get("neither", 0) / max(1, n), 4) if n else None,
             "first_touch": touch_counts,
             "n": n, "wins": wins, "losses": losses,
             "ties": 0, "seeded": sum(bool(r.get("seeded")) for r in rows),

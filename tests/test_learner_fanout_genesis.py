@@ -1,4 +1,4 @@
-"""P3 live-learning fan-out + genesis boot grading (user order 2026-12).
+"""P3 live-learning fan-out (Genesis removed).
 
 * warm-seeded windows (warm_history / seed_history) feed the online NN
   and the per-trade brain mutator — GEN/MUT/ONLINE_UPDATES are real from
@@ -125,54 +125,3 @@ def test_seed_history_fans_out_too():
     assert "learner_fanout.append" in src
     assert "seed learner fan-out failed" in src
     assert 'from .learning import live_nn' in src
-
-
-# ── genesis walk-forward at boot ──────────────────────────────────────
-def test_boot_runs_genesis_walkforward_outside_pytest():
-    src = (ROOT / "app" / "main.py").read_text()
-    assert "evaluate_pool_walkforward" in src
-    assert 'PYTEST_CURRENT_TEST' in src          # suite boots stay fast
-    i = src.index("evaluate_pool_walkforward")
-    assert src.rindex("warm_history", 0, i) > 0  # runs AFTER the warm
-
-
-def _wf_env(monkeypatch, tmp_path, ic: float):
-    """GenesisLayer + one synthetic domain/candidate, fixed OOS metrics."""
-    import app.genesis as G
-    g = G.GenesisLayer(path=str(tmp_path / "g.json"))
-    monkeypatch.setattr(G, "DOMAINS",
-                        {"t": {"gen": lambda feats: [("cand",
-                                                      lambda f: 0.5)]}})
-    monkeypatch.setattr(
-        G, "fitness",
-        lambda *a, **k: {"hit_rate": 0.55, "ic": ic, "stability": 0.7,
-                         "turnover": 0.1, "max_corr": 0.2,
-                         "latency_us": 10.0, "n": 100})
-    bars = [{"c": str(100.0 + 0.01 * ((i * 37) % 11 - 5) * (i % 3))}
-            for i in range(400)]
-    return g, bars
-
-
-def test_walkforward_promotes_a_clearing_candidate_straight_to_active(
-        monkeypatch, tmp_path):
-    g, bars = _wf_env(monkeypatch, tmp_path, ic=0.05)
-    g.formulas["t:cand"] = {"state": "candidate"}
-    rep = g.evaluate_pool_walkforward(bars, horizon=10)
-    assert rep["ok"] and rep["promoted"] == 1
-    assert g.formulas["t:cand"]["state"] == "active"
-    wf = rep["per"]["t:cand"]
-    for k in ("HIT", "IC", "STAB", "TURN", "n", "promoted"):
-        assert k in wf
-    assert wf["IC"] == 0.05 and wf["n"] == 100
-
-
-def test_walkforward_retires_a_net_negative_active_with_an_autopsy(
-        monkeypatch, tmp_path):
-    g, bars = _wf_env(monkeypatch, tmp_path, ic=-0.05)
-    g.formulas["t:cand"] = {"state": "active", "admitted": 1.0}
-    rep = g.evaluate_pool_walkforward(bars, horizon=10)
-    assert rep["ok"] and rep["retired"] == 1
-    e = g.formulas["t:cand"]
-    assert e["state"] == "retired"
-    assert "net-negative" in e.get("autopsy", "")
-    assert "admitted" not in e

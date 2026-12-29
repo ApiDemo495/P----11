@@ -7,7 +7,6 @@ import os
 import pathlib
 import tempfile
 
-import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -28,28 +27,6 @@ def test_evt_tail_gpd_shape_exponential_not_pinned():
     # Old broken formula pinned every exponential/heavy tail to exactly -0.2
     assert res["xi"] > -0.2, f"GPD shape still pinned at -0.2: {res}"
     assert res["q99_bps"] >= res["thr_bps"]
-
-
-def test_genesis_domains_fixed_and_rho_aligned():
-    from app import genesis as G
-    assert G.WALKFORWARD_MAX_RHO == G.MAX_CORR == 0.60
-    rng = np.random.default_rng(7)
-    p = 100.0 + np.cumsum(rng.normal(0.05, 0.5, 60))
-    r = np.diff(p) / p[:-1]
-    feats = {
-        "prices": p, "returns": r, "volumes": rng.uniform(10, 50, 60),
-        "signs": np.sign(r),
-        "first_half": p[:30], "second_half": p[30:],
-        "rets_first": r[:30], "rets_second": r[30:],
-        "level": float(p[-1]),
-    }
-    # d09 must NOT be stuck at +1.0 on every tape
-    d09_fn = G._d09_algorithmic(feats)[0][1]
-    v_up = d09_fn(feats)
-    feats_dn = dict(feats, signs=-feats["signs"])
-    v_dn = d09_fn(feats_dn)
-    assert v_up != 1.0 and v_dn != 1.0
-    assert v_up * v_dn <= 0.0
 
 
 def test_hold_era_path_env_scoped_per_cell(tmp_path, monkeypatch):

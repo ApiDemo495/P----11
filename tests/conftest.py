@@ -26,7 +26,7 @@ def run_sync(coro):
 # Persisted runtime state must not leak between test sessions
 # ---------------------------------------------------------------------------
 # The engine loads its learned state from ``data/`` at start-up
-# (app/config.py: LEARN_STATE_FILE, PHYSICS_STATE_FILE, locks, genesis ...)
+# (app/config.py: LEARN_STATE_FILE, PHYSICS_STATE_FILE, locks ...))
 # and test runs WRITE it back. The directory is git-ignored, so a dirty copy
 # survives from one run to the next and silently changes what the engine
 # computes: three exact-value TP-ladder tests and one SL safe-branch test

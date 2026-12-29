@@ -49,7 +49,7 @@ def test_md_export_has_all_eleven_sections_and_tokens():
                     "## §9 AI AGENTS", "## §10", "## §11 Recent Runtime"):
         assert heading in txt, heading
     for token in ("LockSnapshot", "DATA STORE", "VENUES", "feed.stats",
-                  "GENESIS", "UFP (P22)", "HDG",                      "Summary: PASS="):
+                  "UFP (P22)", "HDG",                      "Summary: PASS="):
         assert token in txt, token
     # byte stamp in the document matches the actual payload size
     doc = c.get("/api/report/export?asset=BTC&tf=tf1&format=json").json()

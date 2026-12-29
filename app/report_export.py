@@ -2,7 +2,7 @@
 
 One tap on a phone downloads a single Markdown (default) or JSON file
 containing EVERY tab's authoritative backend state: the final trade
-contract with its exact confidence chain, all 44 formulas + genesis,
+contract with its exact confidence chain, all 44 formulas,
 all 22 emotion channels, all 22 physics mechanisms, every news
 headline, the full price-action event log, brain/agents/mind state,
 every matrix, the system/data-store/venue rows and the recent runtime
@@ -664,7 +664,7 @@ def _section_1(eng: Any, sym: str, tf: str, scope: str,
 
 
 # --------------------------------------------------------------------------
-# §3 formulas (F1–F44 + F21 CCI + genesis)
+# §3 formulas (F1–F44 + F21 CCI)
 # --------------------------------------------------------------------------
 def _formula_domain(fid: int, fn: Any) -> str:
     mod = getattr(fn, "__module__", "") or ""
@@ -799,38 +799,12 @@ def _section_3(eng: Any, sym: str, tf: str, res: dict,
                      f"{flat_n} of 43 scored formulas at exactly 0.0"),
         },
     }
-    genesis_rows = []
-    gen = getattr(eng, "genesis", None)
-    if gen is not None and callable(getattr(gen, "formulas_payload", None)):
-        try:
-            for e in gen.formulas_payload() or []:
-                if not isinstance(e, dict):
-                    continue
-                m = e.get("metrics") or {}
-                genesis_rows.append({
-                    "id": e.get("id"),
-                    "domain": e.get("domain_name") or e.get("domain"),
-                    "state": e.get("state"),
-                    "definition": e.get("definition"),
-                    "hit": m.get("hit_rate"), "ic": m.get("ic"),
-                    "stab": m.get("stability"), "turn": m.get("turnover"),
-                    "max_rho": m.get("max_corr"),
-                    "us": m.get("latency_us"), "n": m.get("n"),
-                    "generation": m.get("generation")
-                    or e.get("generation"),
-                    "passes": e.get("n_history"),
-                    "metrics_source": m.get("source"),
-                    "metrics": m,
-                })
-        except Exception as exc:  # noqa: BLE001
-            genesis_rows = [{"error": repr(exc)}]
     return {
         "available": bool(res or traces),
         "f21_summary": f21,
         "why_text": why_formulas.get("text"),
         "formulas": rows,
         "subsystem_components": extra_comps,
-        "genesis_pool": genesis_rows,
         "pass_us": traces.get("_pass_us") if isinstance(traces, dict)
         else None,
     }
@@ -2290,7 +2264,7 @@ def render_markdown(report: dict) -> str:
              f"{meta.get('tf')} ({meta.get('scope')})")
     L.append("")
     L.append("> One file for external audit: the final trade contract "
-             "and its exact confidence chain, all 44 formulas + genesis, "
+             "and its exact confidence chain, all 44 formulas, "
              "all 22 emotion channels, all 22 physics mechanisms, every "
              "news headline, the full price-action event log, brain / "
              "agents / MIND state, every matrix, SYSTEM + DATA STORE + "
@@ -2454,7 +2428,7 @@ def render_markdown(report: dict) -> str:
 
     # §3 formulas ────────────────────────────────────────────────────────
     s3 = report.get("section_3_formulas") or {}
-    L.append("## §3 FORMULAS — F1–F44 + F21 CCI + GENESIS")
+    L.append("## §3 FORMULAS — F1–F44 + F21 CCI")
     L.append("")
     f21 = s3.get("f21_summary") or {}
     L += _kv("F21 CCI summary", [
@@ -2516,31 +2490,12 @@ def render_markdown(report: dict) -> str:
     L.append("")
     if s3.get("subsystem_components"):
         L.append("**Subsystem components (brain/emotion/physics/news/"
-                 "genesis/advanced rows beyond F1–F44)**")
+                 "advanced rows beyond F1–F44)**")
         L.append("")
         L += _table(["ID", "Name", "Value", "ω", "Contribution"],
                     [[c.get("id"), c.get("name"), c.get("value"),
                       c.get("weight"), c.get("contribution")]
                      for c in s3["subsystem_components"]])
-    L.append("**GENESIS pool (all candidates)**")
-    L.append("")
-    grows = s3.get("genesis_pool") or []
-    if grows and "error" not in grows[0]:
-        L += _table(["ID", "Domain", "State", "HIT", "IC", "STAB", "TURN",
-                     "max|ρ|", "µs", "n", "generation", "passes"],
-                    [[g.get("id"), g.get("domain"), g.get("state"),
-                      g.get("hit"), g.get("ic"), g.get("stab"),
-                      g.get("turn"), g.get("max_rho"), g.get("us"),
-                      g.get("n"), g.get("generation"), g.get("passes")]
-                     for g in grows if isinstance(g, dict)])
-        for g in grows:
-            if isinstance(g, dict) and g.get("definition"):
-                L.append(f"- {g.get('id')}: {g['definition']}")
-        L.append("")
-    else:
-        L.append("_Genesis pool empty/unavailable this pass._")
-        L.append("")
-
     # §4 emotion ─────────────────────────────────────────────────────────
     s4 = report.get("section_4_emotion") or {}
     L.append("## §4 EMOTION — E1–E22 + Ekman Prototype")
