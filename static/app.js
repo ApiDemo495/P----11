@@ -8279,6 +8279,9 @@ setInterval(() => {
   if (_tickN % 60 === 10 && !document.hidden && S.view === "dashboard" && typeof loadQuantCore === "function") {
     schedRun("qc-60s", loadQuantCore);
   }
+  if (_tickN % 60 === 20 && !document.hidden && S.view === "dashboard" && typeof loadProfitEngines === "function") {
+    schedRun("pe-60s", loadProfitEngines);
+  }
   // 1 Hz per-view LIVE badge age — measured from each view's own last
   // successful fetch (S.paFetchAt / S.emLoadedAt / …), never guessed.
   try { renderViewLiveDots(); } catch (e2) { /* badges optional */ }
@@ -9015,6 +9018,43 @@ async function loadQuantCore() {
   }
 }
 
+async function loadProfitEngines() {
+  const body = document.getElementById("pe-body");
+  const meta = document.getElementById("pe-meta");
+  if (!body) return;
+  try {
+    const eqIn = document.getElementById("risk-eq");
+    const eq = Math.max(1, Number((eqIn && eqIn.value) || 10));
+    const r = await api("/api/profit-engines?equity=" + encodeURIComponent(eq));
+    if (!r || !r.ok) {
+      body.textContent = "profit engines unavailable";
+      return;
+    }
+    const v = r.verified_35m || {};
+    const ports = v.portfolios || [];
+    if (meta) meta.textContent = v.period ? `${v.period} · 3/3 yrs+` : "live signals";
+    const pHtml = ports.length
+      ? `<div style="overflow-x:auto"><table class="tbl" style="width:100%;font-size:11px"><thead><tr><th>Verified Engine (35m real)</th><th>Tr</th><th>Total</th><th>CAGR</th><th>MDD</th><th>Sharpe</th><th>2024/2025/2026</th></tr></thead><tbody>` +
+        ports.map(p => {
+          const y = p.yearly_pct || {};
+          const yrTxt = ["2024", "2025", "2026"].map(k => (y[k] != null ? `${y[k] >= 0 ? "+" : ""}${y[k]}%` : "—")).join(" / ");
+          return `<tr><td><b>${esc(p.label)}</b></td><td>${p.trades}</td><td style="color:${p.total_ret_pct >= 0 ? "#22c55e" : "#ef4444"}">${p.total_ret_pct >= 0 ? "+" : ""}${p.total_ret_pct}%</td><td>${p.cagr_pct >= 0 ? "+" : ""}${p.cagr_pct}%</td><td>${p.max_dd_pct}%</td><td>${p.sharpe}</td><td>${esc(yrTxt)}</td></tr>`;
+        }).join("") +
+        `</tbody></table></div>`
+      : "";
+    const sigs = (r.signals || []).map(s =>
+      `<span class="chip" style="margin:3px 4px 2px 0;font-size:11px"><b>${esc(s.asset)}</b> · Carry:${esc(s.carry_signal)} (${s.funding_apr_168h_pct}% APR) · TSMOM:${esc(s.tsmom_21d_signal)} (${s.mom_21d_pct >= 0 ? "+" : ""}${s.mom_21d_pct}%) · Donc:${esc(s.donchian_signal)}${s.chop_warning ? " ⚠CHOP" : ""}</span>`
+    ).join("");
+    const plan = r.allocation_plan || {};
+    const blockers = (r.loss_blockers_active || []).map(b => `<li>${esc(b)}</li>`).join("");
+    body.innerHTML = `${pHtml}<div style="margin-top:8px">${sigs}<span class="chip" style="margin:3px 4px 2px 0;font-size:11px"><b>PAXG</b> · ${esc(r.paxg_status || "BLOCKED")}</span></div>` +
+      `<div style="margin-top:8px;font-size:11px"><b>Plan ($${esc(plan.equity_usdt ?? eq)}):</b> ${esc(plan.note || "")}</div>` +
+      `<ul style="margin:6px 0 0 18px;padding:0;font-size:11px;color:#94a3b8">${blockers}</ul>`;
+  } catch (e) {
+    body.textContent = "profit engines error: " + (e && e.message ? e.message : String(e));
+  }
+}
+
 /* ═══════════ boot ═══════════ */
 (function boot() {
   try { S.tfFocus = localStorage.getItem("tfFocus") === "1"; } catch (e) { S.tfFocus = false; }
@@ -9030,6 +9070,7 @@ async function loadQuantCore() {
   connectWS();
   api("/api/snapshot").then(applySnapshot).catch(() => {});
   loadQuantCore().catch(() => {});
+  loadProfitEngines().catch(() => {});
   // REST safety net lives in the single master setInterval below (H-2)
 })();
 

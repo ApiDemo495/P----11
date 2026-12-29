@@ -2820,6 +2820,35 @@ def quant_core_status(asset: str = "BTC") -> JSONResponse:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
+@app.get("/api/profit-engines")
+def profit_engines_endpoint(equity: float = 10.0) -> JSONResponse:
+    """Serve live 35m-verified profitable engines (RealCarry, TSMOM-21d-LO, Donchian-20/10-LO, Hybrid 60/40)."""
+    from . import profit_engines as _pe
+    try:
+        return JSONResponse(_pe.profit_engine_snapshot(equity_usdt=equity))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
+@app.get("/api/profit-engines/block-check")
+def profit_engines_block_check(
+    asset: str = "BTC",
+    minutes: int = 60,
+    equity: float = 10.0,
+    leverage: float = 1.0,
+    ker_24h: float | None = None,
+    expected_gross_bp: float | None = None,
+    rungs: int = 1,
+) -> JSONResponse:
+    """Evaluate hard loss-blocker rules for a proposed trade setup."""
+    from . import profit_engines as _pe
+    return JSONResponse(_pe.loss_blocker_check(
+        asset, minutes,
+        equity_usdt=equity, leverage=leverage,
+        ker_24h=ker_24h, expected_gross_bp=expected_gross_bp, rungs=rungs,
+    ))
+
+
 @app.get("/api/ablation/v1-v2-brain")
 def ablation_v1_v2_brain() -> JSONResponse:
     """Serve real Emotion V1-vs-V2 and FlyWire v783 vs rewired-null ablation."""
