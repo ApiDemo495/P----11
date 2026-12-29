@@ -49,17 +49,31 @@ MIN_MARGIN_BP = 2.0
 # rungs and break the published tier floors.
 FEE_FLOOR_MULT = 2.5
 
-#: ONE cost source for every gate in this module. Previously each sleeve
-#: hardcoded ``fee_bp: 8.0`` and each gate defaulted ``friction_bps=8.0``,
-#: while app/horizon.py charged 28.87 and the CSV charged 12 — three
-#: different prices for the same trade. Everything now reads the venue the
-#: order path actually uses (backtest.data.venue_rt).
+import os
+
+VENUE_RT_BPS: dict[str, float] = {
+    "binance_fut": 10.0,     # USD-M Futures taker 0.05%/0.05%
+    "binance_fut_bnb": 9.0,  # with 10% BNB discount
+    "binance_fut_maker": 4.0,
+    "binance_spot": 20.0,    # Spot taker 0.10%/0.10% (2026 VIP0)
+    "binance_spot_bnb": 15.0,
+}
+SLIPPAGE_BPS: dict[str, float] = {
+    "BTC": 1.0, "ETH": 1.0, "BNB": 2.0, "SOL": 2.0, "PAXG": 5.0,
+}
+DEFAULT_VENUE = "binance_fut"
+
+
+def venue_rt(symbol: str = "BTC") -> float:
+    """Full round-trip taker fee + 2x per-side slippage in bps."""
+    name = os.environ.get("VENUE") or DEFAULT_VENUE
+    rt = float(VENUE_RT_BPS.get(name, VENUE_RT_BPS[DEFAULT_VENUE]))
+    slip = SLIPPAGE_BPS.get(str(symbol).upper(), max(SLIPPAGE_BPS.values()))
+    return rt + 2.0 * float(slip)
+
+
 def _venue_fee_bps(asset: str = "BTC") -> float:
-    try:
-        from backtest.data import venue_rt
-        return float(venue_rt(str(asset).upper()))
-    except Exception:                                   # noqa: BLE001
-        return 12.0
+    return float(venue_rt(str(asset).upper()))
 
 
 DEFAULT_FEE_BP = _venue_fee_bps("BTC")

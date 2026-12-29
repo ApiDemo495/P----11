@@ -1,58 +1,30 @@
-# Python
+# Python / tooling
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
 .venv/
+venv/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
 
-# App state (auto-learning weights, session artifacts)
+# Local runtime state & market data (NEVER commit)
 data/
-
-# Editors / OS
-.DS_Store
-.idea/
-.vscode/*
-!.vscode/extensions.json
-!.vscode/tasks.json
-!.vscode/settings.json
-
-# Part 4 runtime data (Section 13 history stays local)
-data/history/
-data/learning_cron.log
-data/learning_cron.log.tmp
 models/
-
-# bootstrap stamp (runtime)
-.setup_stamp
-data/
-data.pre-r2-1347/
-.app.lock
-
-# backtest runtime artifacts
-backtest/cache/
 backtest/out/
-backtest/replay.db
-
-.data_tmp/
-.venv/
-backtest/results/*.jsonl
-
-# Downloaded market data (regenerate with scripts/fetch_binance_mirror.py)
 backtest/cache/
-
-# 2y mandate walk artifacts (regenerate: python -m backtest.mandate)
-backtest/results/mandate_*.csv
-backtest/results/*.lock
-backtest/results/*.tmp
-
-# generated model artifacts (recreate with scripts/train_edge_model.py)
-data/models/
-
-# Local agent models (downloaded/assembled at runtime, never committed)
-models/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+*.npz
+*.npz.gz
 *.gguf
-
-# Downloaded market data lake & connectomes (never committed)
-data/market_store/
-data/connectome/
-data/paper_book.db*
-data/reports/
+*.so
+*.dylib
+*.dll
+*.part
+.env
+.env.*
+!.env.example
+.DS_Store
