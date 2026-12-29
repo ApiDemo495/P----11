@@ -4,7 +4,7 @@ A single-process FastAPI + pure-NumPy quant research and paper-trading app built
 
 > **Legacy monolith permanently archived:** Branch `archive/legacy-monolith-2026-12-29` and tag `backup/pre-purge-2026-12-29` (`28e0434`).
 
-## Architecture (40 tracked files, ~0.42 MB)
+## Architecture (40 tracked files, ~0.32 MB)
 - `app/quant_core.py` — Strictly causal 8-feature pipeline (`tfi_4h`, `tfi_24h`, `funding_z`, `funding_reset`, `basis_z`, `oi_div`, `ls_crowding`, `ker_mom_24h`), exact 8h funding P&L, 2026 Binance VIP 0 fees, deterministic stressed maker test (drops top 30% wins + 2 bp slippage on losers), and strict promotion gate (`n >= 300`, `Brier < 0.25`, `DSR >= 0.95`, `maker_stressed_net_bp > 0`, `>= 2` positive calendar years).
 - `app/alpha_lab.py` — Purged folds, SL-first symmetric triple-barrier evaluation, Spearman/Brier/isotonic helpers.
 - `app/cost_gate.py` — Inlined 2026 Binance VIP 0 fee model (`venue_rt`) and honest out-of-fold cost gating.

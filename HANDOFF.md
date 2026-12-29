@@ -14,8 +14,8 @@ Archive of legacy monolith: branch **`archive/legacy-monolith-2026-12-29`** & ta
 | Metric | Before (`28e0434`) | After (`arena/cd3d9df2-p-11`) | Change |
 |---|---:|---:|---:|
 | Tracked files | `538` | `40` | **-92.6%** |
-| Total tracked size | `110.83 MB` (`110,833,451 B`) | `~0.42 MB` | **-99.6%** |
-| Estimated tokens (Gitingest) | `28.4M` | `~105K` | **-99.6%** |
+| Total tracked size | `110.83 MB` (`110,833,451 B`) | `0.31 MB` (`329,746 B`) | **-99.7%** |
+| Estimated tokens (Gitingest) | `28.4M` | `~82K` | **-99.7%** |
 | Tracked `.npz*` / `.so` / `>250 KB` JSON | FlyWire 61.4 MB, `_native.so` 4 MB, 33+ MB JSON/JSONL | **0** | **100% purged** |
 | `ruff check .` | `1,630` findings + `F821` ignores | **0 findings** | **Clean** |
 

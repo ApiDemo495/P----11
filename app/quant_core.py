@@ -701,17 +701,62 @@ def evaluate_asset_horizon(
 
 
 def latest_feature_snapshot(db_path: Path = LAKE_DB_DEFAULT,
-                            asset: str = "BTC") -> dict[str, Any]:
+                            asset: str = "BTC",
+                            tail_bars: int = 600) -> dict[str, Any]:
     if not db_path.exists():
         return {"asset": asset, "available": False, "reason": "lake.db missing"}
-    frame = load_asset_frame(db_path, asset)
-    if frame["ts_ms"].size < 30:
+    sym = _sym_pair(asset)
+    con = sqlite3.connect(str(db_path))
+    try:
+        n_spot = int(con.execute(
+            "SELECT COUNT(*) FROM bars WHERE symbol=? AND market='spot' AND interval='1h'", (sym,)
+        ).fetchone()[0])
+        n_fut = int(con.execute(
+            "SELECT COUNT(*) FROM bars WHERE symbol=? AND market='futures_um' AND interval='1h'", (sym,)
+        ).fetchone()[0])
+        n_fund = int(con.execute("SELECT COUNT(*) FROM funding WHERE symbol=?", (sym,)).fetchone()[0])
+        n_met = int(con.execute("SELECT COUNT(*) FROM metrics_daily WHERE symbol=?", (sym,)).fetchone()[0])
+        spot_rows = list(reversed(con.execute(
+            "SELECT open_time_ms, open, high, low, close, volume, taker_buy_base "
+            "FROM bars WHERE symbol=? AND market='spot' AND interval='1h' "
+            "ORDER BY open_time_ms DESC LIMIT ?",
+            (sym, max(60, int(tail_bars))),
+        ).fetchall()))
+        fut_rows = list(reversed(con.execute(
+            "SELECT open_time_ms, close FROM bars WHERE symbol=? AND market='futures_um' AND interval='1h' "
+            "ORDER BY open_time_ms DESC LIMIT ?",
+            (sym, max(60, int(tail_bars))),
+        ).fetchall()))
+        fund_rows = list(reversed(con.execute(
+            "SELECT open_time_ms, funding_rate FROM funding WHERE symbol=? "
+            "ORDER BY open_time_ms DESC LIMIT 200",
+            (sym,),
+        ).fetchall()))
+        met_rows = list(reversed(con.execute(
+            "SELECT day_ms, oi_usd, long_short FROM metrics_daily WHERE symbol=? "
+            "ORDER BY day_ms DESC LIMIT 1200",
+            (sym,),
+        ).fetchall()))
+    finally:
+        con.close()
+
+    if len(spot_rows) < 30:
         return {"asset": asset, "available": False, "reason": "insufficient 1h bars"}
+
+    def _c(rows: list[tuple], idx: int, dtype=float) -> np.ndarray:
+        if not rows:
+            return np.array([], dtype=dtype)
+        return np.array([r[idx] if r[idx] is not None else np.nan for r in rows], dtype=dtype)
+
+    ts_ms = _c(spot_rows, 0, np.int64)
+    close = _c(spot_rows, 4)
+    volume = _c(spot_rows, 5)
+    taker_buy = _c(spot_rows, 6)
     X, cov = build_feature_matrix(
-        frame["ts_ms"], frame["close"], frame["volume"], frame["taker_buy_base"],
-        fut_ts_ms=frame["fut_ts_ms"], fut_close=frame["fut_close"],
-        funding_ts_ms=frame["funding_ts_ms"], funding_rate=frame["funding_rate"],
-        metrics_ts_ms=frame["metrics_ts_ms"], oi_usd=frame["oi_usd"], long_short=frame["long_short"],
+        ts_ms, close, volume, taker_buy,
+        fut_ts_ms=_c(fut_rows, 0, np.int64), fut_close=_c(fut_rows, 1),
+        funding_ts_ms=_c(fund_rows, 0, np.int64), funding_rate=_c(fund_rows, 1),
+        metrics_ts_ms=_c(met_rows, 0, np.int64), oi_usd=_c(met_rows, 1), long_short=_c(met_rows, 2),
     )
     vals: dict[str, float | None] = {}
     for j, name in enumerate(FEATURE_NAMES):
@@ -720,12 +765,12 @@ def latest_feature_snapshot(db_path: Path = LAKE_DB_DEFAULT,
     return {
         "asset": asset,
         "available": True,
-        "last_bar_ms": int(frame["ts_ms"][-1]),
-        "last_close": round(float(frame["close"][-1]), 4),
-        "n_spot_1h": int(frame["ts_ms"].size),
-        "n_futures_1h": int(frame["fut_ts_ms"].size),
-        "n_funding": int(frame["funding_ts_ms"].size),
-        "n_metrics": int(frame["metrics_ts_ms"].size),
+        "last_bar_ms": int(ts_ms[-1]),
+        "last_close": round(float(close[-1]), 4),
+        "n_spot_1h": n_spot,
+        "n_futures_1h": n_fut,
+        "n_funding": n_fund,
+        "n_metrics": n_met,
         "features": vals,
         "coverage": cov,
     }
