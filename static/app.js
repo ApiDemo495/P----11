@@ -9318,8 +9318,8 @@ async function loadHydratedBacktest() {
 
 
 // [phase-3] Selective Conditional Trigger Engine hero + Pending Trigger Controls.
-let _thBound = false;
-let _thLastItems = [];
+var _thBound;
+var _thLastItems;
 
 async function _armTriggerItem(item, silent = false) {
   try {
@@ -9405,7 +9405,7 @@ async function loadTriggerHero() {
       const btn = ev.target.closest("[data-arm-asset]");
       if (!btn) return;
       const asset = btn.getAttribute("data-arm-asset");
-      const item = _thLastItems.find(x => x.asset === asset && x.state === "ARMED");
+      const item = (_thLastItems || []).find(x => x.asset === asset && x.state === "ARMED");
       if (!item) return;
       btn.disabled = true;
       await _armTriggerItem(item, false);
@@ -9503,8 +9503,8 @@ async function loadTriggerHero() {
 
 
 // [phase-3] Pluggable Execution Venue Profile selector & $10 eligibility UI (Settings tab).
-let _vpBound = false;
-let _vpData = null;
+var _vpBound;
+var _vpData;
 
 function _syncVpCfdFields(prof) {
   const box = $("#vp-cfd-box");
