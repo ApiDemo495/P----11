@@ -2817,34 +2817,11 @@ function renderTierPills() {
   }));
 }
 function bindAbstention() {
-  try { S.abstention = localStorage.getItem("abstention") === "1"; } catch (e) { S.abstention = false; }
+  // Continuous mode removed (Phase 1): selective WAIT/ARMED/ACTIVE is always active.
+  S.abstention = true;
+  try { localStorage.setItem("abstention", "1"); } catch (e) { /* private */ }
   try { S.tier = localStorage.getItem("abstTier") || "easy"; } catch (e) { S.tier = "easy"; }
-  const paint = () => {
-    const chip = $("#abst-chip");
-    if (chip) {
-      chip.textContent = S.abstention ? "Abstention: ON [WR Gate]" : "Abstention: OFF [Continuous]";
-      chip.className = "btn-analyse btn-abst " + (S.abstention ? "on" : "off");
-      chip.title = S.abstention
-        ? "ON — probability-gated WR tiers on the CALIBRATED win rate. Held cards show the Next-Trade Window forecast. Click for continuous mode."
-        : "OFF (default) — continuous trading: every evaluation cycle takes a trade. Click to arm the WR-tier gate.";
-    }
-    renderTierPills();
-  };
-  const chip = $("#abst-chip");
-  if (chip) chip.addEventListener("click", async () => {
-    S.abstention = !(S.abstention === true);
-    try { localStorage.setItem("abstention", S.abstention ? "1" : "0"); } catch (e) { /* private */ }
-    paint();
-    toast(S.abstention
-      ? "Abstention ON — WR-tier gate active (calibrated probability, never raw confidence)"
-      : "Abstention OFF — continuous mode, every cycle takes a trade", "ok");
-    try {
-      await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" },
-                                   body: JSON.stringify({ abstention_enabled: S.abstention,
-                                                          abstention_tier: S.tier || "easy" }) });
-    } catch (e) { /* settings mirror is best-effort */ }
-  });
-  paint();
+  renderTierPills();
 }
 
 /* ═══════ chart source: OWN charts ⇄ TradingView (proper toggle) ═══════ */

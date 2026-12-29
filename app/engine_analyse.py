@@ -27,11 +27,10 @@ def start_analyse(self, symbol: str, tf: str = "tf1",
         return {"ok": False, "error": "unknown symbol"}
     if tf not in TF_ORDER:
         return {"ok": False, "error": "unknown timeframe"}
-    # WR-tier gate context for THIS request (the UI's toggle and
-    # tier pill travel with the POST; absent → live settings).
-    # Consumed by the execution-side worth check below.
+    # Selective WAIT mode enforced globally (Continuous mode removed).
+    eff_abst = True if abstention is None else bool(abstention)
     self._analyse_ctx[(symbol, tf)] = {
-        "abstention": abstention, "tier": tier}
+        "abstention": eff_abst, "tier": tier}
     # HOLD POLICY — per-cell ANALYSE timer (user requirement): one
     # click arms a tf-minute (40/60/130/247/360) background timer on
     # THIS (asset, tf) only.  While it runs the app refuses any

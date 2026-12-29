@@ -494,7 +494,7 @@ def _tier_ctx(self, symbol: str, tf: str, pop: bool = False) -> tuple:
     if isinstance(ctx, dict) and ctx.get("abstention") is not None:
         enabled = bool(ctx.get("abstention"))
     else:
-        enabled = bool(s.get("abstention_enabled", False))
+        enabled = bool(s.get("abstention_enabled", True))
     tier = str((ctx or {}).get("tier") or s.get("abstention_tier")
                or "easy").lower()
     return enabled, tier

@@ -62,7 +62,7 @@
       <button id="btn-analyse" class="btn-analyse" title="Run analysis for the selected asset and its selected prediction window">▶ ANALYSE <span id="analyse-sym">BTC</span></button>
       <div class="toolbar-mid">
         <button id="auto-chip" class="btn-analyse btn-auto" title="AUTO-PREDICT is manual by default. Toggle on only if you want scheduled refreshes.">AUTO: OFF</button>
-        <button id="abst-chip" class="btn-analyse btn-abst off" title="Abstention gate — OFF (default): continuous trading, every evaluation cycle takes a trade. ON: probability-gated WR tiers on the CALIBRATED win rate (never raw confidence); held cards get the Next-Trade Window forecast.">Abstention: OFF [Continuous]</button>
+        <span id="selective-mode-badge" class="feed-chip" title="Selective mode permanently active — app only outputs WAIT, ARMED, or ACTIVE (Continuous coin-flipping removed).">SELECTIVE: WAIT/ARMED/ACTIVE</span>
       </div>
       <span id="live-feed-badge" class="feed-chip" title="Live market feed: the first reachable venue in ladder order">○ FEED …</span>
       <button id="btn-binance" class="btn-analyse" title="Optional Binance integration. Exchange contract availability, legal order filters, keys and explicit arming are required before any order can be routed.">● LIVE FEED</button>
@@ -740,6 +740,6 @@
 <div id="toast-wrap"></div>
 <script src="/LineChart.js?v=3"></script>
 <script src="/vendor/lightweight-charts.standalone.production.js"></script>
-<script type="module" src="/app.js?v=r61"></script>
+<script type="module" src="/app.js?v=r62"></script>
 </body>
 </html>

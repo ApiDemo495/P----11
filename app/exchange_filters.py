@@ -291,3 +291,92 @@ def legal_order(symbol: str, entry: float, qty: float, side: int,
             f"USDT minimum for {symbol}")
     return {"ok": not why, "qty": qty, "tp": out_tp, "sl": out_sl,
             "why": why, "filters": f.describe()}
+
+
+def for_profile(symbol: str, profile=None, transport=None) -> Filters:
+    """Return symbol Filters driven by the active VenueProfile (live sync for Binance USD-M)."""
+    from .venue_profiles import get_active_profile
+    prof = profile or get_active_profile()
+    sym = str(symbol).upper()
+    if not sym.endswith("USDT"):
+        sym += "USDT"
+    sf = prof.filter_for(sym)
+    if prof.id == "binance_usdm" and sym in BUNDLED:
+        live = for_symbol(sym, transport)
+        if live.source == "exchangeInfo":
+            return live
+    return Filters(
+        tick_size=sf.tick_size,
+        step_size=sf.step_size,
+        min_qty=sf.min_qty,
+        min_notional=sf.min_notional,
+        source=f"profile:{prof.id}",
+        fetched_at=0.0,
+    )
+
+
+def legal_order_for_profile(
+    symbol: str,
+    entry: float,
+    qty: float,
+    side: int,
+    *,
+    profile=None,
+    tp: float | None = None,
+    sl: float | None = None,
+    equity_usdt: float = 10.0,
+    risk_pct: float = 1.0,
+    stop_bps: float = 150.0,
+    reduce_only: bool = False,
+    transport=None,
+) -> dict:
+    """Validate & floor an order strictly against the active VenueProfile.
+
+    - Entry qty ALWAYS floors to step_size / min_lot (NEVER rounds up past risk limits).
+    - Closing `reduce_only=True` TP/SL orders are exempt from min_notional.
+    - Checks venue `min_stop_bps` (CFD brokers) and effective leverage / stop-out risk.
+    """
+    from .venue_profiles import asset_eligibility, get_active_profile
+    prof = profile or get_active_profile()
+    f = for_profile(symbol, prof, transport=transport)
+    d = 1 if int(side) >= 0 else -1
+    out_tp = (f.ceil_tick(float(tp)) if d > 0 else f.floor_tick(float(tp))) if (tp and tp > 0) else None
+    out_sl = (f.floor_tick(float(sl)) if d > 0 else f.ceil_tick(float(sl))) if (sl and sl > 0) else None
+    floored_qty = f.floor_step(float(qty or 0.0))
+
+    if reduce_only:
+        return {
+            "ok": floored_qty > 0,
+            "qty": floored_qty,
+            "tp": out_tp,
+            "sl": out_sl,
+            "reduce_only": True,
+            "badge": "EXECUTABLE (REDUCE-ONLY)",
+            "why": [] if floored_qty > 0 else ["close quantity rounds to 0"],
+            "filters": f.describe(),
+            "venue": prof.id,
+        }
+
+    elig = asset_eligibility(
+        prof, symbol, float(entry or 0.0),
+        equity_usdt=equity_usdt, risk_pct=risk_pct, stop_bps=stop_bps, reduce_only=False,
+    )
+    why: list[str] = []
+    if not elig["eligible"]:
+        why.append(f"{elig['badge']}: {elig['reason']}")
+    elif floored_qty < f.min_qty - 1e-12:
+        why.append(f"floored qty {floored_qty:g} below minQty {f.min_qty:g}")
+    elif float(entry or 0.0) > 0 and f.min_notional > 0 and not f.notional_ok(floored_qty, float(entry)):
+        why.append(f"notional {floored_qty * float(entry):.2f} below min_notional {f.min_notional:g}")
+    return {
+        "ok": not why,
+        "qty": floored_qty,
+        "tp": out_tp,
+        "sl": out_sl,
+        "reduce_only": False,
+        "badge": elig["badge"],
+        "effective_leverage_at_min": elig.get("effective_leverage_at_min"),
+        "why": why,
+        "filters": f.describe(),
+        "venue": prof.id,
+    }

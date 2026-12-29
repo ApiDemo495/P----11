@@ -2710,8 +2710,10 @@ async def analyse_start(symbol: str, request: Request,
                     None)
         if bare:
             tf = bare
+    # Continuous mode removed (Phase 1): always default to selective WAIT gating.
     out = engine.start_analyse(symbol, tf, request_id=request_id,
-                               abstention=abstention, tier=tier)
+                               abstention=True if abstention is None else bool(abstention),
+                               tier=tier)
     status = 200 if out.get("ok") else 409
     return JSONResponse(out, status_code=status)
 
@@ -2847,6 +2849,37 @@ def profit_engines_block_check(
         equity_usdt=equity, leverage=leverage,
         ker_24h=ker_24h, expected_gross_bp=expected_gross_bp, rungs=rungs,
     ))
+
+
+@app.get("/api/venue-profiles")
+def venue_profiles_list(equity: float = 10.0) -> JSONResponse:
+    """List all pluggable Execution Venue Profiles + per-asset eligibility badges."""
+    from . import venue_profiles as _vp
+    try:
+        prices = {}
+        for sym in SYMBOL_ORDER:
+            st = engine.feed.state(sym)
+            if st and getattr(st, "price", 0):
+                prices[sym] = float(st.price)
+    except Exception:  # noqa: BLE001
+        prices = {}
+    return JSONResponse(_vp.list_profiles(equity_usdt=equity, prices=prices))
+
+
+@app.put("/api/venue-profiles/active")
+async def venue_profiles_set_active(request: Request) -> JSONResponse:
+    """Switch active Execution Venue Profile or edit its overrides (BNB discount, custom_cfd)."""
+    from . import venue_profiles as _vp
+    try:
+        body = await request.json()
+        pid = str(body.get("id") or body.get("active_id") or "")
+        overrides = body.get("overrides") if isinstance(body.get("overrides"), dict) else None
+        prof = _vp.set_active_profile(pid, overrides=overrides)
+        return JSONResponse({"ok": True, "active": prof.to_dict()})
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
 @app.get("/api/ablation/v1-v2-brain")

@@ -193,7 +193,9 @@ def _worth(**kw):
 
 
 def test_off_path_is_untouched():
-    r = _worth()                                  # defaults = OFF
+    r_def = _worth()                              # new default = selective WAIT (ON)
+    assert r_def["worth"] is False and "WAIT" in r_def["label"]
+    r = _worth(abstention_enabled=False)          # explicit low-level OFF path
     assert "abstention" not in r
     assert r["label"] in ("WORTH IT", "NOT WORTH IT")
 
@@ -313,7 +315,7 @@ def test_clock_next_catalyst_is_on_the_8h_grid():
 def test_settings_seed_the_toggle_off_by_default():
     from app.agents import AgentManager
     ag = AgentManager()
-    assert ag.settings["abstention_enabled"] is False
+    assert ag.settings["abstention_enabled"] is True
     assert ag.settings["abstention_tier"] == "easy"
     # PUT /api/settings accepts them (configure keeps known keys)
     ag.configure(abstention_enabled=True, abstention_tier="extreme")
@@ -377,7 +379,7 @@ def test_verdict_asymmetric_ev_reads_the_tier_probability():
             "tp": 102.25, "sl": 95.0, "ratio": 0.45,
             "p_correct": 0.55, "p_correct_n": 50}
     # OFF: p_correct below the ~79% break-even → hard block
-    off = worth_the_trade(**base)
+    off = worth_the_trade(**base, abstention_enabled=False)
     assert off["worth"] is False
     assert (any("break-even" in h for h in off.get("hard", []))
             or "break-even" in (off.get("why") or ""))

@@ -357,7 +357,7 @@ def _reentry_after_settle(self, rows: list[dict],
             ctx = self._analyse_ctx.get((symbol, tf)) or {}
             if ctx.get("abstention") is None:
                 gated = bool((self.agents.settings or {}).get(
-                    "abstention_enabled", False))
+                    "abstention_enabled", True))
             else:
                 gated = bool(ctx.get("abstention"))
             if gated:
