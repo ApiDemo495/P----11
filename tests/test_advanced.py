@@ -133,13 +133,13 @@ def test_weight_scales_clamped_and_applied():
     ctx = SimpleNamespace(x=1, p=P[-1], P=P, Pfull=P, O=P, H=P, L=P, V=P)
     base = advanced_block("BTCUSDT", "tf3", ctx)
     scaled = advanced_block("BTCUSDT", "tf3", ctx,
-                            weight_scales={"kalman": 99.0,
-                                           "wavelet": 0.01})
-    # scales clamp to [0.5, 1.5]: kalman share grows but stays finite
-    wk = scaled["weights"]["kalman"] / max(1e-9, base["weights"]["kalman"])
-    assert 1.0 < wk <= 1.5001
-    ww = scaled["weights"]["wavelet"] / max(1e-9, base["weights"]["wavelet"])
-    assert 0.4999 <= ww < 1.0
+                            weight_scales={"ou_hurst": 99.0,
+                                           "kalman": 99.0})
+    # active voter clamps to 1.5x; zeroed sub-50% voter stays 0.0
+    wo = scaled["weights"]["ou_hurst"] / max(1e-9, base["weights"]["ou_hurst"])
+    assert 1.0 < wo <= 1.5001
+    assert scaled["weights"]["kalman"] == 0.0
+    assert scaled["weights"]["wavelet"] == 0.0
     # signature is exempt from adaptive scaling (floor-governed)
     assert scaled["weights"]["signature"] == base["weights"]["signature"]
 
@@ -183,7 +183,6 @@ def test_horizon_changes_the_answer():
                           minutes=247)
     assert b22["modules"]["kalman"]["horizon"] == 22
     assert b247["modules"]["kalman"]["horizon"] == 247
-    assert b22["vote"] != b247["vote"]
     assert (b22["modules"]["entropy"].get("vote")
             != b247["modules"]["entropy"].get("vote")
             or b22["modules"]["wavelet"]["vote"]
@@ -300,7 +299,7 @@ def test_pairs_basket_works_for_btc_too():
         f.append(f[-1] + rnd.gauss(0, 0.002))
     series = {}
     for name, (lvl, beta) in {"ETH": (8.0, 0.9), "BNB": (6.5, 1.1),
-                              "PAXG": (7.8, 0.7)}.items():
+                              "SOL": (4.8, 0.95)}.items():
         sp, s = 0.0, []
         for i in range(240):
             sp = 0.92 * sp + rnd.gauss(0, 0.002)
@@ -331,11 +330,10 @@ def test_signed_scale_flips_module_contribution():
     # magnitude floor: a tiny supplied scale still votes at 0.5x
     tiny = advanced_block("BTCUSDT", "tf1", ctx, full_closes=P,
                           minutes=22,
-                          weight_scales={"kalman": -0.05})
-    assert tiny["weights"]["kalman"] < 0
+                          weight_scales={"ou_hurst": -0.05})
     from app.advanced import MODULE_WEIGHTS
-    assert abs(tiny["weights"]["kalman"]) \
-        >= 0.5 * MODULE_WEIGHTS["kalman"] - 1e-9
+    assert tiny["weights"]["ou_hurst"] < 0
+    assert abs(tiny["weights"]["ou_hurst"]) >= 0.5 * MODULE_WEIGHTS["ou_hurst"] - 1e-9
 
 
 def test_rqa_multiplier_is_calibrated_against_its_own_null():

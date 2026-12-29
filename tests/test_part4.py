@@ -24,24 +24,23 @@ def test_config_part4_constants():
     assert config.BRAIN_W_MIN == 0.1 and config.BRAIN_W_MAX == 0.4
     assert config.EMOTION_W_MIN == 0.005 and config.EMOTION_W_MAX == 0.30
     assert config.PHYSICS_W_MIN == 0.005 and config.PHYSICS_W_MAX == 0.30
-    assert config.ETA_EMOTION_COLD == 0.08 and config.ETA_PHYSICS_COLD == 0.08
+    assert config.ETA_EMOTION_COLD == 0.02 and config.ETA_PHYSICS_COLD == 0.02
     assert config.COLD_HALFLIFE == 150
     assert config.MACRO_PERIOD_GRC == 15
     assert config.DEEP_PERIOD_MINUTES == 360
-    assert config.ACCURACY_TARGET == 0.90
-    assert config.HIGH_ALERT_LOW == 0.85 and config.HIGH_ALERT_HIGH == 0.92
+    assert config.ACCURACY_TARGET == 0.56
+    assert config.HIGH_ALERT_LOW == 0.45 and config.HIGH_ALERT_HIGH == 0.58
 
 
 def test_subsystem_shares_sum_one():
     assert abs(sum(config.SUBSYSTEM_SHARES_INIT.values()) - 1.0) < 1e-12
-    assert config.SUBSYSTEM_SHARES_INIT["core"] == 0.42
-    assert config.SUBSYSTEM_SHARES_INIT["emotion"] == 0.14
-    assert config.SUBSYSTEM_SHARES_INIT["physics"] == 0.14
-    assert config.SUBSYSTEM_SHARES_INIT["brain"] == 0.09
-    assert config.SUBSYSTEM_SHARES_INIT["news"] == 0.07
-    assert config.SUBSYSTEM_SHARES_INIT["hf"] == 0.08
-    # NEW: hedge-flow tracer takes6% (real-time rotation signal)
-    assert config.SUBSYSTEM_SHARES_INIT["tracer"] == 0.06
+    assert config.SUBSYSTEM_SHARES_INIT["core"] == 1.0
+    assert config.SUBSYSTEM_SHARES_INIT["emotion"] == 0.0
+    assert config.SUBSYSTEM_SHARES_INIT["physics"] == 0.0
+    assert config.SUBSYSTEM_SHARES_INIT["brain"] == 0.0
+    assert config.SUBSYSTEM_SHARES_INIT["news"] == 0.0
+    assert config.SUBSYSTEM_SHARES_INIT["hf"] == 0.0
+    assert config.SUBSYSTEM_SHARES_INIT["tracer"] == 0.0
 
 
 def test_learning_rates_adaptive_high_alert():
@@ -395,7 +394,7 @@ def test_engine_learning_wiring():
     assert eng.learning is not None
     assert eng.agents is not None
     assert eng.historydb is not None
-    assert eng.learning.subsystem_shares["core"] == pytest.approx(0.42)
+    assert eng.learning.subsystem_shares["core"] == pytest.approx(1.0)
     # double-check + agents hooks exist
     assert hasattr(eng, "_apply_agents")
     assert hasattr(eng, "_record_learning")

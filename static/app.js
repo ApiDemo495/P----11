@@ -8276,6 +8276,9 @@ setInterval(() => {
   if (_tickN % 300 === 0 && !document.hidden && typeof loadContinuousMatrix === "function") {
     schedRun("cwr-5m", loadContinuousMatrix);
   }
+  if (_tickN % 60 === 10 && !document.hidden && S.view === "dashboard" && typeof loadQuantCore === "function") {
+    schedRun("qc-60s", loadQuantCore);
+  }
   // 1 Hz per-view LIVE badge age — measured from each view's own last
   // successful fetch (S.paFetchAt / S.emLoadedAt / …), never guessed.
   try { renderViewLiveDots(); } catch (e2) { /* badges optional */ }
@@ -8975,6 +8978,43 @@ window.addEventListener("unhandledrejection", e => {
   if (_errShown++ < 3) toast("async: " + (e.reason?.message || e.reason || "rejected"), "err");
 });
 
+async function loadQuantCore() {
+  const body = document.getElementById("qc-body");
+  const meta = document.getElementById("qc-meta");
+  if (!body) return;
+  try {
+    const sym = (S && S.symbol) || "BTC";
+    const r = await api("/api/quant/status?asset=" + encodeURIComponent(sym));
+    if (!r || !r.ok) {
+      body.textContent = "quant core unavailable: " + ((r && r.error) || "no response");
+      return;
+    }
+    const snap = r.live_feature_snapshot || {};
+    const feats = snap.features || {};
+    const ev = r.eval || {};
+    const rows = (ev.results_futures_overlap || []).filter(x => x.asset === sym && x.status === "ok");
+    const sz = r.sizing_10usd || {};
+    if (meta) {
+      meta.textContent = ev.generated_utc
+        ? `${sym} · promoted ${ev.promoted_count ?? 0} · ${ev.positive_maker_overlap_count ?? 0}/${(ev.results_futures_overlap || []).length} maker+`
+        : `${sym} · live features only`;
+    }
+    const featHtml = Object.keys(feats).map(k => {
+      const v = feats[k];
+      return `<span class="chip" style="margin:2px 4px 2px 0;font-size:11px">${esc(k)}: <b>${v == null ? "n/a" : Number(v).toFixed(3)}</b></span>`;
+    }).join("");
+    const evHtml = rows.length
+      ? `<div style="overflow-x:auto;margin-top:6px"><table class="tbl" style="width:100%;font-size:11px"><thead><tr><th>H</th><th>n(mk)</th><th>Brier</th><th>ΔCoin</th><th>Taker bp</th><th>Maker bp</th><th>Folds+</th><th>DSR</th></tr></thead><tbody>` +
+        rows.map(x => `<tr><td>${x.horizon_h}h</td><td>${x.maker_n ?? 0}</td><td>${x.brier ?? "—"}</td><td>${x.brier_vs_coin ?? "—"}</td><td>${x.taker_net_bp ?? "—"}</td><td>${x.maker_net_bp ?? "—"}</td><td>${esc(x.maker_folds_pos || "—")}</td><td>${x.maker_dsr ?? "—"}</td></tr>`).join("") +
+        `</tbody></table></div>`
+      : `<div class="dim" style="margin-top:6px;font-size:11px">${sym === "PAXG" ? "spot-only (no USD-M futures)" : "no forward walk-forward eval saved yet"}</div>`;
+    const noteHtml = `<div class="dim" style="margin-top:6px;font-size:11px">$10 sizing check: ${esc(sz.note || "")}</div>`;
+    body.innerHTML = `<div>${featHtml}</div>${evHtml}${noteHtml}`;
+  } catch (e) {
+    body.textContent = "quant core error: " + (e && e.message ? e.message : String(e));
+  }
+}
+
 /* ═══════════ boot ═══════════ */
 (function boot() {
   try { S.tfFocus = localStorage.getItem("tfFocus") === "1"; } catch (e) { S.tfFocus = false; }
@@ -8989,6 +9029,7 @@ window.addEventListener("unhandledrejection", e => {
   buildRail(); buildTabs(); buildToolbar(); buildQuads(); bindGlobal(); bindAnalyse(); bindAutoChip(); bindAbstention(); loadCells(); bindChartSrc(); bindTrading(); bindDemoSync(); bindRiskCalc(); syncAnalyseButton(); bindAllTf(); renderDashboardMode(); refreshAnalyseIdle();
   connectWS();
   api("/api/snapshot").then(applySnapshot).catch(() => {});
+  loadQuantCore().catch(() => {});
   // REST safety net lives in the single master setInterval below (H-2)
 })();
 

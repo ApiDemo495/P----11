@@ -2797,6 +2797,29 @@ def backtest_net_ev() -> JSONResponse:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
+@app.get("/api/quant/status")
+def quant_core_status(asset: str = "BTC") -> JSONResponse:
+    """Serve live causal 8-feature snapshot + honest walk-forward eval."""
+    from . import quant_core as _qc
+    sym = (asset or "BTC").upper().strip()
+    if sym not in _qc.ALL_ASSETS:
+        return JSONResponse({"ok": False, "error": f"unknown asset {sym!r}"}, status_code=400)
+    try:
+        snap = _qc.latest_feature_snapshot(asset=sym)
+        ev = _qc.load_saved_eval()
+        sizing = _qc.sizing_for_equity(equity_usdt=10.0, p_win=0.55, rr=1.5, stop_dist_pct=0.015)
+        return JSONResponse({
+            "ok": True,
+            "mode": "lean_quant_core",
+            "live_feature_snapshot": snap,
+            "sizing_10usd": sizing,
+            "eval_available": ev is not None,
+            "eval": ev,
+        })
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
 @app.get("/api/ablation/v1-v2-brain")
 def ablation_v1_v2_brain() -> JSONResponse:
     """Serve real Emotion V1-vs-V2 and FlyWire v783 vs rewired-null ablation."""

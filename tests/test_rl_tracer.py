@@ -118,7 +118,7 @@ def test_target_tracker_never_fakes_90():
     eng.ledger.path = os.path.join(tempfile.mkdtemp(), "led.json")
     eng.ledger.rows = {}
     st = rl.target_status(eng.ledger)
-    assert st["target"] == 0.90 and st["n"] == 0
+    assert 0.50 <= st["target"] <= 0.65 and st["n"] == 0
     assert "no settled windows" in st["status"]
     for _ in range(20):
         eng.ledger.settle("BTC", "tf1", 100.0, 101.0, 1, window_end=time.time())
@@ -126,7 +126,7 @@ def test_target_tracker_never_fakes_90():
     st2 = rl.target_status(eng.ledger)
     assert st2["n"] == 40
     assert st2["current"] == pytest.approx(0.5)
-    assert st2["gap_pp"] == pytest.approx(40.0, abs=0.1)
+    assert st2["gap_pp"] == pytest.approx((st2["target"] - 0.5) * 100.0, abs=0.1)
     assert "TARGET NOT MET" in st2["status"]
 
 
@@ -163,7 +163,7 @@ def test_tracer_enters_the_weighted_36():
     from app.formulas import FORMULA_FUNCTIONS
     assert TRACER_COMPONENT_ID in WEIGHT_IDS
     assert N_WEIGHT_COMPONENTS == len(WEIGHT_IDS)
-    assert SUBSYSTEM_SHARES_INIT["tracer"] == pytest.approx(0.06)
+    assert SUBSYSTEM_SHARES_INIT["tracer"] == pytest.approx(0.0)
     assert sum(SUBSYSTEM_SHARES_INIT.values()) == pytest.approx(1.0)
     # tracer is a SUBSYSTEM component — not a formula (registry stays 31)
     assert TRACER_COMPONENT_ID not in FORMULA_FUNCTIONS

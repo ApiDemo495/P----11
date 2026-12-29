@@ -575,12 +575,8 @@ def evaluate_symbol(bars: Bars, horizon: int, friction_bps: float = 12.0,
         wnorm = wts / np.abs(wts).sum()
         after = Z @ wnorm
 
-        # meta-label: P(the scored side is right | flow + regime + |score|)
-        mX = np.column_stack([S[:, [col[n] for n in FLOW_FEATURES]],
-                              Z[:, [col["eff_ratio"], col["vol_regime"],
-                                    col["jump_ratio"]]], np.abs(after)])
+        # meta-label: P(the scored side is right | |score|)
         ok_tr = ((np.sign(after[tr]) * np.sign(fwd[tr])) > 0).astype(float)
-        mw, mb = fit_logistic(mX[tr], ok_tr, l2=6.0)
         cut = max(60, int(tr.size * 0.7))
         # calibrate CONFIDENCE (|score|) → P(correct); the card prints a
         # confidence, so that is the quantity that must be honest.
@@ -827,14 +823,6 @@ def evaluate_deep(bars, horizon: int, tf: str = "TF1",
             feat_ic_sum[nm].append(float(fit["ic"][c]))
         for c in fit["kept"]:
             kept_counts[names[c]] = kept_counts.get(names[c], 0) + 1
-        # ── cost-aware meta-label: P(net > hurdle | micro state) ──
-        side_tr = np.sign(after[tr])
-        side_tr[side_tr == 0] = 1.0
-        y_net = cost_labels(fwd[tr], side_tr, hurdle[tr])
-        feats_tr = Z[tr][:, flow_cols + ta_cols]
-        feats_all = Z[:, flow_cols + ta_cols]
-        wc, bc = fit_platt(feats_tr, y_net, l2=6.0)
-        p_net_all = apply_platt(feats_all, wc, bc)
         # ── barrier multiples chosen on the train fold ──
         best = (2.0, 1.0, -1e18)
         for kpt in (1.0, 1.5, 2.0):
@@ -850,10 +838,29 @@ def evaluate_deep(bars, horizon: int, tf: str = "TF1",
                 if ev > best[2]:
                     best = (kpt, ksl, ev)
         barrier_choices.append((best[0], best[1]))
-        # ── fold-local quantile gate threshold (ZERO future-fold leakage) ──
-        tr_tradable = (sig[tr] * 1e4) >= (friction_mult * hurdle[tr])
-        fold_top = (float(np.quantile(p_net_all[tr][tr_tradable], 1.0 - gate_top))
-                    if np.any(tr_tradable) else 1.0)
+        # ── cost-aware meta-label: P(triple-barrier net > 0 | micro state) ──
+        y_net = np.zeros(tr.size, dtype=float)
+        for ii_loc, j in enumerate(tr):
+            d = 1 if after[j] >= 0 else -1
+            tb = triple_barrier(bars, int(idx[j]), horizon,
+                                max(1e-5, best[0] * sig[j]),
+                                max(1e-5, best[1] * sig[j]),
+                                direction=d)
+            y_net[ii_loc] = 1.0 if (tb["ret"] * 1e4 - max(floor, hurdle[j])) > 0.0 else 0.0
+        feats_tr = Z[tr][:, flow_cols + ta_cols]
+        feats_all = Z[:, flow_cols + ta_cols]
+        # Inner chronological split avoids in-sample quantile optimism for fold_top.
+        inner_cut = max(60, int(tr.size * 0.7))
+        if tr.size - inner_cut >= 30:
+            wc_in, bc_in = fit_platt(feats_tr[:inner_cut], y_net[:inner_cut], l2=6.0)
+            p_in_val = apply_platt(feats_tr[inner_cut:], wc_in, bc_in)
+            val_tradable = (sig[tr[inner_cut:]] * 1e4) >= (friction_mult * hurdle[tr[inner_cut:]])
+            fold_top = (float(np.quantile(p_in_val[val_tradable], 1.0 - gate_top))
+                        if np.any(val_tradable) else 1.0)
+        else:
+            fold_top = gate_p
+        wc, bc = fit_platt(feats_tr, y_net, l2=6.0)
+        p_net_all = apply_platt(feats_all, wc, bc)
         tradable = (sig[te] * 1e4) >= (friction_mult * hurdle[te])
         fold_gate = tradable & (p_net_all[te] >= max(gate_p, fold_top))
         oos["before"].extend(before[te].tolist())

@@ -134,11 +134,9 @@ ETA_MICRO = 0.02                  # core formula weights (every GRC)
 ETA_BRAIN = 0.01                  # per-brain influence weights (every GRC)
 ETA_EMOTION = 0.015               # CERC member weights — FLOOR rate (every GRC)
 ETA_PHYSICS = 0.015               # physics alpha weights — FLOOR rate (every GRC)
-# Cold-start rates: a young system must learn FAST from its first few
-# hundred cycles, then decay to the floor. Without this the 21 emotion
-# / 21 physics weights stay frozen at uniform and nothing predicts.
-ETA_EMOTION_COLD = 0.08
-ETA_PHYSICS_COLD = 0.08
+# Cold-start rates: keep modest so young learners do not whipsaw on noise.
+ETA_EMOTION_COLD = 0.02
+ETA_PHYSICS_COLD = 0.02
 COLD_HALFLIFE = 150               # half-life in GRC updates for the cold rate
 ACC_SMOOTH = 0.90                 # EWMA for per-channel predictive accuracy
 BRAIN_W_MIN, BRAIN_W_MAX = 0.1, 0.4           # per-brain influence clamp
@@ -157,25 +155,25 @@ DEEP_PERIOD_MINUTES = 360         # one full six-hour TF5 cycle
 DEEP_DIAGNOSTIC_HR = 0.5          # HR below -> diagnostic mode
 DEEP_WRONG_CUT = 0.40             # top-3 wrong formulas: -40%
 DEEP_RIGHT_BOOST = 0.50           # rescued formulas: +50%
-ACCURACY_TARGET = 0.90
-HIGH_ALERT_LOW = 0.85             # rolling-100 accuracy below -> double rates
-HIGH_ALERT_HIGH = 0.92            # above -> return to normal rates
+ACCURACY_TARGET = 0.56
+HIGH_ALERT_LOW = 0.45             # rolling-100 accuracy below -> double rates
+HIGH_ALERT_HIGH = 0.58            # above -> return to normal rates
 HIGH_ALERT_PROBATION = 0.5        # probation threshold while in high-alert
 ACCURACY_ROLLING = 100            # per-timeframe rolling window
 
 # Section 14 Level 1 — subsystem weightages of the CCI
+# Lean Quant default: unproven auxiliary subsystems (brain/emotion/physics/
+# news/hf/tracer) carry 0.0 live directional weight until they prove
+# purged out-of-fold net-of-fee lift. Core owns 1.0 of the live vote.
 SUBSYSTEM_SHARES_INIT: dict[str, float] = {
-    # shares carved for the new Hedge-Flow Tracer (real-time rotation
-    # effect): every entry re-normalised so the six legacy shares keep
-    # their RELATIVE size (core42.3% →42 etc, tracer gets6%)
-    "core": 0.42, "brain": 0.09, "emotion": 0.14,
-    "physics": 0.14, "news": 0.07, "hf": 0.08,
-    "tracer": 0.06,
+    "core": 1.0, "brain": 0.0, "emotion": 0.0,
+    "physics": 0.0, "news": 0.0, "hf": 0.0,
+    "tracer": 0.0,
 }
 SUBSYSTEM_BEARINGS: dict[str, tuple[float, float]] = {
-    "core": (0.05, 0.60), "brain": (0.05, 0.25), "emotion": (0.05, 0.25),
-    "physics": (0.05, 0.25), "news": (0.03, 0.15), "hf": (0.03, 0.12),
-    "tracer": (0.03, 0.15),
+    "core": (0.05, 1.00), "brain": (0.0, 0.25), "emotion": (0.0, 0.25),
+    "physics": (0.0, 0.25), "news": (0.0, 0.15), "hf": (0.0, 0.12),
+    "tracer": (0.0, 0.15),
 }
 SUBSYSTEM_STEP = 0.02             # Level-1 adjustment step (Section 14)
 
@@ -239,7 +237,8 @@ BINANCE_WS = "wss://stream.binance.com:9443/stream"
 # 1m klines at startup = 7 days of tape. This covers the active 360-minute
 # maximum window plus warmup context, and the longer research scorecards.
 # 10_080 bars = 7 days is fetched in 11 paginated REST calls per symbol.
-BACKFILL_BARS = 129_600           # 1m klines at startup = 90 days of tape
+# Startup REST backfill kept lean (deep history hydrates from lake.db).
+BACKFILL_BARS = 2_000             # > MIN_BARS_FULL_WINDOW (361)
 # (Part-5 backfill mandate: 90–180 d × 5 assets so tf1–tf5 each reach
 #  n ≥ 40 graded warm windows — 7 days capped every cell at n≈14.)
 # The warmup gate clears the longest configured lane, whichever key that is.

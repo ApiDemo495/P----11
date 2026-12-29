@@ -478,8 +478,12 @@ def pairs_vote(symbol: str, P: list[float],
     every other asset."""
     peers = []
     for s2, series in (others or {}).items():
-        if s2 != symbol and series and len(series) >= 60:
-            peers.append(series)
+        if s2 == symbol or not series or len(series) < 60:
+            continue
+        # Gold-linked PAXG is not a crypto beta peer for BTC/ETH/BNB/SOL
+        if symbol != "PAXG" and s2.upper().startswith("PAXG"):
+            continue
+        peers.append(series)
     if len(P) < 60 or not peers:
         return {"vote": 0.0, "why": "no peers"}
     n = min([len(P)] + [len(x) for x in peers] + [240])
@@ -823,11 +827,15 @@ def conformal_update(state: dict, abs_ret: float, alpha: float = 0.2,
 #   every asset: each asset then earns its own signed scale per
 #   (asset, TF) from its live adv_* rings — no asset's tape is
 #   imposed on another. See REAL_RESULTS S8.
+# Zeroed out 7 sub-50% coin-flip voters measured on real BTC 1m
+# (jumps .498, entropy .496, wavelet .494, bocpd .490, kalman .490,
+#  fracdiff .487, signature .482) plus small-N rmt_residual.
+# Keep only ou_hurst (.513) and pairs_ou (crypto-only peer basket).
 MODULE_WEIGHTS = {
-    "ou_hurst": 1.26, "jumps": 0.95, "entropy": 0.92,
-    "wavelet": 0.88, "bocpd": 0.80, "kalman": 0.79,
-    "fracdiff": 0.73, "pairs_ou": 0.80, "rmt_residual": 0.35,
-    "signature": 0.15,          # floor until validated (engine raises)
+    "ou_hurst": 1.0, "jumps": 0.0, "entropy": 0.0,
+    "wavelet": 0.0, "bocpd": 0.0, "kalman": 0.0,
+    "fracdiff": 0.0, "pairs_ou": 0.5, "rmt_residual": 0.0,
+    "signature": 0.0,
 }
 
 
@@ -865,8 +873,8 @@ def advanced_block(symbol: str, tf: str, ctx, others: dict | None = None,
     mods["rmt_residual"] = {"vote": round(rmt_res, 4)}
 
     weights = dict(MODULE_WEIGHTS)
-    weights["signature"] = min(float(sig_weight), 0.15) \
-        if sig_weight <= 0.15 else min(float(sig_weight), 0.6)
+    if float(sig_weight) > 0.15:
+        weights["signature"] = min(float(sig_weight), 0.6)
     # walk-forward SIGNED grade scales (engine supplies, per
     # asset+TF from the adv_* rings): magnitude in [0.5, 1.5] by
     # measured accuracy; NEGATIVE when the module's raw sign was
@@ -879,9 +887,8 @@ def advanced_block(symbol: str, tf: str, ctx, others: dict | None = None,
             if 0.0 < abs(_s) < 0.5:
                 _s = 0.5 if _s > 0 else -0.5
             weights[_k] = weights[_k] * _s
-    if "signature" in weights:
-        _sig_cap = 0.15 if float(sig_weight) <= 0.15 else 0.6
-        weights["signature"] = max(-_sig_cap, min(_sig_cap, float(weights["signature"])))
+    if "signature" in weights and float(sig_weight) > 0.15:
+        weights["signature"] = max(-0.6, min(0.6, float(weights["signature"])))
     num = den = 0.0
     signs: dict[str, int] = {}
     for name, blk in mods.items():

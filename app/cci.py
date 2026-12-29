@@ -130,8 +130,6 @@ class CCIEngine:
         key = self._key(symbol, tf)
         prev = self.prev_signals.get(key)
         prev_price = self.prev_price.get(key)
-        if prev_price is None:
-            prev_price = self.prev_price.get(symbol)
         if not prev or prev_price is None:
             return
         move = current_price - prev_price

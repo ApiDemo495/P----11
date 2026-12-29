@@ -66,7 +66,9 @@ class DepthBook:
             return
         if not cur_b or not cur_a:
             return
-        now = time.time()
+        wall = time.time()
+        ts_s = float(ts_ms) / 1000.0 if ts_ms and ts_ms > 1e11 else float(ts_ms or 0.0)
+        now = ts_s if (ts_s > 0 and abs(ts_s - wall) <= 60.0) else wall
         prev = self._prev.get(symbol)
         cbid_w = cask_w = 0.0
         if prev:
@@ -92,9 +94,10 @@ class DepthBook:
 
             def _lost(prev_d: dict, cur_d: dict, exec_vol: float,
                       desc: bool) -> float:
-                """depth reduction NOT explained by fills, distance-weighted
-                (level0 = best, weight 1 + d/20 across the20 visible ticks)."""
-                order = sorted(prev_d, reverse=desc)
+                """depth reduction NOT explained by fills, restricted to
+                top-of-book (idx < 3) so deep-book flicker does not distort
+                cancel elasticity."""
+                order = sorted(prev_d, reverse=desc)[:3]
                 plain = weighted = 0.0
                 for idx, lvl in enumerate(order):
                     q0 = prev_d[lvl]

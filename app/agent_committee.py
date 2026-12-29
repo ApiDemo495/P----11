@@ -117,10 +117,24 @@ def lead_lag_vote(market: dict, symbol: str = "BTC") -> AgentVote:
     """Leader → follower read: the leader's most recent return is the
     follower's expected move; for the leader itself, use the peer mean
     as the 'market beta' confirmation."""
-    peers: list[list[float]] = [
-        list(r) for r in (market.get("peer_returns") or [])
-        if isinstance(r, (list, tuple)) and len(r) >= 2
-    ]
+    by_sym = market.get("peer_returns_by_symbol")
+    if isinstance(by_sym, dict) and by_sym:
+        kept = {
+            k: list(v) for k, v in by_sym.items()
+            if isinstance(v, (list, tuple)) and len(v) >= 2
+            and k != symbol
+            and not (symbol != "PAXG" and str(k).upper().startswith("PAXG"))
+        }
+        if kept:
+            n_rows = min(len(v) for v in kept.values())
+            peers = [[float(kept[k][i]) for k in kept] for i in range(-n_rows, 0)]
+        else:
+            peers = []
+    else:
+        peers = [
+            list(r) for r in (market.get("peer_returns") or [])
+            if isinstance(r, (list, tuple)) and len(r) >= 2
+        ]
     closes = list(market.get("closes") or [])
     if len(peers) < 6 or len(closes) < 6:
         return AgentVote("lead_lag", 0.0, 0.10,
