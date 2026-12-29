@@ -1,105 +1,740 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>P----11 · Lean Quant Core</title>
-  <link rel="stylesheet" href="/static/style.css?v=q1">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PREDICT · BTC PAXG ETH BNB</title>
+<link rel="stylesheet" href="/style.css?v=r11" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">P----11 <span class="badge">LEAN QUANT</span></div>
-    <div class="feed-pill" id="feed-pill">OFFLINE</div>
-  </header>
+<!-- Live-feed bridge: amber banner shown only when every venue is unreachable -->
+<div id="offline-banner" class="offline-banner" role="alert" hidden></div>
 
-  <nav class="assets" id="asset-bar"></nav>
+<!-- ═════════ LEFT RAIL ═════════ -->
+<aside id="rail">
+  <div id="brand">
+    <div class="brand-mark">◈ PREDICT</div>
+    <details id="venue-bridge" class="venue-bridge">
+      <summary id="venue-bridge-sum">● LIVE FEED — probing venues…</summary>
+      <table id="venue-table" class="venue-table">
+        <thead><tr><th>venue</th><th>code</th><th>ms</th><th>via</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div class="venue-hint">Blocked host? Set <code>P11_MARKET_PROXY_URL</code> (your relay) or <code>HTTPS_PROXY</code> and restart.</div>
+    </details>
+    <div class="brand-sub">5 assets · 5 prediction horizons</div>
+  </div>
 
-  <main class="container">
-    <section id="tab-signals" class="tab active">
-      <div class="card">
-        <div class="card-h">
-          <span id="sig-title">BTC · Live Signal &amp; Promotion Gate</span>
-          <span id="promo-badge" class="badge blocked">BLOCKED</span>
-        </div>
-        <div class="kv-grid" id="sig-summary"></div>
-        <canvas id="price-canvas" height="140"></canvas>
-        <div class="feat-grid" id="feat-grid"></div>
-        <div class="note" id="sizing-note"></div>
+  <div id="asset-list"></div>
+
+  <div id="rail-stats">
+    <div class="rs"><span>GRC</span><b id="rs-grc">—</b></div>
+    <div class="rs"><span>NEXT GRC</span><b id="rs-next">—</b></div>
+    <div class="rs"><span>PHASE</span><b id="rs-phase">—</b></div>
+  </div>
+
+  <div id="rail-leds">
+    <span><i class="led" id="led-stream"></i>stream</span>
+    <span><i class="led" id="led-learn"></i>learning</span>
+    <span><i class="led" id="led-brain"></i>brain</span>
+    <span><i class="led" id="led-agent"></i>agent</span>
+    <span id="mode-chip" title="Agents are optional — core is Drosophila+formulas">…</span>
+  </div>
+
+  <div id="rail-note">Data: <b id="feed-mode">—</b><br /><span class="dim">Every GRC recomputes the enabled formulas across 5 windows × 5 assets.</span></div>
+</aside>
+
+<!-- ═════════ MAIN ═════════ -->
+<main id="main">
+
+  <!-- global toolbar: assets × 5 prediction horizons -->
+  <!-- ═══ 3-ROW HEADER (Part-4) ═══
+       Row 1: scrollable asset + prediction-window strip
+       Row 2: ▶ ANALYSE · AUTO/Abstention (tier sub-bar when ON) · BINANCE
+       Row 3: slim status bar (LIVE · feed · FlyWire · timers · trace) -->
+  <div id="toolbar" aria-label="Market controls">
+    <button id="m-back" class="m-back" type="button" aria-label="Back to Dashboard">← DASH</button>
+    <div class="toolbar-selectors" role="group" aria-label="Asset and prediction window strip">
+      <div class="seg" id="seg-assets"><span class="seg-lbl">ASSET</span></div>
+      <div class="seg" id="seg-tf"><span class="seg-lbl">PREDICTION WINDOW</span></div>
+    </div>
+    <div class="toolbar-actions">
+      <button id="btn-analyse" class="btn-analyse" title="Run analysis for the selected asset and its selected prediction window">▶ ANALYSE <span id="analyse-sym">BTC</span></button>
+      <div class="toolbar-mid">
+        <button id="auto-chip" class="btn-analyse btn-auto" title="AUTO-PREDICT is manual by default. Toggle on only if you want scheduled refreshes.">AUTO: OFF</button>
+        <button id="abst-chip" class="btn-analyse btn-abst off" title="Abstention gate — OFF (default): continuous trading, every evaluation cycle takes a trade. ON: probability-gated WR tiers on the CALIBRATED win rate (never raw confidence); held cards get the Next-Trade Window forecast.">Abstention: OFF [Continuous]</button>
       </div>
-    </section>
+      <span id="live-feed-badge" class="feed-chip" title="Live market feed: the first reachable venue in ladder order">○ FEED …</span>
+      <button id="btn-binance" class="btn-analyse" title="Optional Binance integration. Exchange contract availability, legal order filters, keys and explicit arming are required before any order can be routed.">● LIVE FEED</button>
+    </div>
+    <div class="toolbar-tierbar">
+      <span id="tier-pills" class="seg tier-pills hidden" aria-label="WR tier floors"><span class="seg-lbl">WR TIER</span></span>
+    </div>
+    <div class="toolbar-status">
+      <div id="live-chip" class="feed-chip live" title="Live heartbeat — refreshed on every tick and bar close, no manual reload. Trade = active sealed windows; settled = graded locks with rolling hit rate.">● LIVE <b id="live-updated">—</b> · trade <b id="live-trade">—</b> · settled <b id="live-settled">0</b></div>
+      <div id="feed-chip" class="feed-chip">…</div>
+      <div id="src-pill" class="feed-chip" title="Market-data source: LIVE MARKET (exchange tape, FEED_MODE=auto tries real first) vs SIM TAPE (simulator — the exchange was unreachable). Latency = seconds since the last delivery.">src …</div>
+      <div id="brain-chip" class="feed-chip" title="FlyWire v783 connectome — live state from the last analysis pass">🧠 …</div>
+      <button id="btn-brain" class="feed-chip" title="Reconnect the FlyWire brain: re-verify, purge a corrupt cache, restart the build. Also auto-retries on its own.">⟳ BRAIN</button>
+      <button id="btn-settings-top" class="feed-chip btn-settings-top" type="button" title="Open Settings (API keys, $10 equity, Data Store, TradingView webhook, local models)">⚙ SETTINGS</button>
+      <div id="sync-chips" class="feed-chip" title="Scheduler countdowns, current window expiry, brain reweight, committee synthesis, news poll">⏱ …</div>
+      <div id="status-chips" class="trace-row"></div>
+    </div>
+  </div>
 
-    <section id="tab-backtest" class="tab">
-      <div class="card">
-        <div class="card-h">
-          <span>Purged Expanding Walk-Forward (Exact 8h Funding + Stressed Maker)</span>
-          <button class="btn" id="btn-eval">Run Eval</button>
+  <!-- alert bar -->
+  <div id="alert-bar" class="hidden"><span id="alert-icon">▲</span><span id="alert-text"></span></div>
+
+  <!-- compact non-blocking initial boot status (never covers dashboard center) -->
+  <div id="boot-overlay" class="hidden" aria-hidden="true">
+    <div class="boot-card">
+      <div class="boot-head-row">
+        <span class="boot-title">INITIAL SYNC</span>
+        <span class="boot-clock" id="boot-clock">0:00</span>
+        <button id="boot-dismiss" type="button">HIDE</button>
+      </div>
+      <div class="an-prog-wrap" style="max-width:100%;margin:6px auto"><div id="boot-prog" class="an-prog"></div></div>
+      <ul id="boot-checks">
+        <li data-k="price"><i></i>Price feed</li>
+        <li data-k="bars"><i></i>History bars</li>
+        <li data-k="formulas"><i></i>Formulas</li>
+        <li data-k="brains"><i></i>Drosophila brain</li>
+        <li data-k="emotions"><i></i>Emotions</li>
+        <li data-k="physics"><i></i>Physics</li>
+        <li data-k="news"><i></i>News</li>
+        <li data-k="agents"><i></i>Agents</li>
+        <li data-k="bgn"><i></i>Bgn sync</li>
+        <li data-k="aggregation"><i></i>Aggregation</li>
+      </ul>
+      <div id="boot-warning" class="hidden">PARTIAL INIT — confidence reduced</div>
+    </div>
+  </div>
+  <button id="boot-chip" type="button" class="boot-chip-top hidden">⏳ sync…</button>
+
+  <!-- ═══ VIEW: DASHBOARD ═══ -->
+  <section class="view active" id="view-dashboard">
+    <div id="analyse-panel" class="analyse-panel hidden">
+      <div class="analyse-head">
+        <b id="an-title">ANALYSIS</b>
+        <span class="dim" id="an-sub">IDLE — CLICK ▶ ANALYSE BTC TO RUN</span>
+      </div>
+      <div class="an-prog-wrap"><div id="an-prog" class="an-prog"></div></div>
+      <div id="an-stages" class="an-stages"></div>
+      <div id="an-result" class="an-result"></div>
+    </div>
+    <!-- HOLD POLICY — 5 assets × 5 timeframes = 25 cells.
+         One ▶ ANALYSE click arms THAT cell's tf-minute timer (40/60/
+         130/247/360 min); while it counts down this cell refuses new
+         predictions and every other cell stays free.  Each card shows
+         the certified tier, the measured every-window win rate, the
+         Wilson confidence bound, the held side + era position with
+         real friction, and the last sealed lock. -->
+    <details id="cells-details" class="cells-details">
+      <summary class="panel-h" style="margin:10px 2px 6px;cursor:pointer">HOLD POLICY CELLS — 5 assets × 5 timeframes · 25 predictions
+        <span class="dim" id="cells-meta">tap to expand · certified side · every-window WR · Wilson confidence · per-cell ANALYSE timer (click locks one cell only)</span></summary>
+      <div class="panel" style="padding:8px 10px">
+        <div id="cells-cards" class="cells-grid"><span class="dim">loading hold policy…</span></div>
+        <div id="rr21" class="rr21"><span class="dim">loading 2:1 geometry…</span></div>
+      </div>
+    </details>
+    <!-- PART-1: 25-cell continuous non-abstaining WR matrix heatmap —
+         walk-forward OOS from /api/continuous-matrix; every cell is a
+         button that switches the dashboard to that asset + TF. -->
+    <div class="panel-h" style="margin:10px 2px 6px">CONTINUOUS WR MATRIX (1h) — 25 cells
+      <span class="dim" id="cm-dash-meta">loading matrix…</span></div>
+    <div class="panel" style="padding:8px 10px">
+      <div id="cm-dash" class="cm-wrap"><span class="dim">loading continuous matrix…</span></div>
+    </div>
+    <div id="tf-hero">
+      <div class="panel dash-hero">
+        <div class="dash-hero-top">
+          <div>
+            <div class="tab-title" id="hero-title">—</div>
+          </div>
+          <div class="dash-hero-side">
+            <div id="hero-badge" class="hero-badge flat">—</div>
+            <button class="btn" id="btn-all-tf" style="padding:3px 10px" title="Show all five timeframe cards">⊞ all timeframes</button>
+          </div>
         </div>
-        <div class="note" id="bt-meta">Loading evaluation…</div>
-        <div class="tbl-wrap">
-          <table id="bt-table">
-            <thead>
-              <tr>
-                <th>Asset</th><th>H</th><th>Model</th><th>n</th><th>Brier</th>
-                <th>Taker bp</th><th>Maker bp</th><th>Stressed bp</th>
-                <th>Fund bp</th><th>DSR</th><th>Yrs+</th><th>Gate</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
+        <!-- chart-mode + overlay toolbar, attached to the chart frame -->
+        <div class="chart-toolbar" aria-label="Chart mode and overlays">
+          <span class="seg" id="seg-chart"><span class="seg-lbl">CHART</span><button data-chart="binance" class="seg-btn">BINANCE</button><button data-chart="tv" class="seg-btn">TRADINGVIEW</button><button data-chart="own" class="seg-btn active">OWN</button><button id="btn-fan" class="seg-btn" title="Show or hide q25–q75 range bands">FAN</button><button id="btn-lines" class="seg-btn active" title="Show or hide entry, target and stop lines">TP/SL</button><button id="btn-pa" class="seg-btn active" title="Show or hide price-action structure overlays (S/R, FVG/OB, sweeps) on the main chart">PA</button></span>
+        </div>
+        <div id="chart-binance" class="main-chart hidden"></div>
+        <div id="chart-tv" class="main-chart hidden"></div>
+        <div id="chart-own" class="main-chart"></div>
+        <div class="panel-h" style="margin-top:8px">CALL &amp; WINDOW — the numbers for this tf
+          <span class="dim">charts above · this call follows the freshest analysis</span></div>
+        <div class="kv-row" id="hero-stats" style="margin-top:6px"></div>
+        <div class="panel-h" style="margin-top:10px">TARGET LADDER — this window
+          <span class="dim">TF horizon calculated &amp; shown first · TP1–TP3 are its sub-timeframes</span></div>
+        <div id="subtf-strip" class="kv-row" style="margin-top:6px"></div>
+        <div class="panel-h" style="margin-top:10px">CERTIFIED SLEEVE — out-of-fold evidence, not a promise</div>
+        <div id="hero-sleeve" class="kv-row" style="margin-top:6px"></div>
+        <div id="risk-note" class="hint" style="margin-top:6px"></div>
+      </div>
+    </div>
+    <div class="panel-h" style="margin:10px 2px 6px">PAPER BOOK — concurrent certified sleeves, risk-capped
+      <span class="dim" id="book-mode"></span>
+      <span class="dim" id="book-meta"></span></div>
+    <div class="panel" style="padding:8px 10px">
+      <div id="book-pause-why" class="hint" style="margin-bottom:6px"></div>
+      <div id="book-stats" class="book-stats"></div>
+      <div style="height:6px"></div>
+      <div class="panel-h" style="margin:0 0 4px;font-size:10px">SLEEVES — live vs certified edge</div>
+      <div id="book-sleeves" class="kv-row"></div>
+      <div class="panel-h" style="margin:8px 0 4px;font-size:10px">OPEN POSITIONS — entry · stop · hold timer</div>
+      <div id="book-positions" class="kv-row"></div>
+      <div class="panel-h" style="margin:8px 0 4px;font-size:10px">ASSET TRIGGERS — honest coverage</div>
+      <div id="book-assets" class="kv-row"></div>
+      <div class="panel-h" style="margin:10px 0 4px;font-size:10px">LOCAL PAPER BOOK ($10 DEFAULT · SQLITE WAL) &amp; TRADINGVIEW ALERTS</div>
+      <div id="local-paper-book" class="kv-row"><span class="dim">loading local paper book…</span></div>
+      <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <label class="kv" style="gap:4px"><input id="paper-auto-open" type="checkbox"><span>auto-open paper order on ▶ ANALYSE</span></label>
+        <button id="btn-paper-refresh" class="seg-btn" type="button">⟳ refresh paper book</button>
+        <span class="hint" id="tv-alert-summary">TV webhook: 0 alerts</span>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">PROFIT BOOK — what to hold now · net of 30 bps fees AND 31.2% India VDA tax <span class="dim" id="pb-meta"></span></div>
+      <div id="pb-panel"><div class="dim pad">loading…</div></div>
+    </div>
+    <div class="panel-h" style="margin:2px 2px 6px">TIMEFRAMES — tap a card to focus it in the main chart</div>
+    <div class="quad-grid" id="quad-grid"></div>
+    <div class="panel">
+      <div class="panel-h">CHART LINK — do the candles end at the live price? <span class="dim" id="link-meta"></span>
+        <button id="btn-repair-link" class="seg-btn" style="float:right">⟳ REPAIR LINK</button></div>
+      <div id="link-panel"><div class="dim pad">measuring…</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">BACKTEST — INTRADAY LADDER (15m) · real win rates <span class="dim" id="bt-meta"></span>
+        <span class="dim" style="color:var(--red);font-size:10px">after-cost EV measured NEGATIVE (audit LEDGER.md) — informational, not an edge</span></div>
+      <div id="bt-panel"><div class="dim pad">no real backtest yet — runs automatically where Binance is reachable</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">SYSTEM — what is running, what is waiting <span class="dim" id="sys-meta"></span>
+        <button id="btn-report-top" class="seg-btn" type="button" style="float:right" title="Download full diagnostic report (.md)">↓ REPORT</button></div>
+      <div id="sys-panel"><div class="dim pad">loading…</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">DATA STORE — local market-data lake <span class="dim" id="ds-meta"></span></div>
+      <div id="sys-data-store"><div class="dim pad">loading…</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">CALLS &amp; TARGETS — every timeframe, TP/SL per call <span class="dim" id="calls-scope"></span></div>
+      <div id="calls-panel"><div class="dim pad">warming up…</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">PROBABILITY BRANCHES — quantile bands · P(target before stop) <span class="dim" id="branch-scope"></span></div>
+      <div id="branch-takeaway" class="branch-takeaway"></div>
+      <div id="branch-canvas" style="height:230px;position:relative"></div>
+      <div id="branch-legend" class="branch-legend"></div>
+      <div id="branch-simple" class="simple-read"></div>
+      <div id="branch-stats" class="kv-row"></div>
+      <div id="branch-bar" style="margin:6px 0"></div>
+      <div id="branch-note" class="hint"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">POSITION SIZE — risk from the locked stop <span class="dim">size = (equity × risk%) ÷ stop distance · a guide, not advice</span></div>
+      <div class="kv-row">
+        <label class="kv"><span>equity (USDT)</span><input id="risk-eq" type="number" value="10" min="1" step="1" style="width:90px"></label>
+        <label class="kv"><span>risk % / trade</span><input id="risk-pct" type="number" value="1" min="0.1" max="10" step="0.1" style="width:60px"></label>
+        <div class="kv"><span id="risk-out-tf">size for focus TF</span><b id="risk-out">—</b></div>
+      </div>
+      <div id="risk-table" class="hint"></div>
+      <button class="btn" id="risk-apply" style="margin-top:8px" title="Push equity + risk% into the Binance sizing config: every qualifying order is then sized as equity x risk% / real stop distance (capped by max order). This is what makes the calculator functional.">USE THESE NUMBERS FOR BINANCE ORDERS →</button>
+      <div class="hint" id="risk-apply-state"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">EXCHANGE PHYSICS — clock-skew · trade gaps · liquidation telemetry
+        <span class="dim" id="micro-meta"></span></div>
+      <div id="micro-panel"><div class="dim pad">loading…</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">WHY this prediction — full calculation trace</div>
+      <div id="why-panel" class="why"><div class="dim pad">warming up…</div></div>
+    </div>
+    <div class="panel" id="quant-core-panel">
+      <div class="panel-h">QUANT CORE (LEAN) — 8 causal features · forward walk-forward · maker vs taker
+        <span class="dim" id="qc-meta">loading…</span></div>
+      <div id="qc-body" class="pad dim">loading lean quant core…</div>
+    </div>
+  </section>
+
+  <!-- ═══ VIEW: FORMULAS ═══ -->
+  <section class="view" id="view-formulas">
+    <div class="tab-head">
+      <div class="tab-title">FORMULA LAB <span class="dim" id="fl-scope"></span></div>
+      <span id="fl-live" class="live-dot">○ LIVE</span>
+    </div>
+    <div class="panel">
+      <div class="panel-h">CCI summary (aggregates all 44 formulas + 6 subsystems · F21)</div>
+      <div id="fl-summary" class="kv-row"></div>
+      <div id="fl-chart" style="margin-top:8px"></div>
+      <div id="fl-flat" class="trace-row" style="margin-top:6px"></div>
+      <div id="fl-forward" style="margin-top:8px"></div>
+      <div class="panel-h" style="margin-top:10px">LIVE VALUE CHANGES <span class="dim">raw → new, newest first</span></div>
+      <div id="fl-ticker" class="logic" style="white-space:pre-wrap;max-height:96px;overflow:auto"></div>
+      <div class="panel-h" style="margin-top:10px">GENESIS · generated formulas under a hard fitness regime (§7, NumPy only)</div>
+      <div id="fl-genesis"><div class="dim">loading…</div></div>
+    </div>
+    <div id="fl-cards" class="card-grid"></div>
+  </section>
+
+  <!-- ═══ VIEW: EMOTION ═══ -->
+  <section class="view" id="view-emotion">
+    <div class="tab-head"><div class="tab-title">EMOTION V2 — 15 emotions · 30 formulas <span class="dim" id="em-scope"></span></div><span id="em-live" class="live-dot">○ LIVE</span></div>
+    <div class="panel" id="em-v2-panel">
+      <div class="panel-h">4-AXIS STATE · 15 EMOTIONS · 30 FORMULAS <span class="dim" id="em-v2-meta">loading…</span></div>
+      <div id="em-v2-body"><div class="dim pad">loading Emotion Engine V2…</div></div>
+    </div>
+    <details class="panel" id="em-legacy-drawer">
+      <summary class="panel-h" style="cursor:pointer">Legacy E1–E22 channels (reference only · telemetry)</summary>
+      <div style="padding:8px 10px">
+        <div class="panel-h">MULTI-TIMEFRAME EMOTION STRIP (TF1–TF5)</div>
+        <div id="em-mtf-strip" class="kv-row"><span class="dim">syncing TF1–TF5…</span></div>
+      </div>
+      <div id="em-dom-panel" style="padding:6px 10px">
+        <div class="panel-h">DOMINANT NOW — legacy channel</div>
+        <div id="em-age" class="dim" style="font-size:11px;margin:2px 0 4px"></div>
+        <div id="em-dominant"><div class="dim">loading…</div></div>
+      </div>
+      <div style="padding:6px 10px">
+        <div class="panel-h">Reasoning</div>
+        <div id="em-narrative"><div class="dim pad">warming up…</div></div>
+      </div>
+      <div style="padding:6px 10px">
+        <div class="panel-h">E1–E22 live</div>
+        <div id="em-grid" class="em-grid"></div>
+      </div>
+    </details>
+  </section>
+
+  <!-- ═══ VIEW: PHYSICS ═══ -->
+  <section class="view" id="view-physics">
+    <div class="tab-head"><div class="tab-title">PHYSICS ENGINE — P1–P22 (P22 UFP) <span class="dim" id="ph-scope"></span></div><span id="ph-live" class="live-dot">○ LIVE</span></div>
+    <div class="panel" style="padding:8px 10px">
+      <div class="panel-h">MULTI-TIMEFRAME PHYSICS STRIP (TF1–TF5)</div>
+      <div id="ph-mtf-strip" class="kv-row"><span class="dim">syncing TF1–TF5…</span></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">Confidence multipliers (feed the 0.35 floor)</div>
+      <div id="ph-mult" class="kv-row"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">Bgn 5×5 coupling matrix (β=1.2)</div>
+      <div id="ph-bgn" class="bgn-grid">—</div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">P1–P21 values</div>
+      <div id="ph-mech" class="trace-row" style="margin:8px 0"></div>
+      <div class="panel-h">DERIVATION-PRINTING ESTIMATORS (Kramers-Moyal · Ising · FDT · MaxEnt)</div>
+      <div id="ph-est" style="margin-bottom:8px"></div>
+      <div id="ph-grid" class="card-grid"></div>
+    </div>
+  </section>
+
+  <!-- ═══ VIEW: HEDGE FUND ═══ -->
+  <section class="view" id="view-hedge">
+    <div class="tab-head"><div class="tab-title">HEDGE FUND &amp; DARK POOL — 15 TF-specific formulas <span class="dim" id="hf-scope"></span></div><span id="hf-live" class="live-dot">○ LIVE</span></div>
+    <div class="panel">
+      <div class="panel-h">INSTITUTIONAL FLOW · PER-TIMEFRAME SUITE <span class="dim" id="hf-meta">loading…</span></div>
+      <div id="hf-body"><div class="dim pad">loading Hedge Fund multi-TF formulas…</div></div>
+    </div>
+  </section>
+
+  <!-- ═══ VIEW: NEWS ═══ -->
+  <section class="view" id="view-news">
+    <div class="tab-head"><div class="tab-title">NEWS FEED <span class="dim" id="nw-scope"></span></div>
+      <button class="btn" id="nw-drill" title="POST /api/news/emergency — drill, re-locks at today's price">⚡ drill emergency</button>
+      <button class="btn" id="nw-refresh">refresh</button></div>
+    <div class="panel">
+      <div class="panel-h">Coverage <span class="dim" id="nw-plan"></span></div>
+      <div id="nw-coverage" class="dim" style="font-size:12px;padding:4px 0">—</div>
+      <div id="nw-sources" class="kv-row"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">Per-horizon indices <span class="dim">impact / NIV / SMD</span></div>
+      <div id="nw-horizons" class="kv-row"></div>
+      <div class="panel-h" style="margin-top:8px">NIV trace (tf1, 90 s)</div>
+      <canvas id="nw-niv" height="54" style="width:100%;display:block"></canvas>
+    </div>
+    <div class="panel">
+      <div class="panel-h">Aggregate impact per window</div>
+      <div id="nw-agg" class="kv-row"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">Relevance gate <span class="dim">dropped topics are counted, never hidden</span></div>
+      <div id="nw-dropped" class="dim" style="font-size:12px;padding:4px 0">0 dropped</div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">Emergency re-lock history <span class="dim">&gt;1/hour = bug (N-8)</span></div>
+      <div id="nw-emerg" class="dim" style="font-size:12px;padding:4px 0">none</div>
+    </div>
+    <div class="panel">
+      <table class="tbl" id="nw-table">
+        <thead><tr><th>TIME</th><th>HEADLINE</th><th>TIER</th><th>CATEGORY</th><th>SENT</th><th>IMPACT</th><th>DECAY</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ═══ VIEW: PRICE ACTION ═══ -->
+  <section class="view" id="view-priceaction">
+    <div class="tab-head">
+      <div class="tab-title">PRICE ACTION <span class="dim" id="pa-scope"></span></div>
+      <span id="pa-live" class="live-dot">○ LIVE</span>
+      <button class="btn" id="pa-refresh">refresh</button>
+    </div>
+    <div class="panel">
+      <div class="panel-h">Swing matrix <span class="dim">1D / 3D / 7D + intraday HH-HL-LH-LL</span></div>
+      <div id="pa-swings" class="kv-row dim">—</div>
+      <div class="panel-h" style="margin-top:8px">Premium / Equilibrium / Discount</div>
+      <div id="pa-fib" class="kv-row dim">—</div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">Verification monitor <span class="dim">VERIFIED (2/2) · STEP-1 ONLY · REJECTED</span></div>
+      <div id="pa-counts" class="kv-row"></div>
+      <div class="pa7-head">DOMINANT PRICE ACTION NOW — TOP 7 LIVE FORMATIONS</div>
+      <div id="pa-top7" class="pa7-grid"><span class="dim">loading…</span></div>
+      <div class="pa-tbl-scroll"><table class="tbl" id="pa-table">
+        <thead><tr><th>TYPE</th><th>DETAIL</th><th>LEVEL / ZONE</th><th>DIR</th><th>SOURCE Δ</th><th>STEPS</th><th>TRIGGER</th><th>UTC / IST</th><th>STATUS</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">Projection <span class="dim">candle-close aligned (UTC / IST)</span></div>
+      <div id="pa-forecast" class="kv-row dim">—</div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">Chart overlays <span class="dim">FVG · OB · swings · projection zone</span></div>
+      <canvas id="pa-chart" height="220" style="width:100%;display:block"></canvas>
+      <div id="pa-pchart" style="height:240px;width:100%;margin-top:6px"></div>
+      <div id="pa-score" class="kv-row" style="margin-top:6px"></div>
+      <div id="pa-src" class="dim" style="font-size:11px;padding-top:4px"></div>
+    </div>
+  </section>
+
+  <!-- ═══ VIEW: BRAINS ═══ -->
+  <section class="view" id="view-brains">
+    <div class="tab-head"><div class="tab-title">DROSOPHILA BRAIN — 4 instances
+      <span class="br-source" id="br-source">…</span></div></div>
+    <div class="panel">
+      <div class="panel-h">Connectome dataset — Janelia hemibrain v1.2 (structural hubs; live wiring is FlyWire v783)</div>
+      <div id="br-real" class="kv-row"><div class="dim">loading…</div></div>
+    </div>
+    <div class="panel" style="padding:8px 10px">
+      <div class="panel-h">REWARD / PAIN PROTOCOL (HONEY = PAM · FIRE = PPL1) &amp; PROVENANCE</div>
+      <div id="br-honey-fire" class="hint">1 full FlyWire v783 CSR connectome (partitioned into 4 functional sub-circuits DB-1..DB-4) + Hemibrain v1.2 structural summary JSON · Profit → HONEY (PAM dopaminergic approach reinforcement) · Loss → FIRE (PPL1 dopaminergic avoid reinforcement) · Flat → neutral.</div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">Consensus</div>
+      <div id="br-consensus" class="kv-row"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">LIVE NEURAL NETWORK &amp; PER-TRADE MUTATION
+        <span id="nn-chip" style="font-size:11px;padding:2px 8px;border-radius:9px;margin-left:6px">…</span>
+      </div>
+      <div id="nn-mut" class="kv-row"><div class="dim">loading…</div></div>
+      <div id="nn-attr" class="logic dim" style="margin-top:6px"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">FLYWIRE v783 — REAL CONNECTOME (brain.md)
+        <span id="br-chip" style="font-size:11px;padding:2px 8px;border-radius:9px;margin-left:6px">…</span>
+        <button class="btn" id="br-reconnect" style="float:right;padding:3px 12px">reconnect</button>
+      </div>
+      <div id="br-verify" class="kv-row"><div class="dim">loading…</div></div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">
+        <div style="flex:1;min-width:250px">
+          <div class="panel-h">Polarity map <span class="dim">wiring property, never hand-set</span></div>
+          <div id="br-polarity" class="kv-row"></div>
+        </div>
+        <div style="flex:1;min-width:250px">
+          <div class="panel-h">Dopamine RPE</div>
+          <div id="br-dopamine" class="kv-row"></div>
+        </div>
+        <div style="flex:1;min-width:250px">
+          <div class="panel-h">Brain formulas</div>
+          <div id="br-fw-formulas" class="kv-row"></div>
         </div>
       </div>
-    </section>
-
-    <section id="tab-paper" class="tab">
-      <div class="card">
-        <div class="card-h"><span>Paper Book (SQLite WAL · Default $10)</span></div>
-        <div class="kv-grid" id="pb-summary"></div>
-        <div class="warn" id="pb-warn" style="display:none"></div>
-        <form class="pb-form" id="pb-form">
-          <select id="pb-side"><option value="BUY">BUY</option><option value="SELL">SELL</option></select>
-          <input id="pb-entry" type="number" step="any" placeholder="Entry" required>
-          <input id="pb-tp" type="number" step="any" placeholder="TP" required>
-          <input id="pb-sl" type="number" step="any" placeholder="SL" required>
-          <input id="pb-notional" type="number" step="any" placeholder="Notional $">
-          <button class="btn" type="submit">Open Paper</button>
-        </form>
-        <div class="tbl-wrap">
-          <table id="pb-open">
-            <thead><tr><th>ID</th><th>Sym</th><th>Side</th><th>Entry</th><th>TP</th><th>SL</th><th>Notional</th><th>Action</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <div class="sub-h">Closed Trades</div>
-        <div class="tbl-wrap">
-          <table id="pb-closed">
-            <thead><tr><th>Sym</th><th>Side</th><th>Reason</th><th>Exit</th><th>PnL $</th><th>PnL bp</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
+      <div id="br-fw-note" class="hint"></div>
+      <div class="panel-h" style="margin-top:10px">CONNECTOME ANATOMY — full neurons · cells · synapses</div>
+      <div id="br-anatomy"><div class="dim">loading…</div></div>
+      <div class="panel-h" style="margin-top:10px">LATEST READ-OUT — the pass the engine used</div>
+      <div id="br-readout"><div class="dim">loading…</div></div>
+      <div class="panel-h" style="margin-top:10px">STRONGEST POPULATION PATHWAYS — signed ΣW sums</div>
+      <div id="br-pathways"><div class="dim">loading…</div></div>
+      <div class="panel-h" style="margin-top:10px">FORMULA CHANNELS × POPULATIONS — net drive (ON − OFF at x=+1)</div>
+      <div id="br-chan-matrix"><div class="dim">loading…</div></div>
+      <div class="panel-h" style="margin-top:10px">WHERE THE FLY BRAIN IS USED — live wiring</div>
+      <div id="br-explainer"><div class="dim">loading…</div></div>
+    </div>
+    <div class="panel-h" style="margin-top:10px">CHANNEL WIRING · POLARITY CALIBRATION · PUSH-PULL PROBE (§3.3)</div>
+      <div id="br-wiring"><div class="dim">loading…</div></div>
+      <div id="br-instances" class="card-grid"></div>
+    <div class="panel-row">
+      <div class="panel">
+        <div class="panel-h">System co-relation (50-GRC) <span class="dim" id="corel-meta"></span></div>
+        <canvas id="corel-canvas" height="320"></canvas>
       </div>
-    </section>
-
-    <section id="tab-health" class="tab">
-      <div class="card">
-        <div class="card-h"><span>Data Lake &amp; System Health</span></div>
-        <div class="kv-grid" id="hl-summary"></div>
-        <div class="tbl-wrap">
-          <table id="hl-table">
-            <thead><tr><th>Table</th><th>Symbol</th><th>Market/IV</th><th>Rows</th><th>From</th><th>To</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
+      <div class="panel">
+        <div class="panel-h">Cross-subsystem seams</div>
+        <div id="wiring-panel"><div class="dim pad">—</div></div>
       </div>
-    </section>
-  </main>
+    </div>
+  </section>
 
-  <nav class="bottom-tabs">
-    <button class="tab-btn active" data-tab="signals">Signals</button>
-    <button class="tab-btn" data-tab="backtest">Backtest</button>
-    <button class="tab-btn" data-tab="paper">Paper</button>
-    <button class="tab-btn" data-tab="health">Data</button>
-  </nav>
+  <!-- ═══ VIEW: MIND (cognition + metacognition) ═══ -->
+  <section class="view" id="view-mind">
+    <div class="tab-head"><div class="tab-title">MIND — the app thinking out loud
+      <span class="dim" id="mind-scope"></span></div></div>
 
-  <script src="/static/app.js?v=q1"></script>
+    <div class="panel">
+      <div class="panel-h">THOUGHT PROCESS — six steps, in order
+        <button class="btn" id="mind-refresh" style="float:right;padding:3px 12px">re-think</button>
+      </div>
+      <div id="mind-spine"></div>
+      <div id="mind-steps"><div class="dim pad">waiting for the first trace…</div></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-h">METACOGNITION — what the app knows about its own knowing</div>
+      <div id="mind-meta" class="kv-row"><div class="dim">loading…</div></div>
+      <div id="mind-honesty" class="hint"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-h">FALSIFIER — what would have changed the answer</div>
+      <div id="mind-cf" class="logic"><div class="dim">—</div></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-h">WORKING MEMORY — what reached the decision, and what was withheld</div>
+      <div id="mind-wm"><div class="dim">loading…</div></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-h">ASSUMPTIONS — every premise the call depends on</div>
+      <div id="mind-assume"><div class="dim">loading…</div></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-h">THOUGHT LEDGER — every trace, and how it turned out
+        <button class="btn" id="mind-narrate" style="float:right;padding:3px 12px">narrate</button>
+      </div>
+      <div id="mind-history"><div class="dim">loading…</div></div>
+      <div id="mind-narration" class="logic hidden"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-h">SELF-CHECK — does the trace contradict itself?</div>
+      <div id="mind-check" class="kv-row"><div class="dim">—</div></div>
+    </div>
+  </section>
+
+  <!-- ═══ VIEW: AGENTS ═══ -->
+  <section class="view" id="view-agents">
+    <div class="tab-head"><div class="tab-title">AGENT CONTROL — all optional</div>
+      <button class="btn" id="ag-reload">⟳</button></div>
+    <div id="ag-mode" class="mode-banner"></div>
+    <div class="panel">
+      <div class="panel-h">Local formula auditor — Ollama · gemma3:1b (Gemma-first)
+        <span class="dim">fires ONLY on exceptions/NaN or accuracy &lt; 45%/50 GRCs</span></div>
+      <div id="ag-auditor"><div class="dim">checking daemon…</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">Groq committee synthesis — regime · weight adjustments · confidence</div>
+      <div id="ag-groq"><div class="dim">no GROQ_API_KEY configured</div></div>
+    </div>
+    <div id="ag-packs"></div>
+    <div id="ag-slots" class="card-grid"></div>
+    <div class="panel-row">
+      <div class="panel"><div class="panel-h">Local model (RAM tier · preferred: Gemma-3-1B-IT)</div><div id="ag-local"></div></div>
+      <div class="panel"><div class="panel-h">Last agent signal</div><div id="ag-signal"></div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">API keys — optional, stored locally in data/settings.json</div>
+      <div class="key-grid">
+        <label>Gemini primary<input type="password" id="key-gemini" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" placeholder="AIza…" /></label>
+        <label>Backup 1 · Gemini<input type="password" id="key-backup1" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" /></label>
+        <label>Backup 2 · OpenAI<input type="password" id="key-backup2" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" /></label>
+        <label>Backup 3 · Anthropic<input type="password" id="key-backup3" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" /></label>
+        <label>NewsAPI<input type="password" id="key-newsapi" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" /></label>
+        <label>neuPrint<input type="password" id="key-neuprint" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" /></label>
+      </div>
+      <button class="btn" id="ag-save">save keys</button>
+      <div class="hint">No keys → Drosophila mode: brain + every core formula + physics run everything. Guide: <b>API_SETUP.md</b>.</div>
+    </div>
+  </section>
+
+  <!-- ═══ VIEW: HISTORY ═══ -->
+  <section class="view" id="view-history">
+    <div class="tab-head"><div class="tab-title">HISTORY — local DB</div>
+      <button class="btn" id="hs-reload">⟳</button></div>
+    <div class="panel" id="seed-banner"><div class="dim pad">24h warm-history seed: checking…</div></div>
+    <div class="panel" style="padding:8px 10px">
+      <div class="panel-h">REAL WALK-FORWARD BACKTEST (lake.db · POST-FIX) <span class="dim" id="hx-bt-meta"></span></div>
+      <div id="hx-hydrated-bt" class="kv-row"><span class="dim">loading real walk-forward scoreboard…</span></div>
+    </div>
+    <div class="panel" id="hx-c75-panel" style="padding:8px 10px">
+      <div class="panel-h">75-CELL CONTINUOUS OOS BACKTEST (abstention OFF) <span class="dim" id="hx-c75-meta">loading…</span></div>
+      <div id="hx-c75-body"><span class="dim">loading 75-cell continuous summary…</span></div>
+    </div>
+    <!-- PART-1: the same 25-cell matrix in History — W/L, net bp and
+         max-losing-streak heatmaps beside the Dashboard's WR% grid. -->
+    <div class="panel-h" style="margin:10px 2px 6px">CONTINUOUS MATRIX (1h) — W/L · net bp · streak
+      <span class="dim" id="cm-hist-meta">walk-forward OOS · abstention OFF</span></div>
+    <div class="panel" style="padding:8px 10px">
+      <div id="cm-hist" class="cm-wrap"><span class="dim">loading continuous matrix…</span></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">🔒 SEALED PREDICTIONS — written by ▶ ANALYSE · immutable per window
+        <span class="dim" id="pred-meta"></span></div>
+      <div id="pred-audit" class="hint"></div>
+      <div id="pred-history"><div class="dim pad">loading…</div></div>
+      <div class="hint">A lock is an internal prediction record, not an external order. A confirmed TP/SL touch on a completed pre-deadline bar settles it; if one candle contains both barriers the result is AMBIGUOUS. If TP is not confirmed by the stated deadline, the prediction is graded a loss even if price later reaches TP. Expiry P&amp;L uses the actual deadline mark; it does not pretend the stop was hit. Flat era exits may be pushes. Actual Binance fills appear separately below only when a read-only account is linked.</div>
+      <div class="panel-h" style="margin-top:12px">EXTERNAL ACCOUNT RECONCILIATION</div>
+      <div id="demo-sync-ledger" class="hint">APP PREDICTION LOCKS (SIMULATED) — NO TESTNET KEYS LINKED</div>
+      <div class="panel-h" style="margin-top:14px">ANALYSIS JOURNAL — every ▶ ANALYSE run, what it decided and what to change
+        <span class="dim" id="an-j-meta"></span></div>
+      <div id="an-journal"><div class="dim pad">loading…</div></div>
+      <div class="hint">Durable log (data/analyses.jsonl): signal, confidence, verdict, lock id, AI correction and hindsight — success, duplicate, queued or failed runs are all recorded, so nothing analysed is ever forgotten.</div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">SETTLEMENT LEDGER — completed-bar outcomes · ambiguous excluded · realized prediction-lock accuracy
+        <span class="dim" id="led-live" style="float:right"></span></div>
+      <div id="ledger-panel"><div class="dim">loading…</div></div>
+      <div class="panel-h" style="margin-top:14px">HINDSIGHT RE-GRADING · cadence 4h (40/60 min) · daily (130/247/360 min)</div>
+      <div id="hindsight-panel"><div class="dim">loading…</div></div>
+      <div class="panel-h" style="margin-top:14px">META-COMBINER · UNIFIED EVIDENCE LEDGER · PREDICTABILITY</div>
+      <div id="meta-panel"><div class="dim">loading…</div></div>
+    </div>
+    <div class="panel-row">
+      <div class="panel"><div class="panel-h">Days</div><div id="hs-days"></div></div>
+      <div class="panel"><div class="panel-h">Advanced module scoreboard <span class="dim">(per module, walk-forward)</span></div><div id="hs-advanced"><div class="dim pad">Loading…</div></div></div>
+      <div class="panel"><div class="panel-h">Leaderboard
+        <button class="btn" id="hs-csv" style="float:right;padding:2px 10px">export CSV</button></div>
+        <div id="hs-leader"></div></div>
+      <div class="panel"><div class="panel-h">CONFIDENCE CALIBRATION — stated confidence vs realised hit-rate
+        <span class="dim" id="calib-meta"></span></div>
+        <div id="hs-calib"><div class="dim pad">loading…</div></div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">Day detail <span class="dim" id="hs-day-label"></span></div>
+      <div id="hs-detail"><div class="dim pad">select a day</div></div>
+    </div>
+  </section>
+
+  <!-- ═══ VIEW: SETTINGS ═══ -->
+  <section class="view" id="view-settings">
+    <div class="tab-head"><div class="tab-title">SETTINGS &amp; STATE</div></div>
+    <div class="panel">
+      <div class="panel-h">Learned state</div>
+      <div class="kv-row">
+        <div class="kv"><span>weight learning rate <i style="text-transform:none;font-style:normal">η</i></span><b id="st-eta">—</b></div>
+        <div class="kv"><span>high-alert mode</span><b id="st-alert">—</b></div>
+        <div class="kv"><span>formula shares</span><b id="st-shares">—</b></div>
+        <div class="kv"><span>auto-predict (analysis without pressing ▶)</span>
+          <b id="st-auto" style="cursor:pointer" title="click to toggle">—</b></div>
+      </div>
+      <div style="margin-top:12px">
+        <a class="btn" href="/api/state/export" download="state.json">export state</a>
+        <a class="btn" href="/docs" target="_blank">open docs (README + API setup)</a>
+        <span class="hint">History DB: <code>data/history.db</code> · settings: <code>data/settings.json</code> · weights persist across restarts.</span>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">BINANCE EXECUTION — OPTIONAL · OFF BY DEFAULT · TESTNET FIRST</div>
+      <div class="hint" style="margin-bottom:8px">Trades can only fire when ALL of these hold: enabled here + API keys saved + ARM timer running + signal ISSUED above the asset's own confidence floor + TP/SL on the correct side of entry. Sub-floor predictions are refused and logged. Keys are stored only in <code>data/trading.json</code> on this machine and masked everywhere.</div>
+      <div class="kv-row">
+        <div class="kv"><span>status</span><b id="tr-status">—</b></div>
+        <div class="kv"><span>open positions</span><b id="tr-open">—</b></div>
+        <div class="kv"><span>orders today</span><b id="tr-today">—</b></div>
+      </div>
+      <div class="kv-row" style="margin-top:8px">
+        <label class="kv"><span>API key</span><input id="tr-key" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" type="password" placeholder="binance futures key" style="width:170px"></label>
+        <label class="kv"><span>API secret</span><input id="tr-secret" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" type="password" placeholder="secret" style="width:150px"></label>
+        <label class="kv"><span>max order USDT</span><input id="tr-max" type="number" value="150" min="5" max="5000" style="width:80px"></label>
+        <div class="conf" id="tr-floors">exchange minimums load with the trading status…</div>
+        <label class="kv"><span>max orders/day</span><input id="tr-cap" type="number" value="4" min="1" max="20" style="width:55px"></label>
+        <label class="kv"><span>testnet</span><input id="tr-testnet" type="checkbox" checked></label>
+        <label class="kv"><span>ENABLE trading</span><input id="tr-enabled" type="checkbox"></label>
+      </div>
+      <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" id="tr-save">save keys &amp; settings</button>
+        <button class="btn" id="tr-arm" style="background:#22c98a;color:#04040c;font-weight:700">ARM 30 MIN</button>
+        <button class="btn" id="tr-disarm" style="background:#f0385a;color:#fff;font-weight:700">DISARM / KILL</button>
+        <button class="btn" id="tr-clear">clear keys</button>
+      </div>
+      <div class="panel-h" style="margin-top:12px">GATE LOG — every decision, fired or refused</div>
+      <div id="tr-log" class="hint">—</div>
+    </div>
+    <div class="panel" id="demo-sync-panel">
+      <div class="panel-h">READ-ONLY DEMO / TESTNET SYNC</div>
+      <div class="hint">Separate credentials from execution. This panel uses signed GET requests only: it cannot submit/cancel orders. Futures positions and fills include exchange-reported realized PnL and fees; spot fills show fees, while realized PnL is unavailable from spot myTrades alone. Prediction-lock matching is asset/side reconciliation only—there is no exchange clientOrderId link.</div>
+      <div id="demo-sync-badge" class="acc-warn" style="margin:8px 0">APP PREDICTION LOCKS (SIMULATED) — NO TESTNET KEYS LINKED</div>
+      <div class="kv-row">
+        <label class="kv"><span>sync API key</span><input id="ds-key" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" type="password" placeholder="read-only Binance key" style="width:190px"></label>
+        <label class="kv"><span>sync API secret</span><input id="ds-secret" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" type="password" placeholder="stored locally; never returned" style="width:190px"></label>
+        <label class="kv"><span>market</span><select id="ds-market"><option value="futures">USD-M futures</option><option value="spot">spot</option></select></label>
+        <label class="kv"><span>testnet</span><input id="ds-testnet" type="checkbox" checked></label>
+      </div>
+      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" id="ds-save">save read-only sync keys</button>
+        <button class="btn" id="ds-refresh">poll account &amp; reconcile</button>
+        <button class="btn" id="ds-clear">clear sync keys</button>
+        <span class="hint" id="ds-updated">not polled</span>
+      </div>
+      <div id="ds-reconcile" class="hint" style="margin-top:8px">No external account is linked. App prediction locks remain local measurements.</div>
+      <div class="panel-h" style="margin-top:12px">RECENT EXCHANGE FILLS / FEES / REALIZED PNL</div>
+      <div id="ds-fills" class="hint">—</div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">DATA STORE — local market-data lake <span class="dim" id="ds-meta2"></span></div>
+      <div id="set-data-store"><div class="dim pad">loading…</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">EXPORT ANALYSIS REPORT <span class="dim">§0–§11 + 12-point self-audit · zero secrets</span></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+        <button class="btn" id="btn-export-md" type="button">↓ Export Markdown (.md)</button>
+        <button class="btn" id="btn-export-json" type="button">↓ Export JSON (.json)</button>
+        <button class="btn" id="btn-export-run" type="button">⟳ Run Analyse &amp; Export</button>
+        <span class="hint" id="export-status">ready</span>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">REINFORCEMENT CONSOLE — error-finder · issue bandit · accuracy target
+        <span class="dim" id="rl-meta"></span></div>
+      <div id="rl-panel"><div class="dim pad">loading…</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h">About</div>
+      <div class="hint">Emotion Engine V2 (8 causal behavioral-finance families, 4 orthogonal axes) · 75-cell continuous OOS backtest (real 1m lake.db, pessimistic SL-first, t+1 open fill) · 44 named formulas · P1–P22 physics · 152 price-action detectors · 1 partitioned FlyWire v783 connectome · legacy E1–E22 &amp; experimental diagnostics inside Lab.</div>
+    </div>
+  </section>
+
+</main>
+
+<!-- ═════════ BOTTOM TAB BAR (separate tabs + HEDGE) ═════════ -->
+<nav id="tabs">
+  <button class="tab-btn active" data-view="dashboard">DASH<span>board</span></button>
+  <button class="tab-btn" data-view="formulas">∑<span>formulas</span></button>
+  <button class="tab-btn" data-view="emotion">E<span>emotion</span></button>
+  <button class="tab-btn" data-view="physics">P<span>physics</span></button>
+  <button class="tab-btn" data-view="hedge">HF<span>hedge</span></button>
+  <button class="tab-btn" data-view="news">N<span>news</span></button>
+  <button class="tab-btn" data-view="priceaction">PA<span>price action</span></button>
+  <button class="tab-btn" data-view="brains">DB<span>brain</span></button>
+  <button class="tab-btn" data-view="agents">AI<span>agents</span></button>
+  <button class="tab-btn" data-view="mind">Ψ<span>mind</span></button>
+  <button class="tab-btn" data-view="history">HX<span>history</span></button>
+  <button class="tab-btn" data-view="settings">⚙<span>settings</span></button>
+</nav>
+
+<div id="toast-wrap"></div>
+<script src="/LineChart.js?v=3"></script>
+<script src="/vendor/lightweight-charts.standalone.production.js"></script>
+<script type="module" src="/app.js?v=r60"></script>
 </body>
 </html>

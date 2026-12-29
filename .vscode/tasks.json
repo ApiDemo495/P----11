@@ -1,0 +1,33 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Auto-start app + markdown preview fix",
+      "detail": "Manual launcher for local VS Code (Codespaces auto-starts silently via .devcontainer/devcontainer.json hooks with zero permission popup). start.py --detach is idempotent and editor_extras installs Markdown Preview Enhanced.",
+      "type": "shell",
+      "command": "python3 start.py --detach",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "silent",
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Fix Markdown Preview (permanent)",
+      "detail": "Installs Markdown Preview Enhanced and remaps Ctrl+Shift+V / Ctrl+K V to it in the real user keybindings file for this editor.",
+      "type": "shell",
+      "command": "bash scripts/fix_markdown_preview.sh",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
+    }
+  ]
+}

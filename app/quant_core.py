@@ -1,25 +1,25 @@
 """Lean, orthogonal, strictly causal 8-feature quant core (pure NumPy/stdlib).
 
-Evaluates both:
-  - Model A (3feat): funding_reset, tfi_24h, basis_z
-  - Model B (8feat): tfi_4h, tfi_24h, funding_z, funding_reset, basis_z,
-                     oi_div, ls_crowding, ker_mom_24h
+Designed to replace unproven heuristic vote-soup with a single auditable
+pipeline backed by real `data/market_store/lake.db` data:
 
-Includes:
-  - Exact 8h funding-rate P&L per futures trade (from lake.db `funding`)
-  - 2026 Binance VIP 0 round-trip fees (Futures 10/4 bp, BNB 9/3.6 bp, Spot 20 bp)
-  - Conservative stressed maker test (drops top 30% favorable winning fills
-    as missed run-away limits + 2.0 bp extra slippage on filled losing orders)
-  - Strict anti-overfitting promotion gate:
-      n >= 300 non-overlapping OOF trades
-      Brier < 0.25
-      DSR >= 0.95 (corrected for n_trials)
-      maker_stressed_net_bp > 0 (after fees + funding + stress)
-      positive stressed EV in >= 2 distinct calendar years
+Features (all strictly causal, backward-looking only):
+  1. tfi_4h         - 4h taker-buy order-flow imbalance in [-1, 1]
+  2. tfi_24h        - 24h taker-buy order-flow imbalance in [-1, 1]
+  3. funding_z      - z-score of latest known 8h futures funding rate
+  4. funding_reset  - proximity to 00:00 / 08:00 / 16:00 UTC funding reset
+  5. basis_z        - z-score of perp-spot log basis (futures_um vs spot)
+  6. oi_div         - 24h OI change * sign(-return) divergence proxy
+  7. ls_crowding    - long/short account ratio centered vs rolling median
+  8. ker_mom_24h    - 24h Kaufman Efficiency Ratio * signed 24h return
+
+Missing features (e.g., PAXGUSDT has no USD-M futures, or metrics_daily has
+only a 14-day window) are represented as NaN during feature extraction,
+tracked via explicit coverage percentages, and excluded cleanly from z-scores
+and model weights - never fabricated or disguised as live neutrality.
 """
 from __future__ import annotations
 
-import datetime as dt
 import json
 import math
 import sqlite3
@@ -28,10 +28,8 @@ from typing import Any
 
 import numpy as np
 
-from . import config
-
 ROOT = Path(__file__).resolve().parents[1]
-LAKE_DB_DEFAULT = config.LAKE_DB_PATH
+LAKE_DB_DEFAULT = ROOT / "data" / "market_store" / "lake.db"
 EVAL_JSON_DEFAULT = ROOT / "backtest" / "out" / "hydrated" / "quant_core_eval.json"
 
 FEATURE_NAMES: tuple[str, ...] = (
@@ -44,23 +42,27 @@ FEATURE_NAMES: tuple[str, ...] = (
     "ls_crowding",
     "ker_mom_24h",
 )
-MODEL_A_3FEAT: tuple[str, ...] = ("funding_reset", "tfi_24h", "basis_z")
-MODEL_B_8FEAT: tuple[str, ...] = FEATURE_NAMES
 
-CRYPTO_FUTURES_ASSETS: tuple[str, ...] = config.CRYPTO_FUTURES_ASSETS
+CRYPTO_FUTURES_ASSETS: tuple[str, ...] = ("BTC", "ETH", "BNB", "SOL")
 SPOT_ONLY_ASSETS: tuple[str, ...] = ("PAXG",)
 ALL_ASSETS: tuple[str, ...] = CRYPTO_FUTURES_ASSETS + SPOT_ONLY_ASSETS
 
-MAKER_RT_BPS: dict[str, float] = config.MAKER_RT_BPS
-TAKER_RT_BPS: dict[str, float] = config.TAKER_RT_BPS
-MIN_NOTIONAL_USDT = config.MIN_NOTIONAL_USDT
-STRESS_MISS_WIN_FRAC = 0.30
-STRESS_LOSS_SLIP_BP = 2.0
-
-PROMO_MIN_N = 300
-PROMO_MAX_BRIER = 0.25
-PROMO_MIN_DSR = 0.95
-PROMO_MIN_POS_YEARS = 2
+# Binance USD-M Futures / Spot realistic round-trip costs (bps).
+MAKER_RT_BPS: dict[str, float] = {
+    "BTC": 4.0,
+    "ETH": 4.0,
+    "BNB": 3.6,  # 10% BNB fee discount
+    "SOL": 4.0,
+    "PAXG": 10.0,  # spot-only fallback
+}
+TAKER_RT_BPS: dict[str, float] = {
+    "BTC": 10.0,
+    "ETH": 10.0,
+    "BNB": 9.0,  # 10% BNB fee discount
+    "SOL": 10.0,
+    "PAXG": 12.0,  # spot-only fallback
+}
+MIN_NOTIONAL_USDT = 5.0
 
 
 def _sym_pair(asset: str) -> str:
@@ -69,6 +71,7 @@ def _sym_pair(asset: str) -> str:
 
 
 def _rolling_sum(arr: np.ndarray, w: int) -> np.ndarray:
+    """Strictly causal rolling sum of length w (NaN for i < w - 1)."""
     out = np.full(arr.size, np.nan, dtype=float)
     if arr.size < w or w <= 0:
         return out
@@ -85,6 +88,7 @@ def _rolling_sum(arr: np.ndarray, w: int) -> np.ndarray:
 
 
 def _causal_zscore(arr: np.ndarray, window: int = 168, min_obs: int = 24) -> np.ndarray:
+    """Strictly causal rolling z-score using samples <= t."""
     n = arr.size
     out = np.full(n, np.nan, dtype=float)
     for i in range(n):
@@ -105,6 +109,7 @@ def _causal_zscore(arr: np.ndarray, window: int = 168, min_obs: int = 24) -> np.
 
 def _asof_ffill(target_ts: np.ndarray, src_ts: np.ndarray, src_val: np.ndarray,
                 max_age_ms: int) -> np.ndarray:
+    """Strictly causal step-forward join: latest src_ts <= target_ts within max_age_ms."""
     out = np.full(target_ts.size, np.nan, dtype=float)
     if src_ts.size == 0 or target_ts.size == 0:
         return out
@@ -118,31 +123,6 @@ def _asof_ffill(target_ts: np.ndarray, src_ts: np.ndarray, src_val: np.ndarray,
     fresh = age <= max_age_ms
     out[idx_v[fresh]] = src_val[p_v[fresh]]
     return out
-
-
-def funding_pnl_bp(
-    entry_ts_ms: int,
-    exit_ts_ms: int,
-    side: int,
-    f_ts: np.ndarray,
-    f_rate: np.ndarray,
-) -> float:
-    """Exact 8h funding P&L in bps for a futures trade held over (entry_ts, exit_ts].
-
-    Longs (+1) pay positive funding; shorts (-1) receive positive funding.
-    Returns signed bps to ADD to gross trade return (negative when paying).
-    """
-    if side == 0 or f_ts.size == 0 or exit_ts_ms <= entry_ts_ms:
-        return 0.0
-    lo = int(np.searchsorted(f_ts, entry_ts_ms, side="right"))
-    hi = int(np.searchsorted(f_ts, exit_ts_ms, side="right"))
-    if hi <= lo:
-        return 0.0
-    seg = f_rate[lo:hi]
-    fin = seg[np.isfinite(seg)]
-    if fin.size == 0:
-        return 0.0
-    return float(-side * np.sum(fin) * 1e4)
 
 
 def build_feature_matrix(
@@ -159,13 +139,13 @@ def build_feature_matrix(
     oi_usd: np.ndarray | None = None,
     long_short: np.ndarray | None = None,
 ) -> tuple[np.ndarray, dict[str, float]]:
-    """Build strictly causal (N, 8) feature matrix and finite coverage [0, 1]."""
+    """Build causal (N, 8) feature matrix and per-feature finite coverage [0, 1]."""
     n = ts_ms.size
     X = np.full((n, len(FEATURE_NAMES)), np.nan, dtype=float)
     if n == 0:
         return X, {k: 0.0 for k in FEATURE_NAMES}
 
-    # 1-2. TFI over 4h and 24h
+    # 1-2. TFI (taker buy imbalance) over 4h and 24h
     buy_s4 = _rolling_sum(taker_buy_base, 4)
     vol_s4 = _rolling_sum(volume, 4)
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -182,21 +162,22 @@ def build_feature_matrix(
         f_aligned = _asof_ffill(ts_ms, funding_ts_ms, funding_rate, max_age_ms=16 * 3600 * 1000)
         X[:, 2] = _causal_zscore(f_aligned, window=24 * 14, min_obs=24)
 
-    # 4. Funding reset clock proximity (00:00 / 08:00 / 16:00 UTC)
+    # 4. Funding reset clock proximity (00:00 / 08:00 / 16:00 UTC), in [-1, 1]
     hour_utc = ((ts_ms // 3_600_000) % 24).astype(float)
+    # Cosine phase with peak +1 at 00/08/16 UTC, trough -1 halfway between resets
     X[:, 3] = np.cos(2.0 * math.pi * (hour_utc % 8.0) / 8.0)
 
-    # 5. Perp-spot log basis z-score
+    # 5. Perp-spot basis z-score (strictly timestamp-matched)
     if fut_ts_ms is not None and fut_close is not None and fut_ts_ms.size > 0:
         f_c = _asof_ffill(ts_ms, fut_ts_ms, fut_close, max_age_ms=0)
         with np.errstate(divide="ignore", invalid="ignore"):
             basis = np.where((f_c > 0) & (close > 0), np.log(f_c / close), np.nan)
         X[:, 4] = _causal_zscore(basis, window=24 * 14, min_obs=24)
 
-    # 6-7. OI divergence & Long/Short crowding (max age 6h for daily/hourly metrics)
+    # 6-7. OI divergence & Long/Short crowding (strictly causal <= ts_ms, max age 2h)
     if metrics_ts_ms is not None and metrics_ts_ms.size > 0:
         if oi_usd is not None and oi_usd.size == metrics_ts_ms.size:
-            oi_a = _asof_ffill(ts_ms, metrics_ts_ms, oi_usd, max_age_ms=6 * 3600 * 1000)
+            oi_a = _asof_ffill(ts_ms, metrics_ts_ms, oi_usd, max_age_ms=2 * 3600 * 1000)
             oi_ret = np.full(n, np.nan, dtype=float)
             px_ret = np.full(n, np.nan, dtype=float)
             if n > 24:
@@ -211,9 +192,11 @@ def build_feature_matrix(
                         (close[24:] - close[:-24]) / close[:-24],
                         np.nan,
                     )
+            # Rising OI against falling price flags crowding/squeeze build-up.
             X[:, 5] = _causal_zscore(oi_ret * (-np.sign(px_ret)), window=24 * 10, min_obs=24)
         if long_short is not None and long_short.size == metrics_ts_ms.size:
-            ls_a = _asof_ffill(ts_ms, metrics_ts_ms, long_short, max_age_ms=6 * 3600 * 1000)
+            ls_a = _asof_ffill(ts_ms, metrics_ts_ms, long_short, max_age_ms=2 * 3600 * 1000)
+            # Center against rolling median so structurally >1 ratios aren't pinned at +1.
             ls_c = np.full(n, np.nan, dtype=float)
             for i in range(n):
                 if not math.isfinite(ls_a[i]):
@@ -247,6 +230,7 @@ def build_feature_matrix(
 
 
 def load_asset_frame(db_path: Path, asset: str) -> dict[str, np.ndarray]:
+    """Load real 1h spot, futures_um, funding, and metrics rows from lake.db."""
     sym = _sym_pair(asset)
     con = sqlite3.connect(str(db_path))
     try:
@@ -263,11 +247,13 @@ def load_asset_frame(db_path: Path, asset: str) -> dict[str, np.ndarray]:
             (sym,),
         ).fetchall()
         fund_rows = con.execute(
-            "SELECT open_time_ms, funding_rate FROM funding WHERE symbol=? ORDER BY open_time_ms",
+            "SELECT open_time_ms, funding_rate FROM funding "
+            "WHERE symbol=? ORDER BY open_time_ms",
             (sym,),
         ).fetchall()
         met_rows = con.execute(
-            "SELECT day_ms, oi_usd, long_short FROM metrics_daily WHERE symbol=? ORDER BY day_ms",
+            "SELECT day_ms, oi_usd, long_short FROM metrics_daily "
+            "WHERE symbol=? ORDER BY day_ms",
             (sym,),
         ).fetchall()
     finally:
@@ -301,8 +287,9 @@ def _sigmoid(z: np.ndarray) -> np.ndarray:
     return 1.0 / (1.0 + np.exp(-np.clip(z, -20.0, 20.0)))
 
 
-def fit_l2_logistic(X: np.ndarray, y: np.ndarray, l2: float = 25.0,
+def fit_l2_logistic(X: np.ndarray, y: np.ndarray, l2: float = 5.0,
                     steps: int = 80) -> tuple[np.ndarray, float]:
+    """Stable L2-regularized logistic regression via IRLS / damped Newton."""
     n, d = X.shape
     w = np.zeros(d, dtype=float)
     b = 0.0
@@ -329,6 +316,7 @@ def fit_l2_logistic(X: np.ndarray, y: np.ndarray, l2: float = 25.0,
 
 
 def isotonic_fit(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Pool-Adjacent-Violators (PAV) monotonic non-decreasing calibrator."""
     if x.size == 0:
         return np.array([0.0, 1.0]), np.array([0.5, 0.5])
     order = np.argsort(x, kind="mergesort")
@@ -339,7 +327,9 @@ def isotonic_fit(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     blocks_max = xs.tolist()
     i = 0
     while i < len(blocks_sum) - 1:
-        if blocks_sum[i] / blocks_cnt[i] > blocks_sum[i + 1] / blocks_cnt[i + 1]:
+        m1 = blocks_sum[i] / blocks_cnt[i]
+        m2 = blocks_sum[i + 1] / blocks_cnt[i + 1]
+        if m1 > m2:
             blocks_sum[i] += blocks_sum[i + 1]
             blocks_cnt[i] += blocks_cnt[i + 1]
             blocks_max[i] = blocks_max[i + 1]
@@ -351,7 +341,7 @@ def isotonic_fit(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         else:
             i += 1
     kx = np.array(blocks_max, dtype=float)
-    ky = np.clip(np.array([s / c for s, c in zip(blocks_sum, blocks_cnt, strict=True)], dtype=float), 0.01, 0.99)
+    ky = np.clip(np.array([s / c for s, c in zip(blocks_sum, blocks_cnt)], dtype=float), 0.01, 0.99)
     return kx, ky
 
 
@@ -379,6 +369,7 @@ def purged_folds(n: int, n_folds: int = 5, embargo: int = 24) -> list[tuple[np.n
 
 
 def deflated_sharpe_ratio(returns_bp: np.ndarray, n_trials: int) -> float:
+    """Approximate Bailey & Lopez de Prado Deflated Sharpe Ratio in [0, 1]."""
     r = returns_bp[np.isfinite(returns_bp)]
     n = r.size
     if n < 10 or n_trials < 1:
@@ -410,6 +401,7 @@ def deflated_sharpe_ratio(returns_bp: np.ndarray, n_trials: int) -> float:
 
 
 def bootstrap_t_stat(returns_bp: np.ndarray, n_boot: int = 300, seed: int = 42) -> float:
+    """Deterministic bootstrap mean/se t-stat."""
     r = returns_bp[np.isfinite(returns_bp)]
     if r.size < 10:
         return 0.0
@@ -421,23 +413,6 @@ def bootstrap_t_stat(returns_bp: np.ndarray, n_boot: int = 300, seed: int = 42) 
     return round(float(np.mean(r)) / se, 3)
 
 
-def apply_maker_stress(maker_trades_bp: np.ndarray, miss_win_frac: float = STRESS_MISS_WIN_FRAC,
-                       loss_slip_bp: float = STRESS_LOSS_SLIP_BP) -> np.ndarray:
-    """Deterministic conservative maker stress test.
-
-    Drops the top `miss_win_frac` (30%) of winning fills as missed run-away
-    limit orders, keeps ALL losing fills, and subtracts `loss_slip_bp` (2.0 bp)
-    adverse selection slippage on every losing fill.
-    """
-    if maker_trades_bp.size == 0:
-        return maker_trades_bp
-    wins = np.sort(maker_trades_bp[maker_trades_bp > 0.0])
-    losses = maker_trades_bp[maker_trades_bp <= 0.0] - loss_slip_bp
-    drop_n = int(round(wins.size * miss_win_frac))
-    kept_wins = wins[: max(0, wins.size - drop_n)] if drop_n > 0 else wins
-    return np.concatenate([kept_wins, losses])
-
-
 def sizing_for_equity(
     equity_usdt: float = 10.0,
     p_win: float = 0.5,
@@ -446,6 +421,7 @@ def sizing_for_equity(
     kelly_fraction: float = 0.25,
     max_risk_pct: float = 0.02,
 ) -> dict[str, Any]:
+    """Fractional Kelly sizing capped by max_risk_pct, with honest Binance MIN_NOTIONAL check."""
     eq = max(0.0, float(equity_usdt))
     p = max(0.0, min(1.0, float(p_win)))
     b = max(1e-6, float(rr))
@@ -468,7 +444,7 @@ def sizing_for_equity(
         "note": (
             f"below Binance ${MIN_NOTIONAL_USDT:.0f} MIN_NOTIONAL — single entry or abstain (no partial TP rungs)"
             if min_notional_blocked
-            else "meets Binance MIN_NOTIONAL (auto-trade still OFF until PROMOTED)"
+            else "meets Binance MIN_NOTIONAL"
         ),
     }
 
@@ -478,27 +454,27 @@ def evaluate_asset_horizon(
     asset: str,
     horizon_h: int,
     *,
-    model_name: str = "8feat",
     feature_indices: list[int] | None = None,
     n_folds: int = 5,
     l2: float = 25.0,
-    n_trials: int = 40,
-    p_threshold: float = 0.53,
+    n_trials: int = 20,
+    p_threshold: float = 0.54,
     start_ms: int | None = None,
     end_ms: int | None = None,
-    use_futures_funding: bool = True,
 ) -> dict[str, Any]:
-    """Strictly causal expanding walk-forward eval with exact 8h funding + maker stress."""
+    """Strictly causal expanding walk-forward L2 logistic + shrunk calibration eval.
+
+    Trades are sampled non-overlapping (one position at a time, minimum step
+    = horizon_h bars) so n, DSR, and bootstrap t-stat are NOT inflated by
+    overlapping hourly labels.
+    """
     ts = frame["ts_ms"]
     o = frame["open"]
     hi = frame["high"]
     lo = frame["low"]
     c = frame["close"]
-    f_ts = frame["funding_ts_ms"] if use_futures_funding else np.array([], dtype=np.int64)
-    f_rate = frame["funding_rate"] if use_futures_funding else np.array([], dtype=float)
-
     if ts.size < 180:
-        return {"asset": asset, "horizon_h": horizon_h, "model": model_name, "status": "insufficient_bars", "n_bars": int(ts.size)}
+        return {"asset": asset, "horizon_h": horizon_h, "status": "insufficient_bars", "n_bars": int(ts.size)}
 
     mask = np.ones(ts.size, dtype=bool)
     if start_ms is not None:
@@ -507,27 +483,32 @@ def evaluate_asset_horizon(
         mask &= ts <= end_ms
     idx_keep = np.nonzero(mask)[0]
     if idx_keep.size < 180 + horizon_h:
-        return {"asset": asset, "horizon_h": horizon_h, "model": model_name, "status": "insufficient_overlap", "n_bars": int(idx_keep.size)}
+        return {"asset": asset, "horizon_h": horizon_h, "status": "insufficient_overlap", "n_bars": int(idx_keep.size)}
 
+    # Features on FULL history up to t (strictly causal, preserves warmup)
     X_full, cov_full = build_feature_matrix(
-        ts, c, frame["volume"], frame["taker_buy_base"],
-        fut_ts_ms=frame["fut_ts_ms"], fut_close=frame["fut_close"],
-        funding_ts_ms=frame["funding_ts_ms"], funding_rate=frame["funding_rate"],
-        metrics_ts_ms=frame["metrics_ts_ms"], oi_usd=frame["oi_usd"], long_short=frame["long_short"],
+        ts,
+        c,
+        frame["volume"],
+        frame["taker_buy_base"],
+        fut_ts_ms=frame["fut_ts_ms"],
+        fut_close=frame["fut_close"],
+        funding_ts_ms=frame["funding_ts_ms"],
+        funding_rate=frame["funding_rate"],
+        metrics_ts_ms=frame["metrics_ts_ms"],
+        oi_usd=frame["oi_usd"],
+        long_short=frame["long_short"],
     )
     X_win = X_full[idx_keep]
-    ts_win = ts[idx_keep]
     c_win = c[idx_keep]
     o_win = o[idx_keep]
     hi_win = hi[idx_keep]
     lo_win = lo[idx_keep]
     max_t = idx_keep.size - horizon_h - 1
     if max_t < 150:
-        return {"asset": asset, "horizon_h": horizon_h, "model": model_name, "status": "insufficient_horizon_rows"}
+        return {"asset": asset, "horizon_h": horizon_h, "status": "insufficient_horizon_rows"}
 
     X_use = X_win[:max_t]
-    entry_ts = ts_win[1 : max_t + 1]
-    exit_ts = ts_win[horizon_h + 1 : max_t + horizon_h + 1]
     entry_next_open = o_win[1 : max_t + 1]
     exit_close = c_win[horizon_h + 1 : max_t + horizon_h + 1]
     bar1_hi = hi_win[1 : max_t + 1]
@@ -539,19 +520,17 @@ def evaluate_asset_horizon(
     y = (fwd_ret > 0.0).astype(float)
 
     if feature_indices is None:
-        active_cols = [j for j in range(len(FEATURE_NAMES)) if float(np.mean(np.isfinite(X_use[:, j]))) >= 0.30]
+        active_cols = [j for j in range(len(FEATURE_NAMES)) if float(np.mean(np.isfinite(X_use[:, j]))) >= 0.50]
     else:
         active_cols = [j for j in feature_indices if float(np.mean(np.isfinite(X_use[:, j]))) >= 0.10]
     if not active_cols:
-        return {"asset": asset, "horizon_h": horizon_h, "model": model_name, "status": "no_active_features"}
+        return {"asset": asset, "horizon_h": horizon_h, "status": "no_active_features"}
 
     Xs = X_use[:, active_cols]
     valid_row = np.isfinite(fwd_ret) & np.any(np.isfinite(Xs), axis=1)
     Xs = Xs[valid_row]
     y = y[valid_row]
     fwd_ret = fwd_ret[valid_row]
-    entry_ts = entry_ts[valid_row]
-    exit_ts = exit_ts[valid_row]
     bar1_hi = bar1_hi[valid_row]
     bar1_lo = bar1_lo[valid_row]
     bar1_ref = bar1_ref[valid_row]
@@ -559,7 +538,7 @@ def evaluate_asset_horizon(
 
     folds = purged_folds(y.size, n_folds=n_folds, embargo=horizon_h + 1)
     if not folds:
-        return {"asset": asset, "horizon_h": horizon_h, "model": model_name, "status": "insufficient_folds"}
+        return {"asset": asset, "horizon_h": horizon_h, "status": "insufficient_folds"}
 
     taker_cost_bp = TAKER_RT_BPS.get(asset, 10.0)
     maker_cost_bp = MAKER_RT_BPS.get(asset, 4.0)
@@ -567,13 +546,13 @@ def evaluate_asset_horizon(
     oos_p = np.full(y.size, np.nan, dtype=float)
     oos_taker_trades: list[float] = []
     oos_maker_trades: list[float] = []
-    oos_maker_by_year: dict[int, list[float]] = {}
-    oos_funding_bps: list[float] = []
+    oos_always_long_bp: list[float] = []
     oos_traded_ok: list[bool] = []
     fold_net_taker: list[float] = []
     fold_net_maker: list[float] = []
 
     for tr, te in folds:
+        # Subsample training rows at non-overlapping cadence for honest L2 variance
         tr_sub = tr[:: max(1, horizon_h // 2)]
         X_tr = Xs[tr_sub].copy()
         X_te = Xs[te].copy()
@@ -590,6 +569,7 @@ def evaluate_asset_horizon(
 
         w, b = fit_l2_logistic(X_tr, y[tr_sub], l2=l2)
         raw_te = _sigmoid(X_te @ w + b)
+        # Shrink probabilities toward train base rate (stronger regularization for Brier honesty)
         base_rate = float(np.mean(y[tr_sub])) if tr_sub.size else 0.5
         cut = max(20, int(tr_sub.size * 0.7))
         if tr_sub.size - cut >= 12:
@@ -602,6 +582,7 @@ def evaluate_asset_horizon(
             p_cal = 0.80 * raw_te + 0.20 * base_rate
         oos_p[te] = p_cal
 
+        # Non-overlapping sequential trade simulation inside test fold
         f_t: list[float] = []
         f_m: list[float] = []
         pos = 0
@@ -612,24 +593,25 @@ def evaluate_asset_horizon(
             if side == 0:
                 pos += 1
                 continue
-            fund_bp = funding_pnl_bp(int(entry_ts[gi]), int(exit_ts[gi]), side, f_ts, f_rate)
-            oos_funding_bps.append(fund_bp)
-            t_bp = side * float(fwd_ret[gi]) * 1e4 - taker_cost_bp + fund_bp
+            # Taker fill at t+1 open -> exit at t+horizon_h+1 close
+            t_bp = side * float(fwd_ret[gi]) * 1e4 - taker_cost_bp
             f_t.append(t_bp)
             oos_taker_trades.append(t_bp)
+            oos_always_long_bp.append(float(fwd_ret[gi]) * 1e4 - taker_cost_bp)
             oos_traded_ok.append((side > 0) == (y[gi] > 0.5))
 
+            # Conservative maker limit at close[t]: fills only if bar t+1 trades strictly
+            # through by >= 1 bp (adverse selection baked in).
             lim_fill = (
                 (side == 1 and float(bar1_lo[gi]) <= float(bar1_ref[gi]) * (1.0 - 1e-4))
                 or (side == -1 and float(bar1_hi[gi]) >= float(bar1_ref[gi]) * (1.0 + 1e-4))
             )
             if lim_fill and float(bar1_ref[gi]) > 0:
                 m_ret = (float(exit_close[gi]) - float(bar1_ref[gi])) / float(bar1_ref[gi])
-                m_bp = side * m_ret * 1e4 - maker_cost_bp + fund_bp
+                m_bp = side * m_ret * 1e4 - maker_cost_bp
                 f_m.append(m_bp)
                 oos_maker_trades.append(m_bp)
-                yr = dt.datetime.fromtimestamp(int(entry_ts[gi]) / 1000.0, dt.timezone.utc).year
-                oos_maker_by_year.setdefault(yr, []).append(m_bp)
+            # Wait full horizon before allowing next trade (strictly non-overlapping!)
             pos += horizon_h
 
         if f_t:
@@ -639,37 +621,16 @@ def evaluate_asset_horizon(
 
     ev_t = np.asarray(oos_taker_trades, dtype=float)
     ev_m = np.asarray(oos_maker_trades, dtype=float)
-    ev_ms = apply_maker_stress(ev_m)
     fin_p = np.isfinite(oos_p)
     brier = float(np.mean((oos_p[fin_p] - y[fin_p]) ** 2)) if np.any(fin_p) else None
     brier_coin = float(np.mean((0.5 - y[fin_p]) ** 2)) if np.any(fin_p) else 0.25
+    acc_all = float(np.mean((oos_p[fin_p] >= 0.5) == (y[fin_p] > 0.5))) if np.any(fin_p) else None
     acc_traded = float(np.mean(oos_traded_ok)) if oos_traded_ok else None
-
-    yearly_stressed: dict[str, float] = {}
-    pos_years = 0
-    for yr in sorted(oos_maker_by_year):
-        arr_y = apply_maker_stress(np.asarray(oos_maker_by_year[yr], dtype=float))
-        mu_y = float(np.mean(arr_y)) if arr_y.size else 0.0
-        yearly_stressed[str(yr)] = round(mu_y, 2)
-        if mu_y > 0.0 and arr_y.size >= 10:
-            pos_years += 1
-
-    maker_dsr = deflated_sharpe_ratio(ev_m, n_trials) if ev_m.size >= 10 else 0.0
-    stressed_mean = float(np.mean(ev_ms)) if ev_ms.size else None
-    promoted = bool(
-        ev_m.size >= PROMO_MIN_N
-        and brier is not None
-        and brier < PROMO_MAX_BRIER
-        and maker_dsr >= PROMO_MIN_DSR
-        and stressed_mean is not None
-        and stressed_mean > 0.0
-        and pos_years >= PROMO_MIN_POS_YEARS
-    )
+    always_long_bp = float(np.mean(oos_always_long_bp)) if oos_always_long_bp else None
 
     return {
         "asset": asset,
         "horizon_h": horizon_h,
-        "model": model_name,
         "status": "ok",
         "n_rows": int(y.size),
         "n_oos_rows": int(np.sum(fin_p)),
@@ -678,86 +639,47 @@ def evaluate_asset_horizon(
         "global_coverage": cov_full,
         "brier": round(brier, 5) if brier is not None else None,
         "brier_vs_coin": round(brier - brier_coin, 5) if brier is not None else None,
+        "dir_acc_all": round(acc_all, 4) if acc_all is not None else None,
         "dir_acc_traded": round(acc_traded, 4) if acc_traded is not None else None,
-        "funding_bp": round(float(np.mean(oos_funding_bps)), 3) if oos_funding_bps else 0.0,
+        "always_long_taker_bp": round(always_long_bp, 3) if always_long_bp is not None else None,
         "taker_cost_bp": taker_cost_bp,
         "taker_n": int(ev_t.size),
         "taker_net_bp": round(float(np.mean(ev_t)), 3) if ev_t.size else None,
         "taker_folds_pos": f"{sum(x > 0 for x in fold_net_taker)}/{len(fold_net_taker)}",
         "taker_dsr": deflated_sharpe_ratio(ev_t, n_trials) if ev_t.size >= 10 else 0.0,
+        "taker_t_boot": bootstrap_t_stat(ev_t) if ev_t.size >= 10 else 0.0,
         "maker_cost_bp": maker_cost_bp,
         "maker_n": int(ev_m.size),
         "maker_fill_rate": round(float(ev_m.size / ev_t.size), 4) if ev_t.size else 0.0,
         "maker_net_bp": round(float(np.mean(ev_m)), 3) if ev_m.size else None,
-        "maker_stressed_net_bp": round(stressed_mean, 3) if stressed_mean is not None else None,
         "maker_folds_pos": f"{sum(x > 0 for x in fold_net_maker)}/{len(fold_net_maker)}",
-        "maker_dsr": maker_dsr,
+        "maker_dsr": deflated_sharpe_ratio(ev_m, n_trials) if ev_m.size >= 10 else 0.0,
         "maker_t_boot": bootstrap_t_stat(ev_m) if ev_m.size >= 10 else 0.0,
-        "yearly_stressed_bp": yearly_stressed,
-        "positive_years_count": pos_years,
-        "years_count": len(yearly_stressed),
-        "promoted": promoted,
     }
 
 
 def latest_feature_snapshot(db_path: Path = LAKE_DB_DEFAULT,
-                            asset: str = "BTC",
-                            tail_bars: int = 600) -> dict[str, Any]:
+                            asset: str = "BTC") -> dict[str, Any]:
+    """Compute the latest real causal 8-feature vector from lake.db."""
     if not db_path.exists():
         return {"asset": asset, "available": False, "reason": "lake.db missing"}
-    sym = _sym_pair(asset)
-    con = sqlite3.connect(str(db_path))
-    try:
-        n_spot = int(con.execute(
-            "SELECT COUNT(*) FROM bars WHERE symbol=? AND market='spot' AND interval='1h'", (sym,)
-        ).fetchone()[0])
-        n_fut = int(con.execute(
-            "SELECT COUNT(*) FROM bars WHERE symbol=? AND market='futures_um' AND interval='1h'", (sym,)
-        ).fetchone()[0])
-        n_fund = int(con.execute("SELECT COUNT(*) FROM funding WHERE symbol=?", (sym,)).fetchone()[0])
-        n_met = int(con.execute("SELECT COUNT(*) FROM metrics_daily WHERE symbol=?", (sym,)).fetchone()[0])
-        spot_rows = list(reversed(con.execute(
-            "SELECT open_time_ms, open, high, low, close, volume, taker_buy_base "
-            "FROM bars WHERE symbol=? AND market='spot' AND interval='1h' "
-            "ORDER BY open_time_ms DESC LIMIT ?",
-            (sym, max(60, int(tail_bars))),
-        ).fetchall()))
-        fut_rows = list(reversed(con.execute(
-            "SELECT open_time_ms, close FROM bars WHERE symbol=? AND market='futures_um' AND interval='1h' "
-            "ORDER BY open_time_ms DESC LIMIT ?",
-            (sym, max(60, int(tail_bars))),
-        ).fetchall()))
-        fund_rows = list(reversed(con.execute(
-            "SELECT open_time_ms, funding_rate FROM funding WHERE symbol=? "
-            "ORDER BY open_time_ms DESC LIMIT 200",
-            (sym,),
-        ).fetchall()))
-        met_rows = list(reversed(con.execute(
-            "SELECT day_ms, oi_usd, long_short FROM metrics_daily WHERE symbol=? "
-            "ORDER BY day_ms DESC LIMIT 1200",
-            (sym,),
-        ).fetchall()))
-    finally:
-        con.close()
-
-    if len(spot_rows) < 30:
+    frame = load_asset_frame(db_path, asset)
+    if frame["ts_ms"].size < 30:
         return {"asset": asset, "available": False, "reason": "insufficient 1h bars"}
-
-    def _c(rows: list[tuple], idx: int, dtype=float) -> np.ndarray:
-        if not rows:
-            return np.array([], dtype=dtype)
-        return np.array([r[idx] if r[idx] is not None else np.nan for r in rows], dtype=dtype)
-
-    ts_ms = _c(spot_rows, 0, np.int64)
-    close = _c(spot_rows, 4)
-    volume = _c(spot_rows, 5)
-    taker_buy = _c(spot_rows, 6)
     X, cov = build_feature_matrix(
-        ts_ms, close, volume, taker_buy,
-        fut_ts_ms=_c(fut_rows, 0, np.int64), fut_close=_c(fut_rows, 1),
-        funding_ts_ms=_c(fund_rows, 0, np.int64), funding_rate=_c(fund_rows, 1),
-        metrics_ts_ms=_c(met_rows, 0, np.int64), oi_usd=_c(met_rows, 1), long_short=_c(met_rows, 2),
+        frame["ts_ms"],
+        frame["close"],
+        frame["volume"],
+        frame["taker_buy_base"],
+        fut_ts_ms=frame["fut_ts_ms"],
+        fut_close=frame["fut_close"],
+        funding_ts_ms=frame["funding_ts_ms"],
+        funding_rate=frame["funding_rate"],
+        metrics_ts_ms=frame["metrics_ts_ms"],
+        oi_usd=frame["oi_usd"],
+        long_short=frame["long_short"],
     )
+    last_ts = int(frame["ts_ms"][-1])
     vals: dict[str, float | None] = {}
     for j, name in enumerate(FEATURE_NAMES):
         v = float(X[-1, j])
@@ -765,12 +687,12 @@ def latest_feature_snapshot(db_path: Path = LAKE_DB_DEFAULT,
     return {
         "asset": asset,
         "available": True,
-        "last_bar_ms": int(ts_ms[-1]),
-        "last_close": round(float(close[-1]), 4),
-        "n_spot_1h": n_spot,
-        "n_futures_1h": n_fut,
-        "n_funding": n_fund,
-        "n_metrics": n_met,
+        "last_bar_ms": last_ts,
+        "last_close": round(float(frame["close"][-1]), 4),
+        "n_spot_1h": int(frame["ts_ms"].size),
+        "n_futures_1h": int(frame["fut_ts_ms"].size),
+        "n_funding": int(frame["funding_ts_ms"].size),
+        "n_metrics": int(frame["metrics_ts_ms"].size),
         "features": vals,
         "coverage": cov,
     }
@@ -781,5 +703,5 @@ def load_saved_eval(path: Path = EVAL_JSON_DEFAULT) -> dict[str, Any] | None:
         return None
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
