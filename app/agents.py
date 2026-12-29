@@ -1322,17 +1322,53 @@ class LocalModel:
             t0 = time.time()
             try:
                 if self.backend == "llama_cpp" and self.llm is not None:
-                    # Instruct GGUFs (Qwen2.5-Coder-3B-Instruct & co.)
-                    # must run through their CHAT template — a raw
-                    # completion call let the model echo the prompt back
-                    # (live audit 2026-12: ~8.86 s of repeated prompt,
-                    # neutral verdict). Stops cut a re-echo loop short.
-                    out = self.llm.create_chat_completion(
-                        messages=[{"role": "user", "content": prompt}],
-                        max_tokens=max_tokens,
-                        temperature=temperature,
-                        stop=["You are the review agent",
-                              "\nAnalysis: "])
+                    # Instruct GGUFs must run through their chat template WITH
+                    # a concise system prompt and JSON grammar enforcement when
+                    # structured JSON is requested — otherwise Stage 8 hangs or
+                    # rejects replies with "no JSON verdict in reply".
+                    wants_json = ("json" in (prompt or "").lower()
+                                  or "verdict" in (prompt or "").lower())
+                    sys_msg = (
+                        "You are a terse trading review agent. Reply ONLY with a single valid JSON object "
+                        "matching the requested schema. No markdown fences, no prose before or after."
+                        if wants_json else
+                        "You are a concise quantitative crypto analyst."
+                    )
+                    kwargs = {
+                        "messages": [
+                            {"role": "system", "content": sys_msg},
+                            {"role": "user", "content": prompt},
+                        ],
+                        "max_tokens": max(max_tokens, 160) if wants_json else max_tokens,
+                        "temperature": min(temperature, 0.1) if wants_json else temperature,
+                        "stop": ["You are the review agent", "\nAnalysis: "],
+                    }
+                    if wants_json:
+                        _schema = {
+                            "type": "object",
+                            "properties": {
+                                "direction": {"type": "integer", "enum": [-1, 0, 1]},
+                                "confidence": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                                "insight": {"type": "string"},
+                                "errors": {"type": "array", "items": {"type": "string"}},
+                            },
+                            "required": ["direction", "confidence", "insight", "errors"],
+                            "additionalProperties": False,
+                        }
+                        kwargs["response_format"] = {"type": "json_object", "schema": _schema}
+                    try:
+                        out = self.llm.create_chat_completion(**kwargs)
+                    except (TypeError, ValueError):
+                        if wants_json:
+                            try:
+                                kwargs["response_format"] = {"type": "json_object"}
+                                out = self.llm.create_chat_completion(**kwargs)
+                            except (TypeError, ValueError):
+                                kwargs.pop("response_format", None)
+                                out = self.llm.create_chat_completion(**kwargs)
+                        else:
+                            kwargs.pop("response_format", None)
+                            out = self.llm.create_chat_completion(**kwargs)
                     text = out["choices"][0]["message"]["content"]
                 elif self.backend == "openai":
                     res = openai_compatible_chat(

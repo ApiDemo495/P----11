@@ -2971,6 +2971,31 @@ async def paper_cancel_trigger(request: Request) -> JSONResponse:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
 
+@app.get("/api/news/macro-calendar")
+def news_macro_calendar(force: bool = False) -> JSONResponse:
+    """Forex Factory USD High/Medium macro calendar (45m rate limit + 24h cache)."""
+    from . import news_macro as _nm
+    return JSONResponse(_nm.fetch_macro_calendar(force=force))
+
+
+@app.get("/api/hedge/sources")
+def hedge_sources_endpoint(symbol: str = "BTC", force: bool = False) -> JSONResponse:
+    """Pluggable multi-venue hedge sources (Binance lake, Deribit DVOL, Bybit, OKX, DefiLlama, optional CoinGlass)."""
+    from . import hedge_sources as _hs
+    return JSONResponse(_hs.fetch_hedge_sources(symbol=symbol, force=force))
+
+
+@app.put("/api/hedge/sources/config")
+async def hedge_sources_config_put(request: Request) -> JSONResponse:
+    """Configure optional CoinGlass API key (masked everywhere; never logs secrets)."""
+    from . import hedge_sources as _hs
+    try:
+        body = await request.json()
+        return JSONResponse({"ok": True, "config": _hs.save_cfg(body if isinstance(body, dict) else {})})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
 @app.get("/api/ablation/v1-v2-brain")
 def ablation_v1_v2_brain() -> JSONResponse:
     """Serve real Emotion V1-vs-V2 and FlyWire v783 vs rewired-null ablation."""

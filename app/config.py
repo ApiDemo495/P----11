@@ -411,28 +411,31 @@ C_MARKET_LEAD_WINDOW = 200         # P15 speed of light: / 200 min across assets
 # Each lane receives only categories whose persistence window reaches that
 # horizon; short-lived signals are not stretched to justify long-duration calls.
 NEWS_CATEGORIES: dict[str, dict] = {
-    "regulatory":   {"weight": 0.25, "duration": 1440},  # policy outlives a day
-    "institutional": {"weight": 0.20, "duration": 130},  # TF3 window
-    "protocol":     {"weight": 0.15, "duration": 60},    # TF2 window
-    "macro":        {"weight": 0.15, "duration": 1440},  # regime, not a tick
-    "structure":    {"weight": 0.10, "duration": 60},    # TF2 window
-    "sentiment":    {"weight": 0.08, "duration": 40},    # fastest print
-    "geopolitical": {"weight": 0.07, "duration": 1440},  # conflict persists
+    "regulatory":    {"weight": 0.25, "duration": 1440, "half_life_min": 720},  # policy persists 12-24h
+    "institutional": {"weight": 0.20, "duration": 720,  "half_life_min": 360},  # ETF/treasury flows 6-12h
+    "protocol":      {"weight": 0.18, "duration": 720,  "half_life_min": 360},  # exploits/upgrades 6-12h
+    "macro":         {"weight": 0.22, "duration": 1440, "half_life_min": 720},  # CPI/FOMC/NFP regime
+    "structure":     {"weight": 0.18, "duration": 720,  "half_life_min": 360},  # hacks/liquidations/Mt.Gox
+    "sentiment":     {"weight": 0.08, "duration": 90,   "half_life_min": 45},   # fastest print
+    "geopolitical":  {"weight": 0.20, "duration": 1440, "half_life_min": 720},  # wars/strikes/tariffs
 }
-NEWS_FRESHNESS_RATE = 0.05         # Freshness = exp(-0.05 * age_minutes)
-# Sum over this many minutes before clamping to [-1,1]. It was 247 (tf4);
-# a 24-hour lane must be able to aggregate across its own horizon.
+NEWS_FRESHNESS_RATE = 0.05         # legacy fallback rate (overridden by category half_life_min)
+# Sum over this many minutes before clamping to [-1,1].
 NEWS_AGGREGATE_WINDOW = 1440
-# Source_Reliability tiers (Section 7)
-NEWS_RELIABILITY_TOP = 1.0         # Reuters, Bloomberg, CoinDesk
-NEWS_RELIABILITY_MID = 0.7         # crypto blogs, verified accounts
-NEWS_RELIABILITY_LOW = 0.4         # unverified social media, forums
+# Source_Reliability tiers (GOLD / SILVER / BRONZE)
+NEWS_RELIABILITY_TOP = 1.0         # GOLD: Reuters, Bloomberg, CoinDesk, SEC, Fed, official gov
+NEWS_RELIABILITY_MID = 0.7         # SILVER: CoinTelegraph, The Block, Decrypt, CryptoSlate
+NEWS_RELIABILITY_LOW = 0.4         # BRONZE: blogs, opinion, social media
 NEWS_TOP_SOURCES = {
-    "reuters", "bloomberg", "coindesk", "wsj", "ft", "cnbc",
+    "reuters", "bloomberg", "coindesk", "wsj", "ft", "financial times",
+    "cnbc", "sec", "sec.gov", "federal reserve", "federalreserve.gov",
+    "treasury.gov", "doj", "cftc", "ap news", "associated press",
+    "forex factory", "faireconomy",
 }
 NEWS_MID_SOURCES = {
     "cointelegraph", "theblock", "the block", "coingeek", "decrypt",
-    "messari", "glassnode", "cryptoquant", "twitter", "x",
+    "cryptoslate", "blockworks", "messari", "glassnode", "cryptoquant",
+    "dlnews", "dl news", "coingape", "bitcoin magazine",
 }
 NEWS_API_URL = "https://newsapi.org/v2/everything"
 NEWS_API_KEY = ""                  # optional live key -> falls back to simulator

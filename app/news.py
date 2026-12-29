@@ -50,34 +50,44 @@ from .config import (
 # sentiment category (lowest weight, shortest duration — documented default).
 # --------------------------------------------------------------------------
 _CATEGORY_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
+    ("geopolitical", (
+        "war ", "war,", "sanction", "trade agreement", "election", "geopolit",
+        "military", "conflict", "tariff", "embargo", "unrest", "strike",
+        "airstrike", "missile", "drone attack", "invasion", "cuba", "iran",
+        "retaliat", "blockade", "ceasefire",
+    )),
     ("regulatory", (
         "sec ", "sec-", "securities", "ruling", "regulat", "ban ", "banned",
         "central bank", "cbdc", "tax ", "taxation", "government", "law ",
         "lawsuit", "legal", "court", "compliance", "clampdown", "restrict",
+        "fine ", "fines", "fined", "penalty", "penalt", "doj ", "cftc", "ftc",
+        "enforcement", "crackdown", "seized", "seizes", "vietnam", "policy",
+        "clarity act", "legislation",
+    )),
+    ("macro", (
+        "cpi", "ppi", "pce", "fed ", "fomc", "rate decision", "interest rate",
+        "rate cut", "rate hike", "inflation", "employment", "nonfarm", "nfp",
+        "jobless", "jobs ", "gdp", "recession", "dollar", "treasury yield",
+        "macro", "powell",
+    )),
+    ("structure", (
+        "hack", "hacked", "hacking", "exploit", "breach", "stolen", "depeg", "liquidation",
+        "unwind", "mt. gox", "mt gox", "delist", "listing", "exchange outage",
+        "outage", "halted", "withdrawal", "withdrawals", "insolvent", "bankrupt",
+        "repayment", "coinbase", "gopax", "market structure", "order book",
     )),
     ("institutional", (
         "etf", "hedge fund", "bank ", "banking", "custody", "institutional",
-        "treasury", "acquisition", "buys ", "buying ", "adoption", "adopt",
-        "spot ", "fund manager", "asset manager", "allocation",
+        "treasury", "acquisition", "buys ", "buying ", "purchases", "adoption",
+        "adopt", "spot ", "fund manager", "asset manager", "allocation",
+        "strategy ", "microstrategy", "blackrock", "fidelity", "grayscale",
+        "metaplanet", "invests", "crypto reserve", "bitcoin reserve",
     )),
     ("protocol", (
-        "upgrade", "fork", "exploit", "vulnerability", "smart contract",
-        "mainnet", "testnet", "release", "validator", "congestion",
-        "protocol", "burn ", "staking", "airdrop", "hard fork",
-    )),
-    ("macro", (
-        "cpi", "fed ", "fomc", "rate decision", "interest rate", "inflation",
-        "employment", "nonfarm", "jobs ", "gdp", "recession", "dollar",
-        "treasury yield", "macro",
-    )),
-    ("structure", (
-        "hack", "hacked", "depeg", "liquidation", "delist", "listing",
-        "exchange outage", "outage", "halted", "insolvent", "bankrupt",
-        "market structure", "order book",
-    )),
-    ("geopolitical", (
-        "war ", "sanction", "trade agreement", "election", "geopolit",
-        "military", "conflict", "tariff", "embargo", "unrest",
+        "upgrade", "fork", "vulnerability", "smart contract", "mainnet",
+        "testnet", "release", "validator", "congestion", "protocol", "burn ",
+        "staking", "airdrop", "hard fork", "aave", "uniswap", "defi",
+        "lending", "bridge", "layer 2",
     )),
     ("sentiment", (
         "tweet", "reddit", "viral", "trending", "influencer", "google trends",
@@ -122,9 +132,10 @@ _ASSET_KEYS: dict[str, tuple[str, ...]] = {
     "BNB": ("bnb", "binance coin", "binance smart chain", "bsc", "binance"),
 }
 _MACRO_KEYS = (
-    "fed", "rate", "inflation", "cpi", "recession", "etf", "exchange",
-    "regulat", "sec", "central bank", "enforcement", "monetary",
-    "yield", "dollar", "recession",
+    "fed", "rate", "inflation", "cpi", "ppi", "pce", "fomc", "recession",
+    "etf", "exchange", "regulat", "sec", "central bank", "enforcement",
+    "monetary", "yield", "dollar", "coinbase", "aave", "defi", "gopax",
+    "withdrawal", "withdrawals", "unwind", "mt. gox", "mt gox", "exploit",
 )
 # docs11 §4.1 geo tier: wires phrase risk in these, not in crypto words
 _GEO_KEYS = (
@@ -187,7 +198,8 @@ def source_tier(source: str) -> int:
     return 3
 
 
-TIER_CREDIBILITY = {1: 1.0, 2: 0.7, 3: 0.45}
+TIER_CREDIBILITY = {1: 1.0, 2: 0.7, 3: 0.4}
+TIER_LABEL = {1: "GOLD", 2: "SILVER", 3: "BRONZE"}
 
 # ── guide §5: live NIV decay + horizon weights ─────────────────────────
 # Half-life ≈ 60 min, so a stale headline fades instead of pinning the
@@ -206,8 +218,9 @@ def enrich_item(item: dict) -> dict:
     """docs11 §4: the full computed record at INGEST — tier, credibility,
     per-asset relevance, theme, magnitude, signed impacts, scope."""
     headline = str(item.get("headline") or "")
-    tier = source_tier(str(item.get("source") or ""))
+    tier = source_tier(str(item.get("source") or "") or str(item.get("url") or ""))
     item["tier"] = tier
+    item["tier_label"] = TIER_LABEL.get(tier, "BRONZE")
     item.setdefault("credibility", TIER_CREDIBILITY[tier])
     item.setdefault("relevance_by_asset",
                     {sym: relevance(sym, headline) for sym in SYMBOL_ORDER})
@@ -307,8 +320,23 @@ _PHRASE_BULL = (
     ("drops lawsuit", 0.7), ("case dismissed", 0.7), ("strategic reserve", 0.8),
     ("institutional adoption", 0.7), ("rate pause", 0.3), ("dovish pivot", 0.7),
     ("jobs miss", 0.3), ("ceasefire", 0.5), ("de-escalat", 0.5),
+    ("resumes withdrawals", 0.7), ("resume withdrawals", 0.7),
+    ("withdrawals resume", 0.7), ("reopens withdrawals", 0.7),
+    ("lifts withdrawal", 0.65), ("restores withdrawals", 0.7),
+    ("resumes bitcoin purchases", 0.65),
+    ("liquidity rescue", 0.6),
 )
 _PHRASE_BEAR = (
+    ("pauses bitcoin purchases", -0.65), ("pause bitcoin purchases", -0.65),
+    ("pauses btc purchases", -0.65), ("pauses purchases", -0.55),
+    ("halts bitcoin purchases", -0.7), ("suspends bitcoin purchases", -0.7),
+    ("halts purchases", -0.6), ("suspends purchases", -0.6),
+    ("mt. gox", -0.65), ("mt gox", -0.65),
+    ("unwind", -0.65), ("unwinds", -0.65), ("unwinding", -0.65),
+    ("cuba strike", -0.75), ("retaliatory strike", -0.75),
+    ("fines ", -0.6), ("fined ", -0.6), ("hits with fine", -0.65),
+    ("compliance violations", -0.5),
+    ("coinbase exploit", -0.85), ("m exploit", -0.85),
     ("surrenders part of", -0.8), ("surrenders ", -0.7), ("gives back", -0.7),
     ("erases gains", -0.8), ("erases rally", -0.8), ("pares gains", -0.6),
     ("pares early surge", -0.75), ("pares surge", -0.7), ("rally fades", -0.7),
@@ -353,9 +381,10 @@ _WORD_BULL = (
     "dovish", "stimulus", "record", "milestone", "expansion", "reclaim", "reclaims",
     "tops", "outperforms", "bull", "partnership", "burn", "burns", "burned",
     "treasury", "institutional", "surpasses", "revolutionary", "launch", "launches",
+    "invests", "backs", "backed", "reserve",
 )
 _WORD_BEAR = (
-    "ban", "bans", "banned", "hack", "hacked", "exploit", "exploited", "breach", "breached",
+    "ban", "bans", "banned", "hack", "hacked", "hacking", "exploit", "exploited", "breach", "breached",
     "theft", "thefts", "stolen", "drain", "drained", "attack", "attacks", "crisis",
     "lawsuit", "sues", "sued", "charges", "charged", "indict", "indicted",
     "outflow", "outflows", "crash", "crashes", "bearish", "downgrade",
@@ -366,7 +395,7 @@ _WORD_BEAR = (
     "deny", "denies", "denied", "brutal", "destroy", "destroyed", "competitor",
     "suspend", "suspended", "halt", "halted", "probe", "probes", "warning",
     "seize", "seizes", "seized", "hawkish", "recession", "default", "collapse",
-    "bankrupt", "fine", "fined", "penalty", "delay", "delayed", "delays",
+    "bankrupt", "fine", "fined", "penalty", "delay", "delayed", "delays", "stalls", "stalled",
     "outage", "sell", "sells", "dump", "dumps", "dumped", "bear", "war",
     "exit", "exits", "exited", "sold",
 )
@@ -415,6 +444,8 @@ def sentiment_score(headline: str, body: str = "") -> float:
     tokens = _re.findall(r"[a-z0-9'-]+", low)
     bull_set = set(_WORD_BULL)
     bear_set = set(_WORD_BEAR)
+    _pause_ctx = any(p in low for p in ("pauses bitcoin", "pause bitcoin", "pauses btc", "pauses purchases", "halts purchases", "suspends purchases"))
+    _resume_ctx = any(p in low for p in ("resumes withdrawals", "resume withdrawals", "withdrawals resume", "reopens withdrawals", "restores withdrawals"))
     for idx, tok in enumerate(tokens):
         pre_neg = any(tokens[j] in _NEGATORS for j in range(max(0, idx - 2), idx))
         post_neg = any(
@@ -424,12 +455,16 @@ def sentiment_score(headline: str, body: str = "") -> float:
         # Don't let "not" inside "is not likely" negate a following unrelated noun
         neg = pre_neg or post_neg
         if tok in bull_set:
+            if _pause_ctx and tok in ("buy", "buys", "buying", "treasury", "accumulate", "accumulates"):
+                continue
             if matched_bear_phrase and tok in ("rally", "rallies", "gain", "gains", "profit", "surge", "surges", "climbs"):
                 continue
             val = -0.5 if neg else 0.55
             score += val
             weight_sum += abs(val)
         elif tok in bear_set:
+            if _resume_ctx and tok in ("halt", "halted", "suspend", "suspended", "outage", "exit", "exits"):
+                continue
             if tok in ("denies", "denied"):
                 continue  # negation verb handled via pre_neg window on its object
             val = 0.45 if neg else -0.55
@@ -452,9 +487,15 @@ def source_reliability(source: str) -> float:
 
 def impact_score(category: str, sentiment: float, age_minutes: float,
                  reliability: float) -> float:
-    """Impact_Score(n) = Category_Weight * Sentiment * Freshness * Reliability."""
+    """Impact_Score(n) = Category_Weight * Sentiment * Freshness * Reliability.
+
+    Uses category-specific decay half-lives (macro/geo/regulatory: 12h,
+    institutional/protocol/structure: 6h, sentiment: 45m) so major events
+    never vanish to 0.000 within an hour.
+    """
     cat = NEWS_CATEGORIES.get(category) or NEWS_CATEGORIES["sentiment"]
-    freshness = math.exp(-NEWS_FRESHNESS_RATE * max(0.0, age_minutes))
+    hl = float(cat.get("half_life_min") or 60.0)
+    freshness = 0.5 ** (max(0.0, age_minutes) / max(1.0, hl))
     return cat["weight"] * sentiment * freshness * reliability
 
 
@@ -638,8 +679,32 @@ class NewsSystem:
         """Normalised title (advice C-5): repeats keep first timestamp."""
         return " ".join(headline.lower().split())[:120]
 
+    @staticmethod
+    def _title_tokens(headline: str) -> frozenset[str]:
+        import re as _re
+        alias = {"btc": "bitcoin", "eth": "ethereum", "ether": "ethereum", "sol": "solana", "microstrategy": "strategy"}
+        stop = {"the", "a", "an", "of", "to", "in", "on", "for", "and", "or", "is", "are", "as", "by", "at", "with", "after", "amid", "says", "over"}
+        return frozenset(alias.get(w, w) for w in _re.findall(r"[a-z0-9]+", (headline or "").lower()) if len(w) > 2 and w not in stop)
+
+    def _is_fuzzy_dupe(self, headline: str, now: float, window_s: float = 21600.0) -> bool:
+        toks = self._title_tokens(headline)
+        if len(toks) < 3:
+            return False
+        for prev in reversed(self.items[-80:]):
+            if now - float(prev.get("ts") or 0.0) > window_s:
+                continue
+            ptoks = self._title_tokens(str(prev.get("headline") or ""))
+            if len(ptoks) < 3:
+                continue
+            inter = len(toks & ptoks)
+            union = len(toks | ptoks)
+            overlap = inter / min(len(toks), len(ptoks))
+            if (union > 0 and (inter / union) >= 0.58) or (inter >= 4 and overlap >= 0.72):
+                return True
+        return False
+
     def _append(self, item: dict[str, Any]) -> bool:
-        """False when the fingerprint was already seen (dedupe)."""
+        """False when the fingerprint or fuzzy title was already seen (dedupe)."""
         now = time.time()
         # The sim generator labels its own output (`_sim_tick`); ingestion of
         # real wire items must NOT be relabelled here — the relevance gate
@@ -661,7 +726,11 @@ class NewsSystem:
             return False
         fp = self._fingerprint(str(item.get("headline") or ""))
         first = self._fingerprints.get(fp)
-        if first is not None and now - first < 600.0:
+        is_exact_dupe = first is not None and now - first < 600.0
+        # Near-duplicate rephrased titles collapse over 6h, while exact
+        # repeats obey the 600s window pinned by test_acc2_dedupe_600s.
+        is_fuzzy = (first is None) and (not item.get("synthetic")) and self._is_fuzzy_dupe(str(item.get("headline") or ""), now)
+        if is_exact_dupe or is_fuzzy:
             # heartbeat: counted as a duplicate drop, not hidden
             st = self.source_stats.setdefault(item.get("source", "?"),
                                               {"ok": 0, "dupes": 0, "errors": 0,
