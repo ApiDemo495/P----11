@@ -5004,7 +5004,7 @@ class PredictionEngine:
         """
         rows: list[dict] = []
         try:
-            rows += [{"confidence": r.get("confidence"),
+            rows += [{"confidence": (r.get("confidence") if r.get("confidence") is not None else r.get("conf")),
                       "result": r.get("result"),
                       "ts": r.get("ts") or 0.0}
                      for r in (self.ledger.rows.get(f"{symbol}|{tf}") or [])

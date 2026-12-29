@@ -45,8 +45,10 @@ def test_toolbar_toggles_assets_and_main_timeframes():
 
 def test_calls_and_targets_table():
     """TP/SL ladder for every timeframe, shown below the dashboard."""
-    assert 'id="calls-panel"' in INDEX_HTML
-    assert "renderCalls" in APP_JS and "TP1" in APP_JS
+    assert 'id="calls-panel"' not in INDEX_HTML
+    assert "renderCalls" not in APP_JS
+    assert 'id="quad-grid"' in INDEX_HTML and 'id="btn-all-tf"' in INDEX_HTML
+    assert "LIVE SETTLED ONLY" in APP_JS
     assert "SL" in APP_JS
 
 

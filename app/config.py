@@ -238,7 +238,7 @@ BINANCE_WS = "wss://stream.binance.com:9443/stream"
 # maximum window plus warmup context, and the longer research scorecards.
 # 10_080 bars = 7 days is fetched in 11 paginated REST calls per symbol.
 # Startup REST backfill kept lean (deep history hydrates from lake.db).
-BACKFILL_BARS = 2_000             # > MIN_BARS_FULL_WINDOW (361)
+BACKFILL_BARS = 4_320             # 3 full days of 1m bars (>10 TF5 360m windows)
 # (Part-5 backfill mandate: 90–180 d × 5 assets so tf1–tf5 each reach
 #  n ≥ 40 graded warm windows — 7 days capped every cell at n≈14.)
 # The warmup gate clears the longest configured lane, whichever key that is.

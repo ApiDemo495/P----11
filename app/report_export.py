@@ -566,6 +566,17 @@ def _section_1(eng: Any, sym: str, tf: str, scope: str,
         _nd2 = (bool((r2 or {}).get("insufficient_data"))
                 or str((r2 or {}).get("direction_source") or "") == "no-data"
                 or bool((c2 or {}).get("insufficient_data")))
+        _dl = getattr(cyc2, "deadline", None) or (c2 or {}).get("deadline") or (r2 or {}).get("deadline")
+        _exp_utc = None
+        if _dl:
+            try:
+                import datetime as _dt
+                _exp_utc = _dt.datetime.fromtimestamp(float(_dl), _dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            except Exception:
+                _exp_utc = None
+        _status = ("NO DATA" if _nd2 else
+                   ("LOCKED" if (getattr(cyc2, "lock_id", None) or (c2 or {}).get("contract_id")) else
+                    ("ARMED" if d2 != 0 else "WAIT")))
         tf_rows.append({
             "tf": t, "minutes": TF_MINUTES.get(t),
             "direction": 0 if _nd2 else d2,
@@ -580,6 +591,8 @@ def _section_1(eng: Any, sym: str, tf: str, scope: str,
             "entry": None if _nd2 else _num((c2 or {}).get("entry")),
             "tp": None if _nd2 else _num((c2 or {}).get("tp")),
             "sl": None if _nd2 else _num((c2 or {}).get("sl")),
+            "expiry_utc": _exp_utc,
+            "status": _status,
             "lock_id": ("NO LOCK" if _nd2 else
                         getattr(cyc2, "lock_id", None)
                         or (c2 or {}).get("contract_id") or "NO LOCK"),
@@ -2403,10 +2416,11 @@ def render_markdown(report: dict) -> str:
              "tf5=360m)**")
     L.append("")
     L += _table(["TF", "Minutes", "Side", "Verdict", "Confidence", "Tier",
-                 "Entry", "TP", "SL", "Lock"],
+                 "Entry", "TP", "SL", "Expiry UTC", "Status", "Lock"],
                 [[r.get("tf"), r.get("minutes"), r.get("side"),
                   r.get("verdict"), r.get("confidence"), r.get("tier"),
                   r.get("entry"), r.get("tp"), r.get("sl"),
+                  r.get("expiry_utc"), r.get("status"),
                   r.get("lock_id")]
                  for r in s1.get("tf_rows") or []])
     if s1.get("all_assets_matrix"):

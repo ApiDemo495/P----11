@@ -393,6 +393,27 @@ class SettlementLedger:
         # skipped == 0 next to a row that plainly existed. Counting them
         # together answers that question without touching the win rate.
         skipped = sum(r.get("result") in ("skip", "ungraded") for r in rows)
+        skipped_reasons: dict[str, int] = {}
+        for r in rows:
+            if r.get("result") not in ("skip", "ungraded"):
+                continue
+            try:
+                _sd = int(r.get("side") or 0)
+            except (TypeError, ValueError):
+                _sd = 0
+            if r.get("reason"):
+                rk = str(r.get("reason"))
+            elif _sd == 0:
+                rk = "no_directional_call"
+            elif r.get("ambiguous"):
+                rk = "ambiguous"
+            elif r.get("barriers_available") is False or (r.get("tp") is None and r.get("sl") is None and r.get("first_touch") == "unavailable"):
+                rk = "missing_barriers"
+            elif r.get("settle") is None:
+                rk = "no_bar"
+            else:
+                rk = str(r.get("first_touch") or "ungraded_other")
+            skipped_reasons[rk] = skipped_reasons.get(rk, 0) + 1
         resolved = []
         touch_counts = {state: 0 for state in TOUCH_STATES}
         for row in rows:
@@ -450,6 +471,7 @@ class SettlementLedger:
             "n": n, "wins": wins, "losses": losses,
             "ties": 0, "seeded": sum(bool(r.get("seeded")) for r in rows),
             "skipped": skipped,
+            "skipped_reasons": skipped_reasons,
             "sim_rows": len(sim_rows),
             "sim_graded": sum(r.get("result") in ("win", "loss")
                               for r in sim_rows),

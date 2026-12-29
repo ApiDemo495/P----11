@@ -415,8 +415,24 @@ def _spawn_history_seed() -> None:
                     _c = _dl.connect()
                     try:
                         _need_30d = not _dl.has_minimum_30d(_c)
+                        _fut_min = min(
+                            (_c.execute(
+                                "SELECT COUNT(*) FROM bars WHERE symbol=? AND market='futures_um' AND interval='1h'",
+                                (s,),
+                            ).fetchone()[0] for s in ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT")),
+                            default=0,
+                        )
+                        _fut_max_ms = _c.execute(
+                            "SELECT MAX(open_time_ms) FROM bars WHERE market='futures_um' AND interval='1h'"
+                        ).fetchone()[0] or 0
+                        _stale_fut = (time.time() * 1000.0 - float(_fut_max_ms)) > 6 * 3600 * 1000.0
                     finally:
                         _c.close()
+                    if _fut_min < 550 or _stale_fut:
+                        _top = _dl.top_up_recent_lake(hours=760)
+                        log.info("fast lake top-up: bars=%s funding=%s metrics=%s errors=%d",
+                                 _top.get("bars_written", 0), _top.get("funding_written", 0),
+                                 _top.get("metrics_written", 0), len(_top.get("errors") or []))
                     if _need_30d:
                         import subprocess as _sp
                         import sys as _sys

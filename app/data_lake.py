@@ -1061,3 +1061,126 @@ def latest_futures_snapshot(symbol: str, path: str | None = None) -> dict | None
                 conn.close()
             except Exception:
                 pass
+
+
+def top_up_recent_lake(
+    *,
+    hours: int = 760,
+    timeout_s: float = 10.0,
+    symbols: tuple[str, ...] | None = None,
+) -> dict:
+    """Fast REST top-up for spot 1h, futures_um 1h, fundingRate, and OI/LS metrics.
+
+    Used both on boot (so fresh Codespaces go from 5 bars -> >=750 bars in ~4s)
+    and to keep an existing 35-month lake.db current through today without
+    re-downloading multi-year zip archives. Never fabricates any bar.
+    """
+    import json as _json
+    import urllib.request as _ur
+
+    syms = tuple(symbols or ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "PAXGUSDT"))
+    fut_syms = tuple(s for s in syms if s != "PAXGUSDT")
+    limit = max(100, min(1500, int(hours)))
+    report: dict = {"ok": True, "spot_1h": {}, "futures_1h": {}, "funding": {}, "metrics": {}, "errors": []}
+
+    def _get_json(url: str):
+        req = _ur.Request(url, headers={"User-Agent": "P11-DataLake/1.0"})
+        with _ur.urlopen(req, timeout=timeout_s) as resp:
+            return _json.loads(resp.read().decode("utf-8"))
+
+    conn = connect()
+    try:
+        bar_rows: list[tuple] = []
+        fund_rows: list[tuple] = []
+        metric_rows: list[tuple] = []
+
+        # 1) Spot 1h from data-api.binance.vision
+        for sym in syms:
+            try:
+                data = _get_json(f"{REST_KLINES}?symbol={sym}&interval=1h&limit={min(limit, 1000)}")
+                if isinstance(data, list):
+                    for k in data:
+                        bar_rows.append((
+                            sym, "spot", "1h", int(k[0]),
+                            float(k[1]), float(k[2]), float(k[3]), float(k[4]), float(k[5]),
+                            int(k[6]), float(k[7]), int(k[8]), float(k[9]), float(k[10]),
+                        ))
+                    report["spot_1h"][sym] = len(data)
+            except Exception as exc:  # noqa: BLE001
+                report["errors"].append(f"spot_1h {sym}: {type(exc).__name__}: {exc}")
+
+        # 2) Futures UM 1h, fundingRate, OI & L/S ratio from fapi.binance.com
+        for sym in fut_syms:
+            try:
+                data = _get_json(f"https://fapi.binance.com/fapi/v1/klines?symbol={sym}&interval=1h&limit={min(limit, 1500)}")
+                if isinstance(data, list):
+                    for k in data:
+                        bar_rows.append((
+                            sym, "futures_um", "1h", int(k[0]),
+                            float(k[1]), float(k[2]), float(k[3]), float(k[4]), float(k[5]),
+                            int(k[6]), float(k[7]), int(k[8]), float(k[9]), float(k[10]),
+                        ))
+                    report["futures_1h"][sym] = len(data)
+            except Exception as exc:  # noqa: BLE001
+                report["errors"].append(f"futures_1h {sym}: {type(exc).__name__}: {exc}")
+
+            try:
+                fdata = _get_json(f"https://fapi.binance.com/fapi/v1/fundingRate?symbol={sym}&limit=500")
+                if isinstance(fdata, list):
+                    for f in fdata:
+                        fund_rows.append((
+                            sym, "futures_um", int(f["fundingTime"]),
+                            float(f["fundingRate"]),
+                            float(f["markPrice"]) if f.get("markPrice") not in (None, "") else None,
+                            None,
+                        ))
+                    report["funding"][sym] = len(fdata)
+            except Exception as exc:  # noqa: BLE001
+                report["errors"].append(f"funding {sym}: {type(exc).__name__}: {exc}")
+
+            try:
+                oi_data = _get_json(f"https://fapi.binance.com/futures/data/openInterestHist?symbol={sym}&period=1h&limit=200")
+                ls_data = _get_json(f"https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol={sym}&period=1h&limit=200")
+                ls_map = {int(x["timestamp"]): float(x["longShortRatio"]) for x in (ls_data if isinstance(ls_data, list) else []) if x.get("longShortRatio") is not None}
+                mcnt = 0
+                for x in (oi_data if isinstance(oi_data, list) else []):
+                    ts_ms = int(x["timestamp"])
+                    oi_val = float(x["sumOpenInterestValue"]) if x.get("sumOpenInterestValue") is not None else None
+                    metric_rows.append((sym, "futures_um", ts_ms, oi_val, ls_map.get(ts_ms), "fapi_rest"))
+                    mcnt += 1
+                report["metrics"][sym] = mcnt
+            except Exception as exc:  # noqa: BLE001
+                report["errors"].append(f"metrics {sym}: {type(exc).__name__}: {exc}")
+
+        with _WRITE_LOCK:
+            if bar_rows:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO bars "
+                    "(symbol,market,interval,open_time_ms,open,high,low,close,volume,"
+                    "close_time_ms,quote_volume,trades,taker_buy_base,taker_buy_quote) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    bar_rows,
+                )
+            if fund_rows:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO funding "
+                    "(symbol,market,open_time_ms,funding_rate,mark_price,index_price) "
+                    "VALUES (?,?,?,?,?,?)",
+                    fund_rows,
+                )
+            if metric_rows:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO metrics_daily "
+                    "(symbol,market,day_ms,oi_usd,long_short,source) "
+                    "VALUES (?,?,?,?,?,?)",
+                    metric_rows,
+                )
+            conn.commit()
+        report["bars_written"] = len(bar_rows)
+        report["funding_written"] = len(fund_rows)
+        report["metrics_written"] = len(metric_rows)
+        if not bar_rows and report["errors"]:
+            report["ok"] = False
+        return report
+    finally:
+        conn.close()

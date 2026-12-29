@@ -275,44 +275,101 @@ def thought_stats(self, ledger_only: bool = True,
                 rows.append({"confidence": rec.get("confidence"),
                              "result": rec["outcome"],
                              "ts": rec.get("ts") or 0.0})
-    source_note = ""
-    if not rows and getattr(self, "ledger", None) is not None:
+    # Canonical Settlement Ledger read (self.ledger.rows is dict[key -> list[row]]).
+    # Reading it unconditionally when ledger_only=True guarantees Mind's graded
+    # count, hit-rate, Brier, and skipped count always match the Ledger exactly.
+    ledger_rows, ledger_skipped = [], 0
+    if getattr(self, "ledger", None) is not None:
         try:
-            lrows = list(getattr(self.ledger, "rows", None) or [])
-            for r in lrows:
-                if symbol and r.get("symbol") != symbol:
-                    continue
-                if tf and r.get("tf") != tf:
-                    continue
-                res_raw = str(r.get("result") or r.get("outcome") or "").lower()
-                if res_raw in ("win", "hit", "tp"):
-                    res_norm = "win"
-                elif res_raw in ("loss", "miss", "sl"):
-                    res_norm = "loss"
-                else:
-                    continue
-                conf_v = r.get("confidence")
-                if conf_v is None:
-                    continue
-                rows.append({"confidence": conf_v,
-                             "result": res_norm,
-                             "ts": r.get("settled_at") or r.get("ts") or 0.0})
-            if rows:
-                source_note = " (from ledger)"
+            raw_map = getattr(self.ledger, "rows", None) or {}
+            for bucket_key, bucket in (raw_map.items() if isinstance(raw_map, dict) else [(None, raw_map)]):
+                b_sym, _, b_tf = str(bucket_key or "").partition("|")
+                for r in (bucket or []):
+                    if not isinstance(r, dict):
+                        continue
+                    r_sym = r.get("symbol") or b_sym
+                    r_tf = r.get("tf") or b_tf
+                    if symbol and r_sym != symbol:
+                        continue
+                    if tf and r_tf != tf:
+                        continue
+                    res_raw = str(r.get("result") or r.get("outcome") or "").lower()
+                    if res_raw in ("skip", "ungraded"):
+                        ledger_skipped += 1
+                        continue
+                    if res_raw in ("win", "hit", "tp"):
+                        res_norm = "win"
+                    elif res_raw in ("loss", "miss", "sl"):
+                        res_norm = "loss"
+                    else:
+                        continue
+                    conf_v = r.get("confidence") if r.get("confidence") is not None else r.get("conf")
+                    if conf_v is None:
+                        continue
+                    ledger_rows.append({"confidence": float(conf_v),
+                                        "result": res_norm,
+                                        "ts": r.get("settled_at") or r.get("ts") or 0.0})
         except Exception:
             pass
+    source_note = ""
+    if ledger_rows and (ledger_only or not rows):
+        rows = ledger_rows
+        source_note = " (from ledger)"
     rows.sort(key=lambda r: float(r.get("ts") or 0.0))
     claimed = [float(r["confidence"]) for r in rows
                if r.get("confidence") is not None]
     mean_claimed = (sum(claimed) / len(claimed)) if claimed else None
     out = competence(mean_claimed, rows)
     out.update({"open": open_n, "abstained": abstained,
+                "skipped": ledger_skipped,
                 "decided": len(rows),
+                "wins": sum(1 for r in rows if r.get("result") == "win"),
+                "losses": sum(1 for r in rows if r.get("result") == "loss"),
+                "source": "ledger" if source_note else "thoughts",
                 "scope": f"{symbol or 'all'}|{tf or 'all'}{source_note}",
                 "rule": ("win/loss only measures the traces that actually "
-                         "made a call; abstentions and open traces are "
-                         "reported but never folded into the hit-rate")})
+                         "made a call; abstentions, skipped/ungraded, and open traces are "
+                         "reported separately and never folded into the hit-rate")})
     return out
+
+
+def canonical_cell_metrics(self, symbol: str, tf: str) -> dict:
+    """Single authoritative metrics payload per (symbol, tf).
+
+    Strict precedence: active lock_snapshot > last_result > display_systems.
+    Ensures Dashboard periodic card, locked ANALYSE card, MIND, and Explain
+    never disagree on confidence, calibrated WR, entry, TP, SL, or ratio.
+    """
+    last = self.last_result.get((symbol, tf)) or {}
+    disp = self.display_systems.get((symbol, tf)) or {}
+    cyc = self.cycles.get((symbol, tf))
+    lock_snap = last.get("lock_snapshot") or disp.get("lock_snapshot") or {}
+    pl = (dict(cyc.prediction_lock) if (cyc is not None and cyc.prediction_lock) else {}) or last.get("prediction_lock") or disp.get("prediction_lock") or {}
+    src = last if last else disp
+    conf = (lock_snap.get("confidence") if lock_snap.get("confidence") is not None
+            else (src.get("confidence") if src.get("confidence") is not None else disp.get("confidence")))
+    cal_wr = (lock_snap.get("p_correct") if lock_snap.get("p_correct") is not None
+              else (src.get("p_correct") if src.get("p_correct") is not None
+                    else (src.get("calib_iso") if src.get("calib_iso") is not None else disp.get("p_correct"))))
+    entry = lock_snap.get("entry") or pl.get("entry") or (cyc.entry if cyc is not None else None) or src.get("entry")
+    sl = lock_snap.get("sl") or pl.get("sl") or (cyc.sl if cyc is not None else None) or src.get("sl")
+    tp = lock_snap.get("tp4") or lock_snap.get("tp") or pl.get("tp4") or pl.get("tp") or (cyc.tp if cyc is not None else None)
+    ratio = lock_snap.get("contract_ratio") or lock_snap.get("ratio") or (cyc.ratio if cyc is not None else None) or src.get("ratio")
+    if ratio is None and entry and sl and tp and abs(float(entry) - float(sl)) > 1e-12:
+        ratio = round(abs(float(tp) - float(entry)) / abs(float(entry) - float(sl)), 2)
+    return {
+        "symbol": symbol,
+        "tf": tf,
+        "confidence": round(float(conf), 4) if conf is not None else None,
+        "calibrated_wr": round(float(cal_wr), 4) if cal_wr is not None else None,
+        "entry": float(entry) if entry is not None else None,
+        "tp": float(tp) if tp is not None else None,
+        "sl": float(sl) if sl is not None else None,
+        "ratio": round(float(ratio), 2) if ratio is not None else None,
+        "verdict": (cyc.verdict if (cyc is not None and cyc.verdict) else src.get("verdict")),
+        "source": "lock_snapshot" if lock_snap else ("last_result" if last else "display_systems"),
+    }
+
 
 def cognitive(self, symbol: str, tf: str) -> dict:
     """THE THINKING TRACE for a window (pure read, no state change).
@@ -321,14 +378,16 @@ def cognitive(self, symbol: str, tf: str) -> dict:
     this can never disagree with the numbers on the cards.
     """
     from .cognition import think
-    res = (self.last_result.get((symbol, tf))
-           or self.display_systems.get((symbol, tf)) or {})
-    # the verdict lives on the CYCLE card; overlay it on the copy the
-    # trace reads so the observe step can narrate the same word the
-    # hero shows (never mutate last_result — this is a read path)
+    canon = canonical_cell_metrics(self, symbol, tf)
+    res = dict(self.last_result.get((symbol, tf))
+               or self.display_systems.get((symbol, tf)) or {})
+    if canon.get("confidence") is not None:
+        res["confidence"] = canon["confidence"]
+    if canon.get("calibrated_wr") is not None:
+        res["p_correct"] = canon["calibrated_wr"]
     _cyc = self.cycles.get((symbol, tf))
     if _cyc is not None and _cyc.verdict:
-        res = {**res, "verdict": _cyc.verdict}
+        res["verdict"] = _cyc.verdict
     store = {
         "emotions": {tf: (res.get("emotion") or
                           (self.last_result.get((symbol, tf)) or {})
@@ -351,7 +410,7 @@ def cognitive(self, symbol: str, tf: str) -> dict:
         out["prediction_lock"] = dict(cyc.prediction_lock or {})
         out["prediction_open"] = [
             r for r in self.predlocks.open_for(symbol, tf)]
+    out["canonical"] = canon
     out["thought_stats"] = self.thought_stats(symbol=symbol, tf=tf)
     out["thought_stats_all"] = self.thought_stats()
     return out
-

@@ -2746,7 +2746,6 @@ function renderQuads(opts = {}) {
   });
   if (!heavy) return;
   renderRail();
-  try { renderCalls(); } catch (e) { console.error("calls", e); }
   try { renderLedger(); renderHindsight(); renderMeta(); } catch (e) { console.error("ledger", e); }
 }
 /* ═══════ AUTO-PREDICT toggle (dashboard chip + settings row) ═══════ */
@@ -4234,65 +4233,6 @@ function rungRLabel(level, entry, sl, dir, spot, kind) {
       : " · live —";
   }
   return out;
-}
-
-/* ═══════════ CALLS & TARGETS — TP/SL for every timeframe ═══════════ */
-function renderCalls() {
-  const el = $("#calls-panel"); if (!el) return;
-  const a = S.snap?.assets?.[S.symbol] || {};
-  $("#calls-scope").textContent = `${S.symbol} · every main timeframe (sub-windows are TF targets, no separate toggle)`;
-  // TF-FOCUS: once the user picks a timeframe the calls table shows ONLY
-  // that window (all-TF mode until then, toggle in the hero)
-  const rows = TF.filter(tf => !S.tfFocus || tf === S.focusTf).map(tf => {
-    const cyc = a.tfs?.[tf];
-    const res = S.snap?.systems?.[`${S.symbol}|${tf}`];
-    const m = TF_META[tf];
-    const dir = cyc?.direction ?? res?.direction ?? 0;
-    const _weak = String(res?.ladder?.source || "").includes("inside noise floor")
-      || Number(res?.confidence || 0) < 0.05;
-    const dirTxt = dir > 0
-      ? `<b class="${_weak ? "flat" : "up"}">▲ BULL${_weak ? "*" : ""}</b>`
-      : dir < 0
-        ? `<b class="${_weak ? "flat" : "down"}">▼ BEAR${_weak ? "*" : ""}</b>`
-        : '<b class="flat">● FLAT</b>';
-    const _leanNote = _weak
-      ? `<br/><span class="dim" style="font-size:11px">* weak lean inside noise floor — never issued</span>` : "";
-    // TP4 = THIS timeframe's own horizon → ALWAYS shown/calc-first
-    const _tg = cyc?.targets || [];
-    const _ord = _tg.map((_, i) => i);
-    if (_tg.length >= 4) _ord.unshift(_ord.pop());   // [3,0,1,2]
-    const tps = _ord.map(i => {
-      const t = _tg[i];
-      if (!t) return "";
-      const st = t.status === "hit" ? '<i class="st hit">HIT</i>'
-        : t.status === "locked" ? '<i class="st lock">LOCK</i>' : '<i class="st open">open</i>';
-      const isTf = i === _tg.length - 1;
-      const lbl = isTf ? `TF ${m.mins}m` : `TP${i + 1} · ${m.tps[i]}m`;
-      const _sb = isStandbyNow();
-      // Phase-4 §1: standby shows no LOCK badge; §2: R beside every rung
-      const st2 = _sb ? '<i class="st open">standby</i>' : st;
-      const _ent = res?.lock_snapshot?.entry ?? cyc?.entry;
-      const _slv = res?.lock_snapshot?.sl ?? cyc?.sl;
-      const rr = (!_sb && t.level)
-        ? rungRLabel(t.level, _ent, _slv, dir, a.price, isTf ? "full" : "interim") : "";
-      return `<td class="tp-cell">${t.level ? px(t.level) : "—"}<br/><span class="tp-min${isTf ? " tp-horizon" : ""}">${lbl}</span> ${st2}${rr ? `<br/><span class="dim" style="font-size:10px" title="R = reward ÷ locked stop distance">${esc(rr)}</span>` : ""}</td>`;
-    }).join("");
-    const sl = cyc?.sl ? `${px(cyc.sl)}${cyc.sl_provisional ? ' <span class="dim" style="font-size:11px">prov</span>' : ""}` : "—";
-    return `<tr class="${tf === S.focusTf ? "focus-row" : ""}">
-      <td class="mono">${tf.toUpperCase()}</td>
-      <td class="mono">${m.mins}m</td>
-      <td>${dirTxt} <span class="dim">· ${verdictOf(cyc, res)}${cyc?.tier ? " · " + cyc.tier : ""}</span>${_leanNote}</td>
-      <td class="mono">${fmt(res?.confidence, 3)}</td>
-      ${tps}
-      <td class="mono sl-cell">${sl}</td>
-      <td class="mono">${cyc?.ratio ? Number(cyc.ratio).toFixed(2) + ":1" : "—"}</td>
-    </tr>`;
-  }).join("");
-  el.innerHTML = `<table class="tbl calls-tbl">
-    <thead><tr><th>TF</th><th>WINDOW</th><th>CALL</th><th>CONF</th>
-      <th>TF-TP (horizon)</th><th>TP1</th><th>TP2</th><th>TP3</th><th>SL</th><th>RATIO</th></tr></thead>
-    <tbody>${rows}</tbody></table>
-    <div class="hint">The TF's own horizon TP (the window itself) is always calculated first and shown first; TP1–TP3 are its sub-timeframes (one stop-loss, one ratio). Levels come from the engine's ATR projection at every GRC.${S.tfFocus ? " Focused: only " + S.focusTf.toUpperCase() + " shown — use ⊞ all timeframes." : ""}</div>`;
 }
 
 /* ═══════════ candles (per symbol, per TF) ═══════════ */
@@ -6861,48 +6801,25 @@ function renderContinuousMatrix() {
   const hasLive = !!(m.live && m.live.cells && m.live.cells.length);
   const dash = $("#cm-dash");
   if (dash) {
-    if (m.ok) {
-      const all = m.all25 || {};
+    // Dashboard shows LIVE SETTLED ONLY — never stale static walk-forward
+    // backtest tables (ALL25 Dec 17). Refreshes every 5 min inside the
+    // single master setInterval.
+    if (hasLive) {
+      const lAll = (m.live || {}).all25 || {};
       dash.innerHTML =
-        `<div class="cm-head"><span class="dim">WR% @1:1 after fees · ` +
-        `generated ${esc(m.generated_at || "")} · ALL25 <b>${_cmFmtPct(all.wr1)}</b> ` +
-        `n=${all.slots ?? "?"} · abst ${all.abst ?? 0}</span></div>` +
-        _cmGridHtml(m, "wr1", _cmFmtPct, _cmWrClass, { avgMetric: "wr1" }) +
-        (hasLive ? _cmLiveHtml(m) : "");
-    } else if (hasLive) {
-      // OOS artifact missing but the live journal exists — show the
-      // live half instead of an empty board (endpoint serves both).
-      dash.innerHTML =
-        `<div class="cm-head"><span class="dim">walk-forward OOS artifact ` +
-        `unavailable — showing LIVE settled only</span></div>` +
+        `<div class="cm-head"><span class="dim">showing LIVE settled only · refreshes every 5m · ` +
+        `n=${lAll.n ?? 0}${lAll.n ? ` · WR <b>${_cmFmtPct(lAll.wr)}</b>` : " (waiting for live settles)"}</span></div>` +
         _cmLiveHtml(m);
     } else {
-      dash.innerHTML = `<span class="dim">${esc(m.reason || "matrix artifact unavailable")}</span>`;
+      dash.innerHTML = `<span class="dim">LIVE SETTLED ONLY — no live settled windows yet (never substitutes static backtests)</span>`;
     }
   }
   const hist = $("#cm-hist");
   if (hist) {
-    if (m.ok) {
-      const all = m.all25 || {};
-      // W/L is derived honestly from the WR and the slot count
-      const wlRows = (m.rows || []).map(r => Object.assign({}, r, {
-        wl: r.wr1 == null || !r.slots ? null
-          : Math.round(r.wr1 * r.slots) + "/" + Math.round((1 - r.wr1) * r.slots)
-      }));
-      const mWl = Object.assign({}, m, { rows: wlRows });
-      hist.innerHTML =
-        `<div class="cm-block"><div class="panel-h">W/L @1:1 (wins/losses)</div>` +
-        _cmGridHtml(mWl, "wl", v => v == null ? "—" : v,
-          (v, r) => _cmWrClass(r && r.wr1)) + `</div>` +
-        `<div class="cm-block"><div class="panel-h">Net bp @1:1 after fees</div>` +
-        _cmGridHtml(m, "net1", _cmFmtBp, _cmNetClass, { avgMetric: "net1" }) + `</div>` +
-        `<div class="cm-block"><div class="panel-h">Max losing streak @tuned R*</div>` +
-        _cmGridHtml(m, "streak", _cmFmtStreak, _cmStreakClass, { avgMetric: "streak" }) + `</div>` +
-        (hasLive ? _cmLiveHtml(m) : "");
-    } else if (hasLive) {
+    if (hasLive) {
       hist.innerHTML = _cmLiveHtml(m);
     } else {
-      hist.innerHTML = `<span class="dim">${esc(m.reason || "matrix artifact unavailable")}</span>`;
+      hist.innerHTML = `<span class="dim">LIVE SETTLED ONLY — no live settled windows yet</span>`;
     }
   }
   // one delegated handler serves both grids: 1-click cell switch
@@ -6916,7 +6833,7 @@ function renderContinuousMatrix() {
       if (sym && tf) {
         setSymbol(sym);
         setFocusTf(tf);
-        toast(`continuous-matrix cell → ${sym} ${tf.toUpperCase()}`, "ok");
+        toast(`live-settled cell → ${sym} ${tf.toUpperCase()}`, "ok");
       }
     });
   });
@@ -6925,31 +6842,16 @@ async function loadContinuousMatrix() {
   try {
     const m = await api("/api/continuous-matrix");
     S.cm = m;
-    // A missing OOS artifact must not blank the board when the LIVE
-    // journal half is there (the endpoint serves `live` on every path).
-    if (!m.ok && !(m.live && m.live.cells && m.live.cells.length)) {
-      const why = esc(m.reason || "matrix artifact unavailable");
-      ["#cm-dash", "#cm-hist"].forEach(sel => {
-        const el = $(sel);
-        if (el) el.innerHTML = `<span class="dim">${why}</span>`;
-      });
-      return;
-    }
     renderContinuousMatrix();
     const meta = $("#cm-dash-meta");
     if (meta) {
       const lAll = (m.live || {}).all25 || {};
-      meta.textContent = m.ok
-        ? `walk-forward OOS · abstention OFF · ALL25 WR ${_cmFmtPct((m.all25 || {}).wr1)}` +
-          (m.live && m.live.ok
-            ? ` · LIVE n=${lAll.n ?? 0} WR ${lAll.n ? _cmFmtPct(lAll.wr) : "n/a"}`
-            : "")
-        : `LIVE settled only · n=${lAll.n ?? 0}`;
+      meta.textContent = `LIVE SETTLED ONLY · n=${lAll.n ?? 0}${lAll.n ? ` · WR ${_cmFmtPct(lAll.wr)}` : ""} · auto-refresh 5m`;
     }
   } catch (e) {
     ["#cm-dash", "#cm-hist"].forEach(sel => {
       const el = $(sel);
-      if (el) el.innerHTML = `<span class="dim">continuous matrix unavailable (${esc(String(e))})</span>`;
+      if (el) el.innerHTML = `<span class="dim">live settled matrix unavailable (${esc(String(e))})</span>`;
     });
   }
 }
