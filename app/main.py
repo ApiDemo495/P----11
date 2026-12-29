@@ -2882,6 +2882,79 @@ async def venue_profiles_set_active(request: Request) -> JSONResponse:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
+@app.get("/api/triggers")
+def triggers_endpoint(equity: float = 10.0, risk_pct: float = 1.0) -> JSONResponse:
+    """Primary live 3-state WAIT / ARMED / ACTIVE Conditional Trigger Engine endpoint."""
+    from . import paper_book as _pb
+    from . import trigger_engine as _te
+    try:
+        prices = {}
+        for sym in SYMBOL_ORDER:
+            st = engine.feed.state(sym)
+            if st and getattr(st, "price", 0):
+                prices[sym] = float(st.price)
+        pb = _pb.get_paper_book()
+        if prices:
+            pb.process_triggers(prices)
+            pb.mark_and_settle(prices)
+        pst = pb.status(prices)
+        snap = _te.trigger_snapshot(
+            equity_usdt=equity,
+            risk_pct=risk_pct,
+            live_prices=prices,
+            open_positions=pst.get("open", []),
+            closed_trades=pst.get("closed", []),
+        )
+        snap["pending_triggers"] = pst.get("pending", [])
+        return JSONResponse(snap)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
+@app.post("/api/triggers/recalibrate")
+def triggers_recalibrate(force: bool = False) -> JSONResponse:
+    """Run rolling monthly recalibration using trailing past data only."""
+    from . import trigger_engine as _te
+    return JSONResponse({"ok": True, **_te.maybe_monthly_recalibrate(force=force)})
+
+
+@app.post("/api/paper/arm-trigger")
+async def paper_arm_trigger(request: Request) -> JSONResponse:
+    """Arm a conditional trigger in the local SQLite WAL paper book (manual-first)."""
+    from . import paper_book as _pb
+    try:
+        body = await request.json()
+        res = _pb.get_paper_book().arm_trigger(
+            symbol=str(body.get("symbol") or "BTC"),
+            action=str(body.get("action") or "BUY_STOP"),
+            side=str(body.get("side") or "BUY"),
+            order_type=str(body.get("order_type") or "STOP"),
+            trigger_price=float(body["trigger_price"]),
+            invalidation_price=float(body["invalidation_price"]),
+            sl=float(body["sl_price"]),
+            tp=float(body["tp_price"]),
+            rr_ratio=float(body.get("rr_ratio") or 1.5),
+            expiry_hours=float(body.get("entry_expiry_hours") or 36.0),
+            notional=float(body["notional"]) if body.get("notional") else None,
+            risk_pct=float(body.get("risk_pct") or 1.0),
+        )
+        return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
+@app.post("/api/paper/cancel-trigger")
+async def paper_cancel_trigger(request: Request) -> JSONResponse:
+    """Cancel an armed conditional trigger before entry."""
+    from . import paper_book as _pb
+    try:
+        body = await request.json()
+        res = _pb.get_paper_book().cancel_trigger(str(body["id"]), reason=str(body.get("reason") or "manual"))
+        return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
 @app.get("/api/ablation/v1-v2-brain")
 def ablation_v1_v2_brain() -> JSONResponse:
     """Serve real Emotion V1-vs-V2 and FlyWire v783 vs rewired-null ablation."""

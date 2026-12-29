@@ -129,6 +129,21 @@
          the certified tier, the measured every-window win rate, the
          Wilson confidence bound, the held side + era position with
          real friction, and the last sealed lock. -->
+    <div class="panel" id="trigger-hero-panel" style="margin:6px 0 10px;border:1px solid #334155">
+      <div class="panel-h" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+        <span><b>SELECTIVE TRIGGER ENGINE</b> — <span id="th-headline">WAIT (loading…)</span></span>
+        <span class="dim" id="th-meta" style="font-size:11px">BO_stp_d20 · dynamic 1:1–3:1 R:R</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:4px 10px 6px;font-size:11px">
+        <span id="th-venue-chip" class="feed-chip">venue: binance_usdm</span>
+        <span id="th-breaker-chip" class="feed-chip">breaker: ok</span>
+        <label style="display:flex;align-items:center;gap:4px;cursor:pointer"><input id="th-auto-arm" type="checkbox"><span>opt-in auto-arm</span></label>
+        <button id="th-recal-btn" class="seg-btn" type="button">⟳ Recalibrate (30d)</button>
+        <button id="th-refresh-btn" class="seg-btn" type="button">⟳ Refresh</button>
+      </div>
+      <div id="th-body" class="pad dim" style="font-size:11px;overflow-x:auto">loading live trigger states…</div>
+      <div id="th-pending" style="padding:0 10px 8px;font-size:11px"></div>
+    </div>
     <details id="cells-details" class="cells-details">
       <summary class="panel-h" style="margin:10px 2px 6px;cursor:pointer">HOLD POLICY CELLS — 5 assets × 5 timeframes · 25 predictions
         <span class="dim" id="cells-meta">tap to expand · certified side · every-window WR · Wilson confidence · per-cell ANALYSE timer (click locks one cell only)</span></summary>
@@ -633,6 +648,25 @@
 
   <!-- ═══ VIEW: SETTINGS ═══ -->
   <section class="view" id="view-settings">
+    <div class="panel" id="venue-profile-panel" style="margin-bottom:10px">
+      <div class="panel-h">EXECUTION VENUE PROFILE — pluggable fees · swap · lot filters · $10 eligibility
+        <span class="dim" id="vp-meta">default: binance_usdm</span></div>
+      <div style="padding:8px 10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px">
+        <select id="vp-select" style="padding:4px 8px;border-radius:6px;background:#0f172a;color:#e2e8f0;border:1px solid #334155"></select>
+        <label style="display:flex;align-items:center;gap:4px"><input id="vp-bnb" type="checkbox"><span>BNB fee discount</span></label>
+        <button id="vp-save" class="seg-btn" type="button">Apply Profile</button>
+      </div>
+      <div id="vp-cfd-box" style="display:none;padding:0 10px 8px;font-size:11px">
+        <div style="display:flex;flex-wrap:wrap;gap:6px">
+          <label>Spread bp <input id="vp-spread" type="number" step="0.5" style="width:58px"></label>
+          <label>Slip bp <input id="vp-slip" type="number" step="0.5" style="width:52px"></label>
+          <label>Swap bp/d <input id="vp-swap" type="number" step="0.5" style="width:56px"></label>
+          <label>Min lot <input id="vp-lot" type="number" step="0.001" style="width:66px"></label>
+          <label>Min stop bp <input id="vp-minstop" type="number" step="1" style="width:58px"></label>
+        </div>
+      </div>
+      <div id="vp-elig" style="padding:0 10px 8px;font-size:11px;overflow-x:auto"></div>
+    </div>
     <div class="tab-head"><div class="tab-title">SETTINGS &amp; STATE</div></div>
     <div class="panel">
       <div class="panel-h">Learned state</div>
@@ -740,6 +774,6 @@
 <div id="toast-wrap"></div>
 <script src="/LineChart.js?v=3"></script>
 <script src="/vendor/lightweight-charts.standalone.production.js"></script>
-<script type="module" src="/app.js?v=r62"></script>
+<script type="module" src="/app.js?v=r63"></script>
 </body>
 </html>

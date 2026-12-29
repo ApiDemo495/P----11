@@ -8259,6 +8259,9 @@ setInterval(() => {
   if (_tickN % 60 === 20 && !document.hidden && S.view === "dashboard" && typeof loadProfitEngines === "function") {
     schedRun("pe-60s", loadProfitEngines);
   }
+  if (_tickN % 30 === 5 && !document.hidden && S.view === "dashboard" && typeof loadTriggerHero === "function") {
+    schedRun("th-30s", loadTriggerHero);
+  }
   // 1 Hz per-view LIVE badge age — measured from each view's own last
   // successful fetch (S.paFetchAt / S.emLoadedAt / …), never guessed.
   try { renderViewLiveDots(); } catch (e2) { /* badges optional */ }
@@ -9048,6 +9051,8 @@ async function loadProfitEngines() {
   api("/api/snapshot").then(applySnapshot).catch(() => {});
   loadQuantCore().catch(() => {});
   loadProfitEngines().catch(() => {});
+  if (typeof loadTriggerHero === "function") loadTriggerHero().catch(() => {});
+  if (typeof loadVenueProfileUI === "function") loadVenueProfileUI().catch(() => {});
   // REST safety net lives in the single master setInterval below (H-2)
 })();
 
@@ -9310,3 +9315,280 @@ async function loadHydratedBacktest() {
   const hr = $("#hs-reload");
   if (hr) hr.addEventListener("click", () => loadHydratedBacktest());
 })();
+
+
+// [phase-3] Selective Conditional Trigger Engine hero + Pending Trigger Controls.
+let _thBound = false;
+let _thLastItems = [];
+
+async function _armTriggerItem(item, silent = false) {
+  try {
+    const r = await fetch("/api/paper/arm-trigger", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        symbol: item.asset,
+        action: item.action,
+        side: item.side,
+        order_type: item.order_type || "STOP",
+        trigger_price: item.trigger_price,
+        invalidation_price: item.invalidation_price,
+        sl_price: item.sl_price,
+        tp_price: item.tp_price,
+        rr_ratio: item.rr_ratio,
+        entry_expiry_hours: item.entry_expiry_hours || 36,
+        risk_pct: 1.0,
+      }),
+    });
+    const d = await r.json();
+    if (!r.ok || !d.ok) {
+      if (!silent) toast(`arm failed: ${d.error || r.status}`, "err");
+      return false;
+    }
+    if (!silent) toast(`ARMED ${item.asset} ${item.action} @ ${item.trigger_price}`, "ok");
+    return true;
+  } catch (e) {
+    if (!silent) toast(`arm error: ${e.message}`, "err");
+    return false;
+  }
+}
+
+async function _cancelPendingTrigger(id) {
+  try {
+    const r = await fetch("/api/paper/cancel-trigger", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, reason: "manual_ui" }),
+    });
+    const d = await r.json();
+    if (!r.ok || !d.ok) toast(`cancel failed: ${d.error || r.status}`, "err");
+    else toast(`canceled trigger ${id}`, "ok");
+  } catch (e) {
+    toast(`cancel error: ${e.message}`, "err");
+  }
+  loadTriggerHero().catch(() => {});
+}
+
+async function loadTriggerHero() {
+  const headEl = $("#th-headline");
+  const metaEl = $("#th-meta");
+  const venueEl = $("#th-venue-chip");
+  const brkEl = $("#th-breaker-chip");
+  const bodyEl = $("#th-body");
+  const pendEl = $("#th-pending");
+  const autoCb = $("#th-auto-arm");
+  if (!bodyEl) return;
+
+  if (!_thBound) {
+    _thBound = true;
+    if (autoCb) {
+      try { autoCb.checked = localStorage.getItem("thAutoArm") === "1"; } catch {}
+      autoCb.addEventListener("change", () => {
+        try { localStorage.setItem("thAutoArm", autoCb.checked ? "1" : "0"); } catch {}
+        toast(autoCb.checked ? "opt-in auto-arm ON" : "manual arm mode ON (default)", "ok");
+      });
+    }
+    const rb = $("#th-refresh-btn");
+    if (rb) rb.addEventListener("click", () => loadTriggerHero().catch(() => {}));
+    const rc = $("#th-recal-btn");
+    if (rc) rc.addEventListener("click", async () => {
+      rc.disabled = true;
+      try {
+        const r = await fetch("/api/triggers/recalibrate?force=true", { method: "POST" });
+        const d = await r.json();
+        toast(d.ok ? `recalibrated: ker_min=${d.cfg?.ker_min ?? "—"}` : "recalibrate failed", d.ok ? "ok" : "err");
+        await loadTriggerHero();
+      } catch (e) { toast("recalibrate error: " + e.message, "err"); }
+      finally { rc.disabled = false; }
+    });
+    bodyEl.addEventListener("click", async ev => {
+      const btn = ev.target.closest("[data-arm-asset]");
+      if (!btn) return;
+      const asset = btn.getAttribute("data-arm-asset");
+      const item = _thLastItems.find(x => x.asset === asset && x.state === "ARMED");
+      if (!item) return;
+      btn.disabled = true;
+      await _armTriggerItem(item, false);
+      btn.disabled = false;
+      loadTriggerHero().catch(() => {});
+    });
+    if (pendEl) pendEl.addEventListener("click", ev => {
+      const btn = ev.target.closest("[data-cancel-trig]");
+      if (!btn) return;
+      _cancelPendingTrigger(btn.getAttribute("data-cancel-trig"));
+    });
+  }
+
+  try {
+    const r = await fetch("/api/triggers?equity=10&risk_pct=1.0");
+    const d = await r.json();
+    if (!r.ok || !d.ok) {
+      bodyEl.innerHTML = `<span class="dim">trigger engine unavailable: ${esc(d.error || r.status)}</span>`;
+      return;
+    }
+    const sum = d.summary || {};
+    if (headEl) headEl.textContent = sum.headline || "WAIT";
+    if (metaEl) metaEl.textContent = `${d.strategy || "BO_stp_d20"} · ker_min=${d.recalibration?.ker_min ?? "—"} · R:R [1:1–3:1]`;
+    if (venueEl && d.venue) {
+      venueEl.textContent = `venue: ${d.venue.id} (taker ${Number(d.venue.effective_taker_rt_bps || 0).toFixed(1)}bp)`;
+    }
+    if (brkEl && d.drift_breaker) {
+      const tr = !!d.drift_breaker.tripped;
+      brkEl.textContent = tr ? `breaker: TRIPPED (${d.drift_breaker.reason})` : `breaker: ok (n=${d.drift_breaker.n || 0})`;
+      brkEl.style.borderColor = tr ? "var(--dn,#ef4444)" : "";
+      brkEl.style.color = tr ? "var(--dn,#ef4444)" : "";
+    }
+
+    const items = Array.isArray(d.triggers) ? d.triggers : [];
+    const pending = Array.isArray(d.pending_triggers) ? d.pending_triggers : [];
+    _thLastItems = items;
+
+    const pendingSyms = new Set(pending.map(p => String(p.symbol || "").toUpperCase()));
+    const autoOn = !!(autoCb && autoCb.checked);
+    if (autoOn && !(d.drift_breaker && d.drift_breaker.tripped)) {
+      for (const it of items) {
+        if (it.state === "ARMED" && !pendingSyms.has(String(it.asset || "").toUpperCase())) {
+          await _armTriggerItem(it, true);
+          pendingSyms.add(String(it.asset || "").toUpperCase());
+        }
+      }
+    }
+
+    bodyEl.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:11px;min-width:340px">
+      <thead><tr style="border-bottom:1px solid #334155;text-align:left">
+        <th style="padding:3px 4px">Asset</th>
+        <th style="padding:3px 4px">State</th>
+        <th style="padding:3px 4px">Levels / Reason</th>
+        <th style="padding:3px 4px">$10 Elig</th>
+        <th style="padding:3px 4px">Action</th>
+      </tr></thead>
+      <tbody>${items.map(it => {
+        const stColor = it.state === "ACTIVE" ? "var(--up,#22c98a)" : it.state === "ARMED" ? "var(--gold,#f59e0b)" : "#94a3b8";
+        const elg = it.eligibility || {};
+        const elgBadge = elg.eligible ? `<span style="color:var(--up,#22c98a)">EXECUTABLE</span>` : `<span style="color:#94a3b8">${esc(elg.badge || "n/a")}</span>`;
+        let detail = esc(it.reason || "");
+        let actHtml = `<span class="dim">—</span>`;
+        if (it.state === "ARMED") {
+          detail = `<b>${esc(it.action)}</b> @ ${fmt(it.trigger_price, 4)} · inv ${fmt(it.invalidation_price, 4)} · SL ${fmt(it.sl_price, 4)} · TP ${fmt(it.tp_price, 4)} (${fmt(it.rr_ratio, 2)}R) <span class="dim">[1:1 ${fmt(it.tp_1to1_price, 2)} | 2:1 ${fmt(it.tp_2to1_price, 2)}]</span>`;
+          actHtml = pendingSyms.has(it.asset)
+            ? `<span class="dim">armed</span>`
+            : `<button class="seg-btn" type="button" data-arm-asset="${esc(it.asset)}">Arm Trigger</button>`;
+        } else if (it.state === "ACTIVE") {
+          detail = `<b>${esc(it.side)}</b> entry ${fmt(it.entry, 4)} · SL ${fmt(it.sl_price, 4)} · TP ${fmt(it.tp_price, 4)}`;
+        }
+        return `<tr style="border-bottom:1px solid #1e293b">
+          <td style="padding:4px"><b>${esc(it.asset)}</b><div class="dim">${it.price != null ? fmt(it.price, 2) : "—"}</div></td>
+          <td style="padding:4px"><b style="color:${stColor}">${esc(it.state)}</b></td>
+          <td style="padding:4px">${detail}</td>
+          <td style="padding:4px">${elgBadge}</td>
+          <td style="padding:4px">${actHtml}</td>
+        </tr>`;
+      }).join("")}</tbody></table>`;
+
+    if (pendEl) {
+      if (!pending.length) {
+        pendEl.innerHTML = `<span class="dim">Pending paper triggers: 0</span>`;
+      } else {
+        pendEl.innerHTML = `<div class="dim" style="margin-bottom:3px">Pending paper triggers (${pending.length}):</div>` +
+          pending.map(p => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:2px 0">
+            <span><b>${esc(p.symbol)}</b> ${esc(p.action)} @ ${fmt(p.trigger_price, 4)} · inv ${fmt(p.invalidation_price, 4)} · TP ${fmt(p.tp, 4)} (${fmt(p.rr_ratio, 2)}R)</span>
+            <button class="seg-btn" type="button" data-cancel-trig="${esc(p.id)}">Cancel</button>
+          </div>`).join("");
+      }
+    }
+  } catch (e) {
+    bodyEl.innerHTML = `<span class="dim">trigger engine error (${esc(e.message)})</span>`;
+  }
+}
+
+
+// [phase-3] Pluggable Execution Venue Profile selector & $10 eligibility UI (Settings tab).
+let _vpBound = false;
+let _vpData = null;
+
+function _syncVpCfdFields(prof) {
+  const box = $("#vp-cfd-box");
+  if (!box || !prof) return;
+  const isCfd = prof.id === "custom_cfd";
+  box.style.display = isCfd ? "block" : "none";
+  const bnb = $("#vp-bnb");
+  if (bnb) {
+    bnb.checked = !!prof.bnb_discount_enabled;
+    bnb.disabled = !prof.bnb_discount_available;
+  }
+  const setV = (id, v) => { const el = $(id); if (el && v != null) el.value = String(v); };
+  setV("#vp-spread", prof.spread_bps);
+  setV("#vp-slip", prof.slippage_bps);
+  setV("#vp-swap", prof.swap_bps_per_day);
+  setV("#vp-lot", prof.default_min_lot);
+  setV("#vp-minstop", prof.min_stop_bps);
+}
+
+async function loadVenueProfileUI() {
+  const sel = $("#vp-select");
+  const meta = $("#vp-meta");
+  const eligEl = $("#vp-elig");
+  const saveBtn = $("#vp-save");
+  if (!sel) return;
+
+  if (!_vpBound) {
+    _vpBound = true;
+    sel.addEventListener("change", () => {
+      const presets = (_vpData && _vpData.presets) || [];
+      const chosen = presets.find(p => p.id === sel.value);
+      if (chosen) _syncVpCfdFields(chosen);
+    });
+    if (saveBtn) saveBtn.addEventListener("click", async () => {
+      saveBtn.disabled = true;
+      try {
+        const pid = sel.value;
+        const overrides = { bnb_discount_enabled: !!($("#vp-bnb") && $("#vp-bnb").checked) };
+        if (pid === "custom_cfd") {
+          const num = (id, fb) => { const v = Number($(id)?.value); return Number.isFinite(v) ? v : fb; };
+          overrides.spread_bps = num("#vp-spread", 2.0);
+          overrides.slippage_bps = num("#vp-slip", 1.5);
+          overrides.swap_bps_per_day = num("#vp-swap", 3.0);
+          overrides.default_min_lot = num("#vp-lot", 0.01);
+          overrides.min_stop_bps = num("#vp-minstop", 10.0);
+        }
+        const r = await fetch("/api/venue-profiles/active", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: pid, overrides }),
+        });
+        const d = await r.json();
+        if (!r.ok || !d.ok) throw new Error(d.error || ("HTTP " + r.status));
+        toast(`venue profile set to ${pid}`, "ok");
+        await loadVenueProfileUI();
+        if (typeof loadTriggerHero === "function") loadTriggerHero().catch(() => {});
+      } catch (e) {
+        toast("venue profile save failed: " + e.message, "err");
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+  }
+
+  try {
+    const r = await fetch("/api/venue-profiles?equity=10");
+    const d = await r.json();
+    if (!r.ok || !d.ok) return;
+    _vpData = d;
+    const presets = Array.isArray(d.presets) ? d.presets : [];
+    sel.innerHTML = presets.map(p =>
+      `<option value="${esc(p.id)}"${p.id === d.active_id ? " selected" : ""}>${esc(p.label)} (${Number(p.effective_taker_rt_bps || 0).toFixed(1)}bp T / ${Number(p.effective_maker_rt_bps || 0).toFixed(1)}bp M)</option>`
+    ).join("");
+    if (d.active) {
+      if (meta) meta.textContent = `active: ${d.active.id} · taker ${Number(d.active.effective_taker_rt_bps || 0).toFixed(1)} bp · maker ${Number(d.active.effective_maker_rt_bps || 0).toFixed(1)} bp${d.active.swap_bps_per_day ? ` · swap ${d.active.swap_bps_per_day} bp/d` : ""}`;
+      _syncVpCfdFields(d.active);
+    }
+    if (eligEl && d.eligibility) {
+      eligEl.innerHTML = Object.values(d.eligibility).map(e => {
+        const clr = e.eligible ? "var(--up,#22c98a)" : "#94a3b8";
+        return `<span class="kv" title="${esc(e.reason || "")}"><span>${esc(e.asset)}</span><b style="color:${clr}">${esc(e.badge || "n/a")}</b></span>`;
+      }).join(" ");
+    }
+  } catch (e) {
+    if (eligEl) eligEl.innerHTML = `<span class="dim">venue profile error (${esc(e.message)})</span>`;
+  }
+}

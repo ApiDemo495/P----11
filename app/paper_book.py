@@ -51,6 +51,26 @@ CREATE TABLE IF NOT EXISTS positions (
     lock_id     TEXT,
     status      TEXT    NOT NULL DEFAULT 'open'
 );
+CREATE TABLE IF NOT EXISTS pending_triggers (
+    id                 TEXT    PRIMARY KEY,
+    symbol             TEXT    NOT NULL,
+    action             TEXT    NOT NULL,
+    side               TEXT    NOT NULL,
+    order_type         TEXT    NOT NULL,
+    trigger_price      REAL    NOT NULL,
+    invalidation_price REAL    NOT NULL,
+    sl                 REAL    NOT NULL,
+    tp                 REAL    NOT NULL,
+    rr_ratio           REAL    NOT NULL DEFAULT 1.5,
+    notional           REAL,
+    risk_pct           REAL    NOT NULL DEFAULT 1.0,
+    armed_at           REAL    NOT NULL,
+    expires_at         REAL    NOT NULL,
+    resolved_at        REAL,
+    cancel_reason      TEXT,
+    position_id        TEXT,
+    status             TEXT    NOT NULL DEFAULT 'armed'
+);
 """
 
 
@@ -231,7 +251,136 @@ class LocalPaperBook:
                 "win_rate": round(wins / len(closed), 4) if closed else None,
                 "open": opens,
                 "closed": closed,
+                "pending": self.list_triggers(status="armed"),
             }
+
+    def arm_trigger(
+        self,
+        *,
+        symbol: str,
+        action: str,
+        side: str,
+        order_type: str,
+        trigger_price: float,
+        invalidation_price: float,
+        sl: float,
+        tp: float,
+        rr_ratio: float = 1.5,
+        expiry_hours: float = 36.0,
+        notional: float | None = None,
+        risk_pct: float = 1.0,
+        now_ts: float | None = None,
+    ) -> dict:
+        side_u = str(side or "").upper()
+        otype_u = str(order_type or "STOP").upper()
+        if side_u not in ("BUY", "SELL"):
+            return {"ok": False, "error": "side must be BUY or SELL"}
+        if otype_u not in ("STOP", "LIMIT"):
+            return {"ok": False, "error": "order_type must be STOP or LIMIT"}
+        trig, inv, s, t = float(trigger_price), float(invalidation_price), float(sl), float(tp)
+        if trig <= 0 or inv <= 0 or s <= 0 or t <= 0:
+            return {"ok": False, "error": "prices must be > 0"}
+        if side_u == "BUY" and not (s < trig < t):
+            return {"ok": False, "error": "BUY trigger requires SL < trigger < TP"}
+        if side_u == "SELL" and not (t < trig < s):
+            return {"ok": False, "error": "SELL trigger requires TP < trigger < SL"}
+        now = float(now_ts if now_ts is not None else time.time())
+        tid = f"tr-{uuid.uuid4().hex[:10]}"
+        exp_at = now + max(0.05, float(expiry_hours)) * 3600.0
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO pending_triggers (id, symbol, action, side, order_type,"
+                " trigger_price, invalidation_price, sl, tp, rr_ratio, notional, risk_pct,"
+                " armed_at, expires_at, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'armed')",
+                (tid, symbol.upper(), str(action), side_u, otype_u,
+                 trig, inv, s, t, float(rr_ratio), notional, float(risk_pct), now, exp_at),
+            )
+            self._conn.commit()
+        return {"ok": True, "id": tid, "symbol": symbol.upper(), "action": action,
+                "side": side_u, "order_type": otype_u, "trigger_price": trig,
+                "invalidation_price": inv, "sl": s, "tp": t, "expires_at": exp_at}
+
+    def cancel_trigger(self, trig_id: str, reason: str = "manual", now_ts: float | None = None) -> dict:
+        now = float(now_ts if now_ts is not None else time.time())
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT id FROM pending_triggers WHERE id=? AND status='armed'", (trig_id,)
+            ).fetchone()
+            if r is None:
+                return {"ok": False, "error": "armed trigger not found"}
+            self._conn.execute(
+                "UPDATE pending_triggers SET status='canceled', cancel_reason=?, resolved_at=? WHERE id=?",
+                (reason, now, trig_id),
+            )
+            self._conn.commit()
+        return {"ok": True, "id": trig_id, "status": "canceled", "reason": reason}
+
+    def list_triggers(self, status: str | None = None) -> list[dict]:
+        with self._lock:
+            if status:
+                rows = self._conn.execute(
+                    "SELECT * FROM pending_triggers WHERE status=? ORDER BY armed_at DESC", (status,)
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM pending_triggers ORDER BY armed_at DESC LIMIT 50"
+                ).fetchall()
+            return [dict(x) for x in rows]
+
+    def process_triggers(self, prices: dict[str, float], *, now_ts: float | None = None) -> list[dict]:
+        """Evaluate armed triggers: cancel on invalidation/expiry, fill on touch (STOP taker) or strict penetration (LIMIT maker)."""
+        from . import venue_profiles as vp
+        prof = vp.get_active_profile()
+        now = float(now_ts if now_ts is not None else time.time())
+        events: list[dict] = []
+        with self._lock:
+            armed = self._conn.execute(
+                "SELECT * FROM pending_triggers WHERE status='armed'"
+            ).fetchall()
+            for tr in armed:
+                sym = str(tr["symbol"]).upper()
+                px = float(prices.get(sym) or 0.0)
+                if now >= float(tr["expires_at"]):
+                    self.cancel_trigger(tr["id"], reason="expired", now_ts=now)
+                    events.append({"id": tr["id"], "symbol": sym, "event": "expired"})
+                    continue
+                if px <= 0:
+                    continue
+                side = str(tr["side"]).upper()
+                inv = float(tr["invalidation_price"])
+                trig = float(tr["trigger_price"])
+                inv_hit = (px <= inv) if side == "BUY" else (px >= inv)
+                if inv_hit:
+                    self.cancel_trigger(tr["id"], reason="invalidated", now_ts=now)
+                    events.append({"id": tr["id"], "symbol": sym, "event": "invalidated", "price": px})
+                    continue
+                otype = str(tr["order_type"]).upper()
+                if otype == "LIMIT":
+                    # Strict penetration required for post-only maker fills
+                    hit = (px < trig) if side == "BUY" else (px > trig)
+                    fee_side = prof.fee_rt_bps_only(maker=True) / 2.0
+                    slip_side = 0.0
+                else:
+                    # STOP crosses spread into momentum -> ALWAYS taker + slippage
+                    hit = (px >= trig) if side == "BUY" else (px <= trig)
+                    fee_side = prof.fee_rt_bps_only(maker=False) / 2.0
+                    slip_side = prof.slippage_bps
+                if not hit:
+                    continue
+                opened = self.open_position(
+                    symbol=sym, tf="trigger", side=side,
+                    entry=trig, tp=float(tr["tp"]), sl=float(tr["sl"]),
+                    notional=tr["notional"], risk_pct=float(tr["risk_pct"]),
+                    lock_id=tr["id"], fee_bps=fee_side, slip_bps=slip_side,
+                )
+                if opened.get("ok"):
+                    self._conn.execute(
+                        "UPDATE pending_triggers SET status='filled', position_id=?, resolved_at=? WHERE id=?",
+                        (opened["id"], now, tr["id"]),
+                    )
+                    self._conn.commit()
+                    events.append({"id": tr["id"], "symbol": sym, "event": "filled", "position": opened})
+        return events
 
     def close(self) -> None:
         with self._lock:
