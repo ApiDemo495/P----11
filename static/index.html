@@ -64,7 +64,7 @@
         <button id="auto-chip" class="btn-analyse btn-auto" title="AUTO-PREDICT is manual by default. Toggle on only if you want scheduled refreshes.">AUTO: OFF</button>
         <span id="selective-mode-badge" class="feed-chip" title="Selective mode permanently active — app only outputs WAIT, ARMED, or ACTIVE (Continuous coin-flipping removed).">SELECTIVE: WAIT/ARMED/ACTIVE</span>
       </div>
-      <span id="live-feed-badge" class="feed-chip" title="Live market feed: the first reachable venue in ladder order">○ FEED …</span>
+      <span id="live-feed-badge" class="feed-chip" title="Venue bridge probe status and latency">○ VENUE …</span>
       <button id="btn-binance" class="btn-analyse" title="Optional Binance integration. Exchange contract availability, legal order filters, keys and explicit arming are required before any order can be routed.">● LIVE FEED</button>
     </div>
     <div class="toolbar-tierbar">
@@ -73,13 +73,14 @@
     <div class="toolbar-status">
       <div id="live-chip" class="feed-chip live" title="Live heartbeat — refreshed on every tick and bar close, no manual reload. Trade = active sealed windows; settled = graded locks with rolling hit rate.">● LIVE <b id="live-updated">—</b> · trade <b id="live-trade">—</b> · settled <b id="live-settled">0</b></div>
       <div id="feed-chip" class="feed-chip">…</div>
-      <div id="src-pill" class="feed-chip" title="Market-data source: LIVE MARKET (exchange tape, FEED_MODE=auto tries real first) vs SIM TAPE (simulator — the exchange was unreachable). Latency = seconds since the last delivery.">src …</div>
+      <div id="src-pill" class="feed-chip" title="Data provenance and active source depth">lake …</div>
       <div id="brain-chip" class="feed-chip" title="FlyWire v783 connectome — live state from the last analysis pass">🧠 …</div>
       <button id="btn-brain" class="feed-chip" title="Reconnect the FlyWire brain: re-verify, purge a corrupt cache, restart the build. Also auto-retries on its own.">⟳ BRAIN</button>
       <button id="btn-settings-top" class="feed-chip btn-settings-top" type="button" title="Open Settings (API keys, $10 equity, Data Store, TradingView webhook, local models)">⚙ SETTINGS</button>
       <div id="sync-chips" class="feed-chip" title="Scheduler countdowns, current window expiry, brain reweight, committee synthesis, news poll">⏱ …</div>
       <div id="status-chips" class="trace-row"></div>
     </div>
+    <div id="sync-hub-bar" class="feed-chip" style="width:100%;justify-content:flex-start;margin-top:4px;font-size:11px;white-space:normal;line-height:1.35" title="Deep Canonical Sync Hub — live cross-subsystem alignment from /api/sync/state">SYNC: connecting all subsystems…</div>
   </div>
 
   <!-- alert bar -->
@@ -787,6 +788,6 @@
 <div id="toast-wrap"></div>
 <script src="/LineChart.js?v=3"></script>
 <script src="/vendor/lightweight-charts.standalone.production.js"></script>
-<script type="module" src="/app.js?v=r68"></script>
+<script type="module" src="/app.js?v=r70"></script>
 </body>
 </html>

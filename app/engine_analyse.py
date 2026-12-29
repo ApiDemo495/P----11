@@ -1913,6 +1913,16 @@ async def _analyse_ai_review(self, job: dict, store: dict,
     symbol = job["symbol"]
     stub = {"direction": int((self.last_result.get((symbol, tf)) or {})
                              .get("direction") or 0)}
+    # Deep sync: let Stage-8 AI review see Trigger, OrderFlow, and Macro state
+    try:
+        from . import sync_hub as _sh
+        _us = _sh.build_unified_state(self, symbol, tf)
+        store = dict(store)
+        store["orderflow"] = _us.get("orderflow") or {}
+        store["trigger"] = _us.get("trigger") or {}
+        store["macro"] = (_us.get("subsystems") or {}).get("macro") or {}
+    except Exception:
+        pass
     try:
         review = await asyncio.wait_for(
             self.agents.review(symbol, tf, store, result=stub,
@@ -1975,10 +1985,19 @@ async def _stage8_compose(self, job: dict, reviews: dict, review: dict,
                 + ". The call above stands on formulas + brains + physics.")
         job["ai"] = {"available": False, "backend": "", "note": note,
                      "reviews": reviews, "correction": None}
+        try:
+            if isinstance(job.get("result"), dict):
+                job["result"]["ai"] = dict(job["ai"])
+            _sym = job.get("symbol")
+            _tf = job.get("tf")
+            if _sym and _tf and isinstance(self.last_result.get((_sym, _tf)), dict):
+                self.last_result[(_sym, _tf)]["ai"] = dict(job["ai"])
+        except Exception:
+            pass
         await self._emit_stage(job, "ai_review",
                                "error" if reviews else "skipped",
                                t0, t1, note[:220],
-                               {"backend": "", "reviews": reviews})
+                               {"backend": "", "reviews": reviews, "note": note})
         return
     correction = review.get("correction")
     if not correction:
@@ -1991,9 +2010,25 @@ async def _stage8_compose(self, job: dict, reviews: dict, review: dict,
                               "reason": rv.get("reason", "")}
                 break
     backend = next(iter(ok.values())).get("backend", "")
-    job["ai"] = {"available": True, "backend": backend,
-                 "note": f"reviewed by {', '.join(ok)} ({backend})",
+    model_used = next(iter(ok.values())).get("model", "")
+    sw_from = next(iter(ok.values())).get("switched_from", "")
+    job["ai"] = {"available": True, "backend": backend, "model": model_used,
+                 "switched_from": sw_from,
+                 "note": (f"reviewed by {', '.join(ok)} ({backend}"
+                          + (f" · {model_used}" if model_used else "")
+                          + (f" · switched from {sw_from}" if sw_from else "")
+                          + ")"),
                  "reviews": reviews, "correction": correction}
+    # Deep sync: keep job["result"]["ai"] and last_result[(sym, tf)]["ai"] in lockstep
+    try:
+        if isinstance(job.get("result"), dict):
+            job["result"]["ai"] = dict(job["ai"])
+        _sym = job.get("symbol")
+        _tf = job.get("tf")
+        if _sym and _tf and isinstance(self.last_result.get((_sym, _tf)), dict):
+            self.last_result[(_sym, _tf)]["ai"] = dict(job["ai"])
+    except Exception:
+        pass
     bits = []
     for name, rv in reviews.items():
         if rv.get("ok"):
@@ -2005,8 +2040,9 @@ async def _stage8_compose(self, job: dict, reviews: dict, review: dict,
             bits.append(f"{name}: {n_err} issue(s), {verdict}")
         else:
             bits.append(f"{name}: {rv.get('error', 'failed')}")
+    _tag = f"{backend or 'agent'}" + (f"/{model_used}" if model_used else "")
     await self._emit_stage(job, "ai_review", "done", t0, t1,
-                           " · ".join(bits) + f" [{backend or 'agent'}]",
+                           " · ".join(bits) + f" [{_tag}]",
                            job["ai"])
 
 async def _stage8_local_bg(self, job: dict, st: dict) -> None:
@@ -2026,6 +2062,9 @@ async def _stage8_local_bg(self, job: dict, st: dict) -> None:
             if stop.is_set():
                 break
             now = time.time()
+            _lbl = (getattr(getattr(self.agents, "local", None), "model", None)
+                    or getattr(self.agents, "local_model_label", None)
+                    or "local model")
             await self.emit({
                 "type": "analyse_stage", "symbol": symbol,
                 "timeframe": job.get("tf"),
@@ -2035,13 +2074,13 @@ async def _stage8_local_bg(self, job: dict, st: dict) -> None:
                           "t_end_ms": int(now * 1000),
                           "duration_ms": round((now - t0) * 1000, 1),
                           "summary": f"pending ({int(now - started)}s) — "
-                                     f"local agent ({getattr(self.agents, 'local_model_label', None) or 'local model'}) answering"}})
+                                     f"local agent ({_lbl}) answering"}})
 
     tick = asyncio.create_task(_ticker())
     try:
-        _local_timeout = float(os.environ.get("P11_LOCAL_STAGE8_TIMEOUT_S", "30.0") or 30.0)
+        _local_timeout = float(os.environ.get("P11_LOCAL_STAGE8_TIMEOUT_S", "45.0") or 45.0)
         res = await self.agents._call_local(
-            st["prompt"], max_tokens=72, temperature=0.1, timeout=_local_timeout)
+            st["prompt"], max_tokens=160, temperature=0.1, timeout=_local_timeout)
     except Exception as exc:                     # never fail the job
         log.exception("local stage-8 review failed")
         res = {"ok": False, "reason": f"local error: {type(exc).__name__}"}
@@ -2055,7 +2094,9 @@ async def _stage8_local_bg(self, job: dict, st: dict) -> None:
                             "errors": res.get("errors") or [],
                             "direction": res.get("direction"),
                             "confidence": res.get("confidence"),
-                            "backend": res.get("backend") or "local"}
+                            "backend": res.get("backend") or "local",
+                            "model": res.get("model") or "",
+                            "switched_from": res.get("switched_from") or ""}
     else:
         reviews["local"] = {"ok": False,
                             "error": str(res.get("reason") or "no answer")}

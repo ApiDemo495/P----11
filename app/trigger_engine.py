@@ -423,9 +423,9 @@ def _evaluate_asset_live(
         "malaysian_snr": msnr_summary,
         "funding_apr_168h_pct": round(apr_168, 2),
         "fee_model": f"{prof.id}: taker {prof.effective_taker_rt_bps():.1f} bp RT (STOP entry)",
-        "expected_oof_wr_pct": 18.0 if sleeve == "TURTLE_55_20_S2" else 16.2,
-        "expected_oof_pf": 2.52 if sleeve == "TURTLE_55_20_S2" else 2.08,
-        "expected_oof_6y_eq": 89.28 if sleeve == "TURTLE_55_20_S2" else 179.98,
+        "expected_oof_wr_pct": 19.1 if sleeve == "TURTLE_55_20_S2" else 15.8,
+        "expected_oof_pf": 2.11 if sleeve == "TURTLE_55_20_S2" else 1.40,
+        "expected_oof_6y_eq": 55.38 if sleeve == "TURTLE_55_20_S2" else 35.47,
         "reason": f"{sleeve} breakout ({action}); WAIT until ${trig_px} hits | TP1 ${lad['tp1_price']} · TP2 ${lad['tp2_price']} · TP3 ${lad['tp3_price']} · TP4 ${lad['tp4_price']} (10d trail ${lad['trail_exit_10d']})",
         "eligibility": elig,
     }

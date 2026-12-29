@@ -86,12 +86,16 @@ class LocalPaperBook:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(SCHEMA)
-        # Idempotent TP1-TP4 ladder column migration (preserves existing history)
+        # Idempotent TP1-TP4 ladder + partial fill state migration (preserves existing history)
         for tbl in ("positions", "pending_triggers"):
             existing = {r[1] for r in self._conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
             for col in ("tp1", "tp2", "tp3", "tp4"):
                 if col not in existing:
                     self._conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} REAL")
+        pos_cols = {r[1] for r in self._conn.execute("PRAGMA table_info(positions)").fetchall()}
+        for col in ("tp1_done", "tp2_done", "tp3_done", "tp4_done"):
+            if col not in pos_cols:
+                self._conn.execute(f"ALTER TABLE positions ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
         row = self._conn.execute("SELECT id FROM account WHERE id=1").fetchone()
         if row is None:
             self._conn.execute(
@@ -159,9 +163,10 @@ class LocalPaperBook:
 
     def mark_and_settle(self, prices: dict[str, float], *,
                         fee_bps: float = DEFAULT_FEE_BPS,
-                        slip_bps: float = DEFAULT_SLIP_BPS) -> list[dict]:
-        """Check open positions against live prices; ratchet BE at +1R, fill TP/SL."""
-        closed: list[dict] = []
+                        slip_bps: float = DEFAULT_SLIP_BPS,
+                        partial_tp: bool = False) -> list[dict]:
+        """Check open positions against live prices; optional 25%x4 partial TP1-TP4 scaling + BE ratchet."""
+        events: list[dict] = []
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM positions WHERE status='open'").fetchall()
@@ -173,22 +178,77 @@ class LocalPaperBook:
                 sign = 1.0 if side == "BUY" else -1.0
                 entry, tp, sl = float(r["entry"]), float(r["tp"]), float(r["sl"])
                 risk = abs(entry - sl)
+                be_armed = int(r["be_armed"] or 0)
+                qty_left = float(r["qty"])
+                notional_left = float(r["notional"])
+                fee_open_left = float(r["fee_open"])
+
+                # Optional partial TP1..TP4 execution (25% of remaining slices)
+                if partial_tp and qty_left > 1e-12:
+                    rungs = [
+                        (1, r["tp1"], int(r["tp1_done"] or 0)),
+                        (2, r["tp2"], int(r["tp2_done"] or 0)),
+                        (3, r["tp3"], int(r["tp3_done"] or 0)),
+                    ]
+                    for idx, lvl, done in rungs:
+                        if done or not lvl:
+                            continue
+                        lvl_f = float(lvl)
+                        hit = (px >= lvl_f) if side == "BUY" else (px <= lvl_f)
+                        if not hit:
+                            continue
+                        frac = 0.25 if idx == 1 else (1.0 / 3.0 if idx == 2 else 0.5)
+                        sell_qty = qty_left * frac
+                        sell_not = notional_left * frac
+                        open_fee_slice = fee_open_left * frac
+                        fee_close = sell_qty * lvl_f * (fee_bps / 10_000.0)
+                        gross = sign * (lvl_f - entry) * sell_qty
+                        net = gross - open_fee_slice - fee_close
+                        now = time.time()
+                        acct = dict(self._conn.execute("SELECT * FROM account WHERE id=1").fetchone())
+                        new_cash = float(acct["cash"]) + sell_not + gross - fee_close
+                        qty_left -= sell_qty
+                        notional_left -= sell_not
+                        fee_open_left -= open_fee_slice
+                        self._conn.execute(
+                            f"UPDATE positions SET qty=?, notional=?, fee_open=?, tp{idx}_done=1 WHERE id=?",
+                            (qty_left, notional_left, fee_open_left, r["id"]),
+                        )
+                        self._conn.execute(
+                            "UPDATE account SET cash=?, realized=realized+?, fees_paid=fees_paid+?, updated_at=? WHERE id=1",
+                            (new_cash, net, fee_close, now),
+                        )
+                        if idx == 1 and not be_armed:
+                            new_sl = entry * (1.0 + sign * (fee_bps * 2.1 / 10_000.0))
+                            self._conn.execute("UPDATE positions SET sl=?, be_armed=1 WHERE id=?", (new_sl, r["id"]))
+                            sl = new_sl
+                            be_armed = 1
+                        self._conn.commit()
+                        events.append({
+                            "ok": True, "id": r["id"], "symbol": r["symbol"], "side": side,
+                            "exit_reason": f"TP{idx}_PARTIAL", "exit_price": round(lvl_f, 6),
+                            "pnl_usdt": round(net, 6),
+                        })
+                    # Refresh row slice values before checking SL / final TP
+                    r = self._conn.execute("SELECT * FROM positions WHERE id=?", (r["id"],)).fetchone()
+
                 # BE ratchet at +1R
-                if not r["be_armed"] and risk > 0 and sign * (px - entry) >= risk:
+                if not be_armed and risk > 0 and sign * (px - entry) >= risk:
                     new_sl = entry * (1.0 + sign * (fee_bps * 2.1 / 10_000.0))
                     self._conn.execute(
                         "UPDATE positions SET sl=?, be_armed=1 WHERE id=?",
                         (new_sl, r["id"]))
                     sl = new_sl
+                    be_armed = 1
                 reason = None
                 if (side == "BUY" and px >= tp) or (side == "SELL" and px <= tp):
                     reason = "TP"
                 elif (side == "BUY" and px <= sl) or (side == "SELL" and px >= sl):
-                    reason = "BE" if r["be_armed"] else "SL"
+                    reason = "BE" if be_armed else "SL"
                 if reason:
-                    closed.append(self._close_locked(
+                    events.append(self._close_locked(
                         r, px, reason, fee_bps=fee_bps, slip_bps=slip_bps))
-        return closed
+        return events
 
     def close_position(self, pos_id: str, exit_price: float,
                        reason: str = "manual",

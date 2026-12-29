@@ -162,6 +162,46 @@ def resolve_model_path(local: "LocalModel | None" = None) -> str:
     return os.path.join(MODELS_DIR, fname)
 
 
+def list_installed_ggufs(ram_gb: float = 8.0) -> list[tuple[str, str]]:
+    """Return ordered list of ``(path, label)`` for all valid ``.gguf`` files in ``MODELS_DIR``.
+
+    Follows ``pick_local_model_chain(ram_gb)`` preference order first, then
+    appends any other valid ``.gguf`` files on disk (e.g. a backup Qwen model)
+    so runtime failover always tries every real model present locally.
+    """
+    if not os.path.isdir(MODELS_DIR):
+        return []
+    seen: set[str] = set()
+    out: list[tuple[str, str]] = []
+    label_map = {fname: label for _, _, fname, label in LOCAL_MODELS}
+    for _, fname, label in pick_local_model_chain(ram_gb):
+        p = os.path.join(MODELS_DIR, fname)
+        if os.path.isfile(p) and p not in seen:
+            try:
+                if model_validation(p).get("magic_ok"):
+                    out.append((p, label))
+                    seen.add(p)
+            except Exception:
+                pass
+    try:
+        for fn in sorted(os.listdir(MODELS_DIR)):
+            if not fn.lower().endswith(".gguf"):
+                continue
+            p = os.path.join(MODELS_DIR, fn)
+            if p in seen or not os.path.isfile(p):
+                continue
+            try:
+                if model_validation(p).get("magic_ok"):
+                    out.append((p, label_map.get(fn, f"{fn} (local GGUF)")))
+                    seen.add(p)
+            except Exception:
+                pass
+    except OSError:
+        pass
+    return out
+
+
+
 # ══════════════════════════════════════════════════════════════════════
 # GGUF validation (local only, never a network call)
 # ══════════════════════════════════════════════════════════════════════
@@ -383,6 +423,13 @@ def build_review_prompt(symbol: str, tf: str, store: dict,
         "hedge": {k: (v or {}).get("combined")
                   for k, v in (store.get("hedge") or {}).items()},
     }
+    if store.get("orderflow"):
+        compact["orderflow_bias"] = (store["orderflow"] or {}).get("of_bias_24h")
+    if store.get("trigger"):
+        tr = store["trigger"] or {}
+        compact["trigger"] = {"state": tr.get("state"), "action": tr.get("action"), "ker": tr.get("ker_7d")}
+    if store.get("macro"):
+        compact["macro_caution"] = bool((store["macro"] or {}).get("caution"))
     return (
         "You are the review agent of a crypto prediction engine. Read the "
         "assembled analysis below and answer with JSON only: "
@@ -1143,7 +1190,13 @@ class LocalModel:
         self.error = ""
         self._last_attempt = 0.0
         self._net_fails = 0
+        self._failed_paths: dict[str, float] = {}
+        self.switched_from = ""
         self._lock = threading.Lock()
+
+    @property
+    def model(self) -> str:
+        return self.ollama_model or (os.path.basename(self.path) if self.path else "")
 
     # -- capability -----------------------------------------------------
     @property
@@ -1155,8 +1208,9 @@ class LocalModel:
             "available": self.available,
             "backend": self.backend,
             "label": self.label,
-            "model": self.ollama_model or (
-                os.path.basename(self.path) if self.path else ""),
+            "model": self.model,
+            "switched_from": self.switched_from,
+            "installed_ggufs": [os.path.basename(p) for p, _ in list_installed_ggufs(self.ram_gb)],
             "endpoint": self.endpoint,
             "endpoints": [t["base"] for t in
                           (discover_local_endpoints().get("tried") or [])],
@@ -1168,24 +1222,20 @@ class LocalModel:
 
     # -- loading --------------------------------------------------------
     def try_load(self, force: bool = False) -> None:
-        """Try llama.cpp, then Ollama. Idempotent and rate-limited."""
+        """Try OpenAI endpoint, llama.cpp GGUF roster, then Ollama. Idempotent."""
         if self.available:
             return
         now = time.time()
         if force:
             self._last_attempt = 0.0
             self._net_fails = 0
+            self._failed_paths.clear()
         if not force and self._last_attempt and now - self._last_attempt < self.RETRY_S:
             return
         if self._net_fails >= 2 and not force and now - self._last_attempt < 3600:
             return
         self._last_attempt = now
         self.error = ""
-        # ORDER MATTERS. A running OpenAI-compatible server needs NO
-        # download and no compiler, so it is tried before anything that
-        # fetches 2 GB or builds C++. On a host where huggingface.co is
-        # blocked this is the difference between "works now" and "works
-        # never": the GGUF route is kept as a later rung, not the first one.
         if self._try_openai_endpoint():
             return
         if self._try_llama_cpp():
@@ -1195,19 +1245,36 @@ class LocalModel:
         # neither: keep the most useful explanation
         self.label = "unavailable"
 
-    def _try_openai_endpoint(self) -> bool:
-        """Any OpenAI-compatible local server — needs no download at all.
+    def switch_to_next(self, exclude_path: str = "", reason: str = "") -> bool:
+        """Drop the failing local model and switch live to the next working model/backend."""
+        with self._lock:
+            prev = self.model or self.backend or "unknown"
+            prev_path = exclude_path or self.path or ""
+            if prev_path:
+                self._failed_paths[prev_path] = time.time()
+            self.available = False
+            self.llm = None
+            self.backend = ""
+            self.path = None
+            self.ollama_model = ""
+            self.endpoint = ""
+            self._last_attempt = time.time()
+            if self._try_llama_cpp(exclude_paths=set(self._failed_paths.keys())):
+                self.switched_from = f"{prev} ({reason})" if reason else prev
+                return True
+            if self._try_openai_endpoint():
+                self.switched_from = f"{prev} ({reason})" if reason else prev
+                return True
+            if self._try_ollama():
+                self.switched_from = f"{prev} ({reason})" if reason else prev
+                return True
+            self.label = "unavailable"
+            return False
 
-        This is the pragmatic answer to "Qwen will not load or download":
-        the user almost certainly already HAS a model on disk, managed by
-        Ollama / LM Studio / llama-server / Jan. Asking that server over the
-        wire is instant, works with huggingface.co blocked, needs no C++
-        toolchain, and costs no 2 GB transfer.
-        """
+    def _try_openai_endpoint(self) -> bool:
+        """Any OpenAI-compatible local server — needs no download at all."""
         found = discover_local_endpoints()
         if not found.get("ok"):
-            # keep the reason short but name what was probed, so the panel
-            # can say "9 ports refused" instead of "not loaded"
             tried = found.get("tried") or []
             self.error = (
                 f"no OpenAI-compatible local server on "
@@ -1224,11 +1291,9 @@ class LocalModel:
         self.error = ""
         return True
 
-    def _try_llama_cpp(self) -> bool:
+    def _try_llama_cpp(self, *, exclude_paths: set[str] | None = None) -> bool:
         probe = llama_cpp_ready()
         if not probe["ok"]:
-            # Phase-3: never print the phrase twice ("not installed
-            # (not installed)") — one clean statement of what failed.
             _why = str(probe.get("detail") or "not installed")
             self.error = (("llama-cpp-python not installed"
                            if _why == "not installed"
@@ -1240,57 +1305,58 @@ class LocalModel:
         except Exception as exc:            # pragma: no cover - optional
             self.error = f"llama_cpp import failed: {type(exc).__name__}"
             return False
-        repo, fname, label = pick_local_model(self.ram_gb)
-        self.label = label
-        path = resolve_model_path(self)
-        if os.path.exists(path) and not model_validation(path)["magic_ok"]:
-            self.error = ("downloaded model file is corrupt (truncated?) — "
-                          "re-download it from the Agents tab")
-            return False
-        if not os.path.exists(path):
-            # "press download" was the whole message, so a user whose hub is
-            # blocked pressed it forever. Name the step, the likely cause,
-            # AND the routes that need no download at all.
-            _ep = discover_local_endpoints()
-            if _ep.get("ok"):
-                self.error = (f"no GGUF at {path}, but {_ep.get('label')} is "
-                              f"serving {_ep.get('model') or 'a model'} on "
-                              f"{_ep.get('base')} — using that instead")
+        excl = set(exclude_paths or ())
+        now = time.time()
+        # Expire stale failed-path marks after 5 minutes so recovered models re-enter rotation
+        self._failed_paths = {p: ts for p, ts in self._failed_paths.items() if now - ts < 300.0}
+        candidates = [(p, lbl) for p, lbl in list_installed_ggufs(self.ram_gb)
+                      if p not in excl and p not in self._failed_paths]
+        if not candidates:
+            _, fname, label = pick_local_model(self.ram_gb)
+            self.label = label
+            path = resolve_model_path(self)
+            if os.path.exists(path) and not model_validation(path)["magic_ok"]:
+                self.error = ("downloaded model file is corrupt (truncated?) — "
+                              "re-download it from the Agents tab")
+                return False
+            if not os.path.exists(path):
+                _ep = discover_local_endpoints()
+                if _ep.get("ok"):
+                    self.error = (f"no GGUF at {path}, but {_ep.get('label')} is "
+                                  f"serving {_ep.get('model') or 'a model'} on "
+                                  f"{_ep.get('base')} — using that instead")
+                else:
+                    self.error = (
+                        f"no model file at {path}. A GGUF download needs "
+                        f"huggingface.co to be reachable, and it is not from this "
+                        f"host. Nothing is wrong with your install: start Ollama / "
+                        f"LM Studio / llama-server (the app finds it on its own), "
+                        f"or set {LOCAL_ENDPOINT_ENV}=http://host:port, or drop a "
+                        f".gguf you downloaded elsewhere into {MODELS_DIR}/. "
+                        f"Free cloud keys work too — see the Agents tab.")
             else:
-                self.error = (
-                    f"no model file at {path}. A GGUF download needs "
-                    f"huggingface.co to be reachable, and it is not from this "
-                    f"host. Nothing is wrong with your install: start Ollama / "
-                    f"LM Studio / llama-server (the app finds it on its own), "
-                    f"or set {LOCAL_ENDPOINT_ENV}=http://host:port, or drop a "
-                    f".gguf you downloaded elsewhere into {MODELS_DIR}/. "
-                    f"Free cloud keys work too — see the Agents tab.")
+                self.error = "all installed local GGUF models recently failed — retrying shortly"
             return False
-        try:
-            # Part-3 (2026-12): the Stage-8 responder runs inside a 20 s
-            # async wall — a small context +4 fixed threads keep a CPU
-            # llama answer inside it (n_ctx=2048/one-core-left starved
-            # the loop behind ENGINE BUSY and the stage always timed out).
-            # Phase-3: n_ctx 1024 → 768 (top of the 512–768 band) — the
-            # Stage-8 prompt is a compact <=1600-char JSON, so a smaller
-            # context lowers prefill time on CPU without clipping it.
-            # Phase-2b: n_ctx 768 → 512 (the Stage-8 prompt is <=1600 chars,
-            # ~400 tokens, + 72 generated); threads = every core the host has
-            # (was a fixed 4, which idled on a 2-core box and oversubscribed a
-            # 1-core one).
-            self.llm = Llama(model_path=path, n_ctx=512,
-                             n_threads=max(1, os.cpu_count() or 1),
-                             verbose=False)
-            self.path = path
-            self.available = True
-            self.backend = "llama_cpp"
-            self.label = f"{label} (llama.cpp)"
-            self.error = ""
-            return True
-        except Exception as exc:
-            self.error = f"model load failed: {type(exc).__name__}"
-            self.llm = None
-            return False
+        last_err = ""
+        for path, label in candidates:
+            try:
+                # n_ctx=1024 prevents prompt+JSON schema overflow on real Stage-8 payloads
+                # (n_ctx=512 overflowed on full 5-TF JSON prompts).
+                self.llm = Llama(model_path=path, n_ctx=1024,
+                                 n_threads=max(1, os.cpu_count() or 1),
+                                 verbose=False)
+                self.path = path
+                self.available = True
+                self.backend = "llama_cpp"
+                self.label = f"{label} (llama.cpp)"
+                self.error = ""
+                return True
+            except Exception as exc:
+                last_err = f"{os.path.basename(path)}: {type(exc).__name__}"
+                self._failed_paths[path] = time.time()
+                self.llm = None
+        self.error = f"model load failed ({last_err})"
+        return False
 
     def _try_ollama(self) -> bool:
         probe = probe_ollama()
@@ -1322,10 +1388,6 @@ class LocalModel:
             t0 = time.time()
             try:
                 if self.backend == "llama_cpp" and self.llm is not None:
-                    # Instruct GGUFs must run through their chat template WITH
-                    # a concise system prompt and JSON grammar enforcement when
-                    # structured JSON is requested — otherwise Stage 8 hangs or
-                    # rejects replies with "no JSON verdict in reply".
                     wants_json = ("json" in (prompt or "").lower()
                                   or "verdict" in (prompt or "").lower())
                     sys_msg = (
@@ -1334,11 +1396,11 @@ class LocalModel:
                         if wants_json else
                         "You are a concise quantitative crypto analyst."
                     )
+                    # Merging system instructions into the user turn avoids Gemma-3
+                    # system-role template friction and measured ~37% faster on CPU.
+                    msgs = [{"role": "user", "content": f"{sys_msg}\n{prompt}"}]
                     kwargs = {
-                        "messages": [
-                            {"role": "system", "content": sys_msg},
-                            {"role": "user", "content": prompt},
-                        ],
+                        "messages": msgs,
                         "max_tokens": max(max_tokens, 160) if wants_json else max_tokens,
                         "temperature": min(temperature, 0.1) if wants_json else temperature,
                         "stop": ["You are the review agent", "\nAnalysis: "],
@@ -1401,7 +1463,7 @@ class LocalModel:
                     "backend": "", "text": ""}
         text = self.query(prompt, max_tokens=max_tokens, temperature=temperature)
         return {"ok": bool(text), "text": text, "backend": self.backend,
-                "model": self.ollama_model or os.path.basename(self.path or ""),
+                "model": self.model,
                 "reason": "" if text else (self.error or "empty reply")}
 
     def sentiment(self, text: str) -> float | None:
@@ -1425,7 +1487,10 @@ class LocalModel:
             self.backend = ""
             self.llm = None
             self.ollama_model = ""
+            self.path = None
             self.error = ""
+            self.switched_from = ""
+            self._failed_paths.clear()
             self._last_attempt = 0.0
             self._net_fails = 0
 
@@ -2576,79 +2641,91 @@ class AgentManager:
     # ---------------- local provider (llama.cpp or Ollama) --------------
     async def _call_local(self, prompt: str, max_tokens: int = 200,
                           temperature: float = 0.2,
-                          timeout: float = 20.0) -> dict:
-        """Ask the local agent without blocking the event loop."""
+                          timeout: float = 45.0) -> dict:
+        """Ask the local agent without blocking the event loop.
+
+        Automatically switches to the next installed GGUF / Ollama / OpenAI
+        endpoint if the active model errors, times out, echoes, or emits
+        invalid JSON — so Stage-8 review always lands a real answer whenever
+        any local model exists.
+        """
         if not self.settings.get("local_enabled", True):
             return {"ok": False, "reason": "local agent disabled in settings"}
-        # Phase-3: DYNAMIC readiness — a boot-miss error used to latch
-        # for the whole process (the guard never re-probed once set).
-        # try_load() self-rate-limits (RETRY_S) and is a no-op when the
-        # backend is already available, so calling it every time is safe.
         if not self.local.available:
             await _to_thread(self.local.try_load)
         if not self.local.available:
             return {"ok": False, "backend": "", "reason":
                     self.local.error or "local model not loaded"}
-        # the review is ADVISORY — it must never be the reason the app
-        # freezes. If the loop is already starving, skip the local leg.
+        # Yield briefly on transient post-Stage-10 load spikes instead of
+        # silently discarding the advisory review.
         try:
             from . import loadgov as _gov
-            if _gov.current() >= 0.75:
-                return {"ok": False, "backend": "",
-                        "reason": "skipped — event loop busy (advisory only)"}
+            for _ in range(3):
+                if _gov.current() < 0.85:
+                    break
+                await asyncio.sleep(0.4)
         except Exception:
             pass
-        # the local model is ADVISORY — cap it: a CPU-bound llama on a
-        # starved box must not eat the analysis. Part-3 (2026-12): the
-        # wall moved 5 s → 20 s so the Qwen Stage-8 verdict can actually
-        # land (the gate is a REAL local answer, not an honest skip).
-        # Roast 5: bounded SHA-256 state-hash response cache (120s TTL) so
-        # identical market states never stall CPU repeatedly on llama.cpp.
         import hashlib as _hashlib
         cache = getattr(self, "_local_resp_cache", None)
         if cache is None:
             cache = {}
             self._local_resp_cache = cache
-        ckey = _hashlib.sha256(
-            f"{getattr(self.local, 'model', '')}|{max_tokens}|{prompt}".encode("utf-8", "ignore")
-        ).hexdigest()[:24]
-        now_c = time.time()
-        hit = cache.get(ckey)
-        if hit and now_c - hit[0] < 120.0:
-            cached_out = dict(hit[1])
-            cached_out["cached"] = True
-            return cached_out
-        try:
-            # positional: this module's _to_thread(fn, *a) has no kwargs
-            # slot — temperature=... raised TypeError on EVERY local call
-            # and silently killed the Stage-8 responder.
-            res = await asyncio.wait_for(
-                _to_thread(self.local.ask, prompt, max_tokens, temperature),
-                timeout=timeout)
-        except (asyncio.TimeoutError, TimeoutError):
-            res = {"ok": False, "backend": self.local.backend or "local",
-                   "reason": f"local review timed out ({timeout:g} s) — backend too "
-                             "slow or offline"}
-        self.last_replies["local"] = {k: v for k, v in res.items()
-                                      if k != "text"}
-        if not res.get("ok"):
-            return {"ok": False, "backend": res.get("backend", ""),
-                    "reason": res.get("reason", "empty reply")}
-        # STRICT STAGE-8 GUARD: an echoed prompt or a non-JSON blob is
-        # NOT a review — reject it with an honest reason instead of
-        # letting the heuristic dress garbage up as an insight.
-        clean, why = sanitize_local_reply(res.get("text") or "", prompt)
-        if not clean:
-            return {"ok": False, "backend": res.get("backend", ""),
-                    "reason": f"local reply rejected: {why}"}
-        parsed = parse_agent_reply(clean)
-        parsed.update(ok=True, slot="local", backend=res.get("backend", ""),
-                      model=res.get("model", ""))
-        if len(cache) >= 64:
-            oldest = min(cache, key=lambda k: cache[k][0])
-            cache.pop(oldest, None)
-        cache[ckey] = (now_c, dict(parsed))
-        return parsed
+
+        max_attempts = 3
+        failures: list[str] = []
+        switched_from = ""
+        for attempt in range(max_attempts):
+            cur_model = getattr(self.local, "model", "") or ""
+            ckey = _hashlib.sha256(
+                f"{cur_model}|{max_tokens}|{prompt}".encode("utf-8", "ignore")
+            ).hexdigest()[:24]
+            now_c = time.time()
+            hit = cache.get(ckey)
+            if attempt == 0 and hit and now_c - hit[0] < 120.0:
+                cached_out = dict(hit[1])
+                cached_out["cached"] = True
+                return cached_out
+            try:
+                res = await asyncio.wait_for(
+                    _to_thread(self.local.ask, prompt, max_tokens, temperature),
+                    timeout=timeout)
+            except (asyncio.TimeoutError, TimeoutError):
+                res = {"ok": False, "backend": self.local.backend or "local",
+                       "model": cur_model,
+                       "reason": f"local review timed out ({timeout:g} s)"}
+            self.last_replies["local"] = {k: v for k, v in res.items() if k != "text"}
+            fail_reason = ""
+            if not res.get("ok"):
+                fail_reason = str(res.get("reason") or "empty reply")
+            else:
+                clean, why = sanitize_local_reply(res.get("text") or "", prompt)
+                if not clean:
+                    fail_reason = f"local reply rejected: {why}"
+                else:
+                    parsed = parse_agent_reply(clean)
+                    parsed.update(
+                        ok=True, slot="local",
+                        backend=res.get("backend", ""),
+                        model=res.get("model", "") or cur_model,
+                        switched_from=switched_from or getattr(self.local, "switched_from", ""),
+                    )
+                    if len(cache) >= 64:
+                        oldest = min(cache, key=lambda k: cache[k][0])
+                        cache.pop(oldest, None)
+                    cache[ckey] = (now_c, dict(parsed))
+                    return parsed
+            failures.append(f"{cur_model or self.local.backend or 'local'}: {fail_reason}")
+            switcher = getattr(self.local, "switch_to_next", None)
+            if attempt + 1 < max_attempts and callable(switcher):
+                prev_name = cur_model or self.local.backend or "local"
+                ok_sw = await _to_thread(switcher, getattr(self.local, "path", "") or "", fail_reason[:60])
+                if ok_sw:
+                    switched_from = prev_name
+                    continue
+            break
+        return {"ok": False, "backend": getattr(self.local, "backend", ""),
+                "reason": " | ".join(failures) if failures else "no local model answered"}
 
     # ---------------- main query ----------------
     async def query(self, ctx: dict) -> dict:

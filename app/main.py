@@ -2978,6 +2978,38 @@ def orderflow_endpoint(symbol: str, limit: int = 96) -> JSONResponse:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
+@app.get("/api/sync/state/{symbol}")
+def unified_sync_state(symbol: str, tf: str = "tf1", equity: float = 10.0) -> JSONResponse:
+    """Single deeply synced canonical state connecting every P----11 subsystem."""
+    sym = (symbol or "BTC").upper().replace("USDT", "")
+    if sym not in SYMBOLS:
+        return JSONResponse({"ok": False, "error": f"unknown asset {sym!r}"}, status_code=400)
+    from . import sync_hub as _sh
+    try:
+        return JSONResponse(_sh.build_unified_state(engine, sym, tf, equity_usdt=max(1.0, float(equity))))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
+@app.get("/api/tsmom/portfolio")
+def tsmom_portfolio_endpoint(equity: float = 10.0, top_k: int = 4, max_lev: float = 1.0) -> JSONResponse:
+    """Live causal Basket-9 Volatility-Targeted TSMOM Top-K portfolio (6/6 green years, 1.0x unleveraged)."""
+    from . import tsmom_engine as _tm
+    try:
+        _p = getattr(engine.feed, "prices", None)
+        prices = dict(_p() if callable(_p) else (_p or {}))
+        return JSONResponse(_tm.tsmom_portfolio_snapshot(
+            equity_usdt=max(1.0, float(equity)),
+            top_k=max(1, min(9, int(top_k))),
+            max_lev=max(0.25, min(3.0, float(max_lev))),
+            live_prices=prices,
+        ))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
+
+
 @app.get("/api/hedge/sources")
 def hedge_sources_endpoint(symbol: str = "BTC", force: bool = False) -> JSONResponse:
     """Pluggable multi-venue hedge sources (Binance lake, Deribit DVOL, Bybit, OKX, DefiLlama, optional CoinGlass)."""

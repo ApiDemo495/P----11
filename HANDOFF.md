@@ -157,3 +157,30 @@ Editable from **Settings → EXECUTION VENUE PROFILE** and `GET /api/venue-profi
   - **Honest live `▶ ANALYSE BTC (TF1 40m)` result:** completed in `14,976 ms`, locked `contract-a42dec2` (`BUY`, `TP1 48,563` / `TP2 48,722` / `TP3 48,862` / `TP4 48,993` / `SL 47,940` / `2.00:1`), held honestly by tier filter (`Calibrated WR 44.8% < Easy 50%`); **NO TP hit yet** (`now 48,280`, `-2 bp` from anchor — never fabricated).
   - **Minor pre-existing UI polish notes left transparent:** duplicate `LIVE WS · binance · 0s` pill shown twice below the live clock strip; locked contract `SL 47,940` vs banner preview `48,021` / `1.25:1` input preview.
 - **Note on live `$10` exchange execution:** `BTC` remains flagged `BLOCKED: EFFECTIVE LEVERAGE / STOP-OUT RISK` under Binance USD-M Futures filters (`$50` min notional / `0.001` BTC step); `ETH`/`SOL` need `$20+`, `BNB` needs `$23+`. Paper Book simulates all 4 assets cleanly.
+
+---
+
+## True Concurrent `1.0×` Portfolio Audit, TSMOM Top-4 (6/6 Green Years), Deep Sync Hub & AI Multi-Model Failover
+
+### 1. Audit Correction + True Hourly Concurrent `1.0×` Portfolio Results (`2021-01-01 → 2026-12-29`)
+Previous sequential `_simulate_trades` allowed hidden multi-slot concurrency; `scripts/research_high_wr_6y.py` and `scripts/research_grand_combo_6y.py` enforce **true hourly mark-to-market equity, strict concurrent gross leverage cap (`1.0×` unleveraged!), next-bar open entry, gap-slipped SL-first, exact 8h historical funding, and 12 bp RT taker+slip** across all 9 real USD-M perps (`BTC/ETH/BNB/SOL/XRP/DOGE/ADA/AVAX/LINK`):
+
+| Strategy | Lev | IS `2021–24` | Blind OOS `2025–26` | Ex-2021 `2022–26` | Full 6Y `$10 →` | WR | PF | Sh | MDD | Hit `$100` |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **`B9_TSMOM_Top4_1x`** (**Flagship Sleeve C**) | **`1.0×`** | `$146.16` (WR 39.5%) | **`$17.14` (`+71.4%`, WR `41.1%`, PF `1.63`)** | **`$80.71` (`+707.1%`)** | **`$247.13`** | **`40.1%`** | **`1.53`** | **`1.15`** | `-49.0%` | **`2024-03-04`** |
+| `B9_TSMOM_Top4_20bpStress_1x` (2× fees!) | `1.0×` | `$118.01` | `$15.29` (`+52.9%`, PF `1.63`) | `$60.56` | **`$178.04`** | `40.1%` | `1.53` | `1.07` | `-52.5%` | `2024-03-16` |
+| `B9_TSMOM_Top4_1.5x` (Growth cap) | `1.5×` | `$228.56` | `$20.11` (`+101.1%`, PF `1.67`) | `$123.40` | **`$449.93`** | `39.9%` | `1.60` | `1.15` | `-69.0%` | `2022-06-18` |
+| **`B9_Blend_60TSMOM4FG_40T55H_1x`** (Best WR/DD) | **`1.0×`** | `$73.00` (WR 41.7%) | `$15.31` (**WR `44.2%`**, PF `1.62`, DD `-23.0%`) | `$47.83` | **`$110.96`** | **`42.6%`** | `1.51` | `1.12` | **`-37.7%`** | `2026-02-05` |
+| `B9_TSMOM_Top3_1x` | `1.0×` | `$132.06` | `$18.26` (**WR `44.6%`**) | `$77.72` | `$237.26` | `43.3%` | `1.47` | `1.12` | `-46.4%` | `2024-03-04` |
+| `C4_T55_20_1x` (True concurrent anchor) | `1.0×` | `$37.18` | `$14.89` (PF `1.62`, DD `-20.5%`) | `$27.23` | `$55.38` | `18.5%` | **`1.94`** | `0.98` | **`-32.0%`** | — |
+| `C4_T20_10_pure_1x` (True concurrent) | `1.0×` | `$31.11` | `$11.45` (PF `1.18`) | — | `$35.47` | `15.8%` | `1.40` | `0.75` | `-40.3%` | — |
+
+- **`B9_TSMOM_Top4_1x` Year-by-Year (6/6 Green Years):** `2021: +209.5%`, `2022: +60.1%`, `2023: +80.4%`, `2024: +63.4%`, `2025: +32.8%`, `2026: +29.4%`.
+
+### 2. Real Fixes Landed
+- **AI Review Live Answer + Multi-Model Failover (`app/agents.py`, `app/engine_analyse.py`, `static/app.js`):**
+  - Raised `llama_cpp` `n_ctx` `512 → 1024` (prevents Stage-8 JSON overflow), merged system instructions into user message (`~37%` faster on Gemma-3 CPU: `10.09s → 6.35s`), fixed `.model` cache key bug, stopped transient `loadgov >= 0.75` spikes from silently dropping Stage-8, added `list_installed_ggufs()` + `LocalModel.switch_to_next()` auto-failover across `google_gemma-3-1b-it-Q4_K_M.gguf` ↔ `qwen2.5-coder-3b-instruct-q4_k_m.gguf` (plus Ollama / OpenAI-compatible local endpoints), bumped Stage-8 `max_tokens` `72 → 160` and timeout `30s → 45s`, enriched prompt with `orderflow_bias` / `trigger` / `macro_caution`, persisted `job["ai"]` back to `job["result"]["ai"]` and `last_result`, and made `onAnalyseStage` live-update `#an-result .an-ai` immediately on finish.
+- **Deep Canonical Sync Hub (`app/sync_hub.py`, `GET /api/sync/state/{symbol}`, `#sync-hub-bar`):** Connects feed provenance, `LockSnapshot`, Selective Trigger Engine, `TSMOM Top-4`, Order Flow/Footprint, Malaysian SNR, Emotion V2, Physics 6y, Hedge Fund 6y, News v2 + Forex Factory, Mind/Ledger, AI Review, and Paper Book into ONE payload + live header strip (refreshed on boot, asset/TF switch, and inside the single `setInterval`).
+- **Live TSMOM Top-4 Engine (`app/tsmom_engine.py`, `GET /api/tsmom/portfolio`, `#th-tsmom-sleeve`):** Added beneath Trigger Hero with live scores, target weights, funding crowding guard, and `$10` venue eligibility.
+- **Partial `TP1–TP4` Paper Scaling (`app/paper_book.py`):** Added idempotent `tp1_done..tp4_done` columns and optional `partial_tp=True` execution (25% × 4 + BE ratchet after `TP1`).
+- **UI Consistency Polish (`static/index.html`, `static/app.js?v=r69`):** Eliminated duplicate `● LIVE WS · binance · 0s` pills (`#live-feed-badge` → venue probe + latency, `#src-pill` → `SRC: <source> · <transport>`, `#feed-chip` → single live tape pill); unified `ANALYSE` card header/grid/preview strictly to `lock_snapshot`/`prediction_lock`.

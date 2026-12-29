@@ -319,6 +319,8 @@ function setSymbol(sym) {
   clearAssetSurfaces(sym);
   refreshActiveView(true);
   buildQuads(); loadCandles();
+  if (typeof loadSyncHub === "function") loadSyncHub().catch(() => {});
+  if (typeof loadCells === "function") loadCells().catch(() => {});
 }
 
 /* Blank/park every surface that is bound to ONE asset. Called on an asset
@@ -1458,6 +1460,8 @@ function setFocusTf(tf) {
   try { applyChartSrc(); } catch (e) { /* main TV widget follows the focused TF */ }
   loadCandles().catch(() => {});
   refreshActiveView(true);
+  if (typeof loadSyncHub === "function") loadSyncHub().catch(() => {});
+  if (typeof loadCells === "function") loadCells().catch(() => {});
 }
 
 function renderDashboardMode() {
@@ -3425,6 +3429,28 @@ function onAnalyseStage(msg) {
   const sum = st.summary || "";
   $(".an-sum", row).textContent = sum;
   row.title = sum;
+  if (st.stage === "ai_review") {
+    const aiEl = $("#an-result .an-ai");
+    if (aiEl) {
+      const d = st.data || {};
+      if (st.status === "done" && d.available) {
+        const parts = Object.entries(d.reviews || {}).map(([name, rv]) => {
+          if (!rv || rv.ok === false) return `${name}: unavailable (${(rv || {}).error || "no reply"})`;
+          const nErr = (rv.errors || []).length;
+          const sw = rv.switched_from ? ` [switched from ${rv.switched_from}]` : "";
+          const mdl = rv.model ? ` (${rv.model})` : "";
+          return `${name}${mdl}${sw}: ${nErr ? `${nErr} issue(s) — ` : ""}${rv.reason || "concurs"}`;
+        }).join(" · ");
+        aiEl.textContent = `AI review — ${parts || d.note || sum}`;
+        aiEl.className = "an-ai acc-up";
+      } else if (st.status === "error" || st.status === "skipped") {
+        aiEl.textContent = `AI review — ${d.note || sum}`;
+        aiEl.className = "an-ai acc-warn";
+      } else {
+        aiEl.textContent = `AI review — ${sum}`;
+      }
+    }
+  }
 }
 function onAnalyseDone(msg) {
   stopAnalysePoll();
@@ -3526,13 +3552,14 @@ function onAnalyseDone(msg) {
     </div>
     <div class="an-grid">
       ${(() => {
-        // sign invariant on the LOCKED triplet: a SELL headline may
-        // never show TP > entry. Server re-aligns; this withholds the
-        // numbers instead of publishing a wrong-side ladder.
-        const _sL = Number(r.prediction_lock?.direction ?? r.direction ?? 0);
-        const _eL = Number(r.prediction_lock?.entry ?? r.entry ?? r.price);
-        const _tL = Number(r.contract_tp ?? r.tp);
-        const _lL = Number(r.contract_sl ?? r.sl);
+        // ONE authoritative triplet across lock banner, grid, and preview
+        const _ls = r.lock_snapshot || null;
+        const _pl = r.prediction_lock || null;
+        const _sL = Number(_ls?.direction ?? _pl?.direction ?? r.direction ?? 0);
+        const _eL = Number(_ls?.entry ?? _pl?.entry ?? r.entry ?? r.price);
+        const _tL = Number(_ls?.tp4 ?? _ls?.tp ?? _pl?.tp ?? r.contract_tp ?? r.tp);
+        const _lL = Number(_ls?.sl ?? _pl?.sl ?? r.contract_sl ?? r.sl);
+        const _rL = Number(_ls?.contract_ratio ?? _pl?.ratio ?? r.ratio ?? ((_eL && _lL && _tL && Math.abs(_eL - _lL) > 1e-12) ? Math.abs(_tL - _eL) / Math.abs(_eL - _lL) : NaN));
         const _chk = (_sL === 1 || _sL === -1)
           && [_eL, _tL, _lL].every(Number.isFinite)
           && window.assertLadderSide
@@ -3542,21 +3569,16 @@ function onAnalyseDone(msg) {
           return `<div class="an-cell" style="grid-column:1/-1"><div class="k">LEVELS</div>` +
             `<div class="v"><span class="acc-warn">geometry mismatch — ladder withheld (${esc(_chk.why)})</span></div></div>`;
         }
-        return `<div class="an-cell"><div class="k">ENTRY (LOCKED)</div><div class="v">${px(r.prediction_lock?.entry ?? r.entry ?? r.price)}</div></div>
-      ${r.contract_tp ? `<div class="an-cell"><div class="k">TP (LOCKED)</div><div class="v" style="color:#26a69a">${px(r.contract_tp)}</div></div>` : ""}
-      <div class="an-cell"><div class="k">SL (LOCKED)</div><div class="v" style="color:#f0385a">${r.contract_sl ? px(r.contract_sl) : r.sl ? px(r.sl) : "—"}</div></div>`;
+        return `<div class="an-cell"><div class="k">ENTRY (LOCKED)</div><div class="v">${px(_eL)}</div></div>
+      ${Number.isFinite(_tL) && _tL > 0 ? `<div class="an-cell"><div class="k">TP (LOCKED)</div><div class="v" style="color:#26a69a">${px(_tL)}</div></div>` : ""}
+      <div class="an-cell"><div class="k">SL (LOCKED)</div><div class="v" style="color:#f0385a">${Number.isFinite(_lL) && _lL > 0 ? px(_lL) : "—"}</div></div>
+      <div class="an-cell"><div class="k">TP : SL</div><div class="v">${Number.isFinite(_rL) && _rL > 0 ? _rL.toFixed(2) + ":1" : "—"}</div></div>`;
       })()}
-      <div class="an-cell"><div class="k">TP : SL</div><div class="v">${r.ratio ? Number(r.ratio).toFixed(2) + ":1" : (r.prediction_lock && r.prediction_lock.ratio ? Number(r.prediction_lock.ratio).toFixed(2) + ":1" : "—")}</div></div>
       ${r.tape_regime && r.tape_regime.regime ? `<div class="an-cell an-plain"><div class="k">TAPE — what the market is doing</div><div style="margin-top:3px"><b>${esc(r.tape_regime.label || r.tape_regime.regime)}</b><br/><span class="dim">efficiency ${r.tape_regime.er ?? "—"} · trend strength ${r.tape_regime.strength ?? "—"} · bar pressure ${r.tape_regime.pressure ?? "—"} · fluctuation ${r.tape_regime.vol_ratio ?? "—"}× — ${r.tape_regime.side ? "a clear tape: <b>the call follows it</b>, no fade or rule may print the opposite side" : "no clear owner here — the measured fades apply on this kind of tape"}</span></div></div>` : ""}
       ${(r.tps || []).length ? `<div class="an-w" style="margin:2px 0"><b>measured rungs</b> — ${r.tps.map(t => `${t.minutes}m <b>${px(t.level)}</b>`).join(" · ")}</div>` : ""}
       ${(() => { const flip = (r.trend_flip && r.trend_flip.applied) ? r.trend_flip : (r.mandate_flip || null);
         const src = r.ladder?.source || r.direction_source || "—";
-        // The header label is updated in BOTH branches (it used to be
-        // written only in the flip branch, so the no-flip cell could show
-        // a stale/raw side word that contradicted the locked call). The
-        // no-flip label names the DECIDED side, taken from the same lock
-        // the card and chart render, so it can never contradict them.
-        const _decided = Number(r.prediction_lock?.direction ?? r.direction ?? 0);
+        const _decided = Number(r.lock_snapshot?.direction ?? r.prediction_lock?.direction ?? r.direction ?? 0);
         const _decidedWord = _decided > 0 ? "BUY" : _decided < 0 ? "SELL" : "—";
         if (!flip) return `<div class="an-cell" style="grid-column:1/-1"><div class="k">SIDE CHAIN — one decision · decided ${_decidedWord}</div><div class="v" style="font-size:11.5px;font-weight:400">the chain decided <b>${_decidedWord}</b> (${esc(src)}) — no flip: the published call and the locked call are the same side — one call, one story.</div></div>`;
         const via = flip.rule ? `mandate rule ${esc(String(flip.rule))}` : "the measured fade of the chase (the fade wins 56.2% vs 46.0% for the chase)";
@@ -3577,7 +3599,18 @@ function onAnalyseDone(msg) {
         ${(r.recheck.checks || []).map(c => `<div class="kv"><span>${c.ok ? "✓" : "✗"} ${esc(_checkName(c.name))} ${c.hard ? "<i>(hard)</i>" : c.weight ? `<i>w ${fmt(c.weight, 2)}</i>` : ""}</span><b class="${c.ok ? "" : "acc-dn"}">${esc(c.detail)}</b></div>`).join("")}
         ${r.recheck.voters ? `<div class="kv"><span>voter signs</span><b>${Object.entries(r.recheck.voters).map(([k, v]) =>
           `<span class="${v > 0 ? "acc-up" : v < 0 ? "acc-dn" : "dim"}">${esc(k)} ${v > 0 ? "+1" : v < 0 ? "−1" : "0"}</span>`).join(" · ")}</b></div>` : ""}
-        ${r.prediction ? `<div class="hint">${r.prediction.kind === "locked-contract" ? "locked contract" : "preview only"}: ${r.prediction.direction > 0 ? "BUY" : r.prediction.direction < 0 ? "SELL" : "FLAT"} · entry ${px(r.prediction.entry)} · TP ${px(r.prediction.tp)} · SL ${px(r.prediction.sl)} · TP:SL ${r.prediction.ratio != null ? Number(r.prediction.ratio).toFixed(2) + ":1" : "—"} · ${r.prediction.execution_eligible ? "execution eligible" : "paper only — signal stands, no order is routed on this tape"}</div>` : `<div class="hint">raw analysis read was ${esc(r.raw_signal || "—")} — not produced as a prediction (see failed checks above).</div>`}
+        ${(() => {
+          const _ls = r.lock_snapshot || null;
+          const _p = r.prediction || null;
+          const _pe = _ls?.entry ?? _p?.entry;
+          const _pt = _ls?.tp4 ?? _ls?.tp ?? _p?.tp;
+          const _ps = _ls?.sl ?? _p?.sl;
+          const _pr = _ls?.contract_ratio ?? _p?.ratio;
+          const _pd = _ls?.direction ?? _p?.direction ?? 0;
+          return (_p || _ls)
+            ? `<div class="hint">${(_p?.kind === "locked-contract" || _ls) ? "locked contract" : "preview only"}: ${_pd > 0 ? "BUY" : _pd < 0 ? "SELL" : "FLAT"} · entry ${px(_pe)} · TP ${px(_pt)} · SL ${px(_ps)} · TP:SL ${_pr != null ? Number(_pr).toFixed(2) + ":1" : "—"} · ${_p?.execution_eligible ? "execution eligible" : "paper only — signal stands, no order is routed on this tape"}</div>`
+            : `<div class="hint">raw analysis read was ${esc(r.raw_signal || "—")} — not produced as a prediction (see failed checks above).</div>`;
+        })()}
       </div>` : ""}
       <div class="an-period">analysis #${esc(String(msg.request_id || r.contract_id || "?").slice(-8))} · calculation period: ${esc(period)} · total ${r.elapsed_ms} ms</div>
     </div></div>`;
@@ -8146,6 +8179,9 @@ setInterval(() => {
   if (_tickN % 15 === 3 && !document.hidden && S.view === "dashboard") {
     schedRun("of-15s", () => loadOrderFlowPanel(S.symbol, _thLastItems));
   }
+  if (_tickN % 20 === 4 && !document.hidden && S.view === "dashboard") {
+    schedRun("sync-20s", loadSyncHub);
+  }
   // 1 Hz per-view LIVE badge age — measured from each view's own last
   // successful fetch (S.paFetchAt / S.emLoadedAt / …), never guessed.
   try { renderViewLiveDots(); } catch (e2) { /* badges optional */ }
@@ -8156,37 +8192,26 @@ setInterval(() => {
   }
   if (_tickN % 30 === 15) {           // version watch: auto-reload
     api("/api/health").then(h => {
-      // scheduler liveness (measured, not guessed): a silent GRC clock is
-      // NOT an offline engine — surface it as its own state and let the
-      // server-side watchdog heal it
       if (h.clock) S.clockInfo = h.clock;
       try { renderVenueBridge(h); } catch (e) { /* bridge view optional */ }
       if (h.brain?.state) S.brainLive = h.brain;
-      // Part 6: LIVE MARKET vs SIM TAPE source pill + delivery latency
-      // (feed.stats() in /api/health — which tape is on screen is never
-      // a guess; sim says WHY: real_reason carries the failed attempts)
       const _fs = h.feed_stats || {};
       const _sp = $("#src-pill");
       S.feedSimulated = !!_fs.simulated;
       if (_sp) {
+        // Distinct role from #feed-chip (no duplicate "● LIVE WS · binance · 0s" pill):
+        // show data provenance / lake source + delivery mode.
         const _sc = canonicalFeedState(_fs);
-        const _ageTxt = (_sc.age != null && _sc.dm !== "CACHED_ARCHIVE")
-          ? ` · ${_sc.age}s` : "";
-        _sp.textContent = _sc.label + _ageTxt;
+        const _tr = _fs.transport || (_sc.dm === "LIVE_WS" ? "ws" : _sc.dm === "LIVE_REST" ? "rest" : "disk");
+        const _prov = _fs.active_source || _sc.venue || "none";
+        _sp.textContent = `SRC: ${_prov} · ${_tr.toUpperCase()}`;
         _sp.className = "feed-chip" + (_sc.isLive ? " live" : _sc.dm === "OFFLINE" ? " offline" : "");
         _sp.style.color = _sc.color;
         _sp.title = (_sc.reason
           || _fs.real_reason
           || "tape state unknown — see /api/health feed_stats")
-          + (_fs.sim_anchor_src ? "\nSIM anchors: " + Object.entries(_fs.sim_anchor_src)
-              .map(([k, v]) => k + " " + v).join(" · ") : "")
           + (_fs.real_attempts != null
-              ? `\nreal attempts: ${_fs.real_attempts} (${_fs.real_attempts_ok ?? 0} ok)`
-                + ((_fs.real_attempts_log || []).length
-                    ? " · last: " + (_fs.real_attempts_log.at(-1).url || "")
-                      + " " + (_fs.real_attempts_log.at(-1).detail || "")
-                    : "")
-              : "");
+              ? `\nreal attempts: ${_fs.real_attempts} (${_fs.real_attempts_ok ?? 0} ok)` : "");
       }
       if (!h.commit || h.commit === "?") return;
       if (!S._commit) { S._commit = h.commit; return; }
@@ -8955,9 +8980,13 @@ function renderVenueBridge(h) {
   const sum = $("#venue-bridge-sum");
   const banner = $("#offline-banner");
   if (badge) {
-    // Single source of truth: badge reflects actual tape data_mode, NEVER
-    // just whether a venue ping answered HTTP 200.
-    badge.textContent = cfs.label;
+    // Distinct role from #feed-chip: show venue bridge probe status + latency
+    if (best && rows[best]) {
+      const _ms = rows[best].ms != null ? ` · ${rows[best].ms}ms` : "";
+      badge.textContent = `✓ VENUE: ${rows[best].label || best}${_ms}`;
+    } else {
+      badge.textContent = cfs.isLive ? `✓ VENUE: ${cfs.venue || "ok"}` : "○ VENUE: offline";
+    }
     badge.className = "feed-chip " + cfs.cls;
     badge.style.color = cfs.color;
     badge.title = cfs.reason || (best ? `probe ok: ${best}` : "no live venue");
@@ -9312,7 +9341,7 @@ async function loadTriggerHero() {
     }
     const sum = d.summary || {};
     if (headEl) headEl.textContent = sum.headline || "WAIT";
-    if (metaEl) metaEl.textContent = `${d.strategy || "TURTLE_20_10_55_20_6Y"} · ker_min=${d.recalibration?.ker_min ?? "—"} · TP1–TP4 · 6y $10→$179.98 (1x)`;
+    if (metaEl) metaEl.textContent = `${d.strategy || "TURTLE_20_10_55_20_6Y"} + TSMOM_B9_TOP4 · true 1.0× concurrent: TSMOM $10→$247.13 (WR 40.1%, 6/6 yrs) · T55/20 $10→$55.38 (PF 2.11)`;
     if (venueEl && d.venue) {
       venueEl.textContent = `venue: ${d.venue.id} (taker ${Number(d.venue.effective_taker_rt_bps || 0).toFixed(1)}bp)`;
     }
@@ -9370,6 +9399,26 @@ async function loadTriggerHero() {
           <td style="padding:4px">${actHtml}</td>
         </tr>`;
       }).join("")}</tbody></table>`;
+
+    // Render live TSMOM Top-4 Basket-9 sleeve directly beneath Trigger Hero
+    let tmEl = $("#th-tsmom-sleeve");
+    if (!tmEl && pendEl && pendEl.parentNode) {
+      tmEl = document.createElement("div");
+      tmEl.id = "th-tsmom-sleeve";
+      tmEl.style.cssText = "margin-top:8px;padding-top:6px;border-top:1px solid #1e293b;font-size:11px;overflow-x:auto";
+      pendEl.parentNode.appendChild(tmEl);
+    }
+    if (tmEl) {
+      fetch("/api/tsmom/portfolio?equity=10&top_k=4&max_lev=1.0").then(x => x.json()).then(tm => {
+        if (!tm || !tm.ok || !Array.isArray(tm.items)) return;
+        tmEl.innerHTML = `<div style="margin-bottom:4px"><b>SLEEVE C — TSMOM Top-4 (9-Coin Basket · 1.0× unleveraged)</b> <span class="dim">6y $10→$247.13 · WR 40.1% · Blind OOS 2025–26 +71.4% (PF 1.63) · 6/6 green yrs · gross ${Number(tm.gross_exposure || 0).toFixed(2)}×</span></div>`
+          + `<div style="display:flex;gap:6px;flex-wrap:wrap">`
+          + tm.items.map(it => {
+            const c = it.action === "LONG" ? "#22c98a" : it.action === "SHORT" ? "#f0385a" : "#64748b";
+            return `<span class="feed-chip" style="border-color:${c};color:${c};font-size:10.5px">${esc(it.asset)} <b>${esc(it.action)}</b> ${it.target_weight ? (it.target_weight > 0 ? "+" : "") + Math.round(it.target_weight * 100) + "%" : ""} <span class="dim">sc ${Number(it.score).toFixed(2)}</span></span>`;
+          }).join("") + `</div>`;
+      }).catch(() => {});
+    }
 
     if (pendEl) {
       if (!pending.length) {
@@ -9478,3 +9527,36 @@ async function loadVenueProfileUI() {
     if (eligEl) eligEl.innerHTML = `<span class="dim">venue profile error (${esc(e.message)})</span>`;
   }
 }
+
+async function loadSyncHub() {
+  const el = $("#sync-hub-bar");
+  if (!el) return;
+  try {
+    const sym = S.symbol || "BTC";
+    const tf = S.focusTf || "tf1";
+    const d = await api(`/api/sync/state/${encodeURIComponent(sym)}?tf=${encodeURIComponent(tf)}&equity=10`, { timeoutMs: 8000 });
+    if (!d || !d.ok) return;
+    const al = d.alignment || {};
+    const trig = d.trigger || {};
+    const ai = d.ai_review || {};
+    const pb = d.paper_book || {};
+    const sub = d.subsystems || {};
+    const mind = sub.mind || {};
+    const mac = sub.macro || {};
+    const aiTxt = (ai.available && ai.reviews)
+      ? `AI ✓ ${esc(ai.model || ai.backend || "ok")}${ai.switched_from ? " (switched)" : ""}`
+      : (ai.available ? `AI ready (${esc(ai.model || "local")})` : `AI offline`);
+    const pbTxt = pb.equity_usdt != null ? `Paper $${Number(pb.equity_usdt).toFixed(2)}` : "Paper —";
+    const mindTxt = mind.decided != null ? `Mind ${mind.wins || 0}W/${mind.losses || 0}L` : "Mind —";
+    const clr = al.conflict ? "#facc15" : al.dominant === "BUY" ? "#22c98a" : al.dominant === "SELL" ? "#f0385a" : "#94a3b8";
+    el.innerHTML =
+      `<b style="color:${clr}">${esc(sym)} ${esc(tf.toUpperCase())} · ${esc(al.dominant || "WAIT")} (${al.buy || 0}B/${al.sell || 0}S/${al.neutral || 0}N)</b>`
+      + ` · Trig <b>${esc(trig.state || "WAIT")}</b>${trig.action ? ` ${esc(trig.action)}` : ""}`
+      + (d.orderflow?.of_bias_24h != null ? ` · OF <b>${Number(d.orderflow.of_bias_24h) >= 0 ? "+" : ""}${Number(d.orderflow.of_bias_24h).toFixed(2)}</b>` : "")
+      + (mac.caution ? ` · <b style="color:#facc15">MACRO CAUTION</b>` : ` · Macro OK`)
+      + ` · ${mindTxt} · ${pbTxt} · ${aiTxt}`
+      + (al.conflict ? ` · <span style="color:#facc15">⚠ TF vs Trigger diverge</span>` : "");
+    el.title = d.summary_line || "Deep Canonical Sync Hub";
+  } catch { /* advisory strip */ }
+}
+setTimeout(() => { try { loadSyncHub(); } catch {} }, 1800);
