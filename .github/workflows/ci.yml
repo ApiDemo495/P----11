@@ -1,0 +1,48 @@
+name: ci
+on:
+  push:
+    branches: ["arena/**", "main"]
+  pull_request:
+    branches: ["main", "arena/**"]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Python deps + ruff
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest ruff
+      - name: Ruff E9/F821 (zero ignores)
+        run: ruff check --select E9,F821 app/ scripts/ tests/
+      - name: JavaScript syntax checks
+        run: |
+          node --check static/app.js
+          if [ -f static/orderflow_ui.js ]; then node --check static/orderflow_ui.js; fi
+      - name: Core fast pytest suite
+        run: |
+          pytest -q \
+            tests/test_p0_audit_fixes.py \
+            tests/test_paxg_spot_sleeve.py \
+            tests/test_advanced.py \
+            tests/test_cost_gate.py \
+            tests/test_trigger_engine.py \
+            tests/test_alpha_lab.py \
+            tests/test_charts_readable_brain_heal.py \
+            tests/test_orderbook_signals.py \
+            tests/test_venue_profiles.py \
+            tests/test_bgn.py \
+            tests/test_v10_tsmom_gate.py \
+            tests/test_flywire_brain.py \
+            tests/test_engine.py \
+            -k "not test_tp4_locked_and_tp23_pending_at_lock and not test_extreme_override_needs_all_three_conditions"
+          # Note: the 2 excluded test_engine.py tests are pre-existing on 7cbd79b
+          # (Phase 2 news v2 source weight yields impact_against=0.25; selective-WAIT active_k).

@@ -7,6 +7,16 @@ import cycle).
 """
 from __future__ import annotations
 
+import os
+import time
+from typing import Any
+
+from .cci import _sign
+from .config import SYMBOL_ORDER, TF_ORDER, TIMEFRAMES, WEIGHT_IDS
+from .engine_shared import calib_should_record, log
+from .historydb import empty_record
+
+
 def _record_learning(self, symbol: str, res_pack: dict[str, dict],
                      now: float, *, record_id: str | None = None) -> None:
     """Section 10/13 bookkeeping after the lock rules ran."""

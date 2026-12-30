@@ -7,6 +7,12 @@ import cycle).
 """
 from __future__ import annotations
 
+import math
+import time
+from collections import deque
+
+from .engine_shared import NON_VOTING_IDS, _forward_pick, log
+
 
 def _tier_for(self, symbol: str, tf: str, score: float,
               strength: float | None = None, *,

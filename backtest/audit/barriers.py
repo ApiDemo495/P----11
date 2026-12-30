@@ -1,4 +1,7 @@
-"""Triple-barrier execution engine — pessimistic, frictional, horizon-capped.
+"""[AUDIT HARNESS — NOT LIVE ENGINE] Canonical live barriers live in `app/barriers.py`.
+Retained for `backtest/audit/ablation.py` and `backtest/audit/engine.py`.
+
+Triple-barrier execution engine — pessimistic, frictional, horizon-capped.
 
 Execution contract (all enforced programmatically, see ``assert_trade``):
 

@@ -1,4 +1,7 @@
-"""Step 1B — purge ledger.
+"""[AUDIT PURGE LEDGER — NOT LIVE TRADE LEDGER] Canonical live ledger lives in `app/ledger.py`.
+Retained for `backtest/audit/run_all.py` Step 1B feature-ablation ledger.
+
+Step 1B — purge ledger.
 
 Combines the shipped-formula ablation (``ablation.json``) and the upgraded
 estimator ablation (``estimators.json``) and applies the contract's

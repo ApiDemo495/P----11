@@ -1,4 +1,6 @@
-"""CLI: purged walk-forward evaluation of the fusion upgrades.
+"""[DEPRECATED AS LIBRARY — CLI WRAPPER] Canonical math lives in `app/alpha_lab.py`.
+
+CLI: purged walk-forward evaluation of the fusion upgrades.
 
     python3 -m backtest.alpha_lab                 # cached bars, all assets
     python3 -m backtest.alpha_lab --assets BTC ETH --steps 1 2 4

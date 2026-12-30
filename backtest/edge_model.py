@@ -1,4 +1,7 @@
-"""How close to 8 of 10 can a LEARNED model get at 2:1? Honestly measured.
+"""[RESEARCH HARNESS — NOT LIVE INFERENCE] Live model lives in `app/edge_model.py`.
+Retained for `scripts/train_edge_model.py` and `tests/test_live_defects_2026.py`.
+
+How close to 8 of 10 can a LEARNED model get at 2:1? Honestly measured.
 
 The ask, restated exactly:
   * win 6 of 10 trades at 2:1  ->  expected 6*2 - 4*1 = +8R per 10 (a 60 % hit

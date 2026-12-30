@@ -7,6 +7,14 @@ import cycle).
 """
 from __future__ import annotations
 
+import time
+
+from .config import CONFIDENCE_FLOOR, WEIGHT_IDS
+from .engine_shared import _calibration_delta
+from .formulas import FORMULA_FUNCTIONS, FORMULA_NAMES
+from .rlsys import damp_all
+
+
 def ops_status(self) -> dict:
     """§12 ops row: degradation, vault last write, watchdog, uptime,
     build id vs remote."""
