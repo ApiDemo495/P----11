@@ -123,13 +123,15 @@ Editable from **Settings → EXECUTION VENUE PROFILE** and `GET /api/venue-profi
 - **Strict Anti-Overfitting Split:** **IS = `2021-01-01 → 2024-12-31` (4 yrs)** | **Blind OOS = `2025-01-01 → 2026-12-29` (2 yrs)**.
 - **Execution Realism:** Next-bar open fill (`o[i+1]`), open-gap SL fills (`min(o[j], sl)` / `max(o[j], sl)`), pessimistic SL-first tie-breaking, `12.0 bp` RT taker+slippage, exact `8h` historical funding P&L, `max 0.25× equity/slot` (`<= 1.0×` total unleveraged across 4 assets).
 
-### 1. `$10 → $100+` Strict Causal Verification (Unleveraged `1.0× / 4-slot`, No Lookahead)
-| Strategy | 6y (`2021–2026`) `$10 → $` | WR | PF | MDD | Sharpe | Ex-2021 (`2022–2026`, `1×`) | Ex-2021 (`2× / 0.5× slot`) |
+### 1. ~~`$10 → $100+` Strict Causal Verification~~ (**SUPERSEDED — hidden multi-slot concurrency; see true concurrent `1.0×` table below: `$35.47` Turtle 20/10, `$55.38` Turtle 55/20**)
+> **Correction notice:** The table below allowed overlapping sequential slots. Do **not** cite `$179.98` or `$89.28` as concurrent unleveraged results — use the **True Concurrent `1.0×` Portfolio Audit** table at the bottom of this file (`C4_T20_10_pure_1x = $35.47`, `C4_T55_20_1x = $55.38`).
+
+| Strategy (superseded sequential) | 6y (`2021–2026`) `$10 → $` | WR | PF | MDD | Sharpe | Ex-2021 (`2022–2026`, `1×`) | Ex-2021 (`2× / 0.5× slot`) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **`T20_10_pure_s2` (Turtle 20d/10d, Primary)** | **`$179.98`** | 16.2% | **2.08** | -27.8% | **1.07** | **`+289.7%` (PF 1.67)** | `$115.99` (DD -49.8%) |
-| **`T55_20_pure_s2` (Turtle 55d/20d, Anchor)** | **`$89.28`** | 18.0% | **2.52** | **-24.3%** | **1.07** | **`+230.6%` (PF 1.93)** | `$87.92` (DD -43.2%) |
-| `T20_10_40%TP1.2R_60%trail` (Higher WR) | `$63.71` | 17.8% | 1.93 | **-17.9%** | 1.04 | `+135.0%` (PF 1.58) | `$49.06` (DD -33.6%) |
-| `T20_10_50%TP1R_50%trail` (Lowest DD) | `$47.44` | 18.7% | 1.88 | **-17.0%** | 1.03 | `+103.0%` (PF 1.56) | `$37.75` (DD -31.9%) |
+| ~~`T20_10_pure_s2` (superseded by `$35.47`)~~ | ~~`$179.98`~~ | 16.2% | 2.08 | -27.8% | 1.07 | +289.7% (PF 1.67) | $115.99 (DD -49.8%) |
+| ~~`T55_20_pure_s2` (superseded by `$55.38`)~~ | ~~`$89.28`~~ | 18.0% | 2.52 | -24.3% | 1.07 | +230.6% (PF 1.93) | $87.92 (DD -43.2%) |
+| ~~`T20_10_40%TP1.2R_60%trail`~~ | ~~`$63.71`~~ | 17.8% | 1.93 | -17.9% | 1.04 | +135.0% (PF 1.58) | $49.06 (DD -33.6%) |
+| ~~`T20_10_50%TP1R_50%trail`~~ | ~~`$47.44`~~ | 18.7% | 1.88 | -17.0% | 1.03 | +103.0% (PF 1.56) | $37.75 (DD -31.9%) |
 
 > **Honest Win-Rate vs Compounding Tradeoff:** Pure trend-following (Turtle 20/10 & 55/20) wins only `16–18%` of trades because tight `2×ATR` stops cut failed breakouts fast while monster trends run `+120%..+400%` (`PF 2.08–2.52`). Adding **`TP1 (+1.0R) / TP2 (+2.0R) / TP3 (+3.5R) / TP4 (+6.0R / 10d trail)`** lifts win rate and cuts Max DD (`-27.8% → -17.0%`) while preserving uncapped fat-tail upside. **Exchange caveat:** live Binance USD-M Futures enforces `$50` BTC / `$20` ETH `MIN_NOTIONAL` and `0.001` step sizes, so `$10` live requires either a micro-lot venue or Paper Book simulation (never rounded up past risk limits).
 
@@ -184,3 +186,21 @@ Previous sequential `_simulate_trades` allowed hidden multi-slot concurrency; `s
 - **Live TSMOM Top-4 Engine (`app/tsmom_engine.py`, `GET /api/tsmom/portfolio`, `#th-tsmom-sleeve`):** Added beneath Trigger Hero with live scores, target weights, funding crowding guard, and `$10` venue eligibility.
 - **Partial `TP1–TP4` Paper Scaling (`app/paper_book.py`):** Added idempotent `tp1_done..tp4_done` columns and optional `partial_tp=True` execution (25% × 4 + BE ratchet after `TP1`).
 - **UI Consistency Polish (`static/index.html`, `static/app.js?v=r69`):** Eliminated duplicate `● LIVE WS · binance · 0s` pills (`#live-feed-badge` → venue probe + latency, `#src-pill` → `SRC: <source> · <transport>`, `#feed-chip` → single live tape pill); unified `ANALYSE` card header/grid/preview strictly to `lock_snapshot`/`prediction_lock`.
+
+---
+
+## Audit Remediation & Phase 5 Quant Honesty Reset (`2026-12-30+`)
+
+| Phase | Commit SHA | Summary |
+|---|---|---|
+| Phase 1 | `6d79b80` | P0 audit bug fixes (`agent_committee`, `alpha_lab`, `book`, `bgn`, `asset_behavior`, `trigger_engine`, `tsmom_engine`, `paper_book`), live `PAXG_tsmom_30_60_LO` `spot_generic` sleeve, zero-weight skip, FlyWire opt-in gate (`P11_ENABLE_FLYWIRE=1`). |
+| Phase 4 | `88bac6f` / `024a67f` / `5d18465` | Extracted `app/engine_shared.py`, removed all 5 `F821` ignores from `ruff.toml`, added `.github/workflows/ci.yml`, disambiguated duplicate modules. |
+| Phase 2 | `b60e276` | `AGENTS.md` + `p11-verify` skill, `cost_gate` + `paper_book` `22 bp` `PAXG` parity, atomic `cci.save()`, `confidence_recalibrated`, `brain disabled (opt-in)` pill, cross-asset stale-panel guards (`?v=r71`), un-excluded both `test_engine.py` tests in `ci.yml`. |
+| Phase 3 | `762a5aa` | `start.py` opt-in gates + `OLLAMA_URL` + `10MB×2` log rotation + `data/engine.pid` orphan cleanup, `auditor` non-blocking exact tag match, `chartlink` warning + `_norm_sec`, `clock` DST `ZoneInfo`, `cognition` live-news/comma/negated-abstain, `cell_registry` copy isolation, `barriers` `MULTIPLES`, immediate `1500h` `lake.db` + `PAXG` + `research_basket.db` boot top-up, GGUF multi-model download failover, FlyWire `curl` resume hardening, `requirements-dev.txt`. |
+| Phase 5 | *(this commit)* | Tracked forward-only paper scorecard [`docs/FORWARD_SCORECARD.md`](docs/FORWARD_SCORECARD.md) (`2026-12-30+`), marked superseded sequential Turtle table (`$179.98` → `$35.47` concurrent), added `survivorship_warning`, `n_trials_total`, `oos_reused_warning`, `capital_table` to `/api/tsmom/portfolio`, and labeled `cell_certainty` as Wilson 95% LCB gate-only (never scored as Brier point probability). |
+
+### Mandatory Caveats & Realistic Capital Table
+- **Survivorship bias:** `TSMOM_B9_TOP4_1X` uses a 9-coin **2026-survivor basket** backfilled to 2021 (no delisted coins).
+- **Cumulative search / DSR:** `trigger_engine` IS `DSR = 0.405` (`n_trials = 52`); `PAXG_tsmom_30_60_LO` OOS `DSR = 0.523` (`n_trials = 7`, `n = 21`, 6Y `$16.98` vs B&H `$20.76` — badged **`EXPERIMENTAL (PAPER-ONLY)`**).
+- **Sole untouched OOS:** `2025–2026` was inspected across prior iterations. Only forward paper fills on/after **`2026-12-30`** in [`docs/FORWARD_SCORECARD.md`](docs/FORWARD_SCORECARD.md) count as untouched OOS.
+- **Capital feasibility (`binance_usdm` / `spot_generic`):** `$10` = `PAPER_ONLY` for perps (`0.001 BTC` ≈ `$50–$98`, `ETH/BNB/SOL` min `$20`; `PAXG` spot min `$5`) · `$100` = `LIMITED_LIVE` · `$250` = `PARTIAL_BASKET_LIVE` · **`$500+` = `FULL_BASKET_LIVE`**.

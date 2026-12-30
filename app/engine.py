@@ -2321,6 +2321,7 @@ class PredictionEngine:
                     _wil = _hs.get("win_rate_wilson") or [None, None]
                     _cell_cert = {
                         "cell_certainty": _wil[0],
+                        "cell_certainty_kind": "wilson_95_lcb_gate_only_not_brier_point",
                         "cell_certainty_n": _hs.get("n_windows"),
                         "cell_win_rate": _hs.get("win_rate"),
                         "cell_win_rate_label": _hs.get("win_rate_label"),

@@ -1,0 +1,27 @@
+# Forward-Only Paper Scorecard (`2026-12-30+` — Sole Untouched OOS)
+
+> **Rule:** Every backtest window through `2026-12-29` has already been inspected across prior research iterations. From **`2026-12-30`** onward, **only** sealed forward-paper fills recorded in `data/paper_book.db` and logged below count as untouched out-of-sample (OOS) evidence.
+
+## Active Sleeves & Honest Status Badges
+| Sleeve | Market / Venue Profile | Fee & Slip Model | Status Badge | Sample / DSR Caveat |
+|---|---|---|---|---|
+| `BO_stp_d20_s2.0_k0.18_LS` | `futures_um` (`binance_usdm`) | `12.0 bp` RT taker+slip + 8h funding | `LIVE PAPER (SELECTIVE TRIGGER)` | `n_trials = 52`; IS `DSR = 0.405`; 2026 OOS reused |
+| `TSMOM_B9_TOP4_1X` | `futures_um` (`binance_usdm`) | `12.0 bp` RT taker+slip + 8h funding | `LIVE PAPER (RESEARCH BASKET)` | 9-coin **2026-survivor basket**; MDD `-49.0%` at `1.0x` |
+| `PAXG_tsmom_30_60_LO` | `spot` (`spot_generic`, long-only) | `22.0 bp` RT (`20 bp` fee + `1 bp`/side slip), no funding | **`EXPERIMENTAL (PAPER-ONLY)`** | `n_trials = 7`; OOS `n = 21`, `DSR = 0.523`; 6Y `$16.98` vs B&H `$20.76` |
+
+## Realistic Capital Feasibility Table (Binance USD-M + Spot Filters)
+| Equity (`USDT`) | 4-Slot Budget | Mode | Constraint Notes |
+|---:|---:|---|---|
+| **`$10`** | `$2.50` | `PAPER_ONLY` (perps) | `BTC` min `0.001 BTC` (~`$50–$98`), `ETH/BNB/SOL` min `$20`; `PAXG` spot min `$5`. Never round up past risk limits. |
+| **`$100`** | `$25.00` | `LIMITED_LIVE` | `ETH/BNB/SOL` feasible for 1–2 concentrated slots; `BTC` requires `50–100%` of equity at `1x`. |
+| **`$250`** | `$62.50` | `PARTIAL_BASKET_LIVE` | All 4 core assets fit at `1x` with tight `0.001` step rounding on `BTC`. |
+| **`$500+`** | `$125.00+` | `FULL_BASKET_LIVE` | Recommended minimum for clean 4-slot vol-targeted sizing with minimal rounding drag. |
+
+## Calibration & Probability Honesty Rule
+- **Wilson lower confidence bounds** (`cell_certainty`, `apply_lcb`) are strictly conservative *lower bounds* for gating/display — they are **never** scored as point probabilities `p_cal` in Brier scoring.
+- Brier scoring uses point estimates only (`p_target_raw`, `p_target_cal`, observed hit rate `h`).
+
+## Forward Paper Log (`2026-12-30+` — Append Real Settled Trades Only)
+| Close UTC | Sleeve | Asset | Venue Profile | Side | Entry | Exit | Qty | Net PnL (bps) | Funding (bps) | Net Equity (`$`) | Notes |
+|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---|
+| *— pending first forward trade on/after `2026-12-30` —* | | | | | | | | | | `$10.00` | Baseline start |

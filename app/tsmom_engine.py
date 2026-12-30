@@ -212,11 +212,67 @@ def tsmom_portfolio_snapshot(
             "blind_oos_2025_2026_pf": 1.63,
             "ex2021_2022_2026_eq": 80.71,
             "green_years": "6/6 (2021:+209.5% 2022:+60.1% 2023:+80.4% 2024:+63.4% 2025:+32.8% 2026:+29.4%)",
+            "survivorship_warning": (
+                "9-coin basket selected from 2026 survivors (backfilled to 2021 "
+                "without delisted coins); historical returns carry survivorship bias."
+            ),
+            "oos_reused_warning": (
+                "2025-2026 was inspected across prior research iterations; only "
+                "forward paper tracking from 2026-12-30 onward is untouched OOS."
+            ),
+            "n_trials_total": {
+                "trigger_engine_is_trials": 52,
+                "paxg_spot_trials": 7,
+                "note": (
+                    "Deflated Sharpe (DSR) degrades under cumulative multi-iteration "
+                    "search (trigger IS DSR=0.405 at n=52; PAXG OOS DSR=0.523 at n=7)."
+                ),
+            },
+            "forward_scorecard_start": "2026-12-30",
+            "paxg_sleeve_status": "EXPERIMENTAL (PAPER-ONLY)",
             "backtest_caveats": [
                 "9-coin 2026-survivor basket (survivorship bias back to 2021)",
                 "2025-2026 inspected across prior iterations; only forward paper (2026-12-30+) is untouched OOS",
                 "MDD -49.0% at 1.0x (-52.5% at 20 bp stress); $10/4 slots=$2.50 below Binance USD-M MIN_NOTIONAL",
             ],
         },
+        "capital_table": [
+            {
+                "equity_usdt": 10,
+                "mode": "PAPER_ONLY",
+                "slot_budget_4": 2.50,
+                "btc_usdm_min": 50.0,
+                "eth_bnb_sol_min": 20.0,
+                "paxg_spot_min": 5.0,
+                "status": "Paper Book only for perps (0.001 BTC ~= $50-$98 exceeds $10); PAXG spot $5 min",
+            },
+            {
+                "equity_usdt": 100,
+                "mode": "LIMITED_LIVE",
+                "slot_budget_4": 25.00,
+                "btc_usdm_min": 50.0,
+                "eth_bnb_sol_min": 20.0,
+                "paxg_spot_min": 5.0,
+                "status": "ETH/BNB/SOL single-slot feasible; BTC requires ~50-100% concentration at 1x",
+            },
+            {
+                "equity_usdt": 250,
+                "mode": "PARTIAL_BASKET_LIVE",
+                "slot_budget_4": 62.50,
+                "btc_usdm_min": 50.0,
+                "eth_bnb_sol_min": 20.0,
+                "paxg_spot_min": 5.0,
+                "status": "All 4 core assets fit at 1x (tight step rounding on BTC 0.001)",
+            },
+            {
+                "equity_usdt": 500,
+                "mode": "FULL_BASKET_LIVE",
+                "slot_budget_4": 125.00,
+                "btc_usdm_min": 50.0,
+                "eth_bnb_sol_min": 20.0,
+                "paxg_spot_min": 5.0,
+                "status": "Recommended minimum for clean 4-slot vol-targeted sizing with minimal step drag",
+            },
+        ],
         "items": items,
     }

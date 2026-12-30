@@ -351,3 +351,21 @@ def test_boot_data_and_brain_download_fixes(tmp_path, monkeypatch):
     assert rep["ok"] is True
     assert rep["spot_1h"]["PAXGUSDT"] == 1500
     assert any("endTime=" in u for u in calls)
+
+
+def test_phase5_tsmom_honesty_metadata_and_capital_table():
+    from app import tsmom_engine
+
+    snap = tsmom_engine.tsmom_portfolio_snapshot(equity_usdt=10.0)
+    assert snap["ok"] is True
+    v6 = snap["verified_6y"]
+    assert "survivor" in v6["survivorship_warning"].lower()
+    assert "2026-12-30" in v6["oos_reused_warning"]
+    assert v6["forward_scorecard_start"] == "2026-12-30"
+    assert v6["paxg_sleeve_status"] == "EXPERIMENTAL (PAPER-ONLY)"
+    assert v6["n_trials_total"]["trigger_engine_is_trials"] == 52
+    assert v6["n_trials_total"]["paxg_spot_trials"] == 7
+    equities = [row["equity_usdt"] for row in snap["capital_table"]]
+    assert equities == [10, 100, 250, 500]
+    assert snap["capital_table"][0]["mode"] == "PAPER_ONLY"
+    assert snap["capital_table"][-1]["mode"] == "FULL_BASKET_LIVE"
