@@ -204,3 +204,10 @@ Previous sequential `_simulate_trades` allowed hidden multi-slot concurrency; `s
 - **Cumulative search / DSR:** `trigger_engine` IS `DSR = 0.405` (`n_trials = 52`); `PAXG_tsmom_30_60_LO` OOS `DSR = 0.523` (`n_trials = 7`, `n = 21`, 6Y `$16.98` vs B&H `$20.76` — badged **`EXPERIMENTAL (PAPER-ONLY)`**).
 - **Sole untouched OOS:** `2025–2026` was inspected across prior iterations. Only forward paper fills on/after **`2026-12-30`** in [`docs/FORWARD_SCORECARD.md`](docs/FORWARD_SCORECARD.md) count as untouched OOS.
 - **Capital feasibility (`binance_usdm` / `spot_generic`):** `$10` = `PAPER_ONLY` for perps (`0.001 BTC` ≈ `$50–$98`, `ETH/BNB/SOL` min `$20`; `PAXG` spot min `$5`) · `$100` = `LIMITED_LIVE` · `$250` = `PARTIAL_BASKET_LIVE` · **`$500+` = `FULL_BASKET_LIVE`**.
+
+### 6Y Win-Rate Target Research (`scripts/research_wr_targets_6y.py`, `n_trials_total = 56`)
+- **Targets tested:** `>= 70%` WR on true symmetric `1:1` and `>= 45%` WR on true symmetric `2:1` across 9 real USD-M perps (`~472K` 1h bars, `2021-01-01 → 2026-12-30`, per-asset `ROUND_TRIP_BPS` `12–14 bp`, exact 8h funding, causal `close[i] → open[i+1]`, SL-first gap-slipped).
+- **Honest verdict:**
+  - **`70%` WR on `1:1`: NOT achieved (0/28 variants).** Pure mean-reversion / RSI-2 / funding-flush dip-buyers all failed OOS (`38.9–46.4%` WR, PF `0.34–0.93`). Best disciplined candidate **`C7_Donch20d_OF24z1.5_KER30`** (demeaned 30d OrderFlow Z-score, fixing raw `-0.01..-0.04` alt delta bias) reached **`57.9%` full 6Y (`n=457`, CI `[53.3%, 62.3%]`, PF `1.30`, `+55.2 bp/trade`, DSR `0.538`, 5/6 green yrs, `$10→$18.22`, MDD `-17.4%`)**.
+  - **`45%` WR on `2:1`: right at the edge, not yet cleared out-of-sample.** Same **`C7_Donch20d_OF24z1.5_KER30`** reached **`42.8%` full 6Y (`n=408`, CI `[38.0%, 47.6%]`, Core-4 2025–26: `44.7%`, PF `1.44`, `+108.3 bp/trade`, DSR `0.769`, 5/6 green yrs, both longs `42.5%` & shorts `43.0%` profitable, `$10→$27.82`, MDD `-15.1%`)**.
+  - Kept honestly as **`CANDIDATE (FORWARD-TEST)`** in [`docs/FORWARD_SCORECARD.md`](docs/FORWARD_SCORECARD.md) — NOT promoted to live default until forward `2026-12-30+` paper fills confirm.
