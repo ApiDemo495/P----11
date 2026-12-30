@@ -7126,7 +7126,7 @@ class PredictionEngine:
             winrate=res.get("winrate"),
             winrate_n=int(res.get("winrate_n") or 0),
             targets=targets,
-            active_k=1,   # every issued side is tracked + graded
+            active_k=(1 if res["issued"] else None),   # every issued side is tracked + graded
             warning=warning,
             refreshed_at=now,
             qdpc_tau=res.get("qdpc_tau"),

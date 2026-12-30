@@ -298,19 +298,47 @@ function drawCvdCanvas(cv, data) {
   ctx.fillText(`CVD (taker_buy_base): ${last.cvd >= 0 ? "+" : ""}${_fmtP(last.cvd, 1)}  |  Δ1h: ${last.delta >= 0 ? "+" : ""}${_fmtP(last.delta, 1)} (${last.delta_pct >= 0 ? "+" : ""}${last.delta_pct}%)`, 6, 11);
 }
 
+let _ofReqSeq = 0;
+
+function _clearOrderFlowUi(msg, sym) {
+  const meta = document.getElementById("of-meta");
+  const gaugesEl = document.getElementById("of-gauges");
+  const fpEl = document.getElementById("of-footprint");
+  const snrEl = document.getElementById("of-snr-strip");
+  if (meta) meta.textContent = `${sym} · ${msg}`;
+  if (gaugesEl) gaugesEl.innerHTML = `<div class="dim" style="padding:6px">${_esc(msg)}</div>`;
+  if (fpEl) fpEl.innerHTML = `<div class="dim" style="padding:6px">${_esc(msg)}</div>`;
+  if (snrEl) snrEl.innerHTML = `<span class="dim">${_esc(msg)}</span>`;
+  for (const id of ["of-heatmap-cv", "of-cvd-cv"]) {
+    const cv = document.getElementById(id);
+    if (cv && cv.getContext) {
+      const ctx = cv.getContext("2d");
+      ctx.clearRect(0, 0, cv.width || 0, cv.height || 0);
+    }
+  }
+}
+
 export async function loadOrderFlowPanel(symbol, triggerItems) {
   const wrap = document.getElementById("of-panel");
   if (!wrap) return;
   const sym = String(symbol || "BTC").toUpperCase();
+  const reqId = ++_ofReqSeq;
   const meta = document.getElementById("of-meta");
   const gaugesEl = document.getElementById("of-gauges");
   const fpEl = document.getElementById("of-footprint");
   const snrEl = document.getElementById("of-snr-strip");
   try {
     const r = await fetch(`/api/orderflow/${encodeURIComponent(sym)}?limit=60`);
+    if (reqId !== _ofReqSeq) return;
+    if (!r.ok) {
+      _clearOrderFlowUi(`OrderFlow unavailable (HTTP ${r.status})`, sym);
+      return;
+    }
     const d = await r.json();
-    if (!r.ok || !d.ok) {
-      if (meta) meta.textContent = `unavailable (${d.error || r.status})`;
+    if (reqId !== _ofReqSeq) return;
+    const gotSym = String(d?.symbol || "").toUpperCase().replace(/USDT$/, "");
+    if (!d?.ok || (gotSym && gotSym !== sym)) {
+      _clearOrderFlowUi(`stale/mismatched OrderFlow response (${gotSym || d?.error || "error"})`, sym);
       return;
     }
     const g = d.gauges || {};
@@ -359,7 +387,8 @@ export async function loadOrderFlowPanel(symbol, triggerItems) {
       snrEl.innerHTML = `<span><b>y_zhe_ Confluence:</b> ${_esc(snr.y_zhe_note || "—")}</span> · <span style="color:${divCol}">CVD: ${_esc(g.cvd_divergence || "none")}</span> · <span>24h Δ bias: <b>${Number(g.bar_24h_bias || 0) >= 0 ? "+" : ""}${Number(g.bar_24h_bias || 0).toFixed(2)}</b></span>`;
     }
   } catch (e) {
-    if (meta) meta.textContent = `error: ${e.message || e}`;
+    if (reqId !== _ofReqSeq) return;
+    _clearOrderFlowUi(`OrderFlow error: ${e.message || e}`, sym);
   }
 }
 

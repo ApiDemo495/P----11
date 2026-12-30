@@ -3,7 +3,7 @@
    One snapshot contract, one tick stream, nine views.
    ═══════════════════════════════════════════════════════════════ */
 
-import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r68";
+import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r71";
 
 const TF = ["tf1", "tf2", "tf3", "tf4", "tf5"];
 const TF_META = {
@@ -3726,35 +3726,33 @@ function renderRail() {
     // vote withheld (RECONNECT)". An unready brain whose state is not a
     // failure is BLUE (working), never red.
     const bstate = lb?.state || fly?.state || null;
-    if (bc.kind !== "ok" && (bstate === "building" ||
+    const _brainDisabled = (bc?.kind === "disabled") || (bstate === "disabled")
+      || (lb?.chip?.kind === "disabled") || (fly?.chip?.kind === "disabled");
+    if (_brainDisabled) {
+      bc = { kind: "disabled", text: "brain disabled (opt-in)" };
+    } else if (bc.kind !== "ok" && (bstate === "building" ||
         (bstate && bstate !== "ready" && bstate !== "absent"))) {
       bc = { kind: "build",
              text: lb?.chip?.text || fly?.chip?.text ||
                    ("brain — loading (" + bstate + ")") };
     }
-    if (bstate === "building" && lb?.chip) {
+    if (!_brainDisabled && bstate === "building" && lb?.chip) {
       bc = { kind: "build", text: lb.chip.text, stalled: !!lb.chip.stalled };
     }
-    // A READY CONNECTOME WITH NO VOTE YET IS NOT OFFLINE. `brain.vote` is null
-    // until the first GRC pass produces one, and `systems[].brain` is only
-    // rebuilt at GRC — so on a freshly booted board every window reported
-    // "brain offline — vote withheld" while FlyWire was ready with 138k
-    // neurons (the screenshot's red chip over a healthy brain tab). If the
-    // component says ready, the chip says ready and explains the pending vote.
-    if (lb?.ready && (!bc || bc.kind !== "ok")) {
+    if (!_brainDisabled && lb?.ready && (!bc || bc.kind !== "ok")) {
       bc = { kind: "ok", text: `FlyWire v783 ready · vote pending until the next GRC`
              + (lb.pass_age_s != null ? ` (pass ${Math.round(lb.pass_age_s)}s ago)` : "") };
     }
     const _mindWithheld = (S.lastThink?.working_memory?.withheld || [])
       .some(w => String(w?.source || "") === "brain");
     const _sysBrainReady = fly ? (fly.ready !== false) : true;
-    const _brainWithheldFlag = _mindWithheld || (!!lb?.ready && !_sysBrainReady);
+    const _brainWithheldFlag = !_brainDisabled && (_mindWithheld || (!!lb?.ready && !_sysBrainReady));
     if (bc.kind === "ok" && _brainWithheldFlag) {
       bc = { kind: "build", stalled: true,
              text: `FlyWire v783 ready · withheld from Mind working memory` };
     }
     const snapAge = S.snap?.ts ? (Date.now() / 1000 - S.snap.ts) : null;
-    if (snapAge != null && snapAge > 20 && bc.kind !== "ok") {
+    if (!_brainDisabled && snapAge != null && snapAge > 20 && bc.kind !== "ok") {
       bc = { kind: "build", text: `brain — state stale ${Math.round(snapAge)}s (snapshot lagging)` };
     }
     // a REBUILD is not an outage: hold the last green for 90 s, then be honest
@@ -7815,12 +7813,44 @@ function renderPaTop7(r) {
   }).join("");
 }
 
+let _paReqSeq = 0;
+
+function _clearPaUi(msg, sym, tf) {
+  S.paReport = null;
+  S.paReportKey = "";
+  const tfm = ({ tf1: 40, tf2: 60, tf3: 130, tf4: 247, tf5: 360 }[tf]) || 40;
+  const scope = $("#pa-scope");
+  if (scope) scope.textContent = `${sym} · ${tfm}min · unavailable (${msg})`;
+  if ($("#pa-swings")) $("#pa-swings").innerHTML = `<span class="kv">⚠ ${esc(msg)}</span>`;
+  if ($("#pa-fib")) $("#pa-fib").innerHTML = "";
+  if ($("#pa-events")) $("#pa-events").innerHTML = "";
+  if ($("#pa-forecast")) $("#pa-forecast").innerHTML = "";
+  if ($("#pa-score")) $("#pa-score").innerHTML = "";
+  if ($("#pa-msnr-body")) $("#pa-msnr-body").innerHTML = `<div class="dim">${esc(msg)}</div>`;
+  const paSrc = document.getElementById("pa-src");
+  if (paSrc) paSrc.textContent = `${sym} · stale data cleared (${msg})`;
+  for (const id of ["pa-chart", "pa-struct-chart"]) {
+    const cv = document.getElementById(id);
+    if (cv && cv.getContext) {
+      const ctx = cv.getContext("2d");
+      ctx.clearRect(0, 0, cv.width || 0, cv.height || 0);
+    }
+  }
+}
+
 async function loadPriceAction() {
-  const sym = S.symbol || "ETH";          // was S.sym — never assigned,
-  const tf = S.focusTf || "tf1";          // the tab fetched ETH|tf1 always
+  const sym = (S.symbol || "ETH").toUpperCase();
+  const tf = S.focusTf || "tf1";
+  const reqId = ++_paReqSeq;
   try {
     const r = await api(`/api/price-action/${sym}?tf=${tf}`);
+    if (reqId !== _paReqSeq) return;
     if (!r || r.ok === false) throw new Error((r && r.error) || "failed");
+    const gotSym = String(r.symbol || "").toUpperCase().replace(/USDT$/, "");
+    if (gotSym && gotSym !== sym) {
+      _clearPaUi(`mismatched symbol ${gotSym} (expected ${sym})`, sym, tf);
+      return;
+    }
     S.paReport = r;                       // fed to the MAIN chart too
     S.paReportKey = `${sym}|${tf}`;
     S.paFetchAt = Date.now();
@@ -7959,7 +7989,8 @@ async function loadPriceAction() {
     drawPaStructChart(r, sym, tf);   // Part 6: OB/FVG/swings/sweep/trigger overlays
     try { renderMalaysianSnrPanel(r); } catch {}
   } catch (e) {
-    $("#pa-swings").innerHTML = `<span class="kv">⚠ ${e.message || e}</span>`;
+    if (reqId !== _paReqSeq) return;
+    _clearPaUi(e.message || String(e), sym, tf);
   }
 }
 

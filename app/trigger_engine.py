@@ -254,6 +254,8 @@ def _evaluate_asset_live(
         elif snr.get("nearest_support") and snr.get("nearest_resistance"):
             msnr_summary = f"SUP {snr['nearest_support']['price']:.2f} ({snr['nearest_support']['role']}) / RES {snr['nearest_resistance']['price']:.2f} ({snr['nearest_resistance']['role']})"
     except Exception as exc:
+        import logging as _lg
+        _lg.getLogger("trigger_engine").warning("malaysian_snr failed for %s: %s", sym, exc)
         msnr_summary = f"unavailable ({type(exc).__name__})"
 
     es = _ema(c, 504)
@@ -518,7 +520,7 @@ def _evaluate_paxg_spot(
             "state": "WAIT",
             "price": round(px_fb, 4) if px_fb > 0 else None,
             "reason": (
-                f"insufficient spot 1h PAXGUSDT history ({len(rows)}/1500 bars for 60d TSMOM + EMA50d) "
+                f"PAXG_tsmom_30_60_LO: insufficient spot 1h PAXGUSDT history ({len(rows)}/1500 bars for 60d TSMOM + EMA50d) "
                 f"| spot {spot_prof.fee_rt_bps_only(maker=False):.0f} bp RT, no funding | {stats['status_badge']}"
             ),
             "eligibility": vp.asset_eligibility(spot_prof, "PAXG", px_fb or 3000.0, equity_usdt=equity_usdt, risk_pct=risk_pct),
@@ -626,7 +628,7 @@ def _evaluate_paxg_spot(
         return {
             **common,
             "state": "WAIT",
-            "reason": f"{'; '.join(why)} | spot {spot_prof.fee_rt_bps_only(maker=False):.0f} bp RT, no funding | {stats['status_badge']} (OOS n={stats['oos_2025_2026']['n']}, DSR={stats['oos_2025_2026']['dsr']:.3f})",
+            "reason": f"PAXG_tsmom_30_60_LO: {'; '.join(why)} | spot {spot_prof.fee_rt_bps_only(maker=False):.0f} bp RT, no funding | {stats['status_badge']} (OOS n={stats['oos_2025_2026']['n']}, DSR={stats['oos_2025_2026']['dsr']:.3f})",
             "eligibility": vp.asset_eligibility(spot_prof, "PAXG", px, equity_usdt=equity_usdt, risk_pct=risk_pct),
         }
 

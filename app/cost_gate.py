@@ -49,17 +49,27 @@ MIN_MARGIN_BP = 2.0
 # rungs and break the published tier floors.
 FEE_FLOOR_MULT = 2.5
 
-#: ONE cost source for every gate in this module. Previously each sleeve
-#: hardcoded ``fee_bp: 8.0`` and each gate defaulted ``friction_bps=8.0``,
-#: while app/horizon.py charged 28.87 and the CSV charged 12 — three
-#: different prices for the same trade. Everything now reads the venue the
-#: order path actually uses (backtest.data.venue_rt).
+#: ONE cost source for every gate in this module: reads the active
+#: `VenueProfile` per asset (`spot_generic` strictly for PAXG, active
+#: profile for crypto perps) including slippage (`effective_taker_rt_bps`).
+#: Falls back to `backtest.data.venue_rt` only if `venue_profiles` fails.
 def _venue_fee_bps(asset: str = "BTC") -> float:
+    sym = str(asset or "BTC").upper().replace("USDT", "").strip()
     try:
-        from backtest.data import venue_rt
-        return float(venue_rt(str(asset).upper()))
+        from . import venue_profiles as _vp
+        act = _vp.get_active_profile()
+        if sym.startswith("PAXG"):
+            sp = _vp.builtin_presets()["spot_generic"]
+            if act.id == "spot_generic" and act.bnb_discount_enabled:
+                sp.bnb_discount_enabled = True
+            return float(sp.effective_taker_rt_bps())
+        return float(act.effective_taker_rt_bps())
     except Exception:                                   # noqa: BLE001
-        return 12.0
+        try:
+            from backtest.data import venue_rt
+            return float(venue_rt(sym))
+        except Exception:                               # noqa: BLE001
+            return 22.0 if sym.startswith("PAXG") else 12.0
 
 
 DEFAULT_FEE_BP = _venue_fee_bps("BTC")

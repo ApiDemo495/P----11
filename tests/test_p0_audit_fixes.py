@@ -154,3 +154,66 @@ def test_advanced_block_skips_zero_weighted_and_rqa_by_default():
     assert out["rqa"].get("skipped") is True
     assert out["soft_gate_modules"] == ["ou_hurst"]
     assert pairs_vote("PAXG", P, {"BTC": P, "ETH": P})["vote"] == 0.0
+
+
+def test_phase2_single_source_of_truth_and_atomic_save(tmp_path, monkeypatch):
+    from pathlib import Path
+    from app import cci, contracts, cost_gate, flywire, trigger_engine
+    from app.paper_book import LocalPaperBook
+
+    # cost_gate reads VenueProfile per asset (PAXG spot_generic = 20 bp fee + 2 bp slip = 22.0)
+    assert cost_gate._venue_fee_bps("PAXG") == 22.0
+    assert cost_gate._venue_fee_bps("BTC") == 12.0
+
+    # paper_book PAXG open+close round-trip matches 22 bp RT (10 bp fee + 1 bp slip per side)
+    pb = LocalPaperBook(path=str(tmp_path / "pb_paxg.db"), initial_equity=20.0)
+    try:
+        opened = pb.open_position(symbol="PAXG", tf="position", side="BUY",
+                                  entry=3000.0, tp=3600.0, sl=2700.0, notional=10.0)
+        assert opened["ok"] is True
+        # entry slipped +1 bp: 3000.3
+        assert abs(opened["entry"] - 3000.3) < 1e-4
+        closed = pb.close_position(opened["id"], 3000.0, reason="flat")
+        # 20 bp fee + 2 bp slip = ~22 bp loss (~ -0.022 USDT on $10)
+        assert abs(closed["pnl_bps"] - (-22.0)) < 0.25, closed
+    finally:
+        pb.close()
+
+    # cci.double_check minority (1 of 3+) yields issued=False, label='mixed'
+    dc = cci.CCIEngine.double_check(1, 0.5, {"pcv": -1, "agent": 0, "brain": 1})
+    assert dc["issued"] is False and dc["label"] == "mixed" and dc["confidence"] == 0.425
+
+    # cci.save atomic write leaves no leftover .tmp files
+    eng_cci = cci.CCIEngine()
+    eng_cci.weights[("BTC", "tf1")] = cci.uniform_prior()
+    target = tmp_path / "cci_state.json"
+    eng_cci.save(str(target))
+    assert target.exists()
+    assert not list(tmp_path.glob("*.tmp.*"))
+
+    # contracts marks confidence_recalibrated=False when rr_normalized_from alters TP
+    c_norm = contracts.build_contract(
+        symbol="BTC", timeframe="tf1", direction=1, entry=100.0,
+        horizon_tp=102.0, sl=95.0, minutes=[10, 20, 30, 40],
+    )
+    assert c_norm["rr_normalized_from"] is not None
+    assert c_norm["confidence_recalibrated"] is False
+    c_ok = contracts.build_contract(
+        symbol="BTC", timeframe="tf1", direction=1, entry=100.0,
+        horizon_tp=110.0, sl=95.0, minutes=[10, 20, 30, 40],
+    )
+    assert c_ok["rr_normalized_from"] is None
+    assert c_ok["confidence_recalibrated"] is True
+
+    # flywire.chip() returns disabled opt-in when env flag unset
+    monkeypatch.delenv("P11_ENABLE_FLYWIRE", raising=False)
+    fw = flywire.FlyWireBrain()
+    fw.state = "absent"
+    fw.last_error = None
+    assert fw.chip()["kind"] == "disabled"
+    assert fw.chip()["text"] == "brain disabled (opt-in)"
+
+    # trigger_engine prints PAXG_tsmom_30_60_LO even on cold DB
+    snap = trigger_engine.trigger_snapshot(db_path=Path(tmp_path / "missing.db"))
+    paxg = next(x for x in snap["triggers"] if x["asset"] == "PAXG")
+    assert "PAXG_tsmom_30_60_LO" in paxg["reason"]

@@ -26,7 +26,8 @@ jobs:
       - name: JavaScript syntax checks
         run: |
           node --check static/app.js
-          if [ -f static/orderflow_ui.js ]; then node --check static/orderflow_ui.js; fi
+          node --check static/orderflow_ui.js
+          test "$(rg -c 'setInterval\(' static/app.js || grep -c 'setInterval(' static/app.js)" = "1"
       - name: Core fast pytest suite
         run: |
           python -m pytest -q \
@@ -42,7 +43,4 @@ jobs:
             tests/test_bgn.py \
             tests/test_v10_tsmom_gate.py \
             tests/test_flywire_brain.py \
-            tests/test_engine.py \
-            -k "not test_tp4_locked_and_tp23_pending_at_lock and not test_extreme_override_needs_all_three_conditions"
-          # Note: the 2 excluded test_engine.py tests are pre-existing on 7cbd79b
-          # (Phase 2 news v2 source weight yields impact_against=0.25; selective-WAIT active_k).
+            tests/test_engine.py

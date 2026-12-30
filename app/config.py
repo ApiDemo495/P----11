@@ -194,7 +194,7 @@ LEARN_STATE_FILE = "data/auto_learning_state.json"
 # ---------------------------------------------------------------------------
 BGN_BETA = 1.2
 BGN_RPIC_HISTORY = 50             # coherence over last 50 GRC cycles
-BGN_MIN_COHERENCE_POINTS = 3      # below this, coherence defaults to 1 (bootstrap)
+BGN_MIN_COHERENCE_POINTS = 10     # below this, coherence is unmeasured (matches bgn.py)
 
 # ---------------------------------------------------------------------------
 # Formula history windows (number of GRC cycles)

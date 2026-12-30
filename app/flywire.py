@@ -1075,6 +1075,9 @@ class FlyWireBrain:
                              f" · retrying automatically"
                              + (f" (attempt {self.attempt})"
                                 if self.attempt else ""))}
+        if os.environ.get("P11_ENABLE_FLYWIRE", "").strip().lower() not in ("1", "true", "yes", "on"):
+            return {"kind": "disabled", "pct": 0.0,
+                    "text": "brain disabled (opt-in)"}
         return {"kind": "absent",
                 "text": "brain offline — vote withheld "
                         "(Settings → Brain → RECONNECT)"}

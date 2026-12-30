@@ -86,34 +86,19 @@ The app automatically detects which price source has the lowest latency and uses
 
 No API key required for either.
 
-### 5a. Response agent — llama-cpp (auto-picked by RAM)
+### 5a. Local response agent — llama-cpp multi-model failover
 
-Installed from the Agents tab (⬇ DOWNLOAD LOCAL AGENT) via `requirements-agents.txt`
-(`llama-cpp-python`, `huggingface-hub`); the model downloads on first
-launch through `scripts/download_models.py`:
+Installed via `requirements-agents.txt` (`llama-cpp-python`, `huggingface-hub`);
+local GGUF models live under gitignored `models/`:
 
-- ≥14 GB RAM → Phi-3-mini-4k-instruct Q4_K_M
-- ≥7 GB RAM → TinyLlama-1.1B-Chat Q4_K_M
-- else → Qwen2-0.5B-Instruct Q4_K_M (~400 MB disk, 1–2 min)
+- Primary: `google_gemma-3-1b-it-Q4_K_M.gguf`
+- Failover: `qwen2.5-coder-3b-instruct-q4_k_m.gguf`
 
-### 5b. Quant debugger + tab explainer — Ollama `qwen2.5-coder:3b`
+### 5b. Quant debugger + tab explainer — Ollama `gemma3:1b`
 
-Used by `app/auditor.py` (formula exceptions / accuracy audits) and
-`app/explainer.py` (the "WHY — plain-language readout" on every tab,
-including the TP/SL math). One command installs everything:
-
-```bash
-bash scripts/setup_local_llm.sh          # install Ollama + start + pull
-bash scripts/setup_local_llm.sh --status # check daemon + model
-```
-
-If the daemon is up but the model is missing, the app starts
-`ollama pull qwen2.5-coder:3b` **by itself** (background, non-blocking).
-While it downloads — or if Ollama is not installed — the explainer falls
-back to a deterministic readout built from the engine's own numbers, so
-a tab is never blank. Model/env overrides: `OLLAMA_URL` (default
-`http://127.0.0.1:11434`), `OLLAMA_MODEL` (default `qwen2.5-coder:3b`).
-~2 GB RAM — fits an 8 GB / 4-core Codespace with headroom.
+Used by `app/auditor.py` and `app/explainer.py` (with deterministic fallback
+readout when Ollama is offline). Model/env overrides: `OLLAMA_URL` (default
+`http://127.0.0.1:11434`), `OLLAMA_MODEL` (default `gemma3:1b`).
 
 ## 6. Environment quick reference
 
@@ -122,12 +107,16 @@ a tab is never blank. Model/env overrides: `OLLAMA_URL` (default
 | `FEED_MODE` | `auto` / `binance` / `sim` — tape source |
 | `PORT` | HTTP port (default 8000) |
 | `SKIP_SETUP=1` | skip bootstrap in `run.sh` |
-| `OLLAMA_URL` / `OLLAMA_MODEL` | local qwen endpoint / tag |
+| `OLLAMA_URL` / `OLLAMA_MODEL` | local Ollama endpoint / model tag (`gemma3:1b` default) |
+| `P11_ENABLE_FLYWIRE=1` | opt in to FlyWire connectome restore/load/download/heal (default OFF) |
+| `P11_COMPUTE_ZERO_WEIGHT=1` | opt in to running zero-weighted brain/emotion/physics/hf/tracer compute (default OFF) |
+| `P11_AUTO_PULL=1` | opt in to `start.py` `git pull --ff-only` (default OFF) |
+| `P11_INSTALL_VSCODE_EXTS=1` | opt in to `start.py` VS Code extension installs (default OFF) |
 | `CONNECTOME_CACHE` | FlyWire download + npz cache dir |
 | `NEUPRINT_URL` / `NEUPRINT_TOKEN` | optional extra brain queries (memory only) |
-| `GEMINI_API_KEY` | primary agent |
-| `NEWSAPI_KEY` | live news (falls back to seeded stream) |
-| `PREDICT_SKIP_WARMUP=1` | verification only: skip the optional 90-day warm-history replay |
+| `GEMINI_API_KEY` | primary cloud LLM agent |
+| `NEWSAPI_KEY` | live news (optional; RSS feeds run without keys) |
+| `PREDICT_SKIP_WARMUP=1` | verification only: skip optional warm-history replay |
 | `PREDICT_NO_AUTO_AGENT=1` | verification only: disable automatic local-agent download attempts |
 | `P11_ALLOW_SIM=1` | opt in to the labelled `SIMULATED TAPE` when no live venue/archive exists (never the default) |
 | `P11_MAX_HIST_MONTHS` | ingest cap: months of history (positive int; overrides the ingest profile) |

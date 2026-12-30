@@ -486,13 +486,19 @@ def test_extreme_override_needs_all_three_conditions(live_engine):
     # condition 3: fake opposing news — four full-weight regulatory items
     # (0.25 * 1 * 1 * 1 each) push the clamped aggregate past -/+0.8
     engine.news.items = []
-    for i in range(4):
+    _distinct = [
+        ("SEC files emergency lawsuit freezing major Solana exchange desks", "reuters"),
+        ("Treasury announces comprehensive sanctions on crypto mixers overnight", "bloomberg"),
+        ("DOJ indicts custodial validator operator over wire fraud charges", "wsj"),
+        ("CFTC halts unregistered Solana perpetual futures trading nationwide", "coindesk"),
+    ]
+    for _hl, _src in _distinct:
         engine.news._append({
-            "headline": f"extreme regulatory action {i}",
+            "headline": _hl,
             "category": "regulatory",
             "sentiment": -1.0 if t4_dir > 0 else 1.0,
             "reliability": 1.0,
-            "source": "test",
+            "source": _src,
             "symbols": [sym],
             "ts": time.time(),
         })

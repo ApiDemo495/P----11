@@ -104,6 +104,17 @@ class LocalPaperBook:
                 (self.initial_equity, self.initial_equity, time.time()))
         self._conn.commit()
 
+    @staticmethod
+    def _resolve_costs(symbol: str, fee_bps: float, slip_bps: float) -> tuple[float, float]:
+        if str(symbol or "").upper().startswith("PAXG") and fee_bps == DEFAULT_FEE_BPS:
+            from . import venue_profiles as _vp
+            _sp = _vp.builtin_presets()["spot_generic"]
+            _act = _vp.get_active_profile()
+            if _act.id == "spot_generic" and _act.bnb_discount_enabled:
+                _sp.bnb_discount_enabled = True
+            return _sp.fee_rt_bps_only(maker=False) / 2.0, _sp.slippage_bps
+        return fee_bps, slip_bps
+
     def open_position(self, *, symbol: str, tf: str, side: str,
                       entry: float, tp: float, sl: float,
                       tp1: float | None = None, tp2: float | None = None,
@@ -120,14 +131,7 @@ class LocalPaperBook:
         is_paxg = sym_u.startswith("PAXG")
         if is_paxg and side_u == "SELL":
             return {"ok": False, "error": "PAXG is spot_generic long-only (SELL opening rejected)"}
-        if is_paxg and fee_bps == DEFAULT_FEE_BPS:
-            from . import venue_profiles as _vp
-            _sp = _vp.builtin_presets()["spot_generic"]
-            _act = _vp.get_active_profile()
-            if _act.id == "spot_generic" and _act.bnb_discount_enabled:
-                _sp.bnb_discount_enabled = True
-            fee_bps = _sp.fee_rt_bps_only(maker=False) / 2.0
-            slip_bps = _sp.slippage_bps
+        fee_bps, slip_bps = self._resolve_costs(sym_u, fee_bps, slip_bps)
         e, t, s = float(entry or 0), float(tp or 0), float(sl or 0)
         if e <= 0 or t <= 0 or s <= 0:
             return {"ok": False, "error": "entry/tp/sl must be > 0"}
@@ -259,16 +263,7 @@ class LocalPaperBook:
                     reason = "TP"
                 elif (side == "BUY" and px <= sl) or (side == "SELL" and px >= sl):
                     reason = "BE" if be_armed else "SL"
-                sym_fee_bps = fee_bps
-                sym_slip_bps = slip_bps
-                if str(r["symbol"]).upper().startswith("PAXG") and fee_bps == DEFAULT_FEE_BPS:
-                    from . import venue_profiles as _vp
-                    _sp = _vp.builtin_presets()["spot_generic"]
-                    _act = _vp.get_active_profile()
-                    if _act.id == "spot_generic" and _act.bnb_discount_enabled:
-                        _sp.bnb_discount_enabled = True
-                    sym_fee_bps = _sp.fee_rt_bps_only(maker=False) / 2.0
-                    sym_slip_bps = _sp.slippage_bps
+                sym_fee_bps, sym_slip_bps = self._resolve_costs(r["symbol"], fee_bps, slip_bps)
                 if reason:
                     events.append(self._close_locked(
                         r, px, reason, fee_bps=sym_fee_bps, slip_bps=sym_slip_bps))
@@ -284,8 +279,9 @@ class LocalPaperBook:
                 (pos_id,)).fetchone()
             if r is None:
                 return {"ok": False, "error": "open position not found"}
+            sym_fee_bps, sym_slip_bps = self._resolve_costs(r["symbol"], fee_bps, slip_bps)
             return self._close_locked(r, float(exit_price), reason,
-                                      fee_bps=fee_bps, slip_bps=slip_bps)
+                                      fee_bps=sym_fee_bps, slip_bps=sym_slip_bps)
 
     def _close_locked(self, r, px: float, reason: str, *,
                       fee_bps: float, slip_bps: float) -> dict:

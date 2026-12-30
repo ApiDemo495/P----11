@@ -60,8 +60,10 @@ from .config import (
 
 
 def uniform_prior() -> dict[int, float]:
-    """Section 8: hedge/dark-pool combined starts at exactly 0.08; the
-    remaining components share (1 - 0.08) equally."""
+    """Section 8 learning-engine initial component prior (distinct from live
+    ``config.SUBSYSTEM_SHARES_INIT``, where unproven auxiliary subsystems
+    start at ``0.0`` fusion share): hedge/dark-pool starts at ``0.08`` and the
+    remaining components share ``(1 - 0.08)`` equally."""
     n = len(WEIGHT_IDS)
     w = {fid: (1.0 - HEDGE_INITIAL_WEIGHT) / (n - 1) for fid in WEIGHT_IDS}
     w[HEDGE_COMPONENT_ID] = HEDGE_INITIAL_WEIGHT
@@ -301,7 +303,8 @@ class CCIEngine:
         if agree == 1 and len(others) >= 2:
             return {"direction": direction,
                     "confidence": confidence * 0.85,
-                    "issued": True, "label": "mixed",
+                    "issued": False, "label": "mixed",
+                    "withheld_reason": "minority_agree",
                     "agree": agree, "voices": voices}
         return {"direction": direction, "confidence": confidence,
                 "issued": True, "label": "standalone",
@@ -309,10 +312,9 @@ class CCIEngine:
 
     # -- persistence --------------------------------------------------------
     def save(self, path: str | None = None) -> None:
-        """Persist weights. Part 3: ``path`` routes OFF-mode writes to
-        data/cci_state_continuous.json — the ON file stays untouched
-        by a pure-Continuous process."""
+        """Persist weights atomically via temp file + os.replace()."""
         target = path or STATE_FILE
+        tmp = f"{target}.tmp.{os.getpid()}"
         try:
             os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
             payload = {
@@ -321,29 +323,41 @@ class CCIEngine:
                     for (s, tf), w in self.weights.items()
                 }
             }
-            with open(target, "w") as fh:
+            with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(payload, fh)
-        except OSError:
-            pass
+            os.replace(tmp, target)
+        except OSError as exc:
+            import logging as _lg
+            _lg.getLogger("cci").warning("cci save failed for %s: %s", target, exc)
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass
 
     def load(self) -> None:
         if self._loaded:
             return
         self._loaded = True
         try:
-            with open(STATE_FILE) as fh:
+            with open(STATE_FILE, encoding="utf-8") as fh:
                 payload = json.load(fh)
+            mismatched = False
             for key_s, w in payload.get("weights", {}).items():
                 symbol, tf = key_s.split("|", 1)
                 if tf in TF_ORDER:
                     loaded = {int(k): float(v) for k, v in w.items()}
                     if set(loaded) != set(WEIGHT_IDS) or not loaded:
-                        # part-1/2 state file (28 components) or corrupt
-                        # entry: restart this series at the spec prior
+                        mismatched = True
                         loaded = uniform_prior()
-                    # defensive clamp + renormalize on load
                     _renorm_clamped(loaded)
                     self.weights[(symbol, tf)] = loaded
+            if mismatched:
+                import shutil as _sh
+                try:
+                    _sh.copy2(STATE_FILE, f"{STATE_FILE}.bak")
+                except OSError:
+                    pass
         except (OSError, ValueError, KeyError):
             pass
 
