@@ -145,7 +145,7 @@ def load_recalibration_state() -> dict[str, Any]:
         "last_recal_utc": "2025-12-31T23:59:59Z",
         "next_recal_due_days": 30,
         "cfg": dict(LOCKED_CFG),
-        "source": "locked_2024_2025_is_winner",
+        "source": "locked_2021_2024_is_winner",
     }
 
 
@@ -230,7 +230,7 @@ def _evaluate_asset_live(
     px = float(live_price_override) if (live_price_override and live_price_override > 0) else float(c[-1])
 
     f_rows = list(reversed(con.execute(
-        "SELECT open_time_ms, funding_rate FROM funding WHERE symbol=? ORDER BY open_time_ms DESC LIMIT 30",
+        "SELECT open_time_ms, funding_rate FROM funding WHERE symbol=? AND market='futures_um' ORDER BY open_time_ms DESC LIMIT 30",
         (sym,),
     ).fetchall()))
     apr_168 = float(sum(r[1] for r in f_rows[:21]) * (8760.0 / 168.0) * 100.0) if f_rows else 0.0
@@ -253,8 +253,8 @@ def _evaluate_asset_live(
             msnr_summary = snr["active_setup"]["reason"]
         elif snr.get("nearest_support") and snr.get("nearest_resistance"):
             msnr_summary = f"SUP {snr['nearest_support']['price']:.2f} ({snr['nearest_support']['role']}) / RES {snr['nearest_resistance']['price']:.2f} ({snr['nearest_resistance']['role']})"
-    except Exception:
-        msnr_summary = "unavailable"
+    except Exception as exc:
+        msnr_summary = f"unavailable ({type(exc).__name__})"
 
     es = _ema(c, 504)
     atr72 = _atr(h, low, c, 72)
@@ -431,6 +431,241 @@ def _evaluate_asset_live(
     }
 
 
+PAXG_EVAL_JSON_DEFAULT = ROOT / "backtest" / "out" / "hydrated" / "paxg_6y_eval.json"
+
+_PAXG_VERIFIED_FALLBACK: dict[str, Any] = {
+    "name": "PAXG_tsmom_30_60_LO",
+    "status_badge": "EXPERIMENTAL (PAPER-ONLY)",
+    "is_2021_2024": {"n": 41, "wr": 22.0, "pf": 1.67, "ret_pct": 18.47, "mdd_pct": -22.72, "sharpe": 0.46, "dsr": 0.3154, "final_eq": 11.85},
+    "oos_2025_2026": {"n": 21, "wr": 38.1, "pf": 3.28, "ret_pct": 43.36, "mdd_pct": -20.86, "sharpe": 1.03, "dsr": 0.523, "final_eq": 14.34},
+    "full_6y": {"n": 62, "wr": 27.4, "pf": 2.4, "ret_pct": 69.84, "mdd_pct": -22.72, "sharpe": 0.73, "dsr": 0.6441, "final_eq": 16.98},
+    "buy_and_hold_6y": {"ret_pct": 107.61, "oos_ret_pct": 35.51, "oos_mdd_pct": -38.55, "final_eq": 20.76},
+    "evidence_note": "OOS 2025-26 n=21 (<30), DSR=0.523 (<0.95) — not statistically conclusive; wired as PAPER-ONLY experimental sleeve",
+}
+
+
+def _load_paxg_stats() -> dict[str, Any]:
+    if PAXG_EVAL_JSON_DEFAULT.exists():
+        try:
+            raw = json.loads(PAXG_EVAL_JSON_DEFAULT.read_text(encoding="utf-8"))
+            w = raw.get("winner_summary") or {}
+            bh = next((r for r in (raw.get("results") or []) if r.get("name") == "PAXG_buy_and_hold"), {})
+            if w.get("is_2021_2024") and w.get("oos_2025_2026"):
+                return {
+                    "name": str(w.get("name") or "PAXG_tsmom_30_60_LO"),
+                    "status_badge": "EXPERIMENTAL (PAPER-ONLY)",
+                    "is_2021_2024": w["is_2021_2024"],
+                    "oos_2025_2026": w["oos_2025_2026"],
+                    "full_6y": w.get("full_6y") or _PAXG_VERIFIED_FALLBACK["full_6y"],
+                    "oos_bnb_17bp": w.get("oos_bnb_17bp"),
+                    "buy_and_hold_6y": {
+                        "ret_pct": (bh.get("full_6y") or {}).get("ret_pct", 107.61),
+                        "oos_ret_pct": (bh.get("oos_2025_2026") or {}).get("ret_pct", 35.51),
+                        "oos_mdd_pct": (bh.get("oos_2025_2026") or {}).get("mdd_pct", -38.55),
+                        "final_eq": (bh.get("full_6y") or {}).get("final_eq", 20.76),
+                    },
+                    "evidence_note": (
+                        f"OOS 2025-26 n={w['oos_2025_2026'].get('n', 0)} (<30), "
+                        f"DSR={w['oos_2025_2026'].get('dsr', 0):.3f} (<0.95) — "
+                        "not statistically conclusive; PAPER-ONLY experimental sleeve"
+                    ),
+                }
+        except Exception:  # noqa: BLE001
+            pass
+    return dict(_PAXG_VERIFIED_FALLBACK)
+
+
+def _evaluate_paxg_spot(
+    con: sqlite3.Connection | None,
+    active_prof: vp.VenueProfile,
+    *,
+    equity_usdt: float,
+    risk_pct: float,
+    live_price_override: float | None = None,
+    active_pos: dict[str, Any] | None = None,
+    breaker_tripped: bool = False,
+) -> dict[str, Any]:
+    """First-class long-only spot sleeve for PAXGUSDT (`spot_generic`, no funding)."""
+    spot_prof = vp.builtin_presets()["spot_generic"]
+    if active_prof.id == "spot_generic" and active_prof.bnb_discount_enabled:
+        spot_prof.bnb_discount_enabled = True
+    stats = _load_paxg_stats()
+    base_meta: dict[str, Any] = {
+        "asset": "PAXG",
+        "market": "spot",
+        "sleeve": "PAXG_tsmom_30_60_LO",
+        "venue_profile": spot_prof.id,
+        "long_only": True,
+        "uses_funding": False,
+        "funding_apr_168h_pct": None,
+        "status_badge": stats["status_badge"],
+        "paper_only": True,
+        "experimental": True,
+        "paxg_6y_stats": stats,
+        "fee_model": f"spot_generic: taker {spot_prof.effective_taker_rt_bps():.1f} bp RT (long-only, no funding)",
+    }
+    rows: list[tuple] = []
+    if con is not None:
+        rows = list(reversed(con.execute(
+            "SELECT open_time_ms, open, high, low, close, volume, taker_buy_base FROM bars "
+            "WHERE symbol='PAXGUSDT' AND market='spot' AND interval='1h' "
+            "ORDER BY open_time_ms DESC LIMIT 1600"
+        ).fetchall()))
+    if len(rows) < 1500:
+        px_fb = float(live_price_override) if (live_price_override and live_price_override > 0) else 0.0
+        return {
+            **base_meta,
+            "state": "WAIT",
+            "price": round(px_fb, 4) if px_fb > 0 else None,
+            "reason": f"insufficient spot 1h PAXGUSDT history ({len(rows)}/1500 bars for 60d TSMOM + EMA50d)",
+            "eligibility": vp.asset_eligibility(spot_prof, "PAXG", px_fb or 3000.0, equity_usdt=equity_usdt, risk_pct=risk_pct),
+        }
+    b = np.array([[x if x is not None else 0.0 for x in r] for r in rows], dtype=float)
+    ts, o_a, h, low, c, v, tb = b[:, 0].astype(np.int64), b[:, 1], b[:, 2], b[:, 3], b[:, 4], b[:, 5], b[:, 6]
+    px = float(live_price_override) if (live_price_override and live_price_override > 0) else float(c[-1])
+
+    # Spot OrderFlow delta bias (real taker_buy_base)
+    v24 = float(np.sum(v[-24:]))
+    tb24 = float(np.sum(np.minimum(v[-24:], np.maximum(0.0, tb[-24:]))))
+    of_imb_24h = ((2.0 * tb24 - v24) / v24) if v24 > 1e-9 else 0.0
+    of_bias = max(-1.0, min(1.0, of_imb_24h * 5.0))
+
+    # Malaysian SNR key zones (spot)
+    msnr_summary = "n/a"
+    try:
+        from .malaysian_snr import detect_malaysian_snr
+        snr = detect_malaysian_snr(
+            o_a[-240:].tolist(), h[-240:].tolist(), low[-240:].tolist(), c[-240:].tolist(),
+            orderflow_bias=of_bias,
+        )
+        if snr.get("active_setup"):
+            msnr_summary = snr["active_setup"]["reason"]
+        elif snr.get("nearest_support") and snr.get("nearest_resistance"):
+            msnr_summary = f"SUP {snr['nearest_support']['price']:.2f} ({snr['nearest_support']['role']}) / RES {snr['nearest_resistance']['price']:.2f} ({snr['nearest_resistance']['role']})"
+    except Exception as exc:
+        msnr_summary = f"unavailable ({type(exc).__name__})"
+
+    ema50d = _ema(c, 1200)
+    atr72 = _atr(h, low, c, 72)
+    cur_ema = float(ema50d[-1])
+    cur_atr = float(atr72[-1])
+    r30 = (float(c[-1]) / max(float(c[-721]), 1e-9) - 1.0) * 100.0
+    r60 = (float(c[-1]) / max(float(c[-1441]), 1e-9) - 1.0) * 100.0
+    step = float(np.sum(np.abs(np.diff(c[-169:]))))
+    ker = round(abs(float(c[-1] - c[-169])) / step, 4) if step > 1e-12 else 0.0
+
+    # Strict PAXG_tsmom_30_60_LO rule: close > EMA50d & 30d > +1.5% & 60d > +2.0%
+    risk_dist = max(2.5 * cur_atr, px * 0.015)
+
+    def _spot_ladder(entry_p: float, rdist: float) -> dict[str, float]:
+        return {
+            "tp1_price": round(entry_p + rdist * 1.0, 4),
+            "tp2_price": round(entry_p + rdist * 2.0, 4),
+            "tp3_price": round(entry_p + rdist * 3.5, 4),
+            "tp4_price": round(entry_p + rdist * 5.0, 4),
+            "trail_exit_ema50d": round(cur_ema, 4),
+        }
+
+    common = {
+        **base_meta,
+        "price": round(px, 4),
+        "last_bar_ms": int(ts[-1]),
+        "ema50d": round(cur_ema, 4),
+        "ret_30d_pct": round(r30, 2),
+        "ret_60d_pct": round(r60, 2),
+        "ker_7d": ker,
+        "orderflow_bias_24h": round(of_bias, 3),
+        "malaysian_snr": msnr_summary,
+        "expected_oof_wr_pct": stats["oos_2025_2026"]["wr"],
+        "expected_oof_pf": stats["oos_2025_2026"]["pf"],
+        "expected_oof_dsr": stats["oos_2025_2026"]["dsr"],
+    }
+
+    if active_pos:
+        ae = float(active_pos.get("entry") or px)
+        asl = float(active_pos.get("sl") or (ae - risk_dist))
+        ard = max(abs(ae - asl), ae * 0.015)
+        lad = _spot_ladder(ae, ard)
+        return {
+            **common,
+            "state": "ACTIVE",
+            "side": "BUY",
+            "entry": ae,
+            "sl_price": asl,
+            "tp_price": active_pos.get("tp") or lad["tp4_price"],
+            "tp1_price": active_pos.get("tp1") or lad["tp1_price"],
+            "tp2_price": active_pos.get("tp2") or lad["tp2_price"],
+            "tp3_price": active_pos.get("tp3") or lad["tp3_price"],
+            "tp4_price": active_pos.get("tp4") or lad["tp4_price"],
+            "trail_exit_ema50d": lad["trail_exit_ema50d"],
+            "reason": f"ACTIVE spot PAXG long (exit close < EMA50d ${cur_ema:.2f}) | {stats['status_badge']}",
+            "eligibility": vp.asset_eligibility(spot_prof, "PAXG", px, equity_usdt=equity_usdt, risk_pct=risk_pct),
+        }
+
+    if breaker_tripped:
+        return {
+            **common,
+            "state": "WAIT",
+            "reason": "DRIFT CIRCUIT-BREAKER TRIPPED — holding 100% CASH",
+            "eligibility": vp.asset_eligibility(spot_prof, "PAXG", px, equity_usdt=equity_usdt, risk_pct=risk_pct),
+        }
+
+    # Long-only momentum gate (no shorts ever on spot_generic)
+    bull_ok = (float(c[-1]) > cur_ema) and (r30 > 1.5) and (r60 > 2.0)
+    if not bull_ok:
+        why = []
+        if float(c[-1]) <= cur_ema:
+            why.append(f"close {c[-1]:.2f} <= EMA50d {cur_ema:.2f}")
+        if r30 <= 1.5:
+            why.append(f"30d ret {r30:+.2f}% <= +1.5%")
+        if r60 <= 2.0:
+            why.append(f"60d ret {r60:+.2f}% <= +2.0%")
+        return {
+            **common,
+            "state": "WAIT",
+            "reason": f"{'; '.join(why)} | spot {spot_prof.fee_rt_bps_only(maker=False):.0f} bp RT, no funding | {stats['status_badge']} (OOS n={stats['oos_2025_2026']['n']}, DSR={stats['oos_2025_2026']['dsr']:.3f})",
+            "eligibility": vp.asset_eligibility(spot_prof, "PAXG", px, equity_usdt=equity_usdt, risk_pct=risk_pct),
+        }
+
+    # ARMED long-only spot BUY_STOP just above current close/confirmation buffer
+    trig_px = round(max(px, float(c[-1])) * 1.0005, 4)
+    inv_px = round(min(cur_ema, trig_px - 1.5 * cur_atr), 4)
+    risk_dist = max(2.5 * cur_atr, trig_px * 0.015)
+    sl_px = round(trig_px - risk_dist, 4)
+    lad = _spot_ladder(trig_px, risk_dist)
+    stop_bps = round((risk_dist / max(trig_px, 1e-9)) * 10_000.0, 1)
+    dist_pct = round(((trig_px - px) / max(px, 1e-9)) * 100.0, 3)
+    return {
+        **common,
+        "state": "ARMED",
+        "action": "BUY_STOP",
+        "side": "BUY",
+        "order_type": "STOP",
+        "trigger_price": trig_px,
+        "invalidation_price": inv_px,
+        "entry_expiry_hours": 48,
+        "sl_price": sl_px,
+        "tp_price": lad["tp4_price"],
+        "tp1_price": lad["tp1_price"],
+        "tp2_price": lad["tp2_price"],
+        "tp3_price": lad["tp3_price"],
+        "tp4_price": lad["tp4_price"],
+        "trail_exit_ema50d": lad["trail_exit_ema50d"],
+        "tp_1to1_price": lad["tp1_price"],
+        "tp_2to1_price": lad["tp2_price"],
+        "rr_ratio": 5.0,
+        "stop_bps": stop_bps,
+        "distance_pct": dist_pct,
+        "distance_bps": round(dist_pct * 100.0, 1),
+        "reason": (
+            f"PAXG_tsmom_30_60_LO BUY_STOP @ ${trig_px} (30d {r30:+.2f}%, 60d {r60:+.2f}%, >EMA50d ${cur_ema:.2f}) | "
+            f"{stats['status_badge']} (OOS +{stats['oos_2025_2026']['ret_pct']}%, PF {stats['oos_2025_2026']['pf']}, "
+            f"n={stats['oos_2025_2026']['n']}, DSR={stats['oos_2025_2026']['dsr']:.3f})"
+        ),
+        "eligibility": vp.asset_eligibility(spot_prof, "PAXG", trig_px, equity_usdt=equity_usdt, risk_pct=risk_pct, stop_bps=stop_bps),
+    }
+
+
 def trigger_snapshot(
     db_path: Path = LAKE_DB_DEFAULT,
     *,
@@ -441,7 +676,7 @@ def trigger_snapshot(
     closed_trades: list[dict[str, Any]] | None = None,
     profile: vp.VenueProfile | None = None,
 ) -> dict[str, Any]:
-    """Full live 3-state trigger snapshot across BTC/ETH/BNB/SOL + separate PAXG status."""
+    """Full live 3-state trigger snapshot across BTC/ETH/BNB/SOL (futures) + PAXG (spot_generic experimental)."""
     prof = profile or vp.get_active_profile()
     recal = load_recalibration_state()
     cfg = recal.get("cfg") or LOCKED_CFG
@@ -461,17 +696,23 @@ def trigger_snapshot(
                     active_pos=open_by_sym.get(a),
                     breaker_tripped=breaker["tripped"],
                 ))
+            items.append(_evaluate_paxg_spot(
+                con, prof,
+                equity_usdt=equity_usdt, risk_pct=risk_pct,
+                live_price_override=live_prices.get("PAXG"),
+                active_pos=open_by_sym.get("PAXG") or open_by_sym.get("PAXGUSDT"),
+                breaker_tripped=breaker["tripped"],
+            ))
         finally:
             con.close()
-
-    # PAXG kept honestly as WAIT / telemetry-only (failed 2024 at 20 bp RT spot)
-    items.append({
-        "asset": "PAXG",
-        "state": "WAIT",
-        "price": live_prices.get("PAXG"),
-        "reason": "PAXG spot-only (20 bp RT fee, no USD-M perp): failed 2024 (-6.84%, PF 0.18) — telemetry-only",
-        "eligibility": vp.asset_eligibility(prof, "PAXG", live_prices.get("PAXG") or 3000.0, equity_usdt=equity_usdt, risk_pct=risk_pct),
-    })
+    else:
+        items.append(_evaluate_paxg_spot(
+            None, prof,
+            equity_usdt=equity_usdt, risk_pct=risk_pct,
+            live_price_override=live_prices.get("PAXG"),
+            active_pos=open_by_sym.get("PAXG") or open_by_sym.get("PAXGUSDT"),
+            breaker_tripped=breaker["tripped"],
+        ))
 
     eval_data = None
     if EVAL_JSON_DEFAULT.exists():

@@ -75,8 +75,8 @@ class BgnSynchronizer:
         kj = self.hist.tf_key(symbol, tf_j, "rpic")
         ri = self.hist.ring(ki, BGN_RPIC_HISTORY).values()[-BGN_RPIC_HISTORY:]
         rj = self.hist.ring(kj, BGN_RPIC_HISTORY).values()[-BGN_RPIC_HISTORY:]
-        rolling_ok = (len(ri) >= BGN_MIN_COHERENCE_POINTS
-                      and len(rj) >= BGN_MIN_COHERENCE_POINTS)
+        min_pts = max(10, int(BGN_MIN_COHERENCE_POINTS))
+        rolling_ok = len(ri) >= min_pts and len(rj) >= min_pts
         import time as _time
         anchor_ok = (self._deep_anchor and
                      _time.time() - self._anchor_ts < 247 * 60 and
@@ -88,25 +88,11 @@ class BgnSynchronizer:
             return pearson_or_default(ri, rj)
         if anchor_ok:
             return self._deep_anchor[tf_i][tf_j]
-        # NO EVIDENCE YET — do not claim perfect coherence.
-        #
-        # Bug fixed 2026-11-26: this used to `return 1.0`, so on a cold start
-        # (the `n=0` rows users see in the MEASURED WIN-RATE panel) the
-        # matrix asserted that every timeframe agreed with every other one.
-        # That is the strongest possible cross-timeframe statement made with
-        # zero observations: it silences the disagreement penalty exactly
-        # when the app knows least, and it silently inflates the fused CCI.
-        #
-        # The honest bootstrap is the BASE coupling with no coherence bonus
-        # and no penalty — i.e. coherence = 0.0, so s_ij = base_ij * 0.0 is
-        # too harsh; instead return the neutral 0.5 so the matrix neither
-        # rewards nor punishes unmeasured agreement, and flag it so callers
-        # can label the state as unmeasured rather than measured.
         self.unmeasured += 1
         return 0.5
 
     def matrix(self, symbol: str) -> dict[str, dict[str, float]]:
-        """Final coupling s_ij = base_coupling_ij * coherence_ij (diagonal = 1.0)."""
+        """5x5 coupling s_ij = base_coupling_ij * coherence_ij (diagonal = 1.0)."""
         self.unmeasured = 0
         m: dict[str, dict[str, float]] = {}
         for tf_i in TF_ORDER:
@@ -125,10 +111,7 @@ class BgnSynchronizer:
     # -- application --------------------------------------------------------
     @staticmethod
     def adjust(matrix: dict[str, dict[str, float]], raw: dict[str, float]) -> dict[str, float]:
-        """F_adjusted(TF_i) = sum_j s_ij * F_raw(TF_j) / sum_j s_ij.
-
-        `raw` maps tf_key -> raw formula output.  Returns the same shape.
-        """
+        """F_adjusted(TF_i) = sum_j s_ij * F_raw(TF_j) / sum_j s_ij."""
         out: dict[str, float] = {}
         for tf_i in TF_ORDER:
             row = matrix[tf_i]
@@ -141,27 +124,26 @@ class BgnSynchronizer:
                 num += s * raw[tf_j]
                 den += s
             out[tf_i] = (num / den) if den > 1e-12 else raw.get(tf_i, 0.0)
-        # ── STAGE-2.6 WINNER-TAKE-ALL LATERAL INHIBITION (subsystem-6)
-        # Competing cross-timeframe pathways must resolve to a WINNING
-        # ACTION BOUNDARY instead of averaging into mush: when the RAW
-        # pathways disagree in sign, the dominant raw side's rows are
-        # amplified (×1.18) and the losing side's rows laterally
-        # inhibited (×0.65), so the boundary between win and loss
-        # sharpens. Full agreement (or no raw evidence) leaves the
-        # average untouched — there is nothing to inhibit. The check is
-        # on RAW signs: averaging first would already have erased the
-        # very disagreement that needs resolving.
-        raws = {t: raw[t] for t in TF_ORDER if t in raw}
-        if raws:
-            _wk = max(raws, key=lambda t: abs(raws[t]))
-            _ws = 1.0 if raws[_wk] > 0 else -1.0
-            if any(v * _ws < 0 for v in raws.values()):
+        # Consensus-weighted lateral inhibition: ONLY amplify when a genuine
+        # majority (>= 60% of non-zero timeframes by count AND net signed mass)
+        # agree — a single noisy outlier spike can never override 4 agreeing TFs.
+        raws = {t: raw[t] for t in TF_ORDER if t in raw and abs(raw[t]) > 1e-12}
+        if len(raws) >= 2:
+            pos_n = sum(1 for v in raws.values() if v > 0)
+            neg_n = len(raws) - pos_n
+            net_sum = sum(raws.values())
+            pos_share = pos_n / len(raws)
+            neg_share = neg_n / len(raws)
+            if pos_share >= 0.60 and net_sum > 0 and neg_n > 0:
+                _ws = 1.0
+            elif neg_share >= 0.60 and net_sum < 0 and pos_n > 0:
+                _ws = -1.0
+            else:
+                _ws = 0.0
+            if _ws != 0.0:
                 for t in TF_ORDER:
-                    if t not in out:
+                    if t not in out or t not in raws:
                         continue
-                    _rv = raws.get(t, 0.0)
-                    if _rv == 0.0:
-                        continue            # neutral row: nothing to inhibit
-                    _scaled = out[t] * (1.18 if _rv * _ws > 0 else 0.65)
+                    _scaled = out[t] * (1.12 if raws[t] * _ws > 0 else 0.75)
                     out[t] = max(-1.0, min(1.0, _scaled))
         return out

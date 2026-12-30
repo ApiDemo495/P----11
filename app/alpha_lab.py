@@ -60,15 +60,23 @@ class Bars:
 
 
 def load_csv(path: str) -> Bars:
-    """Read a cache file written by scripts/fetch_binance_mirror.py."""
+    """Read a cache file written by scripts/fetch_binance_mirror.py (row-aligned)."""
     cols: dict[str, list[float]] = {}
     with open(path, newline="") as f:
         r = csv.DictReader(f)
+        fields = [k for k in (r.fieldnames or []) if k is not None]
+        for k in fields:
+            cols[k] = []
         for row in r:
-            for k, val in row.items():
-                if k is None or val in (None, ""):
-                    continue
-                cols.setdefault(k, []).append(float(val))
+            for k in fields:
+                val = row.get(k)
+                if val in (None, ""):
+                    cols[k].append(float("nan"))
+                else:
+                    try:
+                        cols[k].append(float(val))
+                    except ValueError:
+                        cols[k].append(float("nan"))
     def arr(k: str) -> np.ndarray:
         return np.asarray(cols.get(k, []), dtype=float)
     return Bars(
@@ -271,11 +279,11 @@ FEATURE_NAMES = (
 
 TA_FEATURES = ("mom_z", "eff_ratio", "range_pos", "vol_regime", "season_sin",
                "season_cos")
-# Thesis sign prior — the direction each feature is EXPECTED to carry at
-# 1h–4h crypto horizons, from the walk-forward audit in
-# backtest/results/ALPHA_LAB.md (short-horizon reversal + jump separation
-# + contrarian taker flow; NOT momentum). +1 means "keep the sign",
-# -1 means "the validated relationship is reversed". Every live use is
+# Thesis sign prior — scoped strictly to 1h–4h short-horizon mean-reversion
+# diagnostics in `alpha_lab` (NOT the daily/multi-day trend-following
+# `tsmom_engine.py` / `trigger_engine.py` live sleeves, where momentum and
+# order-flow confirm direction). Historical reference: `backtest/results/ALPHA_LAB.md`.
+# +1 means "keep the sign", -1 means "reversed at 1h–4h". Every live use is
 # scored by how often the sign held out-of-sample (see sign_stability).
 SIGN_PRIOR = {
     "mom_z": -1.0,        # 3/12/48-bar momentum → reversal
@@ -327,17 +335,18 @@ def build_features(bars: Bars, need: int = 200,
     rows, idxs = [], []
     hours = None
     if bars.t.size == c.size:
-        hours = (bars.t // 3600) % 24
+        t_sec = np.where(bars.t > 1e14, bars.t / 1e6,
+                         np.where(bars.t > 1e11, bars.t / 1000.0, bars.t))
+        hours = (t_sec // 3600) % 24
     hf = bars.has_flow          # hoisted: the property rescans 350k bars
-    # rolling medians precomputed once instead of per row (np.median over a
-    # 96-bar window was 40% of the whole feature build)
+    avg_sz_arr = vol / tr       # hoisted: O(N) instead of O(N^2) inside loop
     _W = 96
     if len(bars) > _W + 1:
         from numpy.lib.stride_tricks import sliding_window_view as _swv
-        _tr_med = np.median(_swv(tr, _W), axis=1)
         _qv_med = np.median(_swv(np.maximum(qv, 0.0), _W), axis=1)
+        _sz_med = np.median(_swv(avg_sz_arr, _W), axis=1)
     else:
-        _tr_med = _qv_med = None
+        _qv_med = _sz_med = None
     for i in range(need, len(bars) - 1, max(1, stride)):
         w24 = r[i - 23:i + 1]
         sd24 = float(np.std(w24)) or 1e-9
@@ -365,11 +374,10 @@ def build_features(bars: Bars, need: int = 200,
                     if hf else np.zeros(24))
         ti = _ewma(imb_hist, 6.0)
         persist = float(np.mean(np.sign(imb_hist[-12:])))
-        # large-print asymmetry: avg trade size (volume / trades) now vs
-        # 96-bar median, signed by the bar's own direction
-        avg_sz_arr = vol / tr
+        # large-print asymmetry: avg trade size (volume / trades) now vs 96-bar median
         tsz = float(np.mean(avg_sz_arr[i - 5:i + 1]))
-        tsz_med = float(np.median(avg_sz_arr[max(0, i - 96):i + 1])) or 1e-12
+        tsz_med = (float(_sz_med[i - _W]) if _sz_med is not None and i - _W >= 0
+                   else float(np.median(avg_sz_arr[max(0, i - 96):i + 1]))) or 1e-12
         size_rel = math.log(max(tsz, 1e-12) / tsz_med)
         trade_size = _safe(math.tanh(size_rel) * math.copysign(1.0, r[i] or 1.0))
         # volume-weighted price deviation
@@ -547,7 +555,7 @@ def evaluate_symbol(bars: Bars, horizon: int, friction_bps: float = 12.0,
         return {"n": int(X.shape[0]), "error": "not enough folds"}
 
     oos = {"before": [], "after": [], "p_corr": [], "y": [], "fwd": [],
-           "sig": [], "idx": [], "barriers": []}
+           "sig": [], "idx": [], "kpt": [], "ksl": [], "barriers": []}
     sign_hold: dict[str, list[int]] = {n: [] for n in names}
     feat_ic: dict[str, list[float]] = {n: [] for n in names}
     for tr, te in folds:
@@ -556,45 +564,56 @@ def evaluate_symbol(bars: Bars, horizon: int, friction_bps: float = 12.0,
         Z = np.column_stack([_z(X[:, c], X[tr, c]) for c in range(X.shape[1])])
         # ── BEFORE: published momentum tilt, equal weight ──
         before = Z[:, ta_cols].mean(axis=1)
-        # ── AFTER: thesis-signed composite, equal weight ──
-        S = Z * prior
-        # ── prior-anchored IC weighting ──
-        # magnitude from the TRAIN fold's IC, direction from the prior.
-        # A feature whose train IC contradicts its prior gets zero weight
-        # rather than a flipped sign (folds are too short to re-decide a
-        # sign without flapping).
-        wts = np.zeros(len(names))
+        # ── AFTER: prior-anchored IC weighting ──
+        def _fit_wnorm(rows_idx: np.ndarray) -> tuple[np.ndarray, list[float], list[int]]:
+            w_arr = np.zeros(len(names))
+            ics, holds = [], []
+            for c_i in range(len(names)):
+                ic_i = spearman(X[rows_idx, c_i], fwd[rows_idx])
+                ag_i = ic_i * prior[c_i]
+                w_arr[c_i] = prior[c_i] * max(0.0, ag_i)
+                ics.append(ic_i)
+                holds.append(1 if ag_i > 0 else 0)
+            if np.abs(w_arr).sum() < 1e-9:
+                w_arr = prior.copy()
+            return w_arr / np.abs(w_arr).sum(), ics, holds
+
+        wnorm, fold_ics, fold_holds = _fit_wnorm(tr)
         for c, nm in enumerate(names):
-            ic_tr = spearman(X[tr, c], fwd[tr])
-            agree = ic_tr * prior[c]
-            wts[c] = prior[c] * max(0.0, agree)
-            sign_hold[nm].append(1 if agree > 0 else 0)
-            feat_ic[nm].append(ic_tr)
-        if np.abs(wts).sum() < 1e-9:
-            wts = prior.copy()
-        wnorm = wts / np.abs(wts).sum()
+            sign_hold[nm].append(fold_holds[c])
+            feat_ic[nm].append(fold_ics[c])
         after = Z @ wnorm
 
-        # meta-label: P(the scored side is right | |score|)
-        ok_tr = ((np.sign(after[tr]) * np.sign(fwd[tr])) > 0).astype(float)
+        # meta-label: inner chronological split so isotonic calibration sees
+        # genuinely out-of-sample scores (not weights fitted on the same rows).
         cut = max(60, int(tr.size * 0.7))
-        # calibrate CONFIDENCE (|score|) → P(correct); the card prints a
-        # confidence, so that is the quantity that must be honest.
-        kx, ky = isotonic_fit(np.abs(after[tr])[:cut], ok_tr[:cut])
+        if tr.size - cut >= 30:
+            tr_in, val_in = tr[:cut], tr[cut:]
+            w_in, _, _ = _fit_wnorm(tr_in)
+            af_val = Z[val_in] @ w_in
+            ok_val = ((np.sign(af_val) * np.sign(fwd[val_in])) > 0).astype(float)
+            kx, ky = isotonic_fit(np.abs(af_val), ok_val)
+        else:
+            ok_tr = ((np.sign(after[tr]) * np.sign(fwd[tr])) > 0).astype(float)
+            kx, ky = isotonic_fit(np.abs(after[tr])[:cut], ok_tr[:cut])
         p_te = isotonic_apply(kx, ky, np.abs(after[te]))
 
-        # barriers chosen on the train fold (EV, friction charged)
+        # barriers chosen on the most recent train-fold slice, net of friction
+        fee_frac = float(friction_bps) / 1e4
         best = (2.0, 1.0, -1e18)
+        tr_opt = tr[-min(250, tr.size):]
         for kpt in (1.0, 1.5, 2.0, 2.5):
             for ksl in (0.75, 1.0, 1.5):
                 ev = 0.0
-                for j in tr[:250]:
-                    d = 1 if after[j] >= 0 else -1
+                for j in tr_opt:
+                    if after[j] == 0:
+                        continue
+                    d = 1 if after[j] > 0 else -1
                     tbj = triple_barrier(bars, int(idx[j]), horizon,
                                          max(1e-5, kpt * sig[j]),
                                          max(1e-5, ksl * sig[j]),
                                          direction=d)
-                    ev += tbj["ret"]
+                    ev += tbj["ret"] - fee_frac
                 if ev > best[2]:
                     best = (kpt, ksl, ev)
         oos["before"].extend(before[te].tolist())
@@ -604,6 +623,8 @@ def evaluate_symbol(bars: Bars, horizon: int, friction_bps: float = 12.0,
         oos["fwd"].extend(fwd[te].tolist())
         oos["sig"].extend(sig[te].tolist())
         oos["idx"].extend(idx[te].tolist())
+        oos["kpt"].extend([best[0]] * len(te))
+        oos["ksl"].extend([best[1]] * len(te))
         oos["barriers"].append((best[0], best[1]))
 
     if not oos["y"]:
@@ -613,10 +634,12 @@ def evaluate_symbol(bars: Bars, horizon: int, friction_bps: float = 12.0,
     p_corr = np.asarray(oos["p_corr"]); y = np.asarray(oos["y"])
     fw = np.asarray(oos["fwd"]); sg = np.asarray(oos["sig"])
     ix = np.asarray(oos["idx"])
+    kpt_arr = np.asarray(oos["kpt"], dtype=float)
+    ksl_arr = np.asarray(oos["ksl"], dtype=float)
     up = y > 0.5
 
     def sign_acc(score, mask=None):
-        m = np.ones(y.size, bool) if mask is None else mask
+        m = (np.ones(y.size, bool) if mask is None else mask) & (score != 0)
         return float(np.mean((score[m] > 0) == up[m])) if np.any(m) else float("nan")
 
     def p_up(score, pc=None):
@@ -624,18 +647,20 @@ def evaluate_symbol(bars: Bars, horizon: int, friction_bps: float = 12.0,
         if pc is None:
             return base
         p = np.clip(pc, 0.02, 0.98)
-        return np.where(score > 0, p, 1.0 - p)
+        return np.where(score > 0, p, np.where(score < 0, 1.0 - p, 0.5))
 
-    def ev_bp(score, kpt, ksl, mask=None, cost=True):
-        m = np.ones(y.size, bool) if mask is None else mask
+    def ev_bp(score, kpt=None, ksl=None, mask=None, cost=True):
+        m = (np.ones(y.size, bool) if mask is None else mask) & (score != 0)
         ii = np.nonzero(m)[0]
         if ii.size == 0:
             return float("nan")
         tot = 0.0
         for j in ii:
             d = 1 if score[j] > 0 else -1
+            kp_j = float(kpt if kpt is not None else kpt_arr[j])
+            ks_j = float(ksl if ksl is not None else ksl_arr[j])
             tbj = triple_barrier(bars, int(ix[j]), horizon,
-                                 max(1e-5, kpt * sg[j]), max(1e-5, ksl * sg[j]),
+                                 max(1e-5, kp_j * sg[j]), max(1e-5, ks_j * sg[j]),
                                  direction=d)
             tot += tbj["ret"]
         bp = tot / ii.size * 1e4
@@ -644,9 +669,11 @@ def evaluate_symbol(bars: Bars, horizon: int, friction_bps: float = 12.0,
     ks = oos["barriers"] or [(2.0, 1.0)]
     kpt_f = float(np.median([k[0] for k in ks]))
     ksl_f = float(np.median([k[1] for k in ks]))
+    conf_b = np.abs(bf) / 3.0
+    hi_b = conf_b >= floor
     conf_a = np.abs(af) / 3.0
-    hi = conf_a >= floor
-    gate = hi & (p_corr >= 0.52)
+    hi_a = conf_a >= floor
+    gate = hi_a & (p_corr >= 0.52)
 
     return {
         "n": int(y.size),
@@ -659,20 +686,20 @@ def evaluate_symbol(bars: Bars, horizon: int, friction_bps: float = 12.0,
             "ev_bp_nocost": ev_bp(bf, 2.0, 1.0, cost=False),
         },
         "before_hi": {
-            "n": int(hi.sum()), "sign_acc": sign_acc(bf, hi),
-            "ev_bp": ev_bp(bf, 2.0, 1.0, hi),
+            "n": int(hi_b.sum()), "sign_acc": sign_acc(bf, hi_b),
+            "ev_bp": ev_bp(bf, 2.0, 1.0, hi_b),
         },
         "after": {
             "sign_acc": sign_acc(af), "ic": spearman(af, fw),
             "brier": brier(p_up(af, p_corr), y), "slope": calib_slope(p_up(af, p_corr), y),
             "p_corr_mean": float(np.mean(p_corr)),
-            "ev_bp": ev_bp(af, kpt_f, ksl_f, cost=True),
-            "ev_bp_nocost": ev_bp(af, kpt_f, ksl_f, cost=False),
+            "ev_bp": ev_bp(af, cost=True),
+            "ev_bp_nocost": ev_bp(af, cost=False),
         },
         "after_gated": {
             "n": int(gate.sum()), "sign_acc": sign_acc(af, gate),
             "coverage": float(np.mean(gate)),
-            "ev_bp": ev_bp(af, kpt_f, ksl_f, gate),
+            "ev_bp": ev_bp(af, mask=gate),
         },
         "calib": {
             "raw_brier": brier(p_up(af), y),
@@ -805,7 +832,7 @@ def evaluate_deep(bars, horizon: int, tf: str = "TF1",
     if not folds_idx:
         return {"error": "not enough folds", "n": int(X.shape[0])}
 
-    oos = {k: [] for k in ("before", "after", "p_net", "y", "fwd", "sig",
+    oos = {k: [] for k in ("before", "after", "p_net", "y", "y_net", "fwd", "sig",
                            "hurdle", "idx", "trade")}
     kept_counts: dict[str, int] = {}
     feat_ic_sum: dict[str, list[float]] = {n: [] for n in names}
@@ -829,7 +856,9 @@ def evaluate_deep(bars, horizon: int, tf: str = "TF1",
             for ksl in (0.75, 1.0, 1.5):
                 ev = 0.0
                 for j in tr[-min(250, tr.size):]:
-                    d = 1 if after[j] >= 0 else -1
+                    if after[j] == 0:
+                        continue
+                    d = 1 if after[j] > 0 else -1
                     tb = triple_barrier(bars, int(idx[j]), horizon,
                                         max(1e-5, kpt * sig[j]),
                                         max(1e-5, ksl * sig[j]),
@@ -841,20 +870,49 @@ def evaluate_deep(bars, horizon: int, tf: str = "TF1",
         # ── cost-aware meta-label: P(triple-barrier net > 0 | micro state) ──
         y_net = np.zeros(tr.size, dtype=float)
         for ii_loc, j in enumerate(tr):
-            d = 1 if after[j] >= 0 else -1
+            if after[j] == 0:
+                continue
+            d = 1 if after[j] > 0 else -1
             tb = triple_barrier(bars, int(idx[j]), horizon,
                                 max(1e-5, best[0] * sig[j]),
                                 max(1e-5, best[1] * sig[j]),
                                 direction=d)
             y_net[ii_loc] = 1.0 if (tb["ret"] * 1e4 - max(floor, hurdle[j])) > 0.0 else 0.0
+        # Test-fold triple-barrier target matching fit_platt exactly (fixes label mismatch)
+        y_net_te = np.zeros(te.size, dtype=float)
+        for ii_loc, j in enumerate(te):
+            if after[j] == 0:
+                continue
+            d = 1 if after[j] > 0 else -1
+            tb = triple_barrier(bars, int(idx[j]), horizon,
+                                max(1e-5, best[0] * sig[j]),
+                                max(1e-5, best[1] * sig[j]),
+                                direction=d)
+            y_net_te[ii_loc] = 1.0 if (tb["ret"] * 1e4 - max(floor, hurdle[j])) > 0.0 else 0.0
         feats_tr = Z[tr][:, flow_cols + ta_cols]
         feats_all = Z[:, flow_cols + ta_cols]
-        # Inner chronological split avoids in-sample quantile optimism for fold_top.
+        # Inner chronological split refits ic_weights on tr[:inner_cut] only
+        # so fold_top has zero leak from tr[inner_cut:].
         inner_cut = max(60, int(tr.size * 0.7))
         if tr.size - inner_cut >= 30:
-            wc_in, bc_in = fit_platt(feats_tr[:inner_cut], y_net[:inner_cut], l2=6.0)
-            p_in_val = apply_platt(feats_tr[inner_cut:], wc_in, bc_in)
-            val_tradable = (sig[tr[inner_cut:]] * 1e4) >= (friction_mult * hurdle[tr[inner_cut:]])
+            tr_in = tr[:inner_cut]
+            val_in = tr[inner_cut:]
+            Z_in = zscore_train(X, tr_in)
+            fit_in = ic_weights(Z_in[tr_in], fwd[tr_in], prior, n_eff=tr_in.size)
+            after_in = Z_in @ fit_in["w"]
+            y_net_in = np.zeros(tr_in.size, dtype=float)
+            for ii_loc, j in enumerate(tr_in):
+                if after_in[j] == 0:
+                    continue
+                d_in = 1 if after_in[j] > 0 else -1
+                tb_in = triple_barrier(bars, int(idx[j]), horizon,
+                                       max(1e-5, best[0] * sig[j]),
+                                       max(1e-5, best[1] * sig[j]),
+                                       direction=d_in)
+                y_net_in[ii_loc] = 1.0 if (tb_in["ret"] * 1e4 - max(floor, hurdle[j])) > 0.0 else 0.0
+            wc_in, bc_in = fit_platt(Z_in[tr_in][:, flow_cols + ta_cols], y_net_in, l2=6.0)
+            p_in_val = apply_platt(Z_in[val_in][:, flow_cols + ta_cols], wc_in, bc_in)
+            val_tradable = (sig[val_in] * 1e4) >= (friction_mult * hurdle[val_in])
             fold_top = (float(np.quantile(p_in_val[val_tradable], 1.0 - gate_top))
                         if np.any(val_tradable) else 1.0)
         else:
@@ -867,6 +925,7 @@ def evaluate_deep(bars, horizon: int, tf: str = "TF1",
         oos["after"].extend(after[te].tolist())
         oos["p_net"].extend(p_net_all[te].tolist())
         oos["y"].extend((fwd[te] > 0).tolist())
+        oos["y_net"].extend(y_net_te.tolist())
         oos["fwd"].extend(fwd[te].tolist())
         oos["sig"].extend(sig[te].tolist())
         oos["hurdle"].extend(hurdle[te].tolist())
@@ -879,6 +938,7 @@ def evaluate_deep(bars, horizon: int, tf: str = "TF1",
 
     bf = np.asarray(oos["before"]); af = np.asarray(oos["after"])
     pn = np.asarray(oos["p_net"]); y = np.asarray(oos["y"], dtype=float)
+    y_net_oos = np.asarray(oos["y_net"], dtype=float)
     fw = np.asarray(oos["fwd"]); sg = np.asarray(oos["sig"])
     hu = np.asarray(oos["hurdle"]); ix = np.asarray(oos["idx"])
     kpt_arr = np.asarray(oos["kpt"], dtype=float)
@@ -887,17 +947,17 @@ def evaluate_deep(bars, horizon: int, tf: str = "TF1",
     up = y > 0.5
 
     def acc(s, mask=None):
-        mm = np.ones(y.size, bool) if mask is None else mask
+        mm = (np.ones(y.size, bool) if mask is None else mask) & (s != 0)
         return float(np.mean((s[mm] > 0) == up[mm])) if np.any(mm) else float("nan")
 
     def ev(s, mask=None, k_p=None, k_s=None):
-        mm = np.ones(y.size, bool) if mask is None else mask
+        mm = (np.ones(y.size, bool) if mask is None else mask) & (s != 0)
         ii = np.nonzero(mm)[0]
         if ii.size == 0:
             return float("nan")
         tot = 0.0
         for j in ii:
-            d = 1 if s[j] >= 0 else -1
+            d = 1 if s[j] > 0 else -1
             kp_j = float(k_p if k_p is not None else kpt_arr[j])
             ks_j = float(k_s if k_s is not None else ksl_arr[j])
             tb = triple_barrier(bars, int(ix[j]), horizon,
@@ -912,7 +972,7 @@ def evaluate_deep(bars, horizon: int, tf: str = "TF1",
     out = {
         "n": int(y.size), "tf": tf, "horizon_bars": horizon,
         "before": {"sign_acc": acc(bf), "ic": spearman(bf, fw),
-                   "ev_bp": ev(bf), "ev_sym": ev(bf, k_p=1.0, k_s=1.0)},
+                   "ev_bp": ev(bf, k_p=2.0, k_s=1.0), "ev_sym": ev(bf, k_p=1.0, k_s=1.0)},
         "after": {"sign_acc": acc(af), "ic": spearman(af, fw),
                   "ev_bp": ev(af), "ev_sym": ev(af, k_p=1.0, k_s=1.0)},
         "after_gated": {
@@ -923,8 +983,8 @@ def evaluate_deep(bars, horizon: int, tf: str = "TF1",
             "mean_hurdle": float(np.mean(hu[gate])) if gate.any() else None,
         },
         "calib": {
-            "net_win_rate": float(np.mean(((np.sign(af) * fw * 1e4) > hu))),
-            "p_net_brier": float(np.mean((pn - ((np.sign(af) * fw * 1e4) > hu)) ** 2)),
+            "net_win_rate": float(np.mean(y_net_oos)),
+            "p_net_brier": float(np.mean((pn - y_net_oos) ** 2)),
             "p_net_mean": float(np.mean(pn)),
             "base_rate_win": float(np.mean((np.sign(af) * fw) > 0)),
             "hurdle_mean": float(np.mean(hu)),
@@ -968,47 +1028,66 @@ CASCADE_GRID = [
 ]
 
 
-def _cascade_trades(bars, events, params, fees_bps: float) -> list[dict]:
-    """Settle fade-the-cascade events with taker execution."""
+def _cascade_trades(bars, events, params, fees_bps: float,
+                    slip_bps: float = 0.0,
+                    funding_bps_per_8h: float = 0.0) -> list[dict]:
+    """Settle fade-the-cascade events sequentially with non-overlap lock, taker fee, slip, and funding."""
     k, z_thr, tp_frac, sl_frac, hz = params
     out = []
     c = bars.c
-    for ev in events:
+    next_free_i = 0
+    fee = float(fees_bps) / 1e4
+    slip = float(slip_bps) / 1e4
+    fund_per_bar = (float(funding_bps_per_8h) / 1e4) / 480.0  # approx for 1m bars if caller passes 8h rate
+    if getattr(bars, "t", None) is not None and len(bars.t) >= 2:
+        dt_s = float(bars.t[1] - bars.t[0])
+        if dt_s > 1e5:
+            dt_s /= 1000.0
+        bars_per_8h = max(1.0, (8.0 * 3600.0) / max(dt_s, 1.0))
+        fund_per_bar = (float(funding_bps_per_8h) / 1e4) / bars_per_8h
+    for ev in sorted(events, key=lambda e: int(e["i"])):
         i = int(ev["i"])
         j = i + 1
-        if j >= len(c) - 1:
+        if j < next_free_i or j >= len(c) - 1:
             continue
-        entry = float(bars.o[j])
+        side = int(ev["side"])
+        raw_entry = float(bars.o[j])
+        entry = raw_entry * (1.0 + side * slip)
         move = abs(float(c[i] / c[i - k] - 1.0))
         if entry <= 0 or move <= 0:
             continue
-        side = int(ev["side"])
         tp_px = entry * (1 + side * tp_frac * move)
         sl_px = entry * (1 - side * sl_frac * move)
         end = min(j + hz, len(c) - 1)
-        fee = fees_bps / 1e4
         done = None
         for t in range(j, end + 1):
             if side > 0:
                 if bars.l[t] <= sl_px:
-                    done = ("sl", sl_px / entry - 1.0, t - j)
+                    ex = sl_px * (1.0 - slip)
+                    done = ("sl", ex / entry - 1.0, t - j, t)
                     break
                 if bars.h[t] >= tp_px:
-                    done = ("tp", tp_px / entry - 1.0, t - j)
+                    ex = tp_px * (1.0 - slip)
+                    done = ("tp", ex / entry - 1.0, t - j, t)
                     break
             else:
                 if bars.h[t] >= sl_px:
-                    done = ("sl", 1.0 - sl_px / entry, t - j)
+                    ex = sl_px * (1.0 + slip)
+                    done = ("sl", 1.0 - ex / entry, t - j, t)
                     break
                 if bars.l[t] <= tp_px:
-                    done = ("tp", 1.0 - tp_px / entry, t - j)
+                    ex = tp_px * (1.0 + slip)
+                    done = ("tp", 1.0 - ex / entry, t - j, t)
                     break
         if done is None:
-            g = (c[end] / entry - 1.0) * side
-            done = ("time", g, end - j)
+            ex = float(c[end]) * (1.0 - side * slip)
+            g = (ex / entry - 1.0) * side
+            done = ("time", g, end - j, end)
+        funding_cost = max(0, done[2]) * fund_per_bar
+        net = done[1] - fee - funding_cost
+        next_free_i = int(done[3]) + 1
         out.append({"taken": True, "i": j, "exit": done[0], "bars": done[2],
-                    "gross": done[1], "net": done[1] - fee,
-                    "r": done[1] - fee})
+                    "gross": done[1], "net": net, "r": net})
     return out
 
 

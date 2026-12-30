@@ -548,6 +548,7 @@ def test_display_systems_cross_keys_and_agents_readiness(tmp_path, monkeypatch):
     post-agent mutation (confidence/agent/double_check/…) is patched back
     into the display, and readiness exposes the agents key (overlay)."""
     monkeypatch.delenv("PREDICT_SKIP_AUTO_START", raising=False)
+    monkeypatch.setenv("P11_COMPUTE_ZERO_WEIGHT", "1")
     engine, _feed, _emitted = make_engine()
     run(_boot(engine))
     run(engine.on_grc(time.time()))  # full cycle: analysis → agents → snapshot

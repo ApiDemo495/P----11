@@ -17,7 +17,7 @@ simply never runs.  The overlay never replaces a vote — it annotates.
 
 Issue rules (directive §5 + §0 honesty):
     * consensus direction must agree with the signal's side;
-    * no veto → `may_issue` False (the prediction ships as WATCH);
+    * any veto → `may_issue` False (the prediction ships as WATCH);
     * Governor vetoes SHADOW cells and risk-throttled regimes — no
       capital on an unconfirmed cell, whatever the other three say.
 """
@@ -151,12 +151,16 @@ def lead_lag_vote(market: dict, symbol: str = "BTC") -> AgentVote:
     peer_prev = series[-2] if len(series) >= 2 else 0.0
 
     if symbol == "BTC":
-        # BTC is the leader: confirm own continuation with the crowd's
-        # agreement (peers following the same direction)
-        agree = 1.0 if (own_now >= 0) == (peer_now >= 0) else -1.0
-        raw = _clamp(agree * min(1.0, abs(own_now) * 200.0 + 0.3), -1, 1)
-        conf = 0.45 + 0.25 * (1.0 if agree > 0 else 0.0)
-        reason = f"leader continuation, peers {'confirm' if agree > 0 else 'diverge'}"
+        # BTC is the leader: follow sign(own_now), confirmed when peers agree.
+        # (Old code omitted sign(own_now), outputting +1.0 BUY on BTC+peer crashes.)
+        if abs(own_now) < 1e-7 or abs(peer_now) < 1e-7:
+            return AgentVote("lead_lag", 0.0, 0.15, "leader/peer tape flat — neutral")
+        own_sign = 1.0 if own_now > 0 else -1.0
+        same_dir = (own_now > 0) == (peer_now > 0)
+        mag = min(1.0, abs(own_now) * 200.0 + 0.3)
+        raw = _clamp(own_sign * mag * (1.0 if same_dir else 0.35), -1.0, 1.0)
+        conf = 0.70 if same_dir else 0.35
+        reason = f"leader {'UP' if own_sign > 0 else 'DN'}, peers {'confirm' if same_dir else 'diverge'}"
     else:
         # follower: leader's LAST return predicts our NEXT move
         lead = peer_prev
@@ -184,10 +188,9 @@ def contrarian_vote(emotion: dict | None) -> AgentVote:
     split = float(cerc_vec.get("crowd_smart_split") or 0.0)
     emos = emotion.get("emotions") or {}
 
-    # chase-fatigue / FOMO extremes: the more extended the crowd, the
-    # stronger the fade direction. `retail_herd` is signed in [-1, +1]
-    # (0 = neutral, never 0.5 — old 0.6*(0.5-retail)*2 injected +0.60 bias).
-    chase = float(emos.get(18) or 0.5) - 0.5     # + = crowd chasing up
+    # Preserve literal 0.0 reading (never coerce 0.0 -> 0.5 with `or`)
+    _raw_chase = emos.get(18)
+    chase = (0.5 if _raw_chase is None else float(_raw_chase)) - 0.5
     fomo = float(emos.get(20) or 0.0)            # event magnitude
     panic = float(emos.get(1) or 0.0)            # event magnitude
 
@@ -339,10 +342,13 @@ class AgentCommittee:
         else:
             total_w = 0.0
             consensus = 0.0
-        # Agreement over active (non-abstaining) voters so neutral 0.0 doesn't dilute
+        # Agreement over active (non-abstaining) voters; penalize low participation
+        # so 1 voting agent + 3 abstentions cannot report fake unanimity (1.0).
         if active_votes:
             spread = _mean([abs(v.direction - consensus) for v in active_votes])
-            agreement = _clamp(1.0 - spread, 0.0, 1.0)
+            base_agr = _clamp(1.0 - spread, 0.0, 1.0)
+            part_scale = 1.0 if len(active_votes) >= 2 else 0.5
+            agreement = _clamp(base_agr * part_scale, 0.0, 1.0)
         else:
             agreement = 0.0
 

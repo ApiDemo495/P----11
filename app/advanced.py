@@ -476,12 +476,14 @@ def pairs_vote(symbol: str, P: list[float],
     start, so levels never enter), and X is faded when its spread
     vs that basket stretches. BTC gets a pairs vote exactly like
     every other asset."""
+    if str(symbol).upper().startswith("PAXG"):
+        return {"vote": 0.0, "why": "PAXG gold excluded from crypto-beta pairs"}
     peers = []
     for s2, series in (others or {}).items():
         if s2 == symbol or not series or len(series) < 60:
             continue
         # Gold-linked PAXG is not a crypto beta peer for BTC/ETH/BNB/SOL
-        if symbol != "PAXG" and s2.upper().startswith("PAXG"):
+        if s2.upper().startswith("PAXG"):
             continue
         peers.append(series)
     if len(P) < 60 or not peers:
@@ -844,43 +846,26 @@ def advanced_block(symbol: str, tf: str, ctx, others: dict | None = None,
                    sig_weight: float = 0.15,
                    rmt: dict | None = None,
                    weight_scales: dict | None = None,
-                   minutes: int = 22) -> dict:
+                   minutes: int = 22,
+                   compute_all: bool = False,
+                   rqa_enabled: bool = False) -> dict:
     """Single engine entry point. Returns votes, soft gates and
-    sizing layers; every field safe to print in the UI/API."""
+    sizing layers; every field safe to print in the UI/API.
+
+    Zero-weighted modules in MODULE_WEIGHTS are skipped at runtime by default
+    (pass `compute_all=True` for diagnostics/research). `soft_gate` averages
+    ONLY active non-zero modules among (entropy, ou_hurst, bocpd).
+    """
     P = list(ctx.P or [])
     V = list(ctx.V or [])
     W = int(getattr(ctx, "W", 22) or 22)
     others = others or {}
-    # price-series modules run on the full tape (up to ~1500 bars of
-    # 1m history), not just the W+1 window slice — fracdiff/Hurst/OU
-    # on 23 bars would be numerology, and they say so ('thin') when
-    # the tape itself is short
     tape_cap = min(1440, max(400, int(minutes or 22) * 3))
     tape = list(full_closes or P)[-tape_cap:]
-    mods: dict[str, dict] = {}
-    mods["kalman"] = kalman_vote(tape, horizon=minutes)
-    mods["fracdiff"] = fracdiff_vote(tape, horizon=minutes)
-    mods["bocpd"] = bocpd_vote(tape)
-    mods["entropy"] = entropy_block(tape, horizon=minutes)
-    mods["ou_hurst"] = ou_hurst_block(tape, W)
-    mods["jumps"] = jumps_vote(tape)
-    mods["pairs_ou"] = pairs_vote(symbol, tape, others)
-    mods["wavelet"] = wavelet_vote(tape, horizon=minutes)
-    mods["signature"] = signature_vote(P, V)
-    rmt_res = 0.0
-    if rmt and rmt.get("residual_vote"):
-        rmt_res = float(rmt["residual_vote"].get(symbol, 0.0) or 0.0)
-    mods["rmt_residual"] = {"vote": round(rmt_res, 4)}
 
     weights = dict(MODULE_WEIGHTS)
     if float(sig_weight) > 0.15:
         weights["signature"] = min(float(sig_weight), 0.6)
-    # walk-forward SIGNED grade scales (engine supplies, per
-    # asset+TF from the adv_* rings): magnitude in [0.5, 1.5] by
-    # measured accuracy; NEGATIVE when the module's raw sign was
-    # anti-predictive there (acc < 50%) — it then votes flipped.
-    # Same rule for every module, asset and horizon; arming needs
-    # n>=40 graded samples (engine-side), before that scale is +1.
     for _k, _sc in (weight_scales or {}).items():
         if _k in weights:
             _s = max(-1.5, min(1.5, float(_sc)))
@@ -889,6 +874,31 @@ def advanced_block(symbol: str, tf: str, ctx, others: dict | None = None,
             weights[_k] = weights[_k] * _s
     if "signature" in weights and float(sig_weight) > 0.15:
         weights["signature"] = max(-0.6, min(0.6, float(weights["signature"])))
+
+    def _active(name: str) -> bool:
+        return compute_all or abs(float(weights.get(name, 0.0) or 0.0)) > 1e-12
+
+    def _skip() -> dict:
+        return {"vote": 0.0, "skipped": True, "reason": "zero_weight"}
+
+    mods: dict[str, dict] = {}
+    mods["kalman"] = kalman_vote(tape, horizon=minutes) if _active("kalman") else _skip()
+    mods["fracdiff"] = fracdiff_vote(tape, horizon=minutes) if _active("fracdiff") else _skip()
+    mods["bocpd"] = bocpd_vote(tape) if _active("bocpd") else _skip()
+    mods["entropy"] = entropy_block(tape, horizon=minutes) if _active("entropy") else _skip()
+    mods["ou_hurst"] = ou_hurst_block(tape, W) if _active("ou_hurst") else _skip()
+    mods["jumps"] = jumps_vote(tape) if _active("jumps") else _skip()
+    mods["pairs_ou"] = pairs_vote(symbol, tape, others) if _active("pairs_ou") else _skip()
+    mods["wavelet"] = wavelet_vote(tape, horizon=minutes) if _active("wavelet") else _skip()
+    mods["signature"] = signature_vote(P, V) if _active("signature") else _skip()
+    rmt_res = 0.0
+    if _active("rmt_residual"):
+        if rmt and rmt.get("residual_vote"):
+            rmt_res = float(rmt["residual_vote"].get(symbol, 0.0) or 0.0)
+        mods["rmt_residual"] = {"vote": round(rmt_res, 4)}
+    else:
+        mods["rmt_residual"] = _skip()
+
     num = den = 0.0
     signs: dict[str, int] = {}
     for name, blk in mods.items():
@@ -900,31 +910,9 @@ def advanced_block(symbol: str, tf: str, ctx, others: dict | None = None,
         signs[name] = _sign(v)
     vote = num / den if den else 0.0
 
-    # ── THE SOFT GATE WAS A CONSTANT CEILING (fixed 2026-11-26) ────────
-    # Three module "gates" were MULTIPLIED and then clamped at 0.45. A
-    # product of three numbers in [0,1] is almost always below 0.45 on real
-    # tape: measured live, 4 of 16 cells hit the floor exactly (0.450 with
-    # entropy 0.58-0.62 and ou_hurst 0.60, i.e. nothing extraordinary) and
-    # the rest sat at 0.57-0.62. So the "soft gate" published a −55 % to
-    # −38 % confidence haircut to every window, every asset, every horizon —
-    # justified by no measurement, and applied AFTER the confidence the
-    # user is shown had already cleared its floor. That is the same defect
-    # class as the RQA 0.75 (the very thing this module was fixed for), just
-    # wearing three module names.
-    #
-    # A product also triple-counts one phenomenon: entropy, Hurst and BOCPD
-    # all rise together when the tape gets unpredictable, so multiplying
-    # them pays for the same uncertainty three times.
-    #
-    # The gate is now what the docstring always claimed — a bounded SCALE,
-    # not a veto: the mean of the three module gates (one uncertainty
-    # penalty, not three) mapped onto [0.85, 1.0]. It can still say "this
-    # tape is harder than usual" (a 15 % confidence reduction, which is a
-    # real, defensible amount) but it cannot quietly halve every call.
-    # Every component still travels in `modules` so the panel shows the
-    # arithmetic, and `soft_gate_raw` is published beside the applied value.
-    _gates = [float(mods[n].get("gate", 1.0) or 1.0)
-              for n in ("entropy", "ou_hurst", "bocpd")]
+    # soft_gate considers ONLY active non-zero modules among (entropy, ou_hurst, bocpd)
+    _gate_names = [n for n in ("entropy", "ou_hurst", "bocpd") if _active(n)]
+    _gates = [float(mods[n].get("gate", 1.0) or 1.0) for n in _gate_names]
     gate_raw = math.prod(_gates) if _gates else 1.0
     gate_mean = (sum(_gates) / len(_gates)) if _gates else 1.0
     gate = 0.85 + 0.15 * max(0.0, min(1.0, gate_mean))
@@ -932,14 +920,14 @@ def advanced_block(symbol: str, tf: str, ctx, others: dict | None = None,
     full = full_closes or P
     har = har_rv(full)
     evt = evt_tail(full)
-    rqa = rqa_multiplier(tape)
+    rqa = (rqa_multiplier(tape) if (compute_all or rqa_enabled)
+           else {"mult": 1.0, "skipped": True, "reason": "zero_weight_skip"})
     size_mult = 1.0
     for blk in (har, evt):
         sm = blk.get("size_mult")
         if sm:
             size_mult *= float(sm)
     if rmt and rmt.get("mode_share"):
-        # market mode dominant => fake diversification => dampen
         size_mult *= max(0.6, 1.15 - float(rmt["mode_share"]))
     size_mult = max(0.25, min(1.0, size_mult))
 
@@ -949,9 +937,9 @@ def advanced_block(symbol: str, tf: str, ctx, others: dict | None = None,
         "modules": mods,
         "soft_gate": round(gate, 3),
         "soft_gate_raw": round(gate_raw, 3),
-        "soft_gate_rule": ("0.85 + 0.15 × mean(entropy, ou_hurst, bocpd "
-                           "gate) — one uncertainty penalty in [0.85, 1.0], "
-                           "not a triple product clamped at 0.45"),
+        "soft_gate_modules": _gate_names,
+        "soft_gate_rule": (f"0.85 + 0.15 × mean({', '.join(_gate_names) or 'none'} "
+                           "gate) — one uncertainty penalty over active non-zero modules only"),
         "rqa_mult": float(rqa.get("mult", 1.0)),
         "rqa_det": rqa.get("determinism"),
         "rqa_null": rqa.get("determinism_null"),

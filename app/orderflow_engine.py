@@ -154,19 +154,22 @@ def _bootstrap_rest_if_needed(sym: str, book_obj: Any | None = None) -> tuple[st
 
 
 def _load_lake_delta_bars(symbol: str, limit: int = 120) -> list[dict[str, Any]]:
-    """Load real taker_buy_base historical bars from lake.db (futures_um preferred, spot fallback)."""
+    """Load real taker_buy_base historical bars from lake.db (PAXG strictly spot; others futures_um preferred)."""
     bsym = _binance_sym(symbol)
     if not LAKE_DB.exists():
         return []
+    is_paxg = bsym.startswith("PAXG")
     con = sqlite3.connect(str(LAKE_DB))
     try:
-        rows = con.execute(
-            "SELECT open_time_ms, open, high, low, close, volume, taker_buy_base, trades "
-            "FROM bars WHERE symbol=? AND market='futures_um' AND interval='1h' "
-            "ORDER BY open_time_ms DESC LIMIT ?",
-            (bsym, limit),
-        ).fetchall()
-        mkt = "futures_um"
+        rows = []
+        mkt = "spot" if is_paxg else "futures_um"
+        if not is_paxg:
+            rows = con.execute(
+                "SELECT open_time_ms, open, high, low, close, volume, taker_buy_base, trades "
+                "FROM bars WHERE symbol=? AND market='futures_um' AND interval='1h' "
+                "ORDER BY open_time_ms DESC LIMIT ?",
+                (bsym, limit),
+            ).fetchall()
         if not rows:
             rows = con.execute(
                 "SELECT open_time_ms, open, high, low, close, volume, taker_buy_base, trades "

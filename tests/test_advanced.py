@@ -178,9 +178,9 @@ def test_horizon_changes_the_answer():
     P = _trend(300, 0.0009, 0.0005, seed=5)
     ctx = SimpleNamespace(P=P, V=P, W=22, p=P[-1])
     b22 = advanced_block("BTCUSDT", "tf1", ctx, full_closes=P,
-                         minutes=22)
+                         minutes=22, compute_all=True)
     b247 = advanced_block("BTCUSDT", "tf4", ctx, full_closes=P,
-                          minutes=247)
+                          minutes=247, compute_all=True)
     assert b22["modules"]["kalman"]["horizon"] == 22
     assert b247["modules"]["kalman"]["horizon"] == 247
     assert (b22["modules"]["entropy"].get("vote")

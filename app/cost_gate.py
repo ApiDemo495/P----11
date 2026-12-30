@@ -71,11 +71,12 @@ _BUCKETS = ((0, 90, "intraday"), (90, 720, "session"),
 # Out-of-fold gross expectancy per round trip, sequential book, taker fills.
 # n / t_stat are carried so the note can never overstate the evidence.
 #
-# PAXG's three rows were REMOVED with the asset on 2026-11-27. They are not
-# carried over to SOL by analogy: an unmeasured row that reports the same
-# numbers as a deleted asset would be a fabricated measurement. SOL therefore
-# falls to _UNMEASURED and the gate says "no out-of-fold measurement" for it,
-# which is the truth.
+# PAXGUSDT (spot-only, long-only, no funding, 20 bp RT taker / 15 bp w/ BNB)
+# is restored as an active asset with real 6y measurements from
+# `scripts/research_paxg_6y.py` (`PAXG_tsmom_30_60_LO`, blind OOS 2025-2026:
+# n=21, +43.36%, PF 3.28, DSR 0.523 — intentionally marked insufficient /
+# experimental because n<100 and DSR<0.95). SOL has no legacy per-bar row so
+# it honestly falls through to _UNMEASURED.
 MEASURED: dict[tuple[str, str], dict] = {
     ("BTC", "intraday"): {"gross_bp": 0.6, "n": 15664, "t_stat": 3.0,
                           "source": "ensemble 1m h=60, 5 folds"},
@@ -95,6 +96,8 @@ MEASURED: dict[tuple[str, str], dict] = {
                        "source": "cascade fade k15 z4, 5 folds"},
     ("BNB", "swing"): {"gross_bp": 1.3, "n": 196, "t_stat": 2.1,
                        "source": "cascade fade k15 z4, 5 folds"},
+    ("PAXG", "position"): {"gross_bp": 207.05, "n": 21, "t_stat": 1.8,
+                           "source": "PAXG_tsmom_30_60_LO spot 1h blind OOS 2025-26 (IS n=41 +67.9bp; DSR=0.523 experimental)"},
 }
 
 _UNMEASURED = {"gross_bp": 0.0, "n": 0, "t_stat": 0.0,
@@ -107,6 +110,19 @@ _UNMEASURED = {"gross_bp": 0.0, "n": 0, "t_stat": 0.0,
 # filled one bar later (adverse selection).  `status` is the verdict, not a
 # hope: "rejected" means it was tried and did not clear the fee.
 SLEEVES: dict[str, dict] = {
+    "paxg_tsmom_spot": {
+        "asset": "PAXG", "tf": "position", "status": "unproven",
+        "trigger": "spot 1h close > EMA50d, 30d ret > +1.5%, 60d ret > +2.0% (long-only)",
+        "execution": "spot_generic taker 20 bp RT (15 bp BNB) + 2 bp slip, no funding, "
+                     "SL max(2.5*ATR72, 1.5%), exit close < EMA50d",
+        "period": "2021-01-01 -> 2026-12-29 (IS 2021-24 | OOS 2025-26)", "n": 21,
+        "gross_bp": 207.05, "fee_bp": 22.0, "net_bp": 185.05,
+        "profit_factor": 3.28, "boot_t": 1.80, "folds": "OOS 2025-26",
+        "qualifies": False,
+        "note": "EXPERIMENTAL PAPER-ONLY: real 6y PAXG spot 1h OOS +43.36% (PF 3.28, DD -20.86% "
+                "vs B&H +35.51% / DD -38.55%), IS +18.47% (PF 1.67, n=41), full 6y $10->$16.98 "
+                "(vs B&H $20.76). DSR=0.523 (<0.95) and OOS n=21 (<30), not statistically conclusive.",
+    },
     "eth_catchup": {
         "asset": "ETH", "tf": "session", "status": "rejected",
         "trigger": "BTC 3h impulse >= 0.5σ while ETH has priced < 30 % of it",

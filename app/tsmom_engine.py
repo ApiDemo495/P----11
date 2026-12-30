@@ -57,7 +57,8 @@ def _coin_stats(con: sqlite3.Connection, sym: str, *, use_funding_guard: bool = 
         return None
 
     lr = np.diff(np.log(np.maximum(c[-721:], 1e-12)))
-    av = max(0.25, float(np.std(lr, ddof=1)) * math.sqrt(8760.0))
+    lr_fin = lr[np.isfinite(lr)]
+    av = max(0.25, float(np.std(lr_fin, ddof=1)) * math.sqrt(8760.0)) if lr_fin.size >= 24 else 0.50
 
     r7 = c0 / max(float(c[-169]), 1e-9) - 1.0
     r14 = c0 / max(float(c[-337]), 1e-9) - 1.0
@@ -211,6 +212,11 @@ def tsmom_portfolio_snapshot(
             "blind_oos_2025_2026_pf": 1.63,
             "ex2021_2022_2026_eq": 80.71,
             "green_years": "6/6 (2021:+209.5% 2022:+60.1% 2023:+80.4% 2024:+63.4% 2025:+32.8% 2026:+29.4%)",
+            "backtest_caveats": [
+                "9-coin 2026-survivor basket (survivorship bias back to 2021)",
+                "2025-2026 inspected across prior iterations; only forward paper (2026-12-30+) is untouched OOS",
+                "MDD -49.0% at 1.0x (-52.5% at 20 bp stress); $10/4 slots=$2.50 below Binance USD-M MIN_NOTIONAL",
+            ],
         },
         "items": items,
     }

@@ -116,6 +116,18 @@ class LocalPaperBook:
         side_u = str(side or "").upper()
         if side_u not in ("BUY", "SELL"):
             return {"ok": False, "error": "side must be BUY or SELL"}
+        sym_u = str(symbol or "").upper()
+        is_paxg = sym_u.startswith("PAXG")
+        if is_paxg and side_u == "SELL":
+            return {"ok": False, "error": "PAXG is spot_generic long-only (SELL opening rejected)"}
+        if is_paxg and fee_bps == DEFAULT_FEE_BPS:
+            from . import venue_profiles as _vp
+            _sp = _vp.builtin_presets()["spot_generic"]
+            _act = _vp.get_active_profile()
+            if _act.id == "spot_generic" and _act.bnb_discount_enabled:
+                _sp.bnb_discount_enabled = True
+            fee_bps = _sp.fee_rt_bps_only(maker=False) / 2.0
+            slip_bps = _sp.slippage_bps
         e, t, s = float(entry or 0), float(tp or 0), float(sl or 0)
         if e <= 0 or t <= 0 or s <= 0:
             return {"ok": False, "error": "entry/tp/sl must be > 0"}
@@ -201,8 +213,10 @@ class LocalPaperBook:
                         sell_qty = qty_left * frac
                         sell_not = notional_left * frac
                         open_fee_slice = fee_open_left * frac
-                        fee_close = sell_qty * lvl_f * (fee_bps / 10_000.0)
-                        gross = sign * (lvl_f - entry) * sell_qty
+                        # Partial TP uses resting-limit fill at rung level with adverse slip parity
+                        fill_lvl = lvl_f * (1.0 - sign * (slip_bps / 10_000.0))
+                        fee_close = sell_qty * fill_lvl * (fee_bps / 10_000.0)
+                        gross = sign * (fill_lvl - entry) * sell_qty
                         net = gross - open_fee_slice - fee_close
                         now = time.time()
                         acct = dict(self._conn.execute("SELECT * FROM account WHERE id=1").fetchone())
@@ -226,7 +240,7 @@ class LocalPaperBook:
                         self._conn.commit()
                         events.append({
                             "ok": True, "id": r["id"], "symbol": r["symbol"], "side": side,
-                            "exit_reason": f"TP{idx}_PARTIAL", "exit_price": round(lvl_f, 6),
+                            "exit_reason": f"TP{idx}_PARTIAL", "exit_price": round(fill_lvl, 6),
                             "pnl_usdt": round(net, 6),
                         })
                     # Refresh row slice values before checking SL / final TP
@@ -245,9 +259,19 @@ class LocalPaperBook:
                     reason = "TP"
                 elif (side == "BUY" and px <= sl) or (side == "SELL" and px >= sl):
                     reason = "BE" if be_armed else "SL"
+                sym_fee_bps = fee_bps
+                sym_slip_bps = slip_bps
+                if str(r["symbol"]).upper().startswith("PAXG") and fee_bps == DEFAULT_FEE_BPS:
+                    from . import venue_profiles as _vp
+                    _sp = _vp.builtin_presets()["spot_generic"]
+                    _act = _vp.get_active_profile()
+                    if _act.id == "spot_generic" and _act.bnb_discount_enabled:
+                        _sp.bnb_discount_enabled = True
+                    sym_fee_bps = _sp.fee_rt_bps_only(maker=False) / 2.0
+                    sym_slip_bps = _sp.slippage_bps
                 if reason:
                     events.append(self._close_locked(
-                        r, px, reason, fee_bps=fee_bps, slip_bps=slip_bps))
+                        r, px, reason, fee_bps=sym_fee_bps, slip_bps=sym_slip_bps))
         return events
 
     def close_position(self, pos_id: str, exit_price: float,
@@ -353,6 +377,8 @@ class LocalPaperBook:
         otype_u = str(order_type or "STOP").upper()
         if side_u not in ("BUY", "SELL"):
             return {"ok": False, "error": "side must be BUY or SELL"}
+        if str(symbol or "").upper().startswith("PAXG") and side_u == "SELL":
+            return {"ok": False, "error": "PAXG is spot_generic long-only (SELL trigger rejected)"}
         if otype_u not in ("STOP", "LIMIT"):
             return {"ok": False, "error": "order_type must be STOP or LIMIT"}
         trig, inv, s, t = float(trigger_price), float(invalidation_price), float(sl), float(tp)
@@ -419,6 +445,9 @@ class LocalPaperBook:
         """Evaluate armed triggers: cancel on invalidation/expiry, fill on touch (STOP taker) or strict penetration (LIMIT maker)."""
         from . import venue_profiles as vp
         prof = vp.get_active_profile()
+        spot_prof = vp.builtin_presets()["spot_generic"]
+        if prof.id == "spot_generic" and prof.bnb_discount_enabled:
+            spot_prof.bnb_discount_enabled = True
         now = float(now_ts if now_ts is not None else time.time())
         events: list[dict] = []
         with self._lock:
@@ -442,17 +471,18 @@ class LocalPaperBook:
                     self.cancel_trigger(tr["id"], reason="invalidated", now_ts=now)
                     events.append({"id": tr["id"], "symbol": sym, "event": "invalidated", "price": px})
                     continue
+                sym_prof = spot_prof if sym.startswith("PAXG") else prof
                 otype = str(tr["order_type"]).upper()
                 if otype == "LIMIT":
                     # Strict penetration required for post-only maker fills
                     hit = (px < trig) if side == "BUY" else (px > trig)
-                    fee_side = prof.fee_rt_bps_only(maker=True) / 2.0
+                    fee_side = sym_prof.fee_rt_bps_only(maker=True) / 2.0
                     slip_side = 0.0
                 else:
                     # STOP crosses spread into momentum -> ALWAYS taker + slippage
                     hit = (px >= trig) if side == "BUY" else (px <= trig)
-                    fee_side = prof.fee_rt_bps_only(maker=False) / 2.0
-                    slip_side = prof.slippage_bps
+                    fee_side = sym_prof.fee_rt_bps_only(maker=False) / 2.0
+                    slip_side = sym_prof.slippage_bps
                 if not hit:
                     continue
                 opened = self.open_position(

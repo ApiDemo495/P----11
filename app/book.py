@@ -45,15 +45,32 @@ class DepthBook:
         self._dbi: dict[str, deque] = {}
         self._dev: dict[str, deque] = {}
         self._lam: dict[str, deque] = {}
-        self.snap_count = 0                   # global snapshot counter
+        self._snap_count: dict[str, int] = {}
+        self.snap_count = 0                   # total across symbols (legacy telemetry)
+
+    @staticmethod
+    def _norm_ts(ts_ms: float | int | None, wall: float) -> float:
+        """Convert exchange ms/s timestamp into seconds on one consistent base."""
+        try:
+            raw = float(ts_ms or 0.0)
+        except (TypeError, ValueError):
+            raw = 0.0
+        if raw > 1e14:
+            ts_s = raw / 1e6
+        elif raw > 1e11:
+            ts_s = raw / 1000.0
+        else:
+            ts_s = raw
+        return ts_s if (ts_s > 0 and abs(ts_s - wall) <= 60.0) else wall
 
     # ------------------------------------------------------------- inputs
     def on_aggtrade(self, symbol: str, t_ms: int, qty: float,
                     seller_aggressor: bool) -> None:
         """seller_aggressor=True (aggTrade m=true) → the sell swept BIDS."""
+        wall = time.time()
+        now = self._norm_ts(t_ms, wall)
         buf = self._agg.setdefault(symbol, deque())
-        buf.append((time.time(), float(qty), bool(seller_aggressor)))
-        now = time.time()
+        buf.append((now, float(qty), bool(seller_aggressor)))
         while buf and now - buf[0][0] > self.BUF_TRIM_S:
             buf.popleft()
 
@@ -67,14 +84,11 @@ class DepthBook:
         if not cur_b or not cur_a:
             return
         wall = time.time()
-        ts_s = float(ts_ms) / 1000.0 if ts_ms and ts_ms > 1e11 else float(ts_ms or 0.0)
-        now = ts_s if (ts_s > 0 and abs(ts_s - wall) <= 60.0) else wall
+        now = self._norm_ts(ts_ms, wall)
         prev = self._prev.get(symbol)
         cbid_w = cask_w = 0.0
         if prev:
             pb, pa, pts = prev
-            # aggressive volume that legitimately consumed the book since
-            # the previous snapshot (aggTrade arrived in between)
             exec_buy = exec_sell = 0.0
             buf = self._agg.get(symbol) or deque()
             keep = deque()
@@ -88,15 +102,11 @@ class DepthBook:
                     exec_sell += q       # sell aggressor eats BIDS
                 else:
                     exec_buy += q        # buy aggressor eats ASKS
-                # consumed rows are dropped — only unconsumed future prints stay
             self._agg[symbol] = deque(
                 (ts, q, sa) for ts, q, sa in keep if ts > now - self.BUF_TRIM_S)
 
             def _lost(prev_d: dict, cur_d: dict, exec_vol: float,
                       desc: bool) -> float:
-                """depth reduction NOT explained by fills, restricted to
-                top-of-book (idx < 3) so deep-book flicker does not distort
-                cancel elasticity."""
                 order = sorted(prev_d, reverse=desc)[:3]
                 plain = weighted = 0.0
                 for idx, lvl in enumerate(order):
@@ -120,7 +130,6 @@ class DepthBook:
         ring.append((now, cbid_w, cask_w))
         while ring and now - ring[0][0] > self.WINDOW_S * 8:
             ring.popleft()
-        # formula rings (one sample per snapshot)
         d = self._dbi.setdefault(symbol, deque())
         dev = self._dev.setdefault(symbol, deque())
         lam_ring = self._lam.setdefault(symbol, deque())
@@ -134,8 +143,6 @@ class DepthBook:
                 pmicro = (bq * ask + aq * bid) / (bq + aq)
                 dev.append(round(2.0 * ((pmicro - bid) / (ask - bid) - 0.5),
                                  6))
-        # Λ over the trailing WINDOW (needs both sides to have measured
-        # something — a quiet book keeps its honest last value absent)
         w = now - self.WINDOW_S
         v_cbid = sum(c2 for ts, c2, _c in ring if ts >= w)
         v_cask = sum(c2 for ts, _c, c2 in ring if ts >= w)
@@ -145,6 +152,7 @@ class DepthBook:
         for rr in (d, dev, lam_ring, self._cancels[symbol]):
             while len(rr) > self.RING_MAX:
                 rr.popleft()
+        self._snap_count[symbol] = self._snap_count.get(symbol, 0) + 1
         self.snap_count += 1
 
     # ------------------------------------------------------------- status
@@ -156,6 +164,8 @@ class DepthBook:
                               "(needs <sym>@depth20@100ms)"}
         bids, asks = bk["bids"], bk["asks"]
         bid, ask = max(bids), min(asks)
+        mid = (ask + bid) / 2.0
+        ref_px = float(price) if (price and float(price) > 0) else mid
         bq, aq = sum(bids.values()), sum(asks.values())
         spread = max(ask - bid, 0.0)
         dbi = round((bq - aq) / (bq + aq), 6) if bq + aq else None
@@ -163,35 +173,35 @@ class DepthBook:
                   and ask > bid) else None
         dev = (round(2.0 * ((pmicro - bid) / (ask - bid) - 0.5), 6)
                if pmicro is not None and ask > bid else None)
-        spread_bps = (round(spread / mid * 1e4, 3)
-                      if (mid := (ask + bid) / 2) > 0 else None)
-        # walls: largest resting size each side (top visible20)
+        spread_bps = round(spread / mid * 1e4, 3) if mid > 0 else None
         wb = max(bids.items(), key=lambda kv: kv[1]) if bids else None
         wa = max(asks.items(), key=lambda kv: kv[1]) if asks else None
         wall_b = ({"price": wb[0], "qty": round(wb[1], 6),
-                   "bps": (round((price - wb[0]) / price * 1e4, 1)
-                           if price > 0 else None)}
+                   "bps": (round((ref_px - wb[0]) / ref_px * 1e4, 1)
+                           if ref_px > 0 else None)}
                   if wb else None)
         wall_a = ({"price": wa[0], "qty": round(wa[1], 6),
-                   "bps": (round((wa[0] - price) / price * 1e4, 1)
-                           if price > 0 else None)}
+                   "bps": (round((wa[0] - ref_px) / ref_px * 1e4, 1)
+                           if ref_px > 0 else None)}
                   if wa else None)
-        # Λ: current window sums
-        now = time.time()
-        w = now - self.WINDOW_S
+        # Filter cancel ring on the SAME clock base stored in bk["ts"]
+        ref_ts = float(bk["ts"])
+        w = ref_ts - self.WINDOW_S
         ring = self._cancels.get(symbol) or deque()
         v_cbid = sum(c2 for ts, c2, _c in ring if ts >= w)
         v_cask = sum(c2 for ts, _c, c2 in ring if ts >= w)
+        sym_snaps = self._snap_count.get(symbol, 0)
         lam = None
         lam_reason = ""
-        if self.snap_count < self.SNAP_MIN:
-            lam_reason = (f"needs {self.SNAP_MIN} book snapshots "
-                          f"(had {self.snap_count})")
+        if sym_snaps < self.SNAP_MIN:
+            lam_reason = (f"needs {self.SNAP_MIN} book snapshots for {symbol} "
+                          f"(had {sym_snaps})")
         elif v_cbid <= 1e-9 or v_cask <= 1e-9:
             lam_reason = ("quiet book — no balanced cancel flow "
                           "measured in the last second")
         else:
             lam = round(math.log((v_cask + 1e-9) / (v_cbid + 1e-9)), 4)
+        wall_now = time.time()
         return {
             "book": True,
             "dbi": dbi,
@@ -203,14 +213,18 @@ class DepthBook:
             "lambda": lam, "lambda_reason": lam_reason,
             "v_cancel_bid": round(v_cbid, 6),
             "v_cancel_ask": round(v_cask, 6),
-            "snapshots": self.snap_count,
-            "age_s": round(now - bk["ts"], 2),
+            "snapshots": sym_snaps,
+            "age_s": round(max(0.0, wall_now - ref_ts), 2),
         }
 
     # -------------------------------------------------- FormulaContext view
     def view(self, symbol: str) -> dict[str, Any]:
         """Lightweight rings for F32/F33/F35 + latest scalars."""
-        st = self.status(symbol, price=0.0)
+        bk = self._book.get(symbol)
+        mid = 0.0
+        if bk and bk.get("bids") and bk.get("asks"):
+            mid = (max(bk["bids"]) + min(bk["asks"])) / 2.0
+        st = self.status(symbol, price=mid)
         return {
             "dbi_ring": list(self._dbi.get(symbol) or ()),
             "dev_ring": list(self._dev.get(symbol) or ()),

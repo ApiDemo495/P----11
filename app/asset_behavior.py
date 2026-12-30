@@ -117,8 +117,7 @@ def nature(symbol: str, closes: list[float]) -> dict:
     else:
         factor = math.sqrt(NATURE_REF_VOL_BPS / long_vol)
     factor = max(NATURE_MIN, min(NATURE_MAX, factor))
-    character = ("calm" if factor > 1.02
-                 else "wild" if factor < 0.98 else "typical")
+    character = "wild" if factor < 0.98 else "typical"
     return {
         "factor": round(factor, 5),
         "factor_name": name,
@@ -130,9 +129,7 @@ def nature(symbol: str, closes: list[float]) -> dict:
         "note": (f"{name} {factor:.3f}× — {character} tape "
                  f"({long_vol:.1f} bp/bar vs {NATURE_REF_VOL_BPS:g} reference); "
                  + ("barriers widened and confidence damped"
-                    if factor < 0.98 else
-                    "barriers tightened and confidence lifted modestly"
-                    if factor > 1.02 else "no nature adjustment")),
+                    if factor < 0.98 else "no nature adjustment (damp-only clamp)")),
     }
 
 

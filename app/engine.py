@@ -924,17 +924,18 @@ class PredictionEngine:
     # ==================================================================
     async def start(self) -> None:
         self.cci.load()
-        # brain.md B-11: never block first prediction — load the cached
-        # connectome now or build it in the background (absent until then)
-        try:
-            # the connectome load is synchronous CPU work on a 202 MB
-            # npz — running it inline froze the event loop solid for
-            # the whole load (health/WS dead = proxy 502 on Codespaces)
-            import asyncio as _aio
-            _aio.get_running_loop().create_task(
-                _aio.to_thread(self.brains.fw.ensure))
-        except Exception:
-            log.exception("flywire ensure failed")
+        # brain.md B-11 / Audit A1: FlyWire connectome restore/load/download is
+        # gated behind explicit opt-in (P11_ENABLE_FLYWIRE=1) so cold boot stays
+        # fast and zero-weighted subsystems do not stall startup.
+        if os.environ.get("P11_ENABLE_FLYWIRE", "").strip().lower() in ("1", "true", "yes", "on"):
+            try:
+                import asyncio as _aio
+                _aio.get_running_loop().create_task(
+                    _aio.to_thread(self.brains.fw.ensure))
+            except Exception:
+                log.exception("flywire ensure failed")
+        else:
+            log.info("flywire disabled by default (set P11_ENABLE_FLYWIRE=1 to load/download)")
         # Section 10: learned weights/brain state resume from the JSON file
         self.learning.load_state(engine=self, brains=self.brains)
         try:
@@ -1287,126 +1288,159 @@ class PredictionEngine:
                         self.hist.tf_key(symbol, tf, "facc21"), 50
                     ).append(1.0 if pdir == _sign(move) else -1.0)
 
-        # 5) brains (4 instances per asset x timeframe) + emotions
+        # 5) brains + emotions — skip heavy runtime compute when live share is 0.0
+        _eff_sh = damp_shares(self.learning.subsystem_shares)
+        _force_zw = os.environ.get("P11_COMPUTE_ZERO_WEIGHT", "").strip().lower() in ("1", "true", "yes", "on")
+        _run_brain = _force_zw or float(_eff_sh.get("brain", 0.0) or 0.0) > 0.0
+        _run_emo = _force_zw or float(_eff_sh.get("emotion", 0.0) or 0.0) > 0.0
+        _run_phys = _force_zw or float(_eff_sh.get("physics", 0.0) or 0.0) > 0.0
+        _run_hf = _force_zw or float(_eff_sh.get("hf", 0.0) or 0.0) > 0.0
+        _run_tracer = _force_zw or float(_eff_sh.get("tracer", 0.0) or 0.0) > 0.0
+
         brain_res: dict[str, dict] = {}
         emotion_res: dict[str, dict] = {}
         for tf in TF_ORDER:
             tf_ctx = ctxs[tf]
             atr_tf = self._atr(tf_ctx)
-            affinity = {
-                fid: abs(raws[tf].get(fid, 0.0))
-                for fid in FORMULA_FUNCTIONS
-                if abs(raws[tf].get(fid, 0.0)) > 0.7
-            }
-            self.brains.set_influence(
-                symbol, tf, self.learning.brain_influence(symbol, tf)
-            )
-            _nd, _ns = self.news.brain_shock_inputs(symbol)
-            market["news_dopa"] = _nd
-            market["news_stress"] = _ns
-            brain_res[tf] = self.brains.evaluate(
-                symbol, tf, market, affinity, self._thing2(symbol, tf, tf_ctx, atr_tf, market),
-                advance=record, raws=raws[tf],
-            )
-            brain_res[tf]["news_shock"] = {"dopamine": _nd, "octopamine_stress": _ns}
-            # brain.md: remember the connectome's vote for fusion + RPE
-            self._fw_last_vote[(symbol, tf)] = float(
-                (brain_res[tf].get("flywire") or {}).get("vote") or 0.0)
-            if record:
-                # B1 valence learns from THIS pass' DB-1 pattern activations
-                self.brains._prev_pattern_act[(symbol, tf)] = \
-                    brain_res[tf]["instances"][0]["pattern_act"]
-            self.brain_weight_adj[(symbol, tf)] = brain_res[tf]["weight_adj"]
-            emotion_res[tf] = self.emotions.compute(
-                tf_ctx, market, brain_res[tf], news_agg, None,
-                # Arousal velocity is a REAL-feed signal only: under a
-                # simulated tape (or a failed-over feed) the "tick rate"
-                # is the harness's replay pace, not market activity —
-                # pass None so the channel stays vol-only (never a fake
-                # 0, never fabricated arousal from backtest speed).
-                tick_velocity=(self.feed.tick_velocity()
-                               if getattr(self.feed, "mode", None)
-                               == "binance" else None),
-            )
+            if _run_brain:
+                affinity = {
+                    fid: abs(raws[tf].get(fid, 0.0))
+                    for fid in FORMULA_FUNCTIONS
+                    if abs(raws[tf].get(fid, 0.0)) > 0.7
+                }
+                self.brains.set_influence(
+                    symbol, tf, self.learning.brain_influence(symbol, tf)
+                )
+                _nd, _ns = self.news.brain_shock_inputs(symbol)
+                market["news_dopa"] = _nd
+                market["news_stress"] = _ns
+                brain_res[tf] = self.brains.evaluate(
+                    symbol, tf, market, affinity, self._thing2(symbol, tf, tf_ctx, atr_tf, market),
+                    advance=record, raws=raws[tf],
+                )
+                brain_res[tf]["news_shock"] = {"dopamine": _nd, "octopamine_stress": _ns}
+                self._fw_last_vote[(symbol, tf)] = float(
+                    (brain_res[tf].get("flywire") or {}).get("vote") or 0.0)
+                if record and brain_res[tf].get("instances"):
+                    self.brains._prev_pattern_act[(symbol, tf)] = \
+                        brain_res[tf]["instances"][0]["pattern_act"]
+                self.brain_weight_adj[(symbol, tf)] = brain_res[tf]["weight_adj"]
+            else:
+                self._fw_last_vote[(symbol, tf)] = 0.0
+                brain_res[tf] = {
+                    "polarity": 0, "strength": 0.0, "agreement": 0.0,
+                    "consensus": 0.0, "backend": "skipped (zero_weight)",
+                    "flywire": {"state": "disabled", "vote": 0.0, "skipped": True},
+                    "instances": [], "hormones_avg": {}, "dominant": "neutral",
+                    "p_dominant": 0.0, "state_dist": {}, "state_confident": False,
+                    "experience": 0.5, "voters": 0, "abstained": [],
+                    "spread": 0.0, "agreement_count": 0, "votes": {},
+                    "weight_adj": {}, "weight_adj_reason": "zero_weight_skip",
+                    "skipped": True,
+                }
+                self.brain_weight_adj[(symbol, tf)] = {}
+            if _run_emo:
+                emotion_res[tf] = self.emotions.compute(
+                    tf_ctx, market, brain_res[tf], news_agg, None,
+                    tick_velocity=(self.feed.tick_velocity()
+                                   if getattr(self.feed, "mode", None)
+                                   == "binance" else None),
+                )
+            else:
+                emotion_res[tf] = {
+                    "available": False, "skipped": True, "reason": "zero_weight",
+                    "cerc": 0.0, "net_emotion": 0.0, "agreement": 0.0,
+                    "emotions": {}, "directions": {}, "rtp": 0.0, "tedr": 0.0,
+                    "lag_values": {}, "sample_n": 0, "model": "skipped (zero_weight)",
+                }
 
         # 6) Bgn synchronization of brain consensus + CERC across timeframes
-        brain_sync = BgnSynchronizer.adjust(
-            matrix, {tf: brain_res[tf]["consensus"] for tf in TF_ORDER}
-        )
-        cerc_sync = BgnSynchronizer.adjust(
-            matrix, {tf: emotion_res[tf]["cerc"] for tf in TF_ORDER}
-        )
+        brain_sync = (BgnSynchronizer.adjust(matrix, {tf: brain_res[tf]["consensus"] for tf in TF_ORDER})
+                      if _run_brain else {tf: 0.0 for tf in TF_ORDER})
+        cerc_sync = (BgnSynchronizer.adjust(matrix, {tf: emotion_res[tf]["cerc"] for tf in TF_ORDER})
+                     if _run_emo else {tf: 0.0 for tf in TF_ORDER})
 
-        # 7a) physics layer (P1..P21 + P22 UFP) and hedge/dark-pool layer
-        # (HF1..HF3) per timeframe.  Physics references the PRE-physics core
-        # CCI (P16 sign, P22 coupling correlation, P19 top-5 gauge check);
-        # HF3 needs this pass' brain consensus (retail_flow = -H_signal).
+        # 7a) physics layer (P1..P21 + P22 UFP), hedge (HF1..HF3), tracer — skip when share == 0.0
         phys_raw: dict[str, dict] = {}
         hedge_raw: dict[str, float] = {}
         tracer_raw: dict[str, float] = {}
         tracer_detail: dict = {}
 
         def _recompute(g: FormulaContext, only: set | None = None) -> dict[int, float]:
-            # P19 gauge recomputes: full formula pass on transformed prices,
-            # record=False so the GRC-cadence rings stay untouched.
-            # `only` lets P19 evaluate just its top-5 weighted ids (the
-            # measured compute_asset hotspot: 3 gauges × 44 formulas).
             return compute_all(g, record=False, only=only)
 
         _mandate_comps: dict = {}
         _mandate_dc: dict = {}
         for tf in TF_ORDER:
             drhe = adj[tf].get(20, 1.0)
-            # Hedge-Flow Tracer (id102): real-time cross-asset rotation
-            # effect — measured volume-share delta + relative return
-            from .tracer import hedge_flow_tracer
-            try:
-                tracer_raw[tf], tracer_detail = hedge_flow_tracer(
-                    self.feed, symbol)
-            except Exception:
-                tracer_raw[tf], tracer_detail = 0.0, {"reason": "tracer error"}
+            if _run_tracer:
+                from .tracer import hedge_flow_tracer
+                try:
+                    tracer_raw[tf], tracer_detail = hedge_flow_tracer(
+                        self.feed, symbol)
+                except Exception:
+                    tracer_raw[tf], tracer_detail = 0.0, {"reason": "tracer error"}
+            else:
+                tracer_raw[tf], tracer_detail = 0.0, {"skipped": True, "reason": "zero_weight"}
             self._tracer_last[(symbol, tf)] = tracer_raw[tf]
-            comp_core: dict[int, float] = {fid: adj[tf][fid] for fid in FORMULA_FUNCTIONS}
-            comp_core[BRAIN_COMPONENT_ID] = brain_sync[tf]
-            comp_core[EMOTION_COMPONENT_ID] = cerc_sync[tf]
-            comp_core[TRACER_COMPONENT_ID] = tracer_raw[tf]
-            w = self.cci.get_weights(symbol, tf)
-            wsum = sum(w.get(fid, 0.0) for fid in comp_core)
-            cci_ref = (
-                sum(w.get(fid, 0.0) * v for fid, v in comp_core.items()) / wsum
-                if wsum else 0.0
-            )
-            phys_raw[tf] = self.physics.evaluate(
-                symbol, tf, ctxs[tf], atr=self._atr(ctxs[tf]), raws=raws[tf],
-                cci_ref=cci_ref, long_closes=long_closes,
-                news_minutes=news_minutes, weights=w,
-                recompute=_recompute, hist=self.hist,
-                record=record, move=move,
-            )
-            ifr = hedgefund.institutional_flow(ctxs[tf])
-            dpad = hedgefund.dark_pool_flow(ctxs[tf])
-            smdi = hedgefund.smart_money_divergence(
-                ifr["value"], brain_res[tf]["consensus"]
-            )
-            hedge_raw[tf] = hedgefund.combined_signal(
-                ifr["value"], dpad["value"], smdi
-            )
-            # per-tf hedge detail kept for the display layer
-            phys_raw[tf]["hedge"] = {
-                "ifr": round(ifr["value"], 6),
-                "dpad": round(dpad["value"], 6),
-                "smdi": round(smdi, 6),
-                "events": ifr["events"],
-                "prints": dpad["prints"],
-                "combined": round(hedge_raw[tf], 6),
-                "tracer": round(tracer_raw.get(tf, 0.0), 6),
-                "tracer_detail": tracer_detail,
-            }
+            if _run_phys:
+                comp_core: dict[int, float] = {fid: adj[tf][fid] for fid in FORMULA_FUNCTIONS}
+                comp_core[BRAIN_COMPONENT_ID] = brain_sync[tf]
+                comp_core[EMOTION_COMPONENT_ID] = cerc_sync[tf]
+                comp_core[TRACER_COMPONENT_ID] = tracer_raw[tf]
+                w = self.cci.get_weights(symbol, tf)
+                wsum = sum(w.get(fid, 0.0) for fid in comp_core)
+                cci_ref = (
+                    sum(w.get(fid, 0.0) * v for fid, v in comp_core.items()) / wsum
+                    if wsum else 0.0
+                )
+                phys_raw[tf] = self.physics.evaluate(
+                    symbol, tf, ctxs[tf], atr=self._atr(ctxs[tf]), raws=raws[tf],
+                    cci_ref=cci_ref, long_closes=long_closes,
+                    news_minutes=news_minutes, weights=w,
+                    recompute=_recompute, hist=self.hist,
+                    record=record, move=move,
+                )
+            else:
+                phys_raw[tf] = {
+                    "skipped": True, "reason": "zero_weight",
+                    "values": {}, "details": {"p21": {"tau": 0.0}},
+                    "ufp": {"value": 0.0, "alpha": 0.0, "couplings": {}},
+                    "tme": 1.0, "wfcp": 1.0, "drpt": 0.0, "gspi": 0.0,
+                    "mechanisms": [], "estimators": {},
+                }
+            if _run_hf:
+                ifr = hedgefund.institutional_flow(ctxs[tf])
+                dpad = hedgefund.dark_pool_flow(ctxs[tf])
+                smdi = hedgefund.smart_money_divergence(
+                    ifr["value"], brain_res[tf]["consensus"]
+                )
+                hedge_raw[tf] = hedgefund.combined_signal(
+                    ifr["value"], dpad["value"], smdi
+                )
+                phys_raw[tf]["hedge"] = {
+                    "ifr": round(ifr["value"], 6),
+                    "dpad": round(dpad["value"], 6),
+                    "smdi": round(smdi, 6),
+                    "events": ifr["events"],
+                    "prints": dpad["prints"],
+                    "combined": round(hedge_raw[tf], 6),
+                    "tracer": round(tracer_raw.get(tf, 0.0), 6),
+                    "tracer_detail": tracer_detail,
+                }
+            else:
+                hedge_raw[tf] = 0.0
+                phys_raw[tf]["hedge"] = {
+                    "ifr": 0.0, "dpad": 0.0, "smdi": 0.0,
+                    "events": 0, "prints": 0, "combined": 0.0,
+                    "tracer": round(tracer_raw.get(tf, 0.0), 6),
+                    "tracer_detail": tracer_detail,
+                    "skipped": True, "reason": "zero_weight",
+                }
 
         # 7b) Bgn synchronization of the part-3 signals across timeframes
-        physics_sync = BgnSynchronizer.adjust(
-            matrix, {tf: phys_raw[tf]["ufp"]["value"] for tf in TF_ORDER}
-        )
+        physics_sync = (BgnSynchronizer.adjust(matrix, {tf: phys_raw[tf]["ufp"]["value"] for tf in TF_ORDER})
+                        if _run_phys else {tf: 0.0 for tf in TF_ORDER})
         hedge_sync = BgnSynchronizer.adjust(matrix, hedge_raw)
         news_sync = BgnSynchronizer.adjust(
             matrix, {tf: news_agg["value"] for tf in TF_ORDER}
@@ -2823,15 +2857,17 @@ class PredictionEngine:
                     self.hist.ring(
                         self.hist.tf_key(symbol, tf, "fspark30"), 100
                     ).append(pcv)
-                    # physics sparklines P1..P21 + P22 (UFP) + accuracies
-                    pvals = phys["values"]
-                    for pid in range(1, 22):
+                    # physics sparklines P1..P21 + P22 (UFP) + accuracies (skip when zero_weight)
+                    if not phys.get("skipped"):
+                        pvals = phys["values"]
+                        for pid in range(1, 22):
+                            if pid in pvals:
+                                self.hist.ring(
+                                    self.hist.tf_key(symbol, tf, f"pspark{pid}"), 100
+                                ).append(pvals[pid])
                         self.hist.ring(
-                            self.hist.tf_key(symbol, tf, f"pspark{pid}"), 100
-                        ).append(pvals[pid])
-                    self.hist.ring(
-                        self.hist.tf_key(symbol, tf, "pspark22"), 100
-                    ).append(phys["ufp"]["value"])
+                            self.hist.tf_key(symbol, tf, "pspark22"), 100
+                        ).append(phys["ufp"]["value"])
                     # Per-channel accuracy is graded in the reward phase above,
                     # against the PREVIOUS pass that preceded this realized move.
                     # This pass only updates the sparkline, not its own accuracy.
@@ -8209,6 +8245,11 @@ class PredictionEngine:
         Returns a small report so /api/health can show what was done.
         """
         out: dict[str, Any] = {"at": time.time()}
+        if os.environ.get("P11_ENABLE_FLYWIRE", "").strip().lower() not in ("1", "true", "yes", "on"):
+            fw_opt = getattr(getattr(self, "brains", None), "fw", None)
+            out["brain_state"] = getattr(fw_opt, "state", "absent") if fw_opt is not None else "absent"
+            out["action"] = "flywire-disabled-opt-in"
+            return out
         fw = getattr(getattr(self, "brains", None), "fw", None)
         if fw is not None:
             out["brain_state"] = fw.state
