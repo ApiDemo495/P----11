@@ -186,12 +186,12 @@ def compute_hedgefund_suite(
             buy_v = sum(v for r, v in zip([c_w[i] - o_w[i] for i in range(ww)], v_w) if r > 0)
             sel_v = sum(v for r, v in zip([c_w[i] - o_w[i] for i in range(ww)], v_w) if r < 0)
         imbal = (buy_v - sel_v) / max(buy_v + sel_v, 1e-9)
-        drift = math.log(c_w[-1] / max(c_w[0], 1e-12)) / max(sd * math.sqrt(ww), 1e-9)
+        drift = math.log(max(c_w[-1], 1e-12) / max(c_w[0], 1e-12)) / max(sd * math.sqrt(ww), 1e-9)
         return vwap, atr, imbal, drift, c_w, o_w, h_w, l_w, v_w
 
     # TF1 (40m) — Microstructure / Execution Sweeps (HF-T1B 6y winner: +0.0193 IS / +0.0107 OOS)
     vw1, atr1, imb1, dr1, c1, o1, h1, l1, v1 = _window_stats(40)
-    kyle_num = sum(abs(math.log(c1[i] / max(c1[i - 1], 1e-12))) for i in range(1, len(c1)))
+    kyle_num = sum(abs(math.log(max(c1[i], 1e-12) / max(c1[i - 1], 1e-12))) for i in range(1, len(c1)))
     kyle_den = max(sum(v1[i] * c1[i] for i in range(1, len(c1))), 1.0)
     kyle_dir = math.tanh(dr1 * 0.7) * min(1.0, (kyle_num / kyle_den) * 1e7)
     sweep_up = sum(1 for i in range(len(c1)) if v1[i] > 2.2 * avg_v and c1[i] > o1[i])
@@ -210,7 +210,7 @@ def compute_hedgefund_suite(
     hh2, ll2 = max(h2), min(l2)
     donch_pos = 2.0 * ((c2[-1] - ll2) / max(hh2 - ll2, 1e-12)) - 1.0
     lb_t = min(336, n - 1)
-    tsmom_r = math.log(C[-1] / max(C[-lb_t - 1], 1e-12)) if lb_t >= 1 else 0.0
+    tsmom_r = math.log(max(C[-1], 1e-12) / max(C[-lb_t - 1], 1e-12)) if lb_t >= 1 else 0.0
     tsmom_vol = math.tanh(tsmom_r / max(sd * math.sqrt(lb_t), 1e-6))
     # True taker-delta z-flow (uses real taker_buy_base when supplied)
     d_flow_series = [(2.0 * TB[i] - V[i]) for i in range(max(0, n - 60), n)] if (has_tb and TB is not None) else [

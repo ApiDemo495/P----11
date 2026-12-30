@@ -63,7 +63,14 @@ def _venue_fee_bps(asset: str = "BTC") -> float:
             if act.id == "spot_generic" and act.bnb_discount_enabled:
                 sp.bnb_discount_enabled = True
             return float(sp.effective_taker_rt_bps())
-        return float(act.effective_taker_rt_bps())
+        base_rt = float(act.effective_taker_rt_bps())
+        try:
+            from backtest.data import SLIPPAGE_BPS as _SLIP
+            asset_slip = float(_SLIP.get(sym, act.slippage_bps))
+            extra_slip = max(0.0, asset_slip - float(act.slippage_bps))
+            return base_rt + 2.0 * extra_slip
+        except Exception:                               # noqa: BLE001
+            return base_rt
     except Exception:                                   # noqa: BLE001
         try:
             from backtest.data import venue_rt

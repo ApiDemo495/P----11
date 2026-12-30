@@ -394,3 +394,27 @@ def test_phase5_tsmom_honesty_metadata_and_capital_table(tmp_path):
     assert equities == [10, 100, 250, 500]
     assert snap["capital_table"][0]["mode"] == "PAPER_ONLY"
     assert snap["capital_table"][-1]["mode"] == "FULL_BASKET_LIVE"
+
+
+def test_math_log_guards_and_paxg_venue_parity():
+    import math
+    from app import cost_gate, emotion_v2, hedgefund
+    from backtest.data import ROUND_TRIP_BPS
+
+    assert ROUND_TRIP_BPS["PAXG"] == 22.0
+    assert cost_gate.sleeve_gate("paxg_tsmom_spot")["fee_bp"] == 22.0
+
+    # Zero prices must never raise math domain errors
+    n = 60
+    c = [0.0 if i == n - 1 else 100.0 + i * 0.1 for i in range(n)]
+    ev = emotion_v2.compute_emotion_v2(
+        symbol="BTC", tf="tf1", opens=c, highs=[x + 1.0 for x in c],
+        lows=[max(0.0, x - 1.0) for x in c], closes=c, volumes=[10.0] * n,
+        news_state={"niv": 0.4, "n_real": 3},
+    )
+    assert all(f["value"] is None or math.isfinite(f["value"]) for f in ev["formulas"])
+    hf = hedgefund.compute_hedgefund_suite(
+        symbol="BTC", opens=c, highs=[x + 1.0 for x in c],
+        lows=[max(0.0, x - 1.0) for x in c], closes=c, volumes=[10.0] * n,
+    )
+    assert all(f["value"] is None or math.isfinite(f["value"]) for f in hf["formulas"])

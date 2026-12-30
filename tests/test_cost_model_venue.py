@@ -57,8 +57,8 @@ def test_binance_futures_rt_is_10_bps_before_slippage():
 
 def test_round_trip_equals_fee_plus_measured_slippage():
     from backtest.data import ROUND_TRIP_BPS, SLIPPAGE_BPS, VENUE_RT_BPS
-    fee = VENUE_RT_BPS["binance_fut"]
     for sym, slip in SLIPPAGE_BPS.items():
+        fee = VENUE_RT_BPS["binance_spot"] if sym.startswith("PAXG") else VENUE_RT_BPS["binance_fut"]
         assert ROUND_TRIP_BPS[sym] == pytest.approx(fee + 2.0 * slip), sym
 
 

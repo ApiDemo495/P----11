@@ -66,24 +66,29 @@ DEFAULT_VENUE = "binance_fut"
 # per-side slippage beyond the fee, measured from the tape (bps of entry).
 # SOL 2.0: top-5 CEX perp, deep book — same band as BNB. PAXG's 5.0 row went
 # with PAXG (it was the thinnest book in the set).
-SLIPPAGE_BPS = {"BTC": 1.0, "ETH": 1.0, "BNB": 2.0, "SOL": 2.0, "PAXG": 5.0}
+SLIPPAGE_BPS = {"BTC": 1.0, "ETH": 1.0, "BNB": 2.0, "SOL": 2.0, "PAXG": 1.0}
 
 
 def venue_rt(symbol: str) -> float:
     """Full round trip for this asset on the configured venue, in bps.
 
-    An unrecognised symbol gets the MOST expensive measured slippage, not
-    the cheapest: a cost model may fail safe (over-charge) but must never
-    fail flattering.  (It previously inherited a 2 bps default and so
-    priced an unknown asset BELOW BTC.)
+    PAXG is strictly routed to `binance_spot` (20 bp RT taker + 1 bp/side
+    slippage = 22.0 bp RT, matching `app/venue_profiles.py` `spot_generic`)
+    — never `binance_fut`. An unrecognised symbol gets the MOST expensive
+    measured slippage, not the cheapest: fail safe, never flattering.
     """
+    sym = str(symbol).upper()
+    if sym.startswith("PAXG"):
+        return float(VENUE_RT_BPS["binance_spot"]) + 2.0 * float(SLIPPAGE_BPS["PAXG"])
     name = os.environ.get("VENUE") or DEFAULT_VENUE
     if os.environ.get("PENNY_VENUE") == "1":
         name = "lighter"
     rt = float(VENUE_RT_BPS.get(name, VENUE_RT_BPS[DEFAULT_VENUE]))
-    slip = SLIPPAGE_BPS.get(str(symbol).upper())
+    slip = SLIPPAGE_BPS.get(sym)
     if slip is None:
-        slip = max(SLIPPAGE_BPS.values())
+        max_slip = max(SLIPPAGE_BPS.values())
+        return max(rt + 2.0 * float(max_slip),
+                   float(VENUE_RT_BPS["binance_spot"]) + 2.0 * float(SLIPPAGE_BPS["PAXG"]))
     return rt + 2.0 * float(slip)
 
 

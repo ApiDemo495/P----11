@@ -339,7 +339,8 @@ def compute_emotion_v2(
     niv_val = _finite((news_state or {}).get("niv")) if (news_state and not news_syn and n_real > 0) else None
     news_div = None
     if niv_val is not None:
-        px_dir = math.tanh(math.log(cs[-1] / cs[-min(6, len(cs))]) / 0.015)
+        _c_now, _c_prev = cs[-1], cs[-min(6, len(cs))]
+        px_dir = math.tanh(math.log(_c_now / _c_prev) / 0.015) if (_c_now > 0 and _c_prev > 0) else 0.0
         news_div = _clamp(abs(niv_val - px_dir) / 2.0, 0.0, 1.0)
     # EF26 Rolling range position
     range_pos = _clamp((cs_w[-1] - lo_w) / rng_w, 0.0, 1.0)
