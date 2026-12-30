@@ -29,7 +29,7 @@ jobs:
           if [ -f static/orderflow_ui.js ]; then node --check static/orderflow_ui.js; fi
       - name: Core fast pytest suite
         run: |
-          pytest -q \
+          python -m pytest -q \
             tests/test_p0_audit_fixes.py \
             tests/test_paxg_spot_sleeve.py \
             tests/test_advanced.py \
