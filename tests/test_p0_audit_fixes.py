@@ -353,10 +353,35 @@ def test_boot_data_and_brain_download_fixes(tmp_path, monkeypatch):
     assert any("endTime=" in u for u in calls)
 
 
-def test_phase5_tsmom_honesty_metadata_and_capital_table():
+def test_phase5_tsmom_honesty_metadata_and_capital_table(tmp_path):
+    import sqlite3
     from app import tsmom_engine
 
-    snap = tsmom_engine.tsmom_portfolio_snapshot(equity_usdt=10.0)
+    db = tmp_path / "lake.db"
+    con = sqlite3.connect(str(db))
+    con.execute(
+        "CREATE TABLE bars (symbol TEXT, market TEXT, interval TEXT, open_time_ms INTEGER, "
+        "close REAL, volume REAL, taker_buy_base REAL)"
+    )
+    con.execute(
+        "CREATE TABLE funding (symbol TEXT, market TEXT, open_time_ms INTEGER, funding_rate REAL)"
+    )
+    t0 = 1_700_000_000_000
+    con.executemany(
+        "INSERT INTO bars VALUES (?,?,?,?,?,?,?)",
+        [("BTCUSDT", "futures_um", "1h", t0 + i * 3_600_000, 50_000.0 + i * 5.0, 100.0, 55.0)
+         for i in range(1460)],
+    )
+    con.executemany(
+        "INSERT INTO funding VALUES (?,?,?,?)",
+        [("BTCUSDT", "futures_um", t0 + i * 28_800_000, 0.0001) for i in range(25)],
+    )
+    con.commit()
+    con.close()
+
+    snap = tsmom_engine.tsmom_portfolio_snapshot(
+        lake_db=db, basket_db=tmp_path / "missing_basket.db", equity_usdt=10.0
+    )
     assert snap["ok"] is True
     v6 = snap["verified_6y"]
     assert "survivor" in v6["survivorship_warning"].lower()
