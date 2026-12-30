@@ -517,7 +517,10 @@ def _evaluate_paxg_spot(
             **base_meta,
             "state": "WAIT",
             "price": round(px_fb, 4) if px_fb > 0 else None,
-            "reason": f"insufficient spot 1h PAXGUSDT history ({len(rows)}/1500 bars for 60d TSMOM + EMA50d)",
+            "reason": (
+                f"insufficient spot 1h PAXGUSDT history ({len(rows)}/1500 bars for 60d TSMOM + EMA50d) "
+                f"| spot {spot_prof.fee_rt_bps_only(maker=False):.0f} bp RT, no funding | {stats['status_badge']}"
+            ),
             "eligibility": vp.asset_eligibility(spot_prof, "PAXG", px_fb or 3000.0, equity_usdt=equity_usdt, risk_pct=risk_pct),
         }
     b = np.array([[x if x is not None else 0.0 for x in r] for r in rows], dtype=float)
