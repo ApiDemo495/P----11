@@ -225,6 +225,68 @@ def _withheld_reason(src: str, res: dict) -> str:
     }.get(src, "not present in the payload the engine built")
 
 
+def _has_live_news(nw: Any, now: float | None = None) -> bool:
+    """True only when news payload carries live, non-expired, scored data."""
+    if not isinstance(nw, dict) or not nw:
+        return False
+    if nw.get("expired") is True:
+        return False
+    now_ts = time.time() if now is None else float(now)
+    items = nw.get("items")
+    if isinstance(items, (list, tuple)) and len(items) > 0:
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            if it.get("expired") is True or it.get("demo") or it.get("simulated"):
+                continue
+            exp = it.get("expires_at")
+            if exp is not None:
+                try:
+                    if float(exp) <= now_ts:
+                        continue
+                except (TypeError, ValueError):
+                    continue
+            for k in ("score", "sentiment", "impact", "niv"):
+                val = it.get(k)
+                if val is not None:
+                    try:
+                        if math.isfinite(float(val)):
+                            return True
+                    except (TypeError, ValueError):
+                        pass
+        return False
+    counts = nw.get("counts") if isinstance(nw.get("counts"), dict) else {}
+    live_n = nw.get("live_items")
+    if live_n is None:
+        live_n = counts.get("live_items")
+    try:
+        if live_n is not None and int(live_n) > 0:
+            return True
+    except (TypeError, ValueError):
+        pass
+    cnt = nw.get("count")
+    try:
+        if cnt is not None and int(cnt) > 0 and (
+                nw.get("value") is not None or nw.get("niv") is not None):
+            return True
+    except (TypeError, ValueError):
+        pass
+    # Explicit zero count/live_items must never be masked by a stale summary field.
+    if (live_n is not None and int(live_n or 0) <= 0) or (
+            cnt is not None and int(cnt or 0) <= 0):
+        return False
+    for k in ("value", "niv"):
+        v = nw.get(k)
+        if v is not None:
+            try:
+                fv = float(v)
+                if math.isfinite(fv) and abs(fv) > 0.0:
+                    return True
+            except (TypeError, ValueError):
+                pass
+    return False
+
+
 def _working_memory(store: dict, res: dict) -> dict:
     """What entered the reasoning this window, and what was withheld."""
     present, withheld = [], []
@@ -244,11 +306,7 @@ def _working_memory(store: dict, res: dict) -> dict:
         "physics": bool(isinstance((store.get("physics") or {}).get(res.get("_tf") or ""), dict)
                         and (store.get("physics") or {}).get(res.get("_tf") or "")),
         "emotion": bool(isinstance(em, dict) and em and em.get("available", True) is not False),
-        "news": bool((lambda nw: isinstance(nw, dict) and (
-            int(nw.get("live_items") or (nw.get("counts") or {}).get("live_items") or 0) > 0
-            or len(nw.get("items") or ()) > 0
-            or (nw.get("value") is not None and abs(float(nw.get("value") or 0.0)) > 0)
-        ))(store.get("news"))),
+        "news": _has_live_news(store.get("news")),
         "hedge": bool(
             (store.get("hedge") or {}).get(res.get("_tf") or "")
             or res.get("hedge") is not None
@@ -718,23 +776,30 @@ def guard_narration(text: str, payload: dict) -> dict:
     """Reject a narration that disagrees with the structured trace.
 
     Deterministic, not another model: every number the narrator prints must
-    appear in the trace, and an abstention must be mentioned. A narrator that
-    invents a figure is worse than no narrator.
+    appear in the trace (normalizing comma-formatted prices like 48,500),
+    and an abstention must be affirmatively mentioned (never negated).
     """
+    _num_re = r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?"
+    def _nums(s: str) -> set[str]:
+        return {m.replace(",", "") for m in re.findall(_num_re, s or "")}
+
     allowed: set[str] = set()
     for s in payload.get("steps") or []:
-        allowed.update(re.findall(r"-?\d+\.?\d*", str(s.get("detail") or "")))
-        allowed.update(re.findall(r"-?\d+\.?\d*", str(s.get("title") or "")))
+        allowed.update(_nums(str(s.get("detail") or "")))
+        allowed.update(_nums(str(s.get("title") or "")))
     for a in payload.get("assumptions") or []:
-        allowed.update(re.findall(r"-?\d+\.?\d*", str(a.get("evidence") or "")))
-    allowed.update(re.findall(r"-?\d+\.?\d*",
-                              str(payload.get("counterfactual") or "")))
-    used = re.findall(r"-?\d+\.?\d*", text or "")
-    stray = sorted({u for u in used if u not in allowed})
+        allowed.update(_nums(str(a.get("evidence") or "")))
+    allowed.update(_nums(str(payload.get("counterfactual") or "")))
+    used = _nums(text or "")
+    # Ignore trivial single-digit prose enumerations (e.g. "1." / "2 checks")
+    stray = sorted({u for u in used if u not in allowed and not (len(u) == 1 and u.isdigit())})
     abst = (payload.get("abstain") or {}).get("abstain")
-    missing = bool(abst) and "abstain" not in (text or "").lower()
+    low = (text or "").lower()
+    negated = bool(re.search(r"\b(?:not|never|no|without)\s+abstain(?:ing|s|ed)?\b", low))
+    has_abstain = bool(re.search(r"\babstain(?:ing|s|ed)?\b", low)) and not negated
+    missing = bool(abst) and not has_abstain
     ok = not stray and not missing
     return {"ok": ok, "stray_numbers": stray[:8], "missing_abstain": missing,
             "why": ("narration matches the trace" if ok else
-                    "narration invents figures or hides the abstention - the "
+                    "narration invents figures or hides/negates the abstention - the "
                     "structured trace is authoritative")}

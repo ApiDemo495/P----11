@@ -116,7 +116,10 @@ def test_futures_ls_baseline_prevents_artificial_saturation():
     assert abs(ef_map["EF13"]) < 0.25
     hf = compute_hedgefund_suite(symbol="BTC", opens=o, highs=h, lows=l, closes=c, volumes=v, futures_metrics=fut)
     hf_map = {f["id"]: f["value"] for f in hf["formulas"]}
-    assert abs(hf_map["HF-T3C"]) < 0.25
+    # HF-T3C was upgraded in the 6y audit to an extreme-only (>35% APR) Funding
+    # Crowding Guard: on uncrowded tape it emits mild trend-aligned drift (<= 0.5),
+    # never saturated fade; EF12/EF13/HF-T4C check the L/S baseline directly.
+    assert abs(hf_map["HF-T3C"]) <= 0.5
     assert abs(hf_map["HF-T4C"]) < 0.25
 
 

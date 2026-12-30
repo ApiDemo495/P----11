@@ -263,12 +263,87 @@ async def _boot() -> None:
     try:
         await feed.start()
         await engine.start()
+        _spawn_fast_lake_topup()
         _spawn_history_seed()
         _spawn_agent_autostart()
         await clock.start()
         log.info("application booted (feed=%s)", feed.mode)
     except Exception:
         log.exception("background boot failed — shell stays up")
+
+
+def _spawn_fast_lake_topup() -> None:
+    """Immediately ensure >=1,450 real 1h bars in both lake.db (incl. PAXG)
+    and research_basket.db so fresh Codespaces unlock Trigger Engine (>=550)
+    and TSMOM Top-4 (>=1,445) in seconds instead of waiting for warm-history."""
+    import os as _os
+    import threading as _th
+    from pathlib import Path as _Path
+
+    def _run_topup() -> None:
+        if (_os.environ.get("PYTEST_CURRENT_TEST")
+                or _os.environ.get("P11_NO_AUTO_INGEST") == "1"):
+            return
+        try:
+            from . import data_lake as _dl
+            from .tsmom_engine import BASKET9, BASKET_DB_DEFAULT
+
+            now_ms = time.time() * 1000.0
+            # 1) Core lake.db (BTC/ETH/BNB/SOL futures_um 1h + PAXG spot 1h)
+            _c = _dl.connect()
+            try:
+                fut_min = min(
+                    (_c.execute(
+                        "SELECT COUNT(*) FROM bars WHERE symbol=? AND market='futures_um' AND interval='1h'",
+                        (s,),
+                    ).fetchone()[0] for s in ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT")),
+                    default=0,
+                )
+                paxg_n = _c.execute(
+                    "SELECT COUNT(*) FROM bars WHERE symbol='PAXGUSDT' AND market='spot' AND interval='1h'"
+                ).fetchone()[0]
+                fut_max_ms = _c.execute(
+                    "SELECT MAX(open_time_ms) FROM bars WHERE market='futures_um' AND interval='1h'"
+                ).fetchone()[0] or 0
+                stale_fut = (now_ms - float(fut_max_ms)) > 6 * 3600 * 1000.0
+            finally:
+                _c.close()
+            if fut_min < 1450 or paxg_n < 1450 or stale_fut:
+                top = _dl.top_up_recent_lake(hours=1500)
+                log.info("fast boot lake top-up: bars=%s funding=%s metrics=%s errors=%d",
+                         top.get("bars_written", 0), top.get("funding_written", 0),
+                         top.get("metrics_written", 0), len(top.get("errors") or []))
+
+            # 2) Research basket (XRP/DOGE/ADA/AVAX/LINK futures_um 1h for TSMOM Top-4)
+            b_syms = tuple(s for s in BASKET9 if s not in ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT"))
+            b_path = _Path(BASKET_DB_DEFAULT)
+            need_b = not b_path.exists()
+            if not need_b:
+                _bc = _dl.connect(path=str(b_path))
+                try:
+                    b_min = min(
+                        (_bc.execute(
+                            "SELECT COUNT(*) FROM bars WHERE symbol=? AND market='futures_um' AND interval='1h'",
+                            (s,),
+                        ).fetchone()[0] for s in b_syms),
+                        default=0,
+                    )
+                    b_max_ms = _bc.execute(
+                        "SELECT MAX(open_time_ms) FROM bars WHERE market='futures_um' AND interval='1h'"
+                    ).fetchone()[0] or 0
+                    need_b = b_min < 1450 or (now_ms - float(b_max_ms)) > 6 * 3600 * 1000.0
+                finally:
+                    _bc.close()
+            if need_b:
+                btop = _dl.top_up_recent_lake(
+                    hours=1500, symbols=b_syms, db_path=str(b_path), include_spot=False)
+                log.info("fast boot basket top-up: bars=%s funding=%s errors=%d",
+                         btop.get("bars_written", 0), btop.get("funding_written", 0),
+                         len(btop.get("errors") or []))
+        except Exception:
+            log.exception("fast boot lake top-up failed")
+
+    _th.Thread(target=_run_topup, name="fast-lake-topup", daemon=True).start()
 
 
 def _spawn_agent_autostart() -> None:
@@ -410,8 +485,8 @@ def _spawn_history_seed() -> None:
                         _stale_fut = (time.time() * 1000.0 - float(_fut_max_ms)) > 6 * 3600 * 1000.0
                     finally:
                         _c.close()
-                    if _fut_min < 550 or _stale_fut:
-                        _top = _dl.top_up_recent_lake(hours=760)
+                    if _fut_min < 1450 or _stale_fut:
+                        _top = _dl.top_up_recent_lake(hours=1500)
                         log.info("fast lake top-up: bars=%s funding=%s metrics=%s errors=%d",
                                  _top.get("bars_written", 0), _top.get("funding_written", 0),
                                  _top.get("metrics_written", 0), len(_top.get("errors") or []))
@@ -427,7 +502,7 @@ def _spawn_history_seed() -> None:
                                  _os.path.join(_os.path.dirname(_os.path.dirname(
                                      _os.path.abspath(__file__))),
                                      "scripts", "ingest_massive_history.py"),
-                                 "--profile", "standard", "--days", "35"],
+                                 "--profile", "standard", "--days", "65"],
                                 capture_output=True, text=True, timeout=1800,
                                 check=False)
                             _ingest_job["last"] = {

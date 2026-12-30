@@ -128,7 +128,7 @@ def vol_scaled(sigma_bps: float | None, tf: str = "TF1",
     # Preserve the measured stop. The target is derived from that same
     # distance; a friction shortfall makes the geometry ineligible rather
     # than silently widening the stop or publishing a different ratio.
-    tp = max(2.0 * sl, tp_raw)
+    tp = max(1.0 * sl, tp_raw)
     tp = min(tp, 4.0 * sl)
     ok = floor <= tp <= 4.0 * sl
     return {
@@ -148,7 +148,7 @@ def vol_scaled(sigma_bps: float | None, tf: str = "TF1",
 # ── Part 6 (2026-12): dynamic break-even protection ────────────────────
 #: Once a trade covers this fraction of the distance to its target the
 #: stop RATCHETS to entry + the round-trip fee buffer: a winner that
-#: reversed after60% progress must never pay a full stop-out.
+#: reversed after 60% progress must never pay a full stop-out.
 BE_RATCHET_FRAC = 0.60
 
 

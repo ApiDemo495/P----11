@@ -44,6 +44,7 @@ class FormulaAuditor:
         self.model = OLLAMA_MODEL
         self._available = False
         self._ping_at = 0.0
+        self._refreshing = False
         self._lock = threading.Lock()
         self._cooldown: dict[str, float] = {}
         self.reports: list[dict] = []
@@ -51,20 +52,38 @@ class FormulaAuditor:
                          "skipped_offline": 0}
 
     # ---------------- daemon health ----------------
-    @property
-    def available(self) -> bool:
-        now = time.time()
-        if now - self._ping_at < PING_TTL_S:
-            return self._available
-        self._ping_at = now
+    def _probe_once(self) -> None:
+        ok = False
         try:
             r = httpx.get(f"{self.url}/api/tags", timeout=2.0)
             tags = (r.json() or {}).get("models") or []
-            names = " ".join(m.get("name", "") for m in tags)
-            self._available = r.status_code == 200 and self.model in names
+            tag_set = {str(m.get("name") or "").strip() for m in tags if isinstance(m, dict)}
+            ok = r.status_code == 200 and (
+                self.model in tag_set or f"{self.model}:latest" in tag_set
+            )
         except Exception:
-            self._available = False
-        return self._available
+            ok = False
+        with self._lock:
+            self._available = ok
+            self._refreshing = False
+
+    def refresh_async(self) -> None:
+        with self._lock:
+            if self._refreshing:
+                return
+            self._refreshing = True
+            self._ping_at = time.time()
+        threading.Thread(target=self._probe_once, name="auditor-ping", daemon=True).start()
+
+    @property
+    def available(self) -> bool:
+        now = time.time()
+        with self._lock:
+            stale = (now - self._ping_at) >= PING_TTL_S
+            cur = self._available
+        if stale:
+            self.refresh_async()
+        return cur
 
     # ---------------- triggers ----------------
     def report_anomalies(self, symbol: str, tf: str,
@@ -76,7 +95,8 @@ class FormulaAuditor:
             name = f"F{fid}"
             history = [round(float(values.get(fid, 0.0)), 6)]
             if self._enqueue(symbol, tf, name, kind, history, err):
-                self.triggers["exceptions"] += 1
+                with self._lock:
+                    self.triggers["exceptions"] += 1
 
     def check_accuracy(self, symbol: str, tf: str, fid: int,
                        ring: list[float]) -> None:
@@ -88,7 +108,8 @@ class FormulaAuditor:
             return
         if self._enqueue(symbol, tf, f"F{fid}", "low-accuracy",
                          [round(acc, 4), *[round(x, 2) for x in ring[-8:]]], None):
-            self.triggers["accuracy"] += 1
+            with self._lock:
+                self.triggers["accuracy"] += 1
 
     def _enqueue(self, symbol: str, tf: str, name: str, kind: str,
                  history: list, err: str | None) -> bool:

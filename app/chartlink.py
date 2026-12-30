@@ -239,8 +239,9 @@ class LinkWatchdog:
                             "integrity_reasons": r["reasons"],
                             "mode": r["mode"], "source": r["source"],
                         })
-            except Exception:
-                pass                      # the monitor must never crash the app
+            except Exception as exc:
+                import logging as _lg
+                _lg.getLogger("chartlink").warning("LinkWatchdog tick error: %s", exc)
             await asyncio.sleep(CHECK_S)
 
     def start(self) -> None:
@@ -275,6 +276,15 @@ TF_CHART_SPEC: dict[str, dict[str, int]] = {
 }
 
 
+def _norm_sec(ts_val: Any) -> int:
+    t = float(ts_val or 0.0)
+    if t > 1e14:
+        t /= 1_000_000.0
+    elif t > 1e11:
+        t /= 1_000.0
+    return int(t)
+
+
 def build_tf_candles(bars_1m: list[dict], tf: str,
                      lookback: int | None = None) -> dict[str, Any]:
     """Aggregate 1-minute bars into `tf` candles.
@@ -291,11 +301,11 @@ def build_tf_candles(bars_1m: list[dict], tf: str,
     n_out = max(1, int(lookback or spec["lookback"]))
     rows = [b for b in (bars_1m or [])
             if isinstance(b, dict) and b.get("t") is not None]
-    rows.sort(key=lambda b: float(b.get("t") or 0))
+    rows.sort(key=lambda b: _norm_sec(b.get("t")))
     out: list[dict] = []
     if step == 1:
         out = [{
-            "t": int(r["t"]),
+            "t": _norm_sec(r["t"]),
             "o": float(r.get("o") or r.get("c") or 0.0),
             "h": float(r.get("h") or r.get("c") or 0.0),
             "l": float(r.get("l") or r.get("c") or 0.0),
@@ -308,7 +318,7 @@ def build_tf_candles(bars_1m: list[dict], tf: str,
         buckets: dict[int, dict] = {}
         order: list[int] = []
         for r in rows:
-            t = int(r["t"])
+            t = _norm_sec(r["t"])
             bkt = t // width * width
             b = buckets.get(bkt)
             if b is None:

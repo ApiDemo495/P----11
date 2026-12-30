@@ -135,8 +135,17 @@ def acquire() -> dict[str, str]:
             if not got:
                 try:
                     import subprocess
+                    # Discard tiny HTML/JSON error bodies before curl -C - resume
+                    if tmp.exists() and tmp.stat().st_size < 100_000:
+                        try:
+                            head = tmp.read_bytes()[:64].lstrip().lower()
+                            if head.startswith((b"<!doctype", b"<html", b"{")):
+                                tmp.unlink()
+                        except OSError:
+                            pass
+                    have_now = tmp.stat().st_size if tmp.exists() else 0
                     cmd = ["curl", "-sL", "-m", "600", "-o", str(tmp)]
-                    if have and have < want:
+                    if have_now and have_now < want:
                         cmd += ["-C", "-"]
                     for hk, hv in headers.items():
                         if hk.lower() != "range":

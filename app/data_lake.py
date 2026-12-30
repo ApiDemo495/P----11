@@ -1065,15 +1065,18 @@ def latest_futures_snapshot(symbol: str, path: str | None = None) -> dict | None
 
 def top_up_recent_lake(
     *,
-    hours: int = 760,
+    hours: int = 1500,
     timeout_s: float = 10.0,
     symbols: tuple[str, ...] | None = None,
+    db_path: str | None = None,
+    include_spot: bool = True,
 ) -> dict:
     """Fast REST top-up for spot 1h, futures_um 1h, fundingRate, and OI/LS metrics.
 
-    Used both on boot (so fresh Codespaces go from 5 bars -> >=750 bars in ~4s)
-    and to keep an existing 35-month lake.db current through today without
-    re-downloading multi-year zip archives. Never fabricates any bar.
+    Used both on boot (so fresh Codespaces go from 0 -> >=1,500 1h bars in seconds,
+    unlocking both Trigger Engine >=550 and TSMOM >=1,445 bars) and to keep an
+    existing multi-year lake current through today without re-downloading zip
+    archives. Never fabricates any bar.
     """
     import json as _json
     import urllib.request as _ur
@@ -1088,26 +1091,43 @@ def top_up_recent_lake(
         with _ur.urlopen(req, timeout=timeout_s) as resp:
             return _json.loads(resp.read().decode("utf-8"))
 
-    conn = connect()
+    conn = connect(path=db_path)
     try:
         bar_rows: list[tuple] = []
         fund_rows: list[tuple] = []
         metric_rows: list[tuple] = []
 
-        # 1) Spot 1h from data-api.binance.vision
-        for sym in syms:
-            try:
-                data = _get_json(f"{REST_KLINES}?symbol={sym}&interval=1h&limit={min(limit, 1000)}")
-                if isinstance(data, list):
-                    for k in data:
+        # 1) Spot 1h from data-api.binance.vision (paginate when >1000 bars so PAXG gets >=1445)
+        if include_spot:
+            for sym in syms:
+                try:
+                    fetched: dict[int, list] = {}
+                    end_ms: int | None = None
+                    remaining = limit
+                    while remaining > 0:
+                        chunk_n = min(remaining, 1000)
+                        url = f"{REST_KLINES}?symbol={sym}&interval=1h&limit={chunk_n}"
+                        if end_ms is not None:
+                            url += f"&endTime={end_ms}"
+                        data = _get_json(url)
+                        if not isinstance(data, list) or not data:
+                            break
+                        for k in data:
+                            fetched[int(k[0])] = k
+                        remaining -= len(data)
+                        oldest = int(data[0][0])
+                        if len(data) < chunk_n or (end_ms is not None and oldest >= end_ms):
+                            break
+                        end_ms = oldest - 1
+                    for k in fetched.values():
                         bar_rows.append((
                             sym, "spot", "1h", int(k[0]),
                             float(k[1]), float(k[2]), float(k[3]), float(k[4]), float(k[5]),
                             int(k[6]), float(k[7]), int(k[8]), float(k[9]), float(k[10]),
                         ))
-                    report["spot_1h"][sym] = len(data)
-            except Exception as exc:  # noqa: BLE001
-                report["errors"].append(f"spot_1h {sym}: {type(exc).__name__}: {exc}")
+                    report["spot_1h"][sym] = len(fetched)
+                except Exception as exc:  # noqa: BLE001
+                    report["errors"].append(f"spot_1h {sym}: {type(exc).__name__}: {exc}")
 
         # 2) Futures UM 1h, fundingRate, OI & L/S ratio from fapi.binance.com
         for sym in fut_syms:

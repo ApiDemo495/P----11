@@ -116,6 +116,17 @@ def _build(symbol: str, tf: str) -> CellParams:
     )
 
 
+def _copy_cell(cell: CellParams) -> CellParams:
+    from dataclasses import replace
+    return replace(
+        cell,
+        formula_weight_init=dict(cell.formula_weight_init),
+        emotion_weight_init=dict(cell.emotion_weight_init),
+        physics_mult=dict(cell.physics_mult),
+        brain_gains=dict(cell.brain_gains),
+    )
+
+
 class CellRegistry:
     """isolated parameter spaces with per-cell mutation."""
 
@@ -127,28 +138,38 @@ class CellRegistry:
         }
 
     def get(self, symbol: str, tf: str) -> CellParams:
-        """Read-only view: returns the live cell (mutations must go
-        through ``mutate`` so isolation stays auditable)."""
+        """Return an isolated snapshot copy of the cell (mutations must go
+        through ``mutate`` so registry isolation stays auditable)."""
         with self._lock:
             key = (symbol, tf)
             if key not in self._cells:
-                # unknown symbol/tf gets its own fresh cell, never a
-                # shared default (no implicit BTC/tf1 fallback)
-                self._cells[key] = _build(
-                    symbol if symbol in _ASSET else "BTC",
-                    tf if tf in TIMEFRAMES else "tf1")
-                self._cells[key].symbol = symbol
-                self._cells[key].tf = tf
-            return self._cells[key]
+                # Unknown symbol/tf gets its own isolated cell labeled
+                # explicitly as unconfigured (never silently inherits BTC notes).
+                sym_ok = symbol in _ASSET
+                tf_ok = tf in TIMEFRAMES
+                cell = _build(
+                    symbol if sym_ok else "BTC",
+                    tf if tf_ok else "tf1")
+                cell.symbol = symbol
+                cell.tf = tf
+                if not sym_ok or not tf_ok:
+                    cell.notes = (
+                        f"unconfigured cell ({symbol!r}, {tf!r}) — explicit "
+                        "isolated defaults, not a live BTC profile")
+                self._cells[key] = cell
+            return _copy_cell(self._cells[key])
 
     def mutate(self, symbol: str, tf: str, **fields: Any) -> CellParams:
         with self._lock:
-            cell = self.get(symbol, tf)
+            key = (symbol, tf)
+            if key not in self._cells:
+                self.get(symbol, tf)
+            cell = self._cells[key]
             for k, v in fields.items():
                 if not hasattr(cell, k):
                     raise AttributeError(f"CellParams has no field {k!r}")
                 setattr(cell, k, v)
-            return cell
+            return _copy_cell(cell)
 
     def snapshot(self) -> dict[str, dict]:
         """All 25 cells as plain dicts (status / API payloads)."""

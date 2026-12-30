@@ -46,6 +46,7 @@ os.chdir(ROOT)
 PORT = int(os.environ.get("PORT", "8000"))
 DATA = os.path.join(ROOT, "data")
 PIDFILE = os.path.join(DATA, "start.pid")
+ENGINE_PIDFILE = os.path.join(DATA, "engine.pid")
 START_LOCK = os.path.join(DATA, "start.lock")
 STAMP = os.path.join(ROOT, ".setup_stamp")
 BOOTLOG = os.path.join(DATA, "boot.log")
@@ -246,16 +247,14 @@ def ensure_env() -> str:
 
 
 def git_update() -> None:
-    """Best-effort ff-pull before first launch."""
+    """Opt-in ff-pull (disabled by default; enable via P11_AUTO_PULL=1)."""
+    if os.environ.get("P11_AUTO_PULL") != "1":
+        return
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     try:
         dirty = subprocess.run(["git", "diff", "--name-only"],
                                capture_output=True, text=True,
                                timeout=10, env=env).stdout.split()
-        if dirty and all(f == "docs.html" for f in dirty):
-            subprocess.run(["git", "checkout", "--", "docs.html"],
-                           timeout=10, env=env)
-            dirty = []
         if dirty:
             log(f"auto-update skipped — dirty tree: {' '.join(dirty)}")
             return
@@ -281,7 +280,9 @@ def git_update() -> None:
 
 
 def editor_extras() -> None:
-    """Best-effort editor niceties in a daemon thread (called after git_update)."""
+    """Opt-in editor niceties (disabled by default; enable via P11_INSTALL_VSCODE_EXTS=1)."""
+    if os.environ.get("P11_INSTALL_VSCODE_EXTS") != "1":
+        return
     def work():
         try:
             have = subprocess.run(["timeout", "20", "code",
@@ -355,8 +356,71 @@ def make_port_public() -> None:
     threading.Thread(target=work, daemon=True).start()
 
 
+LOG_MAX_BYTES = 10 * 1024 * 1024
+LOG_BACKUPS = 2
+
+
+def _rotate_log(path: str, max_bytes: int = LOG_MAX_BYTES,
+                backups: int = LOG_BACKUPS) -> None:
+    """Simple size-capped log rotation (max_bytes x backups)."""
+    try:
+        if not os.path.exists(path) or os.path.getsize(path) < max_bytes:
+            return
+        for idx in range(backups, 0, -1):
+            src = path if idx == 1 else f"{path}.{idx - 1}"
+            dst = f"{path}.{idx}"
+            if os.path.exists(src):
+                os.replace(src, dst)
+    except OSError:
+        pass
+
+
+def _read_pidfile(path: str) -> int | None:
+    try:
+        with open(path) as fh:
+            pid = int(fh.read().strip())
+        return pid if pid > 0 and _pid_alive(pid) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _unlink_quiet(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def _stop_pid_group(pid: int, timeout_s: float = 5.0) -> None:
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except OSError:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            return
+    steps = max(1, int(timeout_s / 0.2))
+    for _ in range(steps):
+        if not _pid_alive(pid):
+            return
+        time.sleep(0.2)
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
 # ── engine child ────────────────────────────────────────────────────
 def launch_engine(py: str) -> subprocess.Popen:
+    stale = _read_pidfile(ENGINE_PIDFILE)
+    if stale:
+        log(f"cleaning up stale engine pid {stale}")
+        _stop_pid_group(stale)
+    _unlink_quiet(ENGINE_PIDFILE)
+    _rotate_log(SERVERLOG)
     out = open(SERVERLOG, "ab")
     try:
         proc = subprocess.Popen(
@@ -365,36 +429,34 @@ def launch_engine(py: str) -> subprocess.Popen:
             stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
     finally:
         out.close()
+    _atomic_pidfile(proc.pid, path=ENGINE_PIDFILE)
     log(f"uvicorn launched (pid {proc.pid}) — log: data/server.log")
     return proc
 
 
 def stop_engine(proc: subprocess.Popen | None) -> None:
-    if proc is None or proc.poll() is not None:
-        return
-    try:
-        os.killpg(proc.pid, signal.SIGTERM)
-        proc.wait(timeout=5)
-    except Exception:
+    if proc is not None and proc.poll() is None:
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(timeout=5)
         except Exception:
-            pass
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except Exception:
+                pass
+    _unlink_quiet(ENGINE_PIDFILE)
 
 
-def _atomic_pidfile(pid: int) -> None:
-    """Replace the starter PID atomically so lifecycle hooks see it."""
+def _atomic_pidfile(pid: int, path: str = PIDFILE) -> None:
+    """Replace a PID file atomically so lifecycle hooks see it."""
     os.makedirs(DATA, exist_ok=True)
-    tmp = f"{PIDFILE}.{os.getpid()}.{time.time_ns()}.tmp"
+    tmp = f"{path}.{os.getpid()}.{time.time_ns()}.tmp"
     try:
         with open(tmp, "x") as fh:
             fh.write(f"{int(pid)}\n")
-        os.replace(tmp, PIDFILE)
+        os.replace(tmp, path)
     finally:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        _unlink_quiet(tmp)
 
 
 def _claim_start_lock() -> bool:
@@ -480,10 +542,12 @@ def serve() -> int:
             and os.environ.get("PREDICT_NO_AUTO_AGENT") != "1"):
         def _warm_local_llm() -> None:
             import shutil
+            ollama_url = os.environ.get(
+                "OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
             try:
-                urllib.request.urlopen("http://127.0.0.1:11434/api/tags",
+                urllib.request.urlopen(f"{ollama_url}/api/tags",
                                        timeout=1.5).read()
-                log("local LLM daemon already listening on 11434")
+                log(f"local LLM daemon already listening on {ollama_url}")
                 return
             except Exception:
                 pass
@@ -608,6 +672,7 @@ def detach() -> int:
         if pid:
             print(f"starter already running (pid {pid})", flush=True)
             return 0
+        _rotate_log(BOOTLOG)
         with open(BOOTLOG, "ab") as out:
             proc = subprocess.Popen(
                 [sys.executable, os.path.abspath(__file__), "--serve"],
@@ -623,33 +688,17 @@ def detach() -> int:
 def stop() -> int:
     pid = running_pid()
     if pid:
-        try:
-            os.killpg(pid, signal.SIGTERM)
-        except OSError:
-            try:
-                os.kill(pid, signal.SIGTERM)
-            except OSError:
-                pass
-        for _ in range(25):
-            if not _pid_alive(pid):
-                break
-            time.sleep(0.2)
-        if _pid_alive(pid):
-            try:
-                os.killpg(pid, signal.SIGKILL)
-            except OSError:
-                pass
-        try:
-            os.unlink(PIDFILE)
-        except OSError:
-            pass
+        _stop_pid_group(pid, timeout_s=5.0)
+        _unlink_quiet(PIDFILE)
         print(f"stopped starter pid {pid}", flush=True)
     else:
-        try:
-            os.unlink(PIDFILE)
-        except OSError:
-            pass
+        _unlink_quiet(PIDFILE)
         print("no starter running", flush=True)
+    eng_pid = _read_pidfile(ENGINE_PIDFILE)
+    if eng_pid:
+        _stop_pid_group(eng_pid, timeout_s=5.0)
+        print(f"stopped orphaned engine pid {eng_pid}", flush=True)
+    _unlink_quiet(ENGINE_PIDFILE)
     return 0
 
 

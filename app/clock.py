@@ -181,38 +181,54 @@ class MasterClock:
 
 
 def next_catalyst(now: float | None = None) -> dict:
-    """Next scheduled market catalyst (funding resets + session opens).
-
-    Funding resets land every 8 h at 00/08/16 UTC on perpetual venues,
-    and those same instants open the Tokyo / London / New York
-    sessions — so the scheduled calendar is the 8-hour boundary grid.
-    This is the only *scheduled* event source the app has (events.py
-    measures regime CHANGE reactively; there is no news calendar), and
-    the forecaster blends it in only when it lands sooner than the
-    inter-arrival hazard estimate.
-    """
+    """Next scheduled market catalyst (UTC 8h funding resets + DST-aware session opens)."""
     import datetime as _dt
     import time as _time
+    from zoneinfo import ZoneInfo
+
     ts = float(now if now is not None else _time.time())
     try:
         now_dt = _dt.datetime.fromtimestamp(ts, _dt.UTC)
     except (OverflowError, OSError, ValueError):
         return {"utc": "", "minutes": None, "kinds": [],
                 "note": "clock unavailable"}
-    # next 8h boundary strictly ahead
-    minutes_to_boundary = (480 - (now_dt.hour * 60 + now_dt.minute
-                                  + now_dt.second / 60.0)) % 480
-    if minutes_to_boundary <= 0:
-        minutes_to_boundary = 480.0
-    next_ts = ts + minutes_to_boundary * 60.0
-    nxt = _dt.datetime.fromtimestamp(next_ts, _dt.UTC)
-    session = {0: "Tokyo", 8: "London", 16: "New York"}.get(
-        nxt.hour, "Tokyo")
+
+    # Next 8h UTC perpetual funding reset (00/08/16 UTC)
+    mins_fund = (480 - (now_dt.hour * 60 + now_dt.minute + now_dt.second / 60.0)) % 480
+    if mins_fund <= 0:
+        mins_fund = 480.0
+    fund_dt = _dt.datetime.fromtimestamp(ts + mins_fund * 60.0, _dt.UTC)
+
+    # Next DST-aware cash session open (Tokyo 09:00 JST, London 08:00 UK, New York 09:30 ET)
+    cands: list[tuple[_dt.datetime, str, list[str], bool]] = [
+        (fund_dt, "Funding", ["funding-reset"], True)
+    ]
+    for label, tz_name, hh, mm in (
+        ("Tokyo", "Asia/Tokyo", 9, 0),
+        ("London", "Europe/London", 8, 0),
+        ("New York", "America/New_York", 9, 30),
+    ):
+        try:
+            tz = ZoneInfo(tz_name)
+            loc = now_dt.astimezone(tz)
+            cand_loc = loc.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if cand_loc <= loc:
+                cand_loc = cand_loc + _dt.timedelta(days=1)
+            cands.append((cand_loc.astimezone(_dt.UTC), label, [f"session-open:{label.lower()}"], False))
+        except Exception:
+            continue
+
+    nxt, sess, kinds, is_fund = min(cands, key=lambda x: x[0])
+    # Merge kinds if funding reset and a session open coincide within 60s
+    if abs((nxt - fund_dt).total_seconds()) <= 60.0 and not is_fund:
+        kinds = ["funding-reset"] + kinds
+        is_fund = True
+    mins = round(max(0.0, (nxt - now_dt).total_seconds() / 60.0), 1)
     return {
         "utc": nxt.strftime("%Y-%m-%d %H:%M:%S UTC"),
-        "minutes": round(minutes_to_boundary, 1),
-        "kinds": ["funding-reset", f"session-open:{session.lower()}"],
-        "funding_reset": True,
-        "session": session,
-        "source": "8h boundary grid (00/08/16 UTC)",
+        "minutes": mins,
+        "kinds": kinds,
+        "funding_reset": is_fund,
+        "session": sess,
+        "source": "8h UTC funding grid + DST-aware ZoneInfo session opens",
     }

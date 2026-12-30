@@ -1563,7 +1563,9 @@ class AgentInstaller:
 
     def model_present(self) -> bool:
         v = model_validation(self.model_file())
-        return bool(v["present"] and v["magic_ok"])
+        if v["present"] and v["magic_ok"]:
+            return True
+        return bool(list_installed_ggufs(self.local.ram_gb))
 
     def runtime_present(self) -> bool:
         """Any usable runtime (llama.cpp OR a live Ollama daemon)."""
@@ -1991,16 +1993,27 @@ class AgentInstaller:
                     self._say(f"model {done / 1e6:.0f}/{total / 1e6:.0f} MB "
                               f"({self.local.download_progress * 100:.0f}%)")
 
-        self._say(f"downloading {repo}/{fname} with the stdlib downloader …")
-        res = download_gguf(repo, fname, path, progress=_prog)
-        if res.get("ok") and self.model_present():
-            self.local.download_progress = 1.0
-            self._step("model", True, f"{res['bytes'] / 1e9:.2f} GB from {repo}")
-            self._say(f"model ready at {path} — 0 further bytes needed")
-            return {"model": True, "detail": "downloaded"}
-        why = res.get("reason") or "no valid model landed on disk"
-        if res.get("hint"):
-            why = why + " — " + str(res["hint"])
+        chain = pick_local_model_chain(self.local.ram_gb)
+        reasons: list[str] = []
+        for repo, fname, _label in chain:
+            cand_path = os.path.join(MODELS_DIR, fname)
+            self._say(f"downloading {repo}/{fname} with the stdlib downloader …")
+            res = download_gguf(repo, fname, cand_path, progress=_prog)
+            if res.get("ok") and self.model_present():
+                self.local.download_progress = 1.0
+                self._step("model", True, f"{res['bytes'] / 1e9:.2f} GB from {repo}")
+                self._say(f"model ready at {cand_path} — 0 further bytes needed")
+                return {"model": True, "detail": f"downloaded ({fname})"}
+            r_why = res.get("reason") or "no valid model landed on disk"
+            if res.get("hint"):
+                r_why = r_why + " — " + str(res["hint"])
+            reasons.append(f"{fname}: {r_why}")
+            if res.get("blocked"):
+                # Network/TLS block affects every HF repo; stop hammering immediately.
+                self._say(f"hub unreachable ({r_why}) — stopping GGUF chain")
+                break
+            self._say(f"{fname} failed ({r_why}) — trying next model in roster")
+        why = " | ".join(reasons) or "no valid model landed on disk"
         # Second chance: if huggingface_hub IS installed, its resumable
         # downloader may succeed where a plain GET was cut.
         try:

@@ -217,3 +217,137 @@ def test_phase2_single_source_of_truth_and_atomic_save(tmp_path, monkeypatch):
     snap = trigger_engine.trigger_snapshot(db_path=Path(tmp_path / "missing.db"))
     paxg = next(x for x in snap["triggers"] if x["asset"] == "PAXG")
     assert "PAXG_tsmom_30_60_LO" in paxg["reason"]
+
+
+def test_phase3_runtime_hygiene_and_safety(tmp_path, monkeypatch):
+    import datetime as dt
+    import start as boot_start
+    from app import auditor, barriers, cell_registry, chartlink, clock, cognition
+
+    # 1. cell_registry.get() returns isolated copy and labels unknown cell unconfigured
+    reg = cell_registry.CellRegistry()
+    c_btc = reg.get("BTC", "tf1")
+    c_btc.atr_sl = 999.0
+    c_btc.formula_weight_init[1] = 99.0
+    assert reg.get("BTC", "tf1").atr_sl != 999.0
+    assert reg.get("BTC", "tf1").formula_weight_init[1] == 1.0
+    c_unk = reg.get("DOGE", "tf1")
+    assert "unconfigured" in c_unk.notes.lower()
+
+    # 2. barriers.vol_scaled respects configured MULTIPLES instead of hardcoding 2.0
+    monkeypatch.setitem(barriers.MULTIPLES, "TF1", (1.5, 1.0))
+    b_res = barriers.vol_scaled(20.0, tf="TF1", friction_bps=2.0)
+    assert b_res["ratio"] == 1.5
+    assert b_res["tp_bps"] == 30.0
+
+    # 3. chartlink._norm_sec normalizes s, ms, and us timestamps
+    assert chartlink._norm_sec(1_700_000_000) == 1_700_000_000
+    assert chartlink._norm_sec(1_700_000_000_000) == 1_700_000_000
+    assert chartlink._norm_sec(1_700_000_000_000_000) == 1_700_000_000
+
+    # 4. clock.next_catalyst is DST-aware for New York cash open (13:30 UTC EDT vs 14:30 UTC EST)
+    summer = dt.datetime(2026, 7, 1, 13, 0, tzinfo=dt.UTC).timestamp()
+    winter = dt.datetime(2026, 1, 15, 13, 0, tzinfo=dt.UTC).timestamp()
+    s_cat = clock.next_catalyst(summer)
+    w_cat = clock.next_catalyst(winter)
+    assert s_cat["session"] == "New York" and s_cat["minutes"] == 30.0
+    assert w_cat["session"] == "New York" and w_cat["minutes"] == 90.0
+
+    # 5. cognition._has_live_news rejects expired/demo/unscored items; guard_narration handles commas & negated abstain
+    assert cognition._has_live_news({"items": [{"expired": True, "score": 0.5}]}) is False
+    assert cognition._has_live_news({"items": [{"demo": True, "sentiment": 0.5}]}) is False
+    assert cognition._has_live_news({"items": [{"headline": "x", "sentiment": None}]}) is False
+    assert cognition._has_live_news({"items": [{"headline": "ok", "sentiment": 0.3, "expires_at": 4e9}]}) is True
+    payload = {
+        "steps": [{"title": "check", "detail": "entry 48500"}],
+        "assumptions": [],
+        "counterfactual": "",
+        "abstain": {"abstain": True},
+    }
+    ok_n = cognition.guard_narration("1. entry 48,500 — abstaining", payload)
+    assert ok_n["ok"] is True, ok_n
+    bad_n = cognition.guard_narration("entry 48,500 — not abstaining", payload)
+    assert bad_n["ok"] is False and bad_n["missing_abstain"] is True
+
+    # 6. auditor.available is non-blocking and uses exact model tag matching
+    class _FakeResp:
+        status_code = 200
+        def json(self):
+            return {"models": [{"name": "gemma3:1b-instruct"}]}
+
+    monkeypatch.setattr(auditor.httpx, "get", lambda *a, **kw: _FakeResp())
+    aud = auditor.FormulaAuditor()
+    aud.model = "gemma3:1b"
+    aud._probe_once()
+    assert aud.available is False  # prefix must NOT match exact tag
+    aud.model = "gemma3:1b-instruct"
+    aud._probe_once()
+    assert aud.available is True
+
+    # 7. start.py log rotation caps size cleanly and opt-in gates default off
+    monkeypatch.delenv("P11_AUTO_PULL", raising=False)
+    monkeypatch.delenv("P11_INSTALL_VSCODE_EXTS", raising=False)
+    assert boot_start.git_update() is None
+    assert boot_start.editor_extras() is None
+    lf = tmp_path / "server.log"
+    lf.write_bytes(b"x" * 64)
+    boot_start._rotate_log(str(lf), max_bytes=32, backups=2)
+    assert not lf.exists() and (tmp_path / "server.log.1").exists()
+
+
+def test_boot_data_and_brain_download_fixes(tmp_path, monkeypatch):
+    import json
+    import os
+    import start as boot_start
+    from app import agents, data_lake
+
+    # 1. start.py reads/unlinks ENGINE_PIDFILE safely
+    ep = tmp_path / "engine.pid"
+    monkeypatch.setattr(boot_start, "ENGINE_PIDFILE", str(ep))
+    boot_start._atomic_pidfile(os.getpid(), path=str(ep))
+    assert boot_start._read_pidfile(str(ep)) == os.getpid()
+    boot_start.stop_engine(None)
+    assert not ep.exists()
+
+    # 2. agents.model_present accepts any valid installed GGUF fallback, not only #1 preferred
+    mdir = tmp_path / "models"
+    mdir.mkdir()
+    fb = mdir / "Llama-3.2-1B-Instruct-Q4_K_M.gguf"
+    fb.write_bytes(b"GGUF" + b"\x00" * 1024)
+    monkeypatch.setattr(agents, "MODELS_DIR", str(mdir))
+    lm = agents.LocalModel()
+    lm.ram_gb = 8.0
+    inst = agents.AgentInstaller(lm)
+    assert inst.model_present() is True
+
+    # 3. data_lake.top_up_recent_lake paginates spot 1h (>1000) into explicit db_path
+    import urllib.request
+    calls: list[str] = []
+
+    class _FakeHttpResp:
+        def __init__(self, payload):
+            self._data = json.dumps(payload).encode("utf-8")
+        def read(self):
+            return self._data
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    def _fake_urlopen(req, timeout=10.0):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        calls.append(url)
+        if "endTime=" in url:
+            rows = [[1_700_000_000_000 - (1500 - i) * 3_600_000, "1", "2", "0.5", "1.5", "10", 0, "15", 5, "5", "7.5"] for i in range(500)]
+            return _FakeHttpResp(rows)
+        rows = [[1_700_000_000_000 - (1000 - i) * 3_600_000, "1", "2", "0.5", "1.5", "10", 0, "15", 5, "5", "7.5"] for i in range(1000)]
+        return _FakeHttpResp(rows)
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
+    dbp = tmp_path / "basket_test.db"
+    rep = data_lake.top_up_recent_lake(
+        hours=1500, symbols=("PAXGUSDT",), db_path=str(dbp), include_spot=True
+    )
+    assert rep["ok"] is True
+    assert rep["spot_1h"]["PAXGUSDT"] == 1500
+    assert any("endTime=" in u for u in calls)

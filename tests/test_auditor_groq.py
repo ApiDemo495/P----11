@@ -30,7 +30,8 @@ def test_auditor_anomaly_collector_and_offline_graceful():
     assert a.triggers["exceptions"] >= 1
     assert a.triggers["skipped_offline"] >= 1    # no daemon → recorded, no crash
     st = a.status()
-    assert st["model"] == "qwen2.5-coder:3b"
+    from app.auditor import OLLAMA_MODEL
+    assert st["model"] == OLLAMA_MODEL
     assert "setup_local_llm" in st["hint"]
 
 
@@ -145,7 +146,8 @@ def test_engine_synthesis_endpoint_and_status_payload():
     from app.main import app
     c = TestClient(app)
     r = c.get("/api/auditor/status")
-    assert r.status_code == 200 and r.json()["model"] == "qwen2.5-coder:3b"
+    from app.auditor import OLLAMA_MODEL
+    assert r.status_code == 200 and r.json()["model"] == OLLAMA_MODEL
     r2 = c.get("/api/agents/status")
     body = r2.json()
     assert "auditor" in body["agents"] and "groq" in body["agents"]
