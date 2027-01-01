@@ -2,15 +2,53 @@
 
 A single-process FastAPI application for multi-asset market analysis, prediction tracking, paper execution, and research. Runtime state and generated market data remain local and gitignored.
 
-## Current prediction contract
+## Current prediction contract (`arena/cd3d9df2-p-11`, `5e2dd29`)
 
-- **Assets:** BTC, PAXG, ETH, BNB, SOL. PAXG is restored. Results for any asset/timeframe without matching measured data remain explicitly unmeasured (`None`); no neighboring lane or asset's win rate is substituted.
-- **Windows:** `tf1=40m`, `tf2=60m`, `tf3=130m`, `tf4=247m`, `tf5=360m` (360 minutes (six hours)). Each is a bounded prediction window, not merely a chart interval. A call that reaches its deadline without touching TP is recorded as a loss; a later move cannot change that settled result.
-- **Levels:** the canonical target-to-stop ratio is 2:1 and remains the top rung of the easy ladder. The engine retains the measured stop distance and derives the target from it; the entry, target, stop, ratio, expiry, and sealed contract are published together. When a win-rate tier is selected, the tier's own ladder spans smaller ratios (easy 0.80–2.0, normal 0.55–1.3, ok 0.35–0.65, hard 0.20–0.40, extreme 0.10–0.22, sub-0.25R steps). This geometric rule is not a claim that a particular side or win rate is profitable.
-- **Directional coverage:** every window retains a directional side, at full size. Confidence, evidence gaps, costs, and other risks should be shown as context, not silently turned into a missing side. This is not a guarantee of execution or a performance rate.
-- **Prediction system:** the existing ladder/TP-SL system is the only active prediction system; there is no old/new model switch. The abstention tier gate (below) is an optional confidence gate on the same signals, off by default. AUTO-PREDICT is manual by default.
-- **Analysis surface:** `/api/explain` provides explainability, and CONTRIBUTION TICKS identify participating formulas and components. The dashboard includes the bundled FlyWire connectome; `CONNECTOME_CACHE` configures its download/cache location.
-- **Execution:** use paper/sim mode for development. Exchange execution additionally depends on verified exchange filters, connection, keys, and explicit arming. Simulated results are not exchange fills.
+- **Assets:** `BTC`, `ETH`, `BNB`, `SOL` (USD-M perps, `market='futures_um'`), and `PAXG` (auto-routed strictly to `spot_generic`, long-only, no funding, `market='spot'`, `20 bp` RT taker / `15 bp` w/ BNB discount + slip; excluded from crypto-beta peer baskets; badged `EXPERIMENTAL (PAPER-ONLY)`). Results for any asset/timeframe without matching measured data remain explicitly unmeasured (`None`); no neighboring lane or asset's win rate is substituted.
+- **Default execution mode:** **Selective Trigger Engine** (`WAIT` / `ARMED` / `ACTIVE` — `WAIT` cash default when edge/regime/cost gates do not clear). See [`HANDOFF.md`](HANDOFF.md) and [`docs/FORWARD_SCORECARD.md`](docs/FORWARD_SCORECARD.md) for current honest scorecards.
+- **Legacy ladder windows:** `tf1=40m`, `tf2=60m`, `tf3=130m`, `tf4=247m`, `tf5=360m` (360 minutes (six hours)). Each is a bounded prediction window, not merely a chart interval. A call that reaches its deadline without touching TP is recorded as a loss; a later move cannot change that settled result. Short-term `TF1/TF2` binary countdown cards (`#quad-grid`) are hidden from the default Dashboard view.
+- **Levels:** on the legacy ladder path, the canonical target-to-stop ratio is 2:1 (measured stop distance derives the target; entry, target, stop, ratio, expiry, and sealed contract are published together). There is no old/new model switch. On the Selective Trigger Engine, dynamic R:R spans `[1.0, 3.0]` alongside explicit `1:1` and `2:1` reference ladders.
+- **Directional coverage (legacy ladder endpoint only):** when the legacy ladder runs at full size, confidence, evidence gaps, costs, and other risks are shown as context, not silently turned into a missing side. This is not a guarantee of execution or a performance rate.
+- **Manual-only analysis:** `AUTO-PREDICT` has been **removed** (UI `#auto-chip`, background trigger in `app/engine.py`, and `PUT /api/settings` write access rejected). Analysis runs only on explicit manual trigger.
+- **Analysis surface:** `/api/explain` provides explainability, and `CONTRIBUTION TICKS` identify participating formulas and components. The optional FlyWire connectome is **opt-in via `P11_ENABLE_FLYWIRE=1`** (default pill: `brain disabled (opt-in)`); `CONNECTOME_CACHE` configures its download/cache location. The legacy Genesis engine was removed completely (`d2929c7`).
+- **Execution:** use paper/sim mode for development. Exchange execution depends on verified exchange filters, connection, keys, and explicit arming. Simulated results are not exchange fills.
+
+## Current status (`2027-01-01`, commit `5e2dd29`)
+
+### Core Architecture & Active Modules
+- **Selective Trigger Engine ([`app/trigger_engine.py`](app/trigger_engine.py), `GET /api/triggers`):** 3-state `WAIT` / `ARMED` / `ACTIVE` breakout-stop engine (`TURTLE_20_10_55_20_6Y` / `BO_stp_d20_s2.0_k0.18_LS` + `PAXG_tsmom_30_60_LO` `EXPERIMENTAL (PAPER-ONLY)`).
+- **Institutional Quant Desk ([`app/sleeve_c7.py`](app/sleeve_c7.py), [`app/portfolio_risk.py`](app/portfolio_risk.py), [`static/quant_desk.js`](static/quant_desk.js)):** 6-subtab mobile panel beneath the Trigger Hero with `$10 / $100 / $250 / $500` equity selector and zero extra `setInterval`:
+  - `RADAR (C7)` — live 9-coin `C7_Donch20d_OF24z1.5_KER30` breakout radar (`GET /api/sleeves/c7`, badged `CANDIDATE (FORWARD-TEST)`).
+  - `RISK / VaR` — 24h parametric & historical-replay VaR/CVaR (95%/99%), `N_eff`, avg pair correlation, diversification ratio (`GET /api/portfolio/advanced`).
+  - `CORR 9×9` — live 720h aligned log-return Pearson correlation matrix (`market='futures_um'`).
+  - `CONE (MC)` — deterministic zero-drift 30d block-bootstrap risk cone SVG (`600` paths, seed `20261230`, NOT a return forecast).
+  - `VENUES` — cross-venue cost survival across all 5 `VenueProfile` presets.
+  - `FORWARD` — forward-only `2026-12-30+` paper book scorecard (`data/paper_book.db`, never fabricated) + capital feasibility table (`$10` paper-only perps, `$500+` full live basket).
+- **Pluggable Execution Venue Profiles ([`app/venue_profiles.py`](app/venue_profiles.py), [`app/exchange_filters.py`](app/exchange_filters.py)):** 5 selectable presets (`binance_usdm` default, `bybit_perp`, `okx_perp`, `spot_generic`, `custom_cfd`), floor-only sizing to `step_size`, `reduceOnly` exits exempt from `min_notional`, editable in Settings (`GET /api/venue-profiles`, `PUT /api/venue-profiles/active`).
+- **Brain Fixes ([`app/flywire.py`](app/flywire.py), [`app/brain.py`](app/brain.py)):** initialized `FlyWireBrain.last_pass_at = 0.0` for the `pass_age_s` watchdog, rendered `pass —` instead of `pass 0 ms` before first pass, and reported `brain disabled (opt-in)` in `BrainSystem._flywire_eval()` when `P11_ENABLE_FLYWIRE` is unset. Opt-in probe (`P11_ENABLE_FLYWIRE=1`): `138,639` neurons, `15,091,983` edges, `0` dead channels, exact odd symmetry.
+- **Anti-Gambling Cleanup (user-approved):** removed hype ROI copy (`$10→$247.13`, `$10→$55.38`, `6/6 green yrs`, `PF 2.11`) from live Dashboard headers, `WR TIER` pills (`#tier-pills`), `45s AUTO-PREDICT` (`#auto-chip`, backend loop, API write access), binary `"WORTH IT?"` nudge box, `STREAK/BEST` column, and `impulse-rescue` / `trend_flip` auto-flipping. Hidden short-term `#quad-grid` and zero-weighted `Emotion` / `Physics` / `Hedge` nav tabs (backend routes preserved). Kept `sound` / `haptics` / `grcFlash` defaults.
+
+### Honest 6Y Research Summary & Caveats (`2021–2026`)
+- **`C7_Donch20d_OF24z1.5_KER30`** (`scripts/research_wr_targets_6y.py`, `n_trials_total = 56`, demeaned 30d `taker_buy_base` Z-score):
+  - `1:1`: **57.9% WR** (`n=457`, CI `[53.3%, 62.3%]`, PF `1.30`, `+55.2 bp/trade`, DSR `0.538`, MDD `-17.4%`) — `70%` target NOT achieved (`0/28`).
+  - `2:1`: **42.8% WR** (`n=408`, CI `[38.0%, 47.6%]`, Core-4 `2025–26` `44.7%`, PF `1.44`, `+108.3 bp/trade`, DSR `0.769`, MDD `-15.1%`) — right below `45%` target, kept `CANDIDATE (FORWARD-TEST)`.
+- **Mandatory caveats:** 9-coin basket is a **2026-survivor basket** backfilled to 2021; `2025–2026` was inspected across prior runs. **Only forward paper fills on/after `2026-12-30`** in [`docs/FORWARD_SCORECARD.md`](docs/FORWARD_SCORECARD.md) count as untouched OOS.
+- **Capital reality (`binance_usdm` / `spot_generic`):** `$10` = `PAPER_ONLY` for perps (`0.001 BTC` min ≈ `$50–$98`, `ETH/BNB/SOL` min `$20`; `PAXG` spot min `$5`) · `$100` = `LIMITED_LIVE` · `$250` = `PARTIAL_BASKET_LIVE` · **`$500+` = `FULL_BASKET_LIVE`**.
+
+### Local Data Lake (gitignored `data/market_store/`)
+- Core `lake.db`: `BTC`, `ETH`, `BNB`, `SOL` (`futures_um`) + `PAXG` (`spot`), topped up through **`2027-01-01`**.
+- `research_basket.db`: expanded from 9 → **15** real liquid USD-M perpetuals (`XRP`, `DOGE`, `ADA`, `AVAX`, `LINK`, `LTC`, `DOT`, `ATOM`, `NEAR`, `BCH`, `UNI`), topped up through **`2027-01-01`**.
+- Never commit `data/`, `models/`, `backtest/cache/`, `backtest/out/`, or `data/reports/`.
+
+### Verification & Key Docs
+- **CI (`.github/workflows/ci.yml` & `boot.yml`):** both green on `5e2dd29` (`boot` `53091472449`, `ci` `53091472457`).
+- **Static checks:** `ruff check --select E9,F821 app/ scripts/ tests/` (zero `F821` ignores in `ruff.toml`), `node --check static/app.js && node --check static/orderflow_ui.js && node --check static/quant_desk.js`, `setInterval == 1` in `static/app.js`.
+- **Install dev tools:** `pip install -r requirements-dev.txt` (runtime deps live in `requirements.txt`).
+- **Maintained docs:** [`HANDOFF.md`](HANDOFF.md) · [`docs/FORWARD_SCORECARD.md`](docs/FORWARD_SCORECARD.md) · [`AGENTS.md`](AGENTS.md) · [`API_SETUP.md`](API_SETUP.md).
+
+---
+
+> **Historical archive below:** The sections from `Win-rate tiers and abstention` through `Final consolidation receipt (2026-12-21)` document earlier architecture eras and frozen benchmark receipts (superseded by the `2027-01-01` contract above where noted).
 
 ## Win-rate tiers and abstention
 
