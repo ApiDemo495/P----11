@@ -3037,15 +3037,17 @@ async def paper_cancel_trigger(request: Request) -> JSONResponse:
 
 
 @app.get("/api/orderflow/{symbol}")
-def orderflow_endpoint(symbol: str, limit: int = 96) -> JSONResponse:
-    """Real Volumetric Order Flow, Footprint ladder, Bookmap heatmap & Malaysian SNR."""
+def orderflow_endpoint(symbol: str, limit: int = 96, tf: str = "1m") -> JSONResponse:
+    """Real Volumetric Order Flow, Multi-Bar Bid×Ask Footprint, Bookmap heatmap & Malaysian SNR."""
     sym = (symbol or "BTC").upper().replace("USDT", "")
     if sym not in SYMBOLS:
         return JSONResponse({"ok": False, "error": f"unknown asset {sym!r}"}, status_code=400)
     from . import orderflow_engine as _ofe
     try:
         bk = getattr(engine.feed, "book", None)
-        return JSONResponse(_ofe.orderflow_snapshot(sym, book_obj=bk, bar_limit=max(24, min(240, int(limit)))))
+        return JSONResponse(_ofe.orderflow_snapshot(
+            sym, book_obj=bk, bar_limit=max(24, min(240, int(limit))), fp_tf=tf
+        ))
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
