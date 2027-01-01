@@ -3,17 +3,17 @@
    One snapshot contract, one tick stream, nine views.
    ═══════════════════════════════════════════════════════════════ */
 
-import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r79";
-import { loadQuantDesk } from "./quant_desk.js?v=r79";
-import { loadNexusView } from "./nexus_ui.js?v=r79";
+import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r80";
+import { loadQuantDesk } from "./quant_desk.js?v=r80";
+import { loadNexusView } from "./nexus_ui.js?v=r80";
 
 const TF = ["tf1", "tf2", "tf3", "tf4", "tf5"];
 const TF_META = {
-  tf1: { mins: 720, tps: [180, 360, 540, 720], hardExpiry: true, maxCap: 1 },
-  tf2: { mins: 60, tps: [15, 30, 45, 60], hardExpiry: true, maxCap: 3 },
-  tf3: { mins: 130, tps: [30, 60, 90, 130], hardExpiry: true, maxCap: 3 },
-  tf4: { mins: 247, tps: [60, 120, 180, 247], hardExpiry: true, maxCap: 2 },
-  tf5: { mins: 360, tps: [90, 180, 270, 360], twoToOne: true, hardExpiry: true, maxCap: 2 },
+  tf1: { mins: 720, tps: [180, 360, 540, 720], hardExpiry: true, maxMult: 3.0, maxMin: 2160 },
+  tf2: { mins: 60, tps: [15, 30, 45, 60], hardExpiry: true, maxMult: 3.0, maxMin: 180 },
+  tf3: { mins: 130, tps: [30, 60, 90, 130], hardExpiry: true, maxMult: 2.5, maxMin: 325 },
+  tf4: { mins: 247, tps: [60, 120, 180, 247], hardExpiry: true, maxMult: 2.0, maxMin: 494 },
+  tf5: { mins: 360, tps: [90, 180, 270, 360], twoToOne: true, hardExpiry: true, maxMult: 2.0, maxMin: 720 },
 };
 // PAXG is restored as a live analysis asset. Its current hold-policy and
 // win-rate figures remain unmeasured until data is collected for these lanes.

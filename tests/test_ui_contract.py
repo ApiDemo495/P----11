@@ -208,11 +208,19 @@ def test_tf5_is_six_hours_and_default_geometry_is_two_to_one():
     from app.barriers import MULTIPLES
 
     assert TIMEFRAMES["tf5"]["minutes"] == 360
-    from app.config import TF_HARD_EXPIRY, TF_MAX_TRADES_CAP
+    from app.config import (
+        INTRADAY_MAX_TRADES_PER_DAY,
+        INTRADAY_MIN_TRADES_PER_DAY,
+        TF_HARD_EXPIRY,
+        TF_MAX_DURATION_MIN,
+        TF_MAX_DURATION_MULT,
+    )
     assert TIMEFRAMES["tf1"]["minutes"] == 720
     assert TF_HARD_EXPIRY is True
     assert all(v["hard_expiry"] is True for v in TIMEFRAMES.values())
-    assert TF_MAX_TRADES_CAP == {"tf1": 1, "tf2": 3, "tf3": 3, "tf4": 2, "tf5": 2}
+    assert TF_MAX_DURATION_MULT == {"tf1": 3.0, "tf2": 3.0, "tf3": 2.5, "tf4": 2.0, "tf5": 2.0}
+    assert TF_MAX_DURATION_MIN == {"tf1": 2160, "tf2": 180, "tf3": 325, "tf4": 494, "tf5": 720}
+    assert (INTRADAY_MIN_TRADES_PER_DAY, INTRADAY_MAX_TRADES_PER_DAY) == (2, 4)
     assert TIMEFRAMES["tf2"]["minutes"] == 60
     assert RR_TARGET == 2.0
     assert MULTIPLES["TF5"][0] / MULTIPLES["TF5"][1] == 2.0

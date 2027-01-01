@@ -3145,6 +3145,16 @@ def deep_sync_endpoint(symbol: str = "BTC") -> JSONResponse:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
+@app.get("/api/intraday/state")
+def intraday_state_endpoint(tf: str = "tf1") -> JSONResponse:
+    """Live 2-4 trades/day intraday engine powered by 6Y proven positive-expectancy components."""
+    from . import intraday_engine as _ie
+    try:
+        return JSONResponse(_ie.compute_intraday_rankings(tf=tf))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
 @app.get("/api/macro/status")
 def macro_status_endpoint() -> JSONResponse:
     """Real-world macro & crypto-liquidity snapshot from data/market_store/macro.db."""

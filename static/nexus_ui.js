@@ -159,12 +159,14 @@ export async function loadNexusView(symbol) {
   if (!el) return;
   const sym = String(symbol || "BTC").toUpperCase();
   try {
-    const [rn, rd] = await Promise.all([
+    const [rn, rd, ri] = await Promise.all([
       fetch(`/api/nexus/state?symbol=${encodeURIComponent(sym)}`),
       fetch(`/api/sync/deep?symbol=${encodeURIComponent(sym)}`),
+      fetch(`/api/intraday/state?tf=tf1`),
     ]);
     const nx = await rn.json();
     const dp = rd.ok ? await rd.json() : null;
+    const intra = ri.ok ? await ri.json() : null;
     if (!rn.ok || !nx?.ok) {
       el.innerHTML = `<div class="dim" style="padding:10px">Λ NEXUS unavailable (${_esc(nx?.error || rn.status)})</div>`;
       return;
@@ -270,6 +272,23 @@ export async function loadNexusView(symbol) {
               <td class="dim">${a.ic !== null && a.ic !== undefined ? _sgn(a.ic, 2) : "—"}</td>
             </tr>`;
           }).join("")}</tbody></table></div>
+      </div>` : ""}
+
+      ${intra && intra.ok ? `
+      <div class="card" style="border-color:#22c55e">
+        <h3>Intraday 2–4/Day Engine <span class="dim" style="font-size:9.2px">max ${intra.max_duration_min}m (${intra.max_duration_mult}×) · Maker 4bp RT</span></h3>
+        <div style="overflow-x:auto"><table class="tbl" style="font-size:9.4px;width:100%">
+          <thead><tr><th>ASSET</th><th>SIDE</th><th>SCORE</th><th>LIMIT ENTRY</th><th>SL</th><th>TP (${intra.picks?.[0]?.rr || 2}:1)</th></tr></thead>
+          <tbody>${(intra.picks || []).map(p => `<tr>
+            <td><b>${_esc(p.asset)}</b></td>
+            <td style="color:${p.side === "BUY" ? "#4ade80" : "#f87171"};font-weight:700">${_esc(p.side)}</td>
+            <td>${_sgn(p.score, 2)}</td>
+            <td>${_num(p.entry, p.entry > 100 ? 1 : 4)}</td>
+            <td class="dim">${_num(p.sl, p.sl > 100 ? 1 : 4)}</td>
+            <td style="color:#4ade80">${_num(p.tp, p.tp > 100 ? 1 : 4)}</td>
+          </tr>`).join("")}</tbody></table></div>
+        <div class="dim" style="font-size:8.8px;margin-top:4px">Active winners: <b>NX_XS_LEADER_MOM</b> (0.40) · <b>F_MOM_24H</b> (0.25) · <b>F_FUND_FADE</b> (0.20) · <b>F_OF_CONT</b> (0.15). Disabled losers (0.00): ${intra.disabled_components.join(", ")}.</div>
+        <div class="dim" style="font-size:8.8px;margin-top:2px;color:#fbbf24">${_esc(intra.execution_note || "")}</div>
       </div>` : ""}
 
       <div class="card">

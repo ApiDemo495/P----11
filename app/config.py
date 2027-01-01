@@ -30,20 +30,26 @@ SYMBOL_ORDER: list[str] = ["BTC", "PAXG", "ETH", "BNB", "SOL"]
 # ---------------------------------------------------------------------------
 # Prediction timeframes and sub-targets
 # ---------------------------------------------------------------------------
-# These are STRICT prediction expiries, not just UI labels. Every trade opened
-# on a TF MUST end within that TF duration (`hard_expiry=True`); unresolved calls
-# are settled/closed at expiry. `max_trades_cap` caps repeated attempts per lane
-# (tf2/tf3 max 3x, tf4/tf5 max 2x, tf1 12h max 1x). 40m lane removed completely.
+# These are target durations AND strict maximum trade lifetimes:
+#   tf1 (720m / 12h) : max 3.0x = 2160m (36h)
+#   tf2 (60m / 1h)   : max 3.0x =  180m (3h)
+#   tf3 (130m)       : max 2.5x =  325m (5h 25m)
+#   tf4 (247m)       : max 2.0x =  494m (8h 14m)
+#   tf5 (360m / 6h)  : max 2.0x =  720m (12h)
+# Unresolved trades are closed at max_duration_min (`TF_EXPIRY`). 40m lane removed.
 TIMEFRAMES: dict[str, dict] = {
-    "tf1": {"minutes": 720, "targets": [180, 360, 540, 720], "hard_expiry": True, "max_trades_cap": 1},
-    "tf2": {"minutes": 60,  "targets": [15, 30, 45, 60],     "hard_expiry": True, "max_trades_cap": 3},
-    "tf3": {"minutes": 130, "targets": [30, 60, 90, 130],    "hard_expiry": True, "max_trades_cap": 3},
-    "tf4": {"minutes": 247, "targets": [60, 120, 180, 247],  "hard_expiry": True, "max_trades_cap": 2},
-    "tf5": {"minutes": 360, "targets": [90, 180, 270, 360],  "hard_expiry": True, "max_trades_cap": 2},
+    "tf1": {"minutes": 720, "targets": [180, 360, 540, 720], "hard_expiry": True, "max_duration_mult": 3.0, "max_duration_min": 2160},
+    "tf2": {"minutes": 60,  "targets": [15, 30, 45, 60],     "hard_expiry": True, "max_duration_mult": 3.0, "max_duration_min": 180},
+    "tf3": {"minutes": 130, "targets": [30, 60, 90, 130],    "hard_expiry": True, "max_duration_mult": 2.5, "max_duration_min": 325},
+    "tf4": {"minutes": 247, "targets": [60, 120, 180, 247],  "hard_expiry": True, "max_duration_mult": 2.0, "max_duration_min": 494},
+    "tf5": {"minutes": 360, "targets": [90, 180, 270, 360],  "hard_expiry": True, "max_duration_mult": 2.0, "max_duration_min": 720},
 }
 TF_ORDER: list[str] = list(TIMEFRAMES)
 TF_HARD_EXPIRY: bool = True
-TF_MAX_TRADES_CAP: dict[str, int] = {k: int(v["max_trades_cap"]) for k, v in TIMEFRAMES.items()}
+TF_MAX_DURATION_MULT: dict[str, float] = {k: float(v["max_duration_mult"]) for k, v in TIMEFRAMES.items()}
+TF_MAX_DURATION_MIN: dict[str, int] = {k: int(v["max_duration_min"]) for k, v in TIMEFRAMES.items()}
+INTRADAY_MIN_TRADES_PER_DAY: int = 2
+INTRADAY_MAX_TRADES_PER_DAY: int = 4
 #: Six-hour lane requested as tf5; this is the canonical 2:1 lane.
 TWO_TO_ONE_LANE = "tf5"
 TWO_TO_ONE_STOP_PCT = 0.014

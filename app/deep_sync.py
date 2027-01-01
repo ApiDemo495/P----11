@@ -33,34 +33,35 @@ _LOCK = threading.RLock()
 _RING: dict[str, deque] = {}
 _LOADED = False
 
-# Canonical feature metadata: (feature_key, subsystem, base_weight, is_directional)
+# Rewired strictly to 6Y intraday audit winners (scripts/research_intraday_2to4_6y.py):
+# Losing contrarian/absorption fades are kept visible (weight 0.00) for audit only.
 FEATURE_SCHEMA: tuple[tuple[str, str, float, bool], ...] = (
-    ("of_bar_24h_bias",    "orderflow", 0.14, True),
-    ("of_delta_ratio",     "orderflow", 0.10, True),
-    ("of_book_imb",        "orderflow", 0.08, True),
-    ("of_stacked_bias",    "orderflow", 0.10, True),
-    ("of_absorption_dir",  "orderflow", 0.06, True),
-    ("of_cvd_div_sign",    "orderflow", 0.06, True),
-    ("nexus_regime_score", "nexus",     0.14, True),
-    ("nexus_te_flow",      "nexus",     0.10, True),
+    ("of_bar_24h_bias",    "orderflow", 0.15, True),   # F_OF_CONT winner (+11.8 bp, 56.9% MonWR)
+    ("of_delta_ratio",     "orderflow", 0.04, True),
+    ("of_book_imb",        "orderflow", 0.00, False),  # display/audit only (no 6Y proof)
+    ("of_stacked_bias",    "orderflow", 0.04, True),
+    ("of_absorption_dir",  "orderflow", 0.00, False),  # disabled fade (unproven intraday)
+    ("of_cvd_div_sign",    "orderflow", 0.00, False),  # disabled fade (unproven intraday)
+    ("nexus_regime_score", "nexus",     0.22, True),   # NX_XS_LEADER_MOM + regime (+16.2 bp, 56.9% MonWR)
+    ("nexus_te_flow",      "nexus",     0.05, True),
     ("nexus_ar",           "nexus",     0.00, False),
     ("nexus_vr",           "nexus",     0.00, False),
     ("nexus_squeeze",      "nexus",     0.00, False),
-    ("nexus_crowd_fade",   "nexus",     0.06, True),
-    ("hedge_basis_z",      "hedge",     0.05, True),
+    ("nexus_crowd_fade",   "nexus",     0.20, True),   # F_FUND_FADE winner (+11.7 bp, OOS +23.8 bp!)
+    ("hedge_basis_z",      "hedge",     0.00, False),  # display/audit only
     ("hedge_carry_ann",    "hedge",     0.00, False),
-    ("macro_sc_30d",       "macro",     0.10, True),
-    ("macro_tvl_30d",      "macro",     0.05, True),
-    ("macro_dxy_inv",      "macro",     0.06, True),
+    ("macro_sc_30d",       "macro",     0.10, True),   # Stablecoin liquidity regime gate
+    ("macro_tvl_30d",      "macro",     0.00, False),
+    ("macro_dxy_inv",      "macro",     0.04, True),
     ("macro_vix_stress",   "macro",     0.00, False),
-    ("news_niv",           "news",      0.10, True),
-    ("news_value",         "news",      0.06, True),
+    ("news_niv",           "news",      0.06, True),   # High-impact news overlay (capped weight)
+    ("news_value",         "news",      0.00, False),
     ("news_caution",       "news",      0.00, False),
-    ("pa_donch_pos",       "structure", 0.10, True),
+    ("pa_donch_pos",       "structure", 0.10, True),   # F_MOM_24H structural alignment
     ("pa_ker72",           "structure", 0.00, False),
-    ("tsmom_score",        "portfolio", 0.12, True),
-    ("trig_bias",          "trigger",   0.14, True),
-    ("brain_bias",         "brain",     0.08, True),
+    ("tsmom_score",        "portfolio", 0.25, True),   # Multi-horizon leader momentum (6/6 green yrs)
+    ("trig_bias",          "trigger",   0.10, True),
+    ("brain_bias",         "brain",     0.05, True),
 )
 FEATURE_META = {k: {"subsystem": sub, "base_weight": w, "directional": d} for k, sub, w, d in FEATURE_SCHEMA}
 
