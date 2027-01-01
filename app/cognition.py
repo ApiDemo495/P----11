@@ -33,6 +33,7 @@ The language model, when loaded, only NARRATES this trace. It never supplies
 a step, a number or a conclusion.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import hashlib
 import json
@@ -252,8 +253,8 @@ def _has_live_news(nw: Any, now: float | None = None) -> bool:
                     try:
                         if math.isfinite(float(val)):
                             return True
-                    except (TypeError, ValueError):
-                        pass
+                    except (TypeError, ValueError) as _sexc:
+                        _silence_rec("cognition:255", _sexc)
         return False
     counts = nw.get("counts") if isinstance(nw.get("counts"), dict) else {}
     live_n = nw.get("live_items")
@@ -262,15 +263,15 @@ def _has_live_news(nw: Any, now: float | None = None) -> bool:
     try:
         if live_n is not None and int(live_n) > 0:
             return True
-    except (TypeError, ValueError):
-        pass
+    except (TypeError, ValueError) as _sexc:
+        _silence_rec("cognition:265", _sexc)
     cnt = nw.get("count")
     try:
         if cnt is not None and int(cnt) > 0 and (
                 nw.get("value") is not None or nw.get("niv") is not None):
             return True
-    except (TypeError, ValueError):
-        pass
+    except (TypeError, ValueError) as _sexc:
+        _silence_rec("cognition:272", _sexc)
     # Explicit zero count/live_items must never be masked by a stale summary field.
     if (live_n is not None and int(live_n or 0) <= 0) or (
             cnt is not None and int(cnt or 0) <= 0):
@@ -282,8 +283,8 @@ def _has_live_news(nw: Any, now: float | None = None) -> bool:
                 fv = float(v)
                 if math.isfinite(fv) and abs(fv) > 0.0:
                     return True
-            except (TypeError, ValueError):
-                pass
+            except (TypeError, ValueError) as _sexc:
+                _silence_rec("cognition:285", _sexc)
     return False
 
 

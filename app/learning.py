@@ -13,6 +13,7 @@ Everything is persisted to LEARN_STATE_FILE so learning resumes exactly
 where it left off between sessions.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import json
 import math
@@ -228,8 +229,8 @@ class HMM2:
             self.var = [float(x) for x in d["var"]]
             self.n_iter = int(d.get("n_iter", 0))
             self.last_loglik = d.get("last_loglik")
-        except (KeyError, TypeError, ValueError):
-            pass
+        except (KeyError, TypeError, ValueError) as _sexc:
+            _silence_rec("learning:231", _sexc)
 
 
 def _var(xs: list[float], mu: float) -> float:
@@ -800,8 +801,8 @@ class LearningSystem:
                 _nn.loss_ema = float(_nnd["loss_ema"])
             for _w in (_nnd.get("rolling") or [])[-30:]:
                 _nn.rolling.append(bool(_w))
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("learning:803", _sexc)
         for key, vals in (d.get("acc500") or {}).items():
             try:
                 fid = int(key)
@@ -862,8 +863,8 @@ class LearningSystem:
             if tmp:
                 try:
                     os.remove(tmp)
-                except OSError:
-                    pass
+                except OSError as _sexc:
+                    _silence_rec("learning:865", _sexc)
             return False
 
     def reset(self, engine) -> None:
@@ -877,8 +878,8 @@ class LearningSystem:
         engine.physics.reset_weights()
         try:
             os.remove(LEARN_STATE_FILE)
-        except OSError:
-            pass
+        except OSError as _sexc:
+            _silence_rec("learning:880", _sexc)
         self.save(engine)
 
 
@@ -896,8 +897,8 @@ def _rings_snapshot(engine) -> dict:
                     or name in ("conf_q", "score_abs", "dpi", "octo",
                                 "pidx", "nsp", "fspark29", "t_mkt")):
                 out[key] = [round(float(v), 6) for v in ring.values()][-600:]
-    except Exception:
-        pass
+    except Exception as _sexc:
+        _silence_rec("learning:899", _sexc)
     return out
 
 
@@ -910,8 +911,8 @@ def _rings_restore(engine, rings: dict) -> None:
             if len(ring) == 0:
                 for v in vals:
                     ring.append(float(v))
-    except Exception:
-        pass
+    except Exception as _sexc:
+        _silence_rec("learning:913", _sexc)
 
 
 def now_until() -> float:
@@ -1162,8 +1163,8 @@ class LiveOnlineNet:
                 json.dump({"pretrained": bool(self.pretrained),
                            "updates": int(self.updates)}, fh)
             self._saved_at = time.time()
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("learning:1165", _sexc)
 
     def metrics(self) -> dict:
         n_roll = len(self.rolling)

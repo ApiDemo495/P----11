@@ -33,6 +33,7 @@ The engine is pure-Python and synchronous; the async loop in
 ``app/engine.py`` drives it.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import json
 import math
@@ -534,8 +535,8 @@ class LivePortfolio:
                     if _rat.get("ratchet") and _rat.get("stop") is not None:
                         pos.stop = float(_rat["stop"])
                         pos.be_ratcheted = True
-                except Exception:  # noqa: BLE001 — ratchet optional
-                    pass
+                except Exception as _sexc:  # noqa: BLE001 — ratchet optional
+                    _silence_rec("portfolio_live:537", _sexc)
             hit_stop = (pos.direction > 0 and px["l"] <= pos.stop) or \
                        (pos.direction < 0 and px["h"] >= pos.stop)
             expired = held >= pos.target_hold_bars
@@ -837,8 +838,8 @@ class LivePortfolio:
                 inst.realized_bps = float(data.get("realized_bps", 0.0))
                 inst.equity = float(data.get("equity", 1.0))
                 inst.peak_equity = float(data.get("peak_equity", 1.0))
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("portfolio_live:840", _sexc)
         return inst
 
 

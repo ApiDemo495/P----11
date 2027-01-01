@@ -5,6 +5,7 @@ older than HISTORY_RETENTION_DAYS are compressed into weekly summaries that
 keep only daily accuracy stats + formula-weight snapshots.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import json
 import os
@@ -48,8 +49,8 @@ class HistoryDB:
                 try:
                     if os.path.exists(tmp):
                         os.remove(tmp)
-                except OSError:
-                    pass
+                except OSError as _sexc:
+                    _silence_rec("historydb:51", _sexc)
 
     # ----------------------------------------------------------- retention
     def compress_old(self) -> int:
@@ -95,8 +96,8 @@ class HistoryDB:
                     try:
                         if os.path.exists(tmp):
                             os.remove(tmp)
-                    except OSError:
-                        pass
+                    except OSError as _sexc:
+                        _silence_rec("historydb:98", _sexc)
         return compressed
 
     # --------------------------------------------------------------- reads
@@ -121,8 +122,8 @@ class HistoryDB:
                 try:
                     with open(sp) as fh:
                         out.extend(json.load(fh))
-                except (OSError, ValueError):
-                    pass
+                except (OSError, ValueError) as _sexc:
+                    _silence_rec("historydb:124", _sexc)
         return out
 
     def day(self, day: str) -> list[dict]:
@@ -169,8 +170,8 @@ def _day_stats(day: str, rows: list[dict]) -> dict:
                 resolved += 1
                 try:
                     pnl += float(tf_row.get("pnl_pct") or 0.0)
-                except (TypeError, ValueError):
-                    pass
+                except (TypeError, ValueError) as _sexc:
+                    _silence_rec("historydb:172", _sexc)
                 continue
             if _win:
                 hits += 1
@@ -180,8 +181,8 @@ def _day_stats(day: str, rows: list[dict]) -> dict:
                 resolved += 1
                 try:
                     pnl += float(tf_row.get("pnl_pct") or 0.0)
-                except (TypeError, ValueError):
-                    pass
+                except (TypeError, ValueError) as _sexc:
+                    _silence_rec("historydb:183", _sexc)
     acc = hits / resolved if resolved else None
     return {"date": day, "grcs": len(rows), "predictions": preds,
             "resolved": resolved,

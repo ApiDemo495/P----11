@@ -29,6 +29,7 @@ history falls back to ``up`` exactly like the benchmark's documented
 warmup rule, reported through ``meta["warmup"]`` so the UI can say so.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import json
 import math
@@ -1527,8 +1528,8 @@ class CellLockBook:
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump({"version": 1, "locks": self._locks}, fh)
             os.replace(tmp, self.path)
-        except OSError:
-            pass
+        except OSError as _sexc:
+            _silence_rec("hold_policy:1530", _sexc)
 
     def enabled(self) -> bool:
         """HOLD_CELL_LOCKS=1 forces on (tests), =0 forces off.

@@ -28,6 +28,8 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+from .silence import record as _silence_rec
+
 ROOT = Path(__file__).resolve().parents[1]
 LAKE_DB = ROOT / "data" / "market_store" / "lake.db"
 VISION_REST = "https://data-api.binance.vision"
@@ -96,7 +98,7 @@ def record_depth_snapshot(
     try:
         b = [[float(p), float(q)] for p, q in bids[:40] if float(q) > 0 and float(p) > 0]
         a = [[float(p), float(q)] for p, q in asks[:40] if float(q) > 0 and float(p) > 0]
-    except Exception:
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, LookupError) as _sexc:
         return
     if not b or not a:
         return
@@ -144,14 +146,14 @@ def _fetch_aggtrades_batch(sym: str, *, limit: int = 1000, end_time_ms: int | No
             rows = _http_json(f"{FAPI_REST}/fapi/v1/aggTrades?symbol={bsym}&limit={limit}{q_end}", timeout=4.5)
             if isinstance(rows, list) and rows:
                 return rows, "fapi_um_aggtrades"
-        except Exception:
-            pass
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, LookupError) as _sexc:
+            _silence_rec("orderflow_engine:147", _sexc)
     try:
         rows = _http_json(f"{VISION_REST}/api/v3/aggTrades?symbol={bsym}&limit={limit}{q_end}", timeout=4.5)
         if isinstance(rows, list) and rows:
             return rows, "vision_spot_aggtrades"
-    except Exception:
-        pass
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, LookupError) as _sexc:
+        _silence_rec("orderflow_engine:153", _sexc)
     return [], "unavailable"
 
 
@@ -196,15 +198,15 @@ def _bootstrap_rest_if_needed(
                     record_depth_snapshot(sym, d["bids"], d["asks"], src="fapi_depth50", ts_s=now)
                     depth_src = "fapi_depth50"
                     got_d = True
-            except Exception:
-                pass
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, LookupError) as _sexc:
+                _silence_rec("orderflow_engine:199", _sexc)
         if not got_d:
             try:
                 d = _http_json(f"{VISION_REST}/api/v3/depth?symbol={bsym}&limit=50", timeout=4.0)
                 if isinstance(d, dict) and d.get("bids") and d.get("asks"):
                     record_depth_snapshot(sym, d["bids"], d["asks"], src="vision_depth50", ts_s=now)
                     depth_src = "vision_depth50"
-            except Exception:
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, LookupError) as _sexc:
                 depth_src = str(d_ring[-1].get("src")) if d_ring else "unavailable"
     elif d_ring:
         depth_src = str(d_ring[-1].get("src") or "ws_depth20")

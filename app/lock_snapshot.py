@@ -10,6 +10,7 @@ or copied from a label.
 Pure arithmetic only: no I/O, no network, no randomness.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import math
 from dataclasses import dataclass
@@ -143,8 +144,8 @@ class LockSnapshot:
                 tg = list(spec.get("targets") or [])
                 if tg and int(tg[-1]) == int(self.minutes):
                     return [int(x) for x in tg]
-        except Exception:                    # noqa: BLE001, S110 — label lookup
-            pass
+        except Exception as _sexc:  # noqa: BLE001, S110 — label lookup
+            _silence_rec("lock_snapshot:146", _sexc)
         return []
 
     def r_of(self, price: float) -> float:

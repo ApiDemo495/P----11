@@ -8,6 +8,7 @@ Emotion V2, Physics 6y, Hedge Fund 6y, News v2 + Forex Factory macro calendar,
 Mind/Ledger settlement stats, Stage-8 AI Review, and Paper Book.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import datetime as dt
 import time
@@ -199,8 +200,8 @@ def build_unified_state(
             "count": int(agg.get("count") or 0),
             "critical": bool((agg.get("critical") or {}).get("active")),
         }
-    except Exception:
-        pass
+    except Exception as _sexc:
+        _silence_rec("sync_hub:202", _sexc)
     try:
         from . import news_macro as _nm
         cal = _nm.get_macro_calendar(force=False) or {}
@@ -213,8 +214,8 @@ def build_unified_state(
             "caution": bool(cal.get("caution") or cal.get("pre_event_caution")),
             "next_event": (hi_evs[0].get("title") if hi_evs else (evs[0].get("title") if evs else None)),
         }
-    except Exception:
-        pass
+    except Exception as _sexc:
+        _silence_rec("sync_hub:216", _sexc)
 
     # 7. Mind / Settlement Ledger
     mind_summary: dict[str, Any] = {}
@@ -229,8 +230,8 @@ def build_unified_state(
             "brier": _num(ts.get("brier")),
             "trust_label": ts.get("trust_label") or ts.get("trust") or "warming",
         }
-    except Exception:
-        pass
+    except Exception as _sexc:
+        _silence_rec("sync_hub:232", _sexc)
 
     # 8. Core / Emotion / Physics / Hedge readings for (sym, tf)
     em_block = last.get("emotion") or {}
@@ -247,8 +248,8 @@ def build_unified_state(
                     "model": ag_loc.local.model,
                     "note": "ready (runs on ANALYSE)" if ag_loc.local.available else (ag_loc.local.error or "not loaded"),
                 }
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("sync_hub:250", _sexc)
 
     # 9. Cross-subsystem directional alignment (real signs only — no inflation)
     votes = {

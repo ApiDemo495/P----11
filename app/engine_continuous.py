@@ -6,6 +6,7 @@ globals from app.engine are injected there too (late binding — no
 import cycle).
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import os
 import time
@@ -93,8 +94,8 @@ def _record_learning(self, symbol: str, res_pack: dict[str, dict],
                     _sign(self._tracer_last.get((symbol, tf)) or 0.0),
             }
             signals.update({k: v for k, v in subs.items() if v})
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("engine_continuous:96", _sexc)
         brain_sigs = [float(inst.get("h_signal", 0.0))
                       for inst in res.get("brain", {}).get("instances", [])]
         _prev = _grade.get((symbol, tf))
@@ -370,8 +371,8 @@ def _reentry_after_settle(self, rows: list[dict],
             try:
                 from . import hold_policy as _hp_re
                 _hp_re.cell_locks().clear(symbol, tf)
-            except Exception:      # noqa: BLE001
-                pass
+            except Exception as _sexc:  # noqa: BLE001
+                _silence_rec("engine_continuous:373", _sexc)
             res = self.start_analyse(
                 symbol, tf, source="reentry",
                 abstention=ctx.get("abstention"),
@@ -636,8 +637,8 @@ def hold_cells_block(self, now: float | None = None) -> dict:
         try:
             from . import mandate_cfg as _mcfg_c
             row["rule"] = _mcfg_c.direction_rule(symbol, tf)
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("engine_continuous:639", _sexc)
         # ── WHY THIS CELL IS UNGRADEABLE, AND WHAT IS NEXT DOOR ────
         # A WARMUP cell is honest but silent: it says no certified row
         # exists for this DURATION, and stops there. The artifact does

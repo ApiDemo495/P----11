@@ -10,6 +10,7 @@
   F21 (CCI)              : the aggregator itself (app.cci)
 """
 from __future__ import annotations
+from ..silence import record as _silence_rec
 
 from ..config import (
     HIST_CWP,
@@ -205,6 +206,6 @@ def compute_all(ctx: FormulaContext, record: bool = False,
         try:
             info = analyze_vol_clusters(ctx)
             hist.commit_vol_cluster(ctx.symbol, info)
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("__init__:208", _sexc)
     return out

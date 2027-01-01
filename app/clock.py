@@ -12,6 +12,7 @@ exceptions defined by the spec — sub-target hit locks, SL protocol, cycle
 rollover, manual override — are handled by the engine, not the clock).
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import asyncio
 import contextlib
@@ -122,8 +123,8 @@ class MasterClock:
                 self._task.cancel()
                 with contextlib.suppress(BaseException):
                     await self._task
-        except Exception:                      # pragma: no cover - defensive
-            pass
+        except Exception as _sexc:  # pragma: no cover - defensive
+            _silence_rec("clock:125", _sexc)
         self.restarts += 1
         self._stop = asyncio.Event()
         self.started_at = time.time()      # new liveness baseline, see above
@@ -144,8 +145,8 @@ class MasterClock:
             self._task.cancel()
             try:
                 await self._task
-            except asyncio.CancelledError:
-                pass
+            except asyncio.CancelledError as _sexc:
+                _silence_rec("clock:147", _sexc)
 
     async def _run(self) -> None:
         # If we start exactly on a boundary, skip to the *next* one so a GRC
@@ -157,8 +158,8 @@ class MasterClock:
                 try:
                     await asyncio.wait_for(self._stop.wait(), timeout=delay)
                     break
-                except asyncio.TimeoutError:
-                    pass
+                except asyncio.TimeoutError as _sexc:
+                    _silence_rec("clock:160", _sexc)
             # small settle so we are never early
             while time.time() < nxt:
                 await asyncio.sleep(0.01)

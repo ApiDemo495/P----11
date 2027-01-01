@@ -17,6 +17,7 @@ from the anchor, so a delayed pass shows a negative remainder instead
 of silently drifting the schedule.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import time
 from typing import Any
@@ -46,8 +47,8 @@ class SyncClock:
                 if 0.0 <= age < 5.0:
                     self._anchor_src = "exchange-utc"
                     return time.time()
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("sync_clock:49", _sexc)
         self._anchor_src = "local-utc"
         return time.time()
 
@@ -167,16 +168,16 @@ def lock_watchdog(now: float | None = None) -> dict[str, Any]:
         from . import hold_policy as _hp
         removed = _hp.cell_locks().sweep(now)
         out["expired_locks"] = removed
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as _sexc:  # noqa: BLE001
+        _silence_rec("sync_clock:170", _sexc)
     try:
         bar_s = float(TIMEFRAMES.get("tf1", {}).get("minutes", 40)) * 60.0
         for comp, last in list(CLOCK._last_pass.items()):
             if last and now - float(last) > bar_s:
                 CLOCK._last_pass.pop(comp, None)
                 out["stale_anchors"].append(comp)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as _sexc:  # noqa: BLE001
+        _silence_rec("sync_clock:178", _sexc)
     out["fresh_cycle_due"] = bool(out["expired_locks"]
                                   or out["stale_anchors"])
     return out

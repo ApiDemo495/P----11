@@ -28,6 +28,7 @@ oscillating.
 """
 
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import json
 import math
@@ -159,8 +160,8 @@ class SourceCellRouter:
             if after == before + len(line.encode()):
                 self._off = after
                 self._rows += 1
-        except Exception:  # noqa: BLE001, S110
-            pass
+        except Exception as _sexc:  # noqa: BLE001, S110
+            _silence_rec("meta_label:162", _sexc)
 
     def _ingest_at(self, off: int) -> None:
         """Read tail rows from `off` into the rings (no lock assumed)."""

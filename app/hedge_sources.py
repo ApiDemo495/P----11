@@ -10,6 +10,7 @@ Combines verified keyless public sources:
   - Optional CoinGlass API key (configured via Settings / `COINGLASS_API_KEY`)
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import json
 import os
@@ -34,8 +35,8 @@ def _load_cfg() -> dict[str, Any]:
             d = json.loads(CFG_PATH.read_text(encoding="utf-8"))
             if isinstance(d, dict):
                 return d
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as _sexc:  # noqa: BLE001
+            _silence_rec("hedge_sources:37", _sexc)
     return {}
 
 

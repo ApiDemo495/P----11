@@ -26,6 +26,8 @@ from typing import Any
 
 import numpy as np
 
+from .silence import record as _silence_rec
+
 ROOT = Path(__file__).resolve().parents[1]
 RING_PATH = ROOT / "data" / "deep_sync_ring.json"
 MAX_SAMPLES = 140
@@ -92,8 +94,8 @@ def _ensure_loaded() -> None:
                 for sym, rows in raw.items():
                     if isinstance(rows, list):
                         _RING[str(sym).upper()] = deque(rows[-MAX_SAMPLES:], maxlen=MAX_SAMPLES)
-        except Exception:
-            pass
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, ZeroDivisionError) as _sexc:
+            _silence_rec("deep_sync:95", _sexc)
 
 
 def _persist() -> None:
@@ -103,8 +105,8 @@ def _persist() -> None:
         tmp = RING_PATH.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload), encoding="utf-8")
         os.replace(tmp, RING_PATH)
-    except Exception:
-        pass
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, ZeroDivisionError) as _sexc:
+        _silence_rec("deep_sync:106", _sexc)
 
 
 def record_feature_observation(
@@ -181,8 +183,8 @@ def collect_live_features(
         for k in ("of_bar_24h_bias", "of_delta_ratio", "of_book_imb", "of_stacked_bias", "of_absorption_dir", "of_cvd_div_sign"):
             feats[k] = _safe_float(of.get(k))
             ages[k] = round(max(0.0, now - ts_of), 1)
-    except Exception:
-        pass
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, ZeroDivisionError) as _sexc:
+        _silence_rec("deep_sync:184", _sexc)
 
     # 2. Λ NEXUS Manifold (or fallback to quantum_field during transition)
     try:
@@ -222,8 +224,8 @@ def collect_live_features(
         if vix is not None:
             feats["macro_vix_stress"] = round(max(0.0, min(1.0, (vix - 12.0) / 25.0)), 4)
             ages["macro_vix_stress"] = 0.0
-    except Exception:
-        pass
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, ZeroDivisionError) as _sexc:
+        _silence_rec("deep_sync:225", _sexc)
 
     # 3. High-Impact News + Macro Calendar
     if engine is not None and getattr(engine, "news", None) is not None:
@@ -234,15 +236,15 @@ def collect_live_features(
             asof = float(agg.get("as_of") or now)
             ages["news_niv"] = round(max(0.0, now - asof), 1)
             ages["news_value"] = round(max(0.0, now - asof), 1)
-        except Exception:
-            pass
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, ZeroDivisionError) as _sexc:
+            _silence_rec("deep_sync:237", _sexc)
     try:
         from . import news_macro as _nm
         cal = _nm.fetch_macro_calendar(force=False) or {}
         feats["news_caution"] = 1.0 if cal.get("pre_event_caution") else 0.0
         ages["news_caution"] = round(float(cal.get("cache_age_s") or 0.0), 1)
-    except Exception:
-        pass
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, ZeroDivisionError) as _sexc:
+        _silence_rec("deep_sync:244", _sexc)
 
     # 4. Portfolio TSMOM & Selective Trigger
     prices_map = {sym: price} if price else {}
@@ -254,8 +256,8 @@ def collect_live_features(
             sc_v = _safe_float(mine.get("score"))
             feats["tsmom_score"] = round(max(-1.0, min(1.0, sc_v / 1.5)), 4) if sc_v is not None else 0.0
             ages["tsmom_score"] = 0.0
-    except Exception:
-        pass
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, ZeroDivisionError) as _sexc:
+        _silence_rec("deep_sync:257", _sexc)
     try:
         from . import trigger_engine as _te
         tr = _te.trigger_snapshot(equity_usdt=10.0, risk_pct=1.0, live_prices=prices_map)
@@ -265,8 +267,8 @@ def collect_live_features(
             sd = str(mine.get("side") or "")
             feats["trig_bias"] = (1.0 if sd == "BUY" else -1.0) if st in ("ARMED", "ACTIVE") else 0.0
             ages["trig_bias"] = 0.0
-    except Exception:
-        pass
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, ZeroDivisionError) as _sexc:
+        _silence_rec("deep_sync:268", _sexc)
 
     # 5. FlyWire v783 Brain (real readout only when ready!)
     if engine is not None:
@@ -284,8 +286,8 @@ def collect_live_features(
                 if b_val is not None:
                     feats["brain_bias"] = round(max(-1.0, min(1.0, b_val)), 4)
                     ages["brain_bias"] = round(max(0.0, now - float(getattr(fw, "last_pass_at", now) or now)), 1)
-        except Exception:
-            pass
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, ZeroDivisionError) as _sexc:
+            _silence_rec("deep_sync:287", _sexc)
 
     return feats, ages, price
 

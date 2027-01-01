@@ -58,6 +58,7 @@ the research walk keeps measuring the RAW engine the rules are defined
 against.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import os
 import time
@@ -186,8 +187,8 @@ def allows(symbol: str, tf: str) -> bool:
         from .hold_policy import managed as _hp_managed
         if _hp_managed(symbol, tf):
             return True
-    except Exception:
-        pass
+    except Exception as _sexc:
+        _silence_rec("mandate_cfg:189", _sexc)
     c = cfg(symbol)
     if c is None:
         return True
@@ -332,8 +333,8 @@ def filter_ok(symbol: str, tf: str, feed) -> tuple[bool, str]:
         from .hold_policy import managed as _hp_managed
         if _hp_managed(symbol, tf):
             return True, ""
-    except Exception:
-        pass
+    except Exception as _sexc:
+        _silence_rec("mandate_cfg:335", _sexc)
     c = cfg(symbol)
     if not c or tf not in c["tfs"]:
         return True, ""
@@ -444,16 +445,16 @@ def apply_direction(symbol: str, tf: str, raw: int, long_tf_raw: int,
             if int(_regime.get("drift") or 0) == -1:
                 return -int(_regime["side"])
             return int(_regime["side"])
-    except Exception:
-        pass
+    except Exception as _sexc:
+        _silence_rec("mandate_cfg:447", _sexc)
     try:
         from .hold_policy import managed as _hp_m, side_at_feed as _hp_side
         if _hp_m(symbol, tf):
             _s, _meta = _hp_side(feed, symbol, tf)
             if _s:
                 return int(_s)
-    except Exception:
-        pass
+    except Exception as _sexc:
+        _silence_rec("mandate_cfg:455", _sexc)
     c = cfg(symbol)
     if not c or tf not in c["tfs"]:
         return raw
@@ -495,8 +496,8 @@ def direction_rule(symbol: str, tf: str) -> str:
             if _s.get("certified"):
                 return f"hold:{_s.get('side')}"
             return "hold:warmup"
-    except Exception:
-        pass
+    except Exception as _sexc:
+        _silence_rec("mandate_cfg:498", _sexc)
     c = cfg(symbol)
     if not c or tf not in c["tfs"]:
         return "base"
@@ -528,8 +529,8 @@ def confluence_ok(symbol: str, tf: str, direction: int, feed,
         from .hold_policy import managed as _hp_managed
         if _hp_managed(symbol, tf):
             return True, ""
-    except Exception:
-        pass
+    except Exception as _sexc:
+        _silence_rec("mandate_cfg:531", _sexc)
     c = cfg(symbol)
     if not c or tf not in c["tfs"] or not direction:
         return True, ""

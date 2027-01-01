@@ -31,6 +31,7 @@ already settled, and the holdout slice is never read during fitting.
 """
 
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import json
 import math
@@ -647,8 +648,8 @@ class Metacognition:
                                 for s, t in CELL_IDS},
             }
             self._persist.write_text(json.dumps(blob, indent=1))
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("metacognition:650", _sexc)
 
     def _load(self) -> None:
         if not self._persist or not self._persist.exists():

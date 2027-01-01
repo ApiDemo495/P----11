@@ -15,6 +15,7 @@ asset and side, and is labeled heuristic unless a client order identity is
 available (the prediction-lock system currently supplies none).
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import hashlib
 import hmac
@@ -62,8 +63,8 @@ def config(path: Path = CONFIG_PATH, environ: dict | None = None) -> dict:
             if k in ("BINANCE_DEMO_API_KEY", "BINANCE_DEMO_API_SECRET",
                      "BINANCE_DEMO_TESTNET", "BINANCE_DEMO_MARKET"):
                 env.setdefault(k, v)
-    except OSError:
-        pass
+    except OSError as _sexc:
+        _silence_rec("demo_sync:65", _sexc)
     root = _read_json(path)
     cfg = root.get("demo_sync") if isinstance(root.get("demo_sync"), dict) else {}
     key = str(cfg.get("api_key") or env.get("BINANCE_DEMO_API_KEY") or "").strip()
@@ -98,8 +99,8 @@ def save_config(*, api_key: str = "", api_secret: str = "",
     tmp.write_text(json.dumps(root, indent=1), encoding="utf-8")
     try:
         os.chmod(tmp, 0o600)
-    except OSError:
-        pass
+    except OSError as _sexc:
+        _silence_rec("demo_sync:101", _sexc)
     os.replace(tmp, path)
     return {"has_keys": bool(key and secret), "testnet": bool(testnet),
             "market": market, "api_key": ("••••" + key[-4:] if key else ""),

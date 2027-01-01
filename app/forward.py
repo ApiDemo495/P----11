@@ -10,6 +10,7 @@ Rows settle from the lock's frozen formula values (fv) against the window's
 strict-sign outcome. Persisted to data/forward.json (atomic).
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import json
 import os
@@ -98,8 +99,8 @@ class ForwardTables:
         except Exception:
             try:
                 os.remove(tmp)
-            except OSError:
-                pass
+            except OSError as _sexc:
+                _silence_rec("forward:101", _sexc)
             raise
 
     # ── recording (called at settlement) ───────────────────────────────
@@ -156,8 +157,8 @@ class ForwardTables:
                     self._record_ids.discard(rid)
                     try:
                         self._record_id_order.remove(rid)
-                    except ValueError:
-                        pass
+                    except ValueError as _sexc:
+                        _silence_rec("forward:159", _sexc)
                 raise
             return n
 
@@ -217,8 +218,8 @@ class ForwardTables:
                     self._replay_ids.discard(rid)
                     try:
                         self._replay_id_order.remove(rid)
-                    except ValueError:
-                        pass
+                    except ValueError as _sexc:
+                        _silence_rec("forward:220", _sexc)
                 raise
             return n
 

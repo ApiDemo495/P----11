@@ -337,7 +337,9 @@ def nexus_snapshot(
     if res_p.exists():
         try:
             v6 = {**DEFAULT_VERIFIED_6Y, **json.loads(res_p.read_text(encoding="utf-8"))}
-        except Exception:
+        except (OSError, ValueError) as exc:
+            import logging
+            logging.getLogger(__name__).warning("nexus verified_6y load failed (%s): %s", res_p, exc)
             v6 = DEFAULT_VERIFIED_6Y
 
     top_leader = max(leader_scores.items(), key=lambda kv: kv[1])[0] if leader_scores else None

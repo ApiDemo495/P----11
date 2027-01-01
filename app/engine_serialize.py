@@ -6,6 +6,7 @@ globals from app.engine are injected there too (late binding — no
 import cycle).
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import time
 
@@ -313,8 +314,8 @@ def thought_stats(self, ledger_only: bool = True,
                     ledger_rows.append({"confidence": float(conf_v),
                                         "result": res_norm,
                                         "ts": r.get("settled_at") or r.get("ts") or 0.0})
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("engine_serialize:316", _sexc)
     source_note = ""
     if ledger_rows and (ledger_only or not rows):
         rows = ledger_rows

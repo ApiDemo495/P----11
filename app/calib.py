@@ -27,6 +27,7 @@ The engine only ever *displays* `p_correct` and, when the map is real,
 uses it to gate issuance.  Confidence itself is left to the fusion layer.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import json
 import math
@@ -1013,8 +1014,8 @@ class TierCalibrator:
             rr = float(r)
             if rr > 0:
                 row.append(round(rr, 4))
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as _sexc:
+            _silence_rec("calib:1016", _sexc)
         if s is not None:
             try:
                 sv = float(s)
@@ -1022,8 +1023,8 @@ class TierCalibrator:
                     while len(row) < 4:      # keep R's index 3 stable
                         row.append(0.0)
                     row.append(round(sv, 4))
-            except (TypeError, ValueError):
-                pass
+            except (TypeError, ValueError) as _sexc:
+                _silence_rec("calib:1025", _sexc)
         with self._lock:
             lane = self._lanes.setdefault(key, [])
             lane.append(row)

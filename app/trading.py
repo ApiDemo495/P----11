@@ -24,6 +24,7 @@ SOL->SOLUSDT.
 """
 
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import hashlib
 import hmac
@@ -90,14 +91,14 @@ def save_cfg(cfg: dict) -> dict:
     try:
         import os
         os.chmod(tmp, 0o600)
-    except OSError:
-        pass
+    except OSError as _sexc:
+        _silence_rec("trading:93", _sexc)
     tmp.replace(CFG_PATH)
     try:
         import os
         os.chmod(CFG_PATH, 0o600)
-    except OSError:
-        pass
+    except OSError as _sexc:
+        _silence_rec("trading:99", _sexc)
     return cfg
 
 

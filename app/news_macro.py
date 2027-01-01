@@ -6,6 +6,7 @@ guards cleanly against non-JSON HTML "Request Denied" rate-limit pages.
 Never fabricates calendar events when offline or rate-limited.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import datetime as dt
 import json
@@ -68,8 +69,8 @@ def _load_cache() -> dict[str, Any] | None:
         data = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
         if isinstance(data, dict) and isinstance(data.get("raw_events"), list):
             return data
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as _sexc:  # noqa: BLE001
+        _silence_rec("news_macro:71", _sexc)
     return None
 
 
@@ -79,8 +80,8 @@ def _save_cache(payload: dict[str, Any]) -> None:
         tmp = CACHE_PATH.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         os.replace(tmp, CACHE_PATH)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as _sexc:  # noqa: BLE001
+        _silence_rec("news_macro:82", _sexc)
 
 
 def fetch_macro_calendar(*, force: bool = False, timeout_s: float = 8.0) -> dict[str, Any]:

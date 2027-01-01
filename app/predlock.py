@@ -36,6 +36,7 @@ record and a crash never leaves half a lock.  Tests override the path with
 ``PRED_JOURNAL_PATH``.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import hashlib
 import json
@@ -636,8 +637,8 @@ class PredictionJournal:
         try:
             from .historydb import HistoryDB
             HistoryDB().append(record)
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("predlock:639", _sexc)
 
     def open_for(self, symbol: str, tf: str) -> list[dict]:
         return [dict(r) for r in self.rows

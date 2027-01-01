@@ -33,6 +33,7 @@ machine-readable cause instead of a middle-of-the-road number:
 
 ======================  ============================================="""
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import math
 import os
@@ -187,8 +188,8 @@ def _fg_cache_write(payload: dict) -> None:
         p.parent.mkdir(parents=True, exist_ok=True)
         with open(p, "w", encoding="utf-8") as fh:
             _json.dump(payload, fh)
-    except OSError:
-        pass
+    except OSError as _sexc:
+        _silence_rec("emotion:190", _sexc)
 
 
 def fetch_live_fg(*, now: float | None = None,

@@ -46,6 +46,7 @@ balanced mix — exactly the legacy behaviour, so pinned confidence tests
 stay green until real settlements move the learners.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import json
 import os
@@ -177,8 +178,8 @@ class RLSystem:
                 _tf.gettempdir(), f"predict4_test_rl_{os.getpid()}.json")
             try:
                 os.remove(path)
-            except OSError:
-                pass
+            except OSError as _sexc:
+                _silence_rec("rlsys:180", _sexc)
         self.path = path or RL_FILE
         self.damp: dict[int, float] = {}
         self.boost: dict[int, float] = {}
@@ -235,8 +236,8 @@ class RLSystem:
                                         "n": int(v.get("n", 0))}
                                 for a, v in (acts or {}).items()}
                       for s, acts in (d.get("q") or {}).items()}
-        except (OSError, ValueError, TypeError):
-            pass
+        except (OSError, ValueError, TypeError) as _sexc:
+            _silence_rec("rlsys:238", _sexc)
 
     def save(self) -> None:
         try:
@@ -251,8 +252,8 @@ class RLSystem:
                            "bandit": self.bandit,
                            "contexts": self.contexts, "q": self.q}, fh)
             os.replace(tmp, self.path)
-        except OSError:
-            pass
+        except OSError as _sexc:
+            _silence_rec("rlsys:254", _sexc)
 
     # -------------------------------------------------- 1) error finder
     def audit(self, engine: Any) -> list[dict]:

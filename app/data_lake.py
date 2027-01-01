@@ -30,6 +30,7 @@ Sources (binance public data, keyless):
                          transport errors.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import csv
 import gzip
@@ -116,8 +117,8 @@ def disk_bytes() -> int:
         for name in files:
             try:
                 total += os.path.getsize(os.path.join(base, name))
-            except OSError:
-                pass
+            except OSError as _sexc:
+                _silence_rec("data_lake:119", _sexc)
     return total
 
 
@@ -286,8 +287,8 @@ def resumable_download(url: str, dest: str, *, opener=None,
                     # Server returned a mismatched range — restart cleanly instead of corrupting
                     try:
                         os.remove(tmp)
-                    except OSError:
-                        pass
+                    except OSError as _sexc:
+                        _silence_rec("data_lake:289", _sexc)
                     last_status = f"bad Content-Range: {content_range[:40]}"
                     if attempt < retries:
                         sleep(REST_BACKOFF_S[min(attempt, len(REST_BACKOFF_S) - 1)])
@@ -310,8 +311,8 @@ def resumable_download(url: str, dest: str, *, opener=None,
                 if status in (400, 404, 410) and os.path.exists(tmp):
                     try:
                         os.remove(tmp)
-                    except OSError:
-                        pass
+                    except OSError as _sexc:
+                        _silence_rec("data_lake:313", _sexc)
                 return False, f"HTTP {status}"
             with open(tmp, mode) as out:
                 while True:
@@ -339,8 +340,8 @@ def resumable_download(url: str, dest: str, *, opener=None,
             if code in (400, 404, 410) and os.path.exists(tmp):
                 try:
                     os.remove(tmp)
-                except OSError:
-                    pass
+                except OSError as _sexc:
+                    _silence_rec("data_lake:342", _sexc)
             if code:
                 return False, f"HTTP {code}"
             last_status = f"{type(exc).__name__}: {str(exc)[:80]}"
@@ -1060,8 +1061,8 @@ def latest_futures_snapshot(symbol: str, path: str | None = None) -> dict | None
         if conn is not None:
             try:
                 conn.close()
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("data_lake:1063", _sexc)
 
 
 def top_up_recent_lake(

@@ -36,6 +36,7 @@ own (confidence rises only through realised accuracy elsewhere).
 """
 
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import math
 from collections.abc import Iterable
@@ -1786,8 +1787,8 @@ def refresh_vision_cache(symbols: list[str],
                         and time.time() - _os.path.getmtime(path) < 21600):
                     skipped += 1
                     continue
-            except OSError:
-                pass
+            except OSError as _sexc:
+                _silence_rec("price_action:1789", _sexc)
             url = ("https://data-api.binance.vision/api/v3/klines"
                    f"?symbol={sym}USDT&interval={interval}&limit=1000")
             try:

@@ -6,6 +6,7 @@ unavailable and neither-touch windows stay visible but are not denominator
 cases. Seed rows use stable IDs so replay can be retried safely.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import json
 import math
@@ -194,8 +195,8 @@ class SettlementLedger:
                 if tmp:
                     try:
                         os.remove(tmp)
-                    except OSError:
-                        pass
+                    except OSError as _sexc:
+                        _silence_rec("ledger:197", _sexc)
                 return False
 
     def settle(self, symbol: str, tf: str, entry: float, settle_price: float,

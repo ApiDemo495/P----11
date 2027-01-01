@@ -5,6 +5,7 @@ ordering is admitted. Incomplete coverage is reported to callers instead of
 being presented as a complete 24-hour backtest.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import logging
 import math
@@ -425,8 +426,8 @@ def seed_history(engine, hours: int = 2160, *, now: float | None = None) -> dict
                 except Exception:
                     log.exception("seed learner fan-out failed %s/%s",
                                   _s, _tf)
-        except ImportError:
-            pass
+        except ImportError as _sexc:
+            _silence_rec("history_seed:428", _sexc)
     stats["learner_fanout"] = {"nn_updates": _nn_fed,
                                "mutated": _mut_fed, "capped_at": 200,
                                "live": _fanout_live}

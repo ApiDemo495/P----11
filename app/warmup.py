@@ -28,6 +28,7 @@ and forward tables are written once, the meta combiner fits once, and the
 whole pass runs in a background thread (never on the event loop).
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import json
 import logging
@@ -772,8 +773,8 @@ def warm_history(engine, *, hours: int = 2160,
                             symbol, tf, "calib_h"), 400).append(
                             1.0 if _sign(float(pack.get("cci_adjusted") or 0.0))
                             == move_sign else 0.0)
-                except Exception:
-                    pass
+                except Exception as _sexc:
+                    _silence_rec("warmup:775", _sexc)
 
                 # per-formula + subsystem micro bookkeeping
                 try:
@@ -804,8 +805,8 @@ def warm_history(engine, *, hours: int = 2160,
                             "up": 1 if move_sign > 0 else 0,
                             "seeded": True,
                         })
-                except Exception:
-                    pass
+                except Exception as _sexc:
+                    _silence_rec("warmup:807", _sexc)
 
             status["symbols"][symbol][tf] = row
             status["windows"] += row["windows"]
@@ -909,8 +910,8 @@ def warm_history(engine, *, hours: int = 2160,
                 except Exception:
                     log.exception("warm learner fan-out failed %s/%s",
                                   _s, _tf)
-        except ImportError:
-            pass
+        except ImportError as _sexc:
+            _silence_rec("warmup:912", _sexc)
     if _fan_live and fanout_sent:
         _save_fanned_ids(_fan_path, fanned_ids + fanout_sent)
     status["learner_fanout"] = {"nn_updates": _nn_fed,

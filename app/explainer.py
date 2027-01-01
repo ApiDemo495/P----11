@@ -14,6 +14,7 @@ Requests are temperature=0.1, capped ~260 tokens, cached per
 hammers the CPU.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import asyncio
 import hashlib
@@ -52,8 +53,8 @@ def status() -> dict[str, Any]:
         if r.status_code == 200:
             models = [m.get("name", "") for m in (r.json() or {}).get("models") or []]
             available = any(OLLAMA_MODEL.split(":")[0] in m for m in models)
-    except Exception:
-        pass
+    except Exception as _sexc:
+        _silence_rec("explainer:55", _sexc)
     pulling = _pull_state["running"]
     if not available and not pulling:
         _maybe_start_pull()

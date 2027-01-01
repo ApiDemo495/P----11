@@ -14,6 +14,7 @@ Responsibilities
   * TP/SL placement through Formula 28/29 call sites
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import asyncio
 import json
@@ -602,8 +603,8 @@ def _reside_published_geometry(card: dict, side: int, *,
                 lvf = float(lvl)
                 if lvf > 0 and entry > 0:
                     t["level"] = round(entry + side * abs(lvf - entry), 8)
-            except (TypeError, ValueError):
-                pass
+            except (TypeError, ValueError) as _sexc:
+                _silence_rec("engine:605", _sexc)
         t["direction"] = side
         fixed_targets.append(t)
     if fixed_targets:
@@ -1241,8 +1242,8 @@ class PredictionEngine:
                                 self.hist.tf_key(symbol, tf,
                                                  "facc_micro"), 50
                             ).append(1.0 if _mdir == _sign(move) else -1.0)
-                except Exception:
-                    pass
+                except Exception as _sexc:
+                    _silence_rec("engine:1244", _sexc)
                 # consecutive-correct running ratio (0..1, last 10)
                 if move != 0 and pdir != 0:
                     self.hist.commit_win_streak(symbol, pdir == _sign(move))
@@ -1533,8 +1534,8 @@ class PredictionEngine:
                     self.hist.tf_key(symbol, tf, "score_abs"), 200)]
                 if len(_ring_pool) > len(_pool):
                     _pool = _ring_pool
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("engine:1536", _sexc)
             _rank_val = abs(float(pack["cci_adjusted"]))
             if len(_pool) < 8:
                 _pool = list(_hist)
@@ -1606,8 +1607,8 @@ class PredictionEngine:
                             1.0, float(fin["confidence"]) * (1.0 + _mb)))
                         fin["issued"] = fin["confidence"] > _shared_floor
                         fin["micro_band"] = round(_mb, 4)
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("engine:1609", _sexc)
 
             # CALIBRATION shrinkage: once enough settled pairs exist
             try:
@@ -1618,8 +1619,8 @@ class PredictionEngine:
                         1.0, float(fin["confidence"]) * cf))
                     fin["issued"] = fin["confidence"] > _shared_floor
                     fin["calibration_factor"] = round(cf, 3)
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("engine:1621", _sexc)
 
             # RL ISSUE BANDIT: learned confidence threshold
             try:
@@ -1627,8 +1628,8 @@ class PredictionEngine:
                                  > self.rl.issue_threshold(
                                      self._rl_state.get((symbol, tf), {})
                                      .get("ctx")))
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("engine:1630", _sexc)
 
             # One shared confidence floor
             _prof = asset_profile(symbol)
@@ -2397,9 +2398,9 @@ class PredictionEngine:
                                             f"advanced ×{_post_f:.4f} →"
                                             f" clip [0.02, 0.98]"),
                                 })
-                        except Exception:  # noqa: BLE001, S110 — the
+                        except Exception as _sexc:  # noqa: BLE001, S110 — the
                             # chain must never take the publish down
-                            pass
+                            _silence_rec("engine:2400", _sexc)
                         try:
                             _thr_f = self.rl.issue_threshold(
                                 self._rl_state.get((symbol, tf), {})
@@ -2421,11 +2422,11 @@ class PredictionEngine:
                                 symbol, tf, fin["confidence"])
                             fin["p_correct"] = _cv_f.get("p")
                             fin["calib_iso"] = _cv_f
-                        except Exception:  # noqa: BLE001, S110 — the
+                        except Exception as _sexc:  # noqa: BLE001, S110 — the
                             # published number stands without an isotonic
                             # reading; a calibration outage must not
                             # take the trade down with it
-                            pass
+                            _silence_rec("engine:2424", _sexc)
                     # Phase-2C: audit the chain END (last step — the
                     # publish step above) against the shipped number; a
                     # healthy chain is 0 by construction, so the warning
@@ -3411,8 +3412,8 @@ class PredictionEngine:
                             "CORE": [(_m5[-_k + i] + _ofi[-_k + i]) * 0.5 for i in range(_k)],
                         }
                         source = "lake_warm_seed"
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("engine:3414", _sexc)
         edges: list[dict] = []
         redundant: list[dict] = []
         keys = list(local)
@@ -3470,8 +3471,8 @@ class PredictionEngine:
                     hits += sum(ring)
             if n >= 500 and hits / n > 0.52:
                 return 0.6
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("engine:3473", _sexc)
         return 0.15
 
     def _adv_weight_scales(self, symbol: str, tf: str) -> dict:
@@ -3518,8 +3519,8 @@ class PredictionEngine:
                             1.5, (acc - 0.5) * 6.0))
                     else:
                         scales[mod] = 0.5
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("engine:3521", _sexc)
         return scales
 
     def _adv_blend_k(self, symbol: str, tf: str) -> float:
@@ -3910,8 +3911,8 @@ class PredictionEngine:
                                          old_entry, price, ok=True)
         try:
             self._save_locks()
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("engine:3913", _sexc)
         try:
             import asyncio as _a
             if self.emit is not None:
@@ -3921,8 +3922,8 @@ class PredictionEngine:
                     "original_id": lock["original_id"],
                     "reason": reason, "old_entry": round(old_entry, 4),
                     "new_entry": round(price, 4), "at": now, "halt_s": 30}))
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("engine:3924", _sexc)
         return {"ok": True, "drill": False, "lock_id": lock["lock_id"],
                 "original_id": lock["original_id"], "old_entry": old_entry,
                 "new_entry": price, "halt_s": 30, "row": row}
@@ -4685,8 +4686,8 @@ class PredictionEngine:
             if tmp:
                 try:
                     os.remove(tmp)
-                except OSError:
-                    pass
+                except OSError as _sexc:
+                    _silence_rec("engine:4688", _sexc)
             return False
 
     # -- probability-forecast audit persistence -------------------------
@@ -4694,8 +4695,8 @@ class PredictionEngine:
         try:
             with open("data/prob_audit.json", encoding="utf-8") as fh:
                 self._prob_audit = {**self._prob_audit, **json.load(fh)}
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as _sexc:
+            _silence_rec("engine:4697", _sexc)
 
     def _save_prob_audit(self) -> None:
         try:
@@ -4703,8 +4704,8 @@ class PredictionEngine:
             _os.makedirs("data", exist_ok=True)
             with open("data/prob_audit.json", "w", encoding="utf-8") as fh:
                 json.dump(self._prob_audit, fh)
-        except OSError:
-            pass
+        except OSError as _sexc:
+            _silence_rec("engine:4706", _sexc)
 
     def _calib_for(self, symbol: str, tf: str):
         """Part 3: which isotonic calibrator this cell reads.
@@ -4798,8 +4799,8 @@ class PredictionEngine:
             with open(tmp, "w") as fh:
                 json.dump(self._thoughts, fh)
             os.replace(tmp, self.THOUGHT_FILE)
-        except OSError:
-            pass
+        except OSError as _sexc:
+            _silence_rec("engine:4801", _sexc)
 
     def _graded_rows(self, symbol: str, tf: str) -> list[dict]:
         """Every settled outcome for this window — the evidence for competence.
@@ -4816,8 +4817,8 @@ class PredictionEngine:
                       "ts": r.get("ts") or 0.0}
                      for r in (self.ledger.rows.get(f"{symbol}|{tf}") or [])
                      if r.get("result") in ("win", "loss")]
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("engine:4819", _sexc)
         try:
             for r in self.predlocks.rows:
                 if r.get("symbol") != symbol or r.get("tf") != tf:
@@ -4828,8 +4829,8 @@ class PredictionEngine:
                              "result": ("win" if r["outcome"] == "won"
                                         else "loss"),
                              "ts": r.get("settled_at") or 0.0})
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("engine:4831", _sexc)
         rows.sort(key=lambda r: float(r.get("ts") or 0.0))
         return rows[-400:]
 
@@ -5018,8 +5019,8 @@ class PredictionEngine:
         # re-read of the latest pass — the seal's own evidence).
         try:
             self._nn_seal_note(symbol, tf, final, _sealed)
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("engine:5021", _sexc)
         return _sealed
 
     def _nn_seal_note(self, symbol: str, tf: str, final: dict,
@@ -5119,8 +5120,8 @@ class PredictionEngine:
         """
         try:
             self._save_locks()
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("engine:5122", _sexc)
 
     def _think_and_record(self, symbol: str, tf: str, final: dict,
                           payload: dict | None = None) -> None:
@@ -6188,14 +6189,14 @@ class PredictionEngine:
                         else:
                             self.continuous_calib.observe_tier(
                                 symbol, tf, _rr, _row.get("conf"), _won)
-                    except Exception:  # noqa: BLE001, S110
-                        pass
+                    except Exception as _sexc:  # noqa: BLE001, S110
+                        _silence_rec("engine:6191", _sexc)
                     _clk = getattr(self, "_calib_saved_at", 0.0)
                     if time.time() - _clk > 120:
                         self._calib_saved_at = time.time()
                         (self.calib if _on else self.continuous_calib).save()
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("engine:6197", _sexc)
             # LIVE NN + BRAIN MUTATION (Parts 3/4): window-lock settles
             # fan out exactly like prediction locks — every settled
             # trade teaches the online network and the mutator.
@@ -6231,8 +6232,8 @@ class PredictionEngine:
                     self.hist.ring(self.hist.tf_key(
                         symbol, tf, "conf_q"), 400).append(
                         float(_cf_all[(symbol, tf)]["q"]))
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("engine:6234", _sexc)
             # close the trading book for this asset if a position was
             # opened under the optional execution module.
             #
@@ -6289,8 +6290,8 @@ class PredictionEngine:
                     if _pred.get("p_target_cal") is not None:
                         _pa["brier_cal_sum"] = (_pa.get("brier_cal_sum") or 0.0) + (float(_pred["p_target_cal"]) - _y) ** 2
                     self._save_prob_audit()
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("engine:6292", _sexc)
             # REINFORCEMENT loop on a settled window: score the issue
             # bandit, then run the error-finder over every reward ring
             try:
@@ -6330,8 +6331,8 @@ class PredictionEngine:
                         self.hist.ring(
                             self.hist.tf_key(symbol, tf, "facc_tracer"), 50
                         ).append(1.0 if ((_tv > 0) == (_move > 0)) else -1.0)
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("engine:6333", _sexc)
             # forward table: settle the PREVIOUS lock's frozen readings
             if prev.get("fv"):
                 try:
@@ -6341,8 +6342,8 @@ class PredictionEngine:
                                              for k, v in prev["fv"].items()},
                                             float(prev.get("price") or 0.0),
                                             price, record_id=_record_id)
-                except Exception:
-                    pass
+                except Exception as _sexc:
+                    _silence_rec("engine:6344", _sexc)
             # meta-combiner + evidence ledger: settle the previous lock's
             # frozen subsystem inputs (advice §8.4/§8.5)
             if prev.get("inputs"):
@@ -6351,15 +6352,15 @@ class PredictionEngine:
                     with guard("settle.meta_learn"):
                         self.meta.note_pick(prev["inputs"], up)
                         self.meta.record(symbol, tf, prev["inputs"], up)
-                except Exception:
-                    pass
+                except Exception as _sexc:
+                    _silence_rec("engine:6354", _sexc)
             # graded exactly once — drop it so a halted pass below (or a
             # later GRC) can never double-grade the same window
             self.locks.pop((symbol, tf), None)
             try:
                 self._save_locks()
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("engine:6361", _sexc)
         # docs11 §4.9: halt gates ONLY the new lock — history above is
         # always written first (settlement must never be skipped)
         if time.time() < float(getattr(self, "_halt_until", {})
@@ -7688,8 +7689,8 @@ class PredictionEngine:
                                          "progress": _rat.get("progress"),
                                          "note": _rat.get("note")})
                                     self._save_cycle_lock_state(cyc)
-                            except Exception:  # noqa: BLE001 — ratchet opt.
-                                pass
+                            except Exception as _sexc:  # noqa: BLE001 — ratchet opt.
+                                _silence_rec("engine:7691", _sexc)
                         # PART-6 TRAILING STOPS — after the break-even
                         # ratchet, a 2:1–4:1 runner trails behind the
                         # confirmed 15m/1H PA swing just behind price
@@ -7723,8 +7724,8 @@ class PredictionEngine:
                                          "progress": _trl.get("progress"),
                                          "note": _trl.get("note")})
                                     self._save_cycle_lock_state(cyc)
-                            except Exception:  # noqa: BLE001, S110 — trail opt.
-                                pass
+                            except Exception as _sexc:  # noqa: BLE001, S110 — trail opt.
+                                _silence_rec("engine:7726", _sexc)
                         t = cyc.target(cyc.active_k)
                         if t.status == "locked" and t.level is not None:
                             d = t.direction or cyc.direction
@@ -7837,8 +7838,8 @@ class PredictionEngine:
                     # 8.5 s of CPU and running it here froze the event loop
                     # (health/WS dead -> the UI banner said "engine offline")
                     self.heal()
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("engine:7840", _sexc)
             await self.tick_settle(now)
     # ==================================================================
     # manual override (per timeframe)
@@ -8012,8 +8013,8 @@ class PredictionEngine:
                         ("ratio", "relstrength", "basket", "spillover"))
                     else "hedged")
                 ev["sleeve_id"] = _best.get("sleeve_id")
-        except Exception:  # noqa: BLE001, S110 — routing evidence is optional
-            pass
+        except Exception as _sexc:  # noqa: BLE001, S110 — routing evidence is optional
+            _silence_rec("engine:8015", _sexc)
         try:
             from .spillover import score as _spill
             _st = self.feed.state(symbol)
@@ -8025,8 +8026,8 @@ class PredictionEngine:
             if _so.get("available"):
                 ev["spillover_dir"] = int(_so.get("direction") or 0)
                 ev["spillover_score"] = float(_so.get("score") or 0.0)
-        except Exception:  # noqa: BLE001, S110 — routing evidence is optional
-            pass
+        except Exception as _sexc:  # noqa: BLE001, S110 — routing evidence is optional
+            _silence_rec("engine:8028", _sexc)
         try:
             from .hedgefund import combined_signal as _hf_comb
             from .hedgefund import dark_pool_flow as _hf_dp
@@ -8035,8 +8036,8 @@ class PredictionEngine:
             _ifr = float((_hf_if(_hf_ctx) or {}).get("value") or 0.0)
             _dpad = float((_hf_dp(_hf_ctx) or {}).get("value") or 0.0)
             ev["hedge_signal"] = float(_hf_comb(_ifr, _dpad, 0.0))
-        except Exception:  # noqa: BLE001, S110 — routing evidence is optional
-            pass
+        except Exception as _sexc:  # noqa: BLE001, S110 — routing evidence is optional
+            _silence_rec("engine:8038", _sexc)
         return ev
 
     def sleeve_block(self, now: float | None = None) -> dict[str, Any]:
@@ -8533,8 +8534,8 @@ class PredictionEngine:
                                     _past = ((_live_p - _tpv) * int(cyc.direction) >= 0)
                                     d["tp_already_reached"] = bool(
                                         _past and not cyc.contract_tp_hit)
-                        except Exception:
-                            pass
+                        except Exception as _sexc:
+                            _silence_rec("engine:8536", _sexc)
                         # why a high-P window is still watch-only: name the
                         # rule and the measured number, never a bare label
                         _ds = self.display_systems.get((symbol, tf)) or {}
@@ -8953,8 +8954,8 @@ class PredictionEngine:
         try:
             from . import main as _m
             _m.prime_snapshot_cache(snap)
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("engine:8956", _sexc)
         await self.emit(snap)
 
 # ── Part-1 modularisation: re-attach extracted methods ────────────

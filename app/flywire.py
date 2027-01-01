@@ -27,6 +27,7 @@ Artefact adaptations (documented, not silent):
     in /api/brain/status instead.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import json
 import math
@@ -159,8 +160,8 @@ def acquire() -> dict[str, str]:
                             head = tmp.read_bytes()[:64].lstrip().lower()
                             if head.startswith((b"<!doctype", b"<html", b"{")):
                                 tmp.unlink()
-                        except OSError:
-                            pass
+                        except OSError as _sexc:
+                            _silence_rec("flywire:162", _sexc)
                     have_now = tmp.stat().st_size if tmp.exists() else 0
                     cmd = ["curl", "-sL", "-m", "600", "-o", str(tmp)]
                     if have_now and have_now < want:
@@ -194,8 +195,8 @@ def _build_worker(cache_dir: str, out_npz: str, pipe) -> None:
         def progress(stage: str, pct: float) -> None:
             try:
                 pipe.send({"stage": stage, "pct": round(pct, 1)})
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("flywire:197", _sexc)
         build_sync(Path(cache_dir) / PARQUET,
                    Path(cache_dir) / ANNOTATIONS,
                    Path(out_npz), progress=progress)
@@ -203,8 +204,8 @@ def _build_worker(cache_dir: str, out_npz: str, pipe) -> None:
     except Exception as exc:                        # pragma: no cover
         try:
             pipe.send({"error": repr(exc)})
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("flywire:206", _sexc)
 
 
 def build_sync(parquet_path: Path, ann_path: Path, out_npz: Path,
@@ -520,13 +521,13 @@ class FlyWireBrain:
                 try:
                     if cand.exists():
                         cand.unlink(); purged.append(str(cand))
-                except OSError:
-                    pass
+                except OSError as _sexc:
+                    _silence_rec("flywire:523", _sexc)
         try:
             if self.npz_path().exists():
                 self.npz_path().unlink(); purged.append("npz")
-        except OSError:
-            pass
+        except OSError as _sexc:
+            _silence_rec("flywire:528", _sexc)
         if purged:
             _log(f"purged corrupt cache artefacts: {purged}")
         return bool(purged)
@@ -673,8 +674,8 @@ class FlyWireBrain:
                         try:
                             if _cand.exists():
                                 _have += _cand.stat().st_size
-                        except OSError:
-                            pass
+                        except OSError as _sexc:
+                            _silence_rec("flywire:676", _sexc)
                 self.progress = {"stage": "downloading",
                                  "pct": round(min(40.0, 1.0 + 39.0
                                                   * _have / _want), 1)}
@@ -786,8 +787,8 @@ class FlyWireBrain:
             try:
                 os.kill(int(kill_pid), signal.SIGKILL)
                 out["killed_pid"] = int(kill_pid)
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("flywire:789", _sexc)
         _lk = getattr(self, "_lock", None)
         if _lk is None:
             import contextlib
@@ -872,8 +873,8 @@ class FlyWireBrain:
         try:
             import pyarrow.csv    # noqa: F401
             import pyarrow.parquet  # noqa: F401
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("flywire:875", _sexc)
         # apply a vault restore that arrived before the matrices existed
         pend = getattr(self, "_pending_state", None)
         if pend:
@@ -1497,8 +1498,8 @@ class FlyWireBrain:
                 arr = np.array(delta, dtype=np.float32)
                 if arr.shape == self._kc_mbon_delta.shape:
                     self._kc_mbon_delta = arr
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("flywire:1500", _sexc)
 
     # -------------------------------------------------------- formulas
     def ccsv2(self) -> dict:
@@ -1730,8 +1731,8 @@ class FlyWireBrain:
                         nt[v] = nt.get(v, 0) + 1
                     nt_census = dict(sorted(nt.items(),
                                             key=lambda kv: -kv[1]))
-            except Exception:
-                pass                # optional enrichment only
+            except Exception as _sexc:  # noqa: BLE001
+                _silence_rec("flywire:1734", _sexc)  # optional enrichment only
 
             # ── derived stats
             edges = int(W.nnz)

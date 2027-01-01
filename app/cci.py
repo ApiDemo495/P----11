@@ -33,6 +33,7 @@ F30 validates the CCI after it exists; F21 is this aggregator.
     issued only when Confidence_final > 0.35
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import json
 import math
@@ -332,8 +333,8 @@ class CCIEngine:
             try:
                 if os.path.exists(tmp):
                     os.remove(tmp)
-            except OSError:
-                pass
+            except OSError as _sexc:
+                _silence_rec("cci:335", _sexc)
 
     def load(self) -> None:
         if self._loaded:
@@ -356,10 +357,10 @@ class CCIEngine:
                 import shutil as _sh
                 try:
                     _sh.copy2(STATE_FILE, f"{STATE_FILE}.bak")
-                except OSError:
-                    pass
-        except (OSError, ValueError, KeyError):
-            pass
+                except OSError as _sexc:
+                    _silence_rec("cci:359", _sexc)
+        except (OSError, ValueError, KeyError) as _sexc:
+            _silence_rec("cci:361", _sexc)
 
 
 def finalize_confidence(

@@ -195,7 +195,9 @@ def compute_intraday_rankings(
     if audit_path.exists():
         try:
             audit = json.loads(audit_path.read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, ValueError) as exc:
+            import logging
+            logging.getLogger(__name__).warning("intraday audit load failed (%s): %s", audit_path, exc)
             audit = None
 
     return {

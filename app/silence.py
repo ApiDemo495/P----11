@@ -33,10 +33,13 @@ Usage
 """
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections import OrderedDict
 from contextlib import contextmanager
+
+log = logging.getLogger("silence")
 
 #: how many distinct sites we keep detail for before collapsing the rest
 MAX_SITES = 256
@@ -53,6 +56,28 @@ def reset() -> None:
         _suppressed["count"] = 0
 
 
+def record(site: str, exc: BaseException) -> None:
+    """Count and warn about a caught non-fatal exception (never raises)."""
+    key = str(site)
+    now = time.time()
+    msg = "%s: %s" % (type(exc).__name__, exc)
+    count = 0
+    with _lock:
+        slot = _counts.get(key)
+        if slot is None:
+            if len(_counts) >= MAX_SITES:
+                _suppressed["count"] += 1
+                return
+            slot = {"count": 0, "last": "", "first_ts": now, "last_ts": now}
+            _counts[key] = slot
+        slot["count"] += 1
+        slot["last"] = msg
+        slot["last_ts"] = now
+        count = slot["count"]
+    if count == 1 or count % 100 == 0:
+        log.warning("non-fatal error at %s (#%d): %s", key, count, msg)
+
+
 @contextmanager
 def guard(site: str, *, record: bool = True):
     """Swallow any exception from the block, counting it under `site`.
@@ -62,22 +87,10 @@ def guard(site: str, *, record: bool = True):
     """
     try:
         yield
-    except Exception as exc:          # noqa: BLE001 - swallowing IS the point
+    except Exception as exc:
         if not record:
             return
-        key = str(site)
-        now = time.time()
-        with _lock:
-            slot = _counts.get(key)
-            if slot is None:
-                if len(_counts) >= MAX_SITES:
-                    _suppressed["count"] += 1
-                    return
-                slot = {"count": 0, "last": "", "first_ts": now, "last_ts": now}
-                _counts[key] = slot
-            slot["count"] += 1
-            slot["last"] = "%s: %s" % (type(exc).__name__, exc)
-            slot["last_ts"] = now
+        globals()["record"](site, exc)
 
 
 def report() -> dict:

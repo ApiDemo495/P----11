@@ -6,6 +6,7 @@ prediction engine are in-process singletons.  Between GRCs clients receive
 boundaries and on the spec's event-driven exceptions.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import asyncio
 import contextlib
@@ -107,8 +108,8 @@ def _ensure_auth_token() -> str:
             if existing:
                 try:
                     os.chmod(_AUTH_TOKEN_PATH, 0o600)
-                except OSError:
-                    pass
+                except OSError as _sexc:
+                    _silence_rec("main:110", _sexc)
                 return existing
         import secrets as _secrets
         os.makedirs(os.path.dirname(_AUTH_TOKEN_PATH), exist_ok=True)
@@ -117,8 +118,8 @@ def _ensure_auth_token() -> str:
             fh.write(tok)
         try:
             os.chmod(_AUTH_TOKEN_PATH, 0o600)
-        except OSError:
-            pass
+        except OSError as _sexc:
+            _silence_rec("main:120", _sexc)
         return tok
     except OSError:
         return ""
@@ -219,8 +220,8 @@ def _dump_stacks(reason: str) -> None:
         _STALL_N["n"] += 1
         log.warning("event loop blocked (%s) — thread stacks follow", reason)
         faulthandler.dump_traceback(file=_sys.stderr, all_threads=True)
-    except Exception:
-        pass
+    except Exception as _sexc:
+        _silence_rec("main:222", _sexc)
 
 
 async def _lag_meter() -> None:
@@ -585,8 +586,8 @@ async def _startup() -> None:
                 if hasattr(engine, "rl") and hasattr(engine, "ledger"):
                     engine.rl.seed_from_ledger(engine.ledger)
                     engine.rl.audit(engine)
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("main:588", _sexc)
             try:
                 from . import data_lake as _dl
                 st_l = _dl.status_payload()
@@ -833,7 +834,13 @@ async def health() -> dict:
                             for r in rows
                             if r.get("result") in ("win", "loss")
                             and ledger_is_sim(r)),
+        "silence": _silence_report_health(),
     }
+
+
+def _silence_report_health() -> dict:
+    from .silence import report as _srep
+    return _srep()
 
 
 @app.get("/api/watchdog")
@@ -1228,8 +1235,8 @@ def brain_status() -> JSONResponse:
              "name": FORMULA_NAMES.get(fid, f"F{fid}")}
             for i, fid in enumerate(fids)
         ]
-    except Exception:
-        pass
+    except Exception as _sexc:
+        _silence_rec("main:1237", _sexc)
     # per-trade mutation & neuro-evolution (2026-12 Part 4): live
     # generation / mutations / dominant circuit / WR delta for the UI
     try:
@@ -1248,8 +1255,8 @@ def brain_status() -> JSONResponse:
         _mut_store = _brain_mutator() if _on_tier else continuous_brain()
         out["mutation"] = _mut_store.status()
         out["mutation"]["store"] = "on" if _on_tier else "continuous"
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as _sexc:  # noqa: BLE001
+        _silence_rec("main:1257", _sexc)
     return JSONResponse({"ok": True, **out})
 
 
@@ -1432,8 +1439,8 @@ def system_status() -> JSONResponse:
             if cnt.isdigit() and int(cnt) > 0:
                 upd = (f" · UPDATE PENDING — {cnt} commit(s) behind "
                        f"(pull, then python3 start.py --detach)")
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("main:1441", _sexc)
         row("code", not upd, f"build {build}{upd or ' · up to date'}",
             "warn" if upd else "ok")
     except Exception as exc:
@@ -2227,8 +2234,8 @@ def _price_action_build(symbol: str, tf: str) -> dict:
                     ]
                     if _pre:
                         bars_1m = _pre + bars_1m
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("main:2236", _sexc)
     price = float(st.closes[indices[-1]]) if indices else \
         float(getattr(st, "live_price", 0.0) or 0.0)
     tf_minutes = int((TIMEFRAMES.get(tf) or {}).get("minutes") or 40)
@@ -2262,8 +2269,8 @@ def _price_action_build(symbol: str, tf: str) -> dict:
                 timestamps=[x["t"] for x in _dbars],
                 orderflow_bias=_of_b,
             )
-    except Exception:
-        pass
+    except Exception as _sexc:
+        _silence_rec("main:2271", _sexc)
     return rep
 
 
@@ -3268,8 +3275,8 @@ def hedgefund_suite_endpoint(symbol: str) -> JSONResponse:
                 _snap_f = _dl_f.latest_futures_snapshot(sym)
                 if _snap_f:
                     fut = {**(_snap_f), **{k: v for k, v in (fut or {}).items() if v is not None}}
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("main:3277", _sexc)
         _tb_vols = None
         try:
             from . import orderflow_engine as _ofe_hf
@@ -3362,8 +3369,8 @@ def emotion_v2_endpoint(symbol: str, tf: str = "tf1") -> JSONResponse:
                     if "oi_delta_pct" in _snap_e and "oi_change_pct" not in _snap_e:
                         _snap_e["oi_change_pct"] = _snap_e["oi_delta_pct"]
                     fut = {**(_snap_e), **{k: v for k, v in (fut or {}).items() if v is not None}}
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("main:3371", _sexc)
         _tb_e = None
         try:
             from . import orderflow_engine as _ofe_em
@@ -3743,8 +3750,8 @@ async def analyses_journal(limit: int = 100) -> JSONResponse:
                             out.append(_json.loads(line))
                         except ValueError:
                             continue
-        except OSError:
-            pass
+        except OSError as _sexc:
+            _silence_rec("main:3752", _sexc)
         return out
 
     # Phase-1 freeze: the journal grows with every run — parse it off
@@ -3787,8 +3794,8 @@ async def secrets_status() -> JSONResponse:
     try:
         txt = open(SETTINGS_FILE, encoding="utf-8").read()
         on_disk = any(f'"{k}"' in txt for k in KEY_FIELDS)
-    except OSError:
-        pass
+    except OSError as _sexc:
+        _silence_rec("main:3796", _sexc)
     secrets_file = bool(_os.path.exists(SECRETS_FILE))
     # keyring probe runs agents.status() (sync Ollama ping) — off the loop
     keyring = (await asyncio.to_thread(engine.agents.status)).get(
@@ -4063,8 +4070,8 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 await ws.send_json(msg)
             except TimeoutError:
                 await ws.send_json({"type": "ping", "ts": time.time()})
-    except WebSocketDisconnect:
-        pass
+    except WebSocketDisconnect as _sexc:
+        _silence_rec("main:4072", _sexc)
     except Exception:
         log.exception("websocket error")
     finally:

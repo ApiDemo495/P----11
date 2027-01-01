@@ -6,6 +6,7 @@ globals from app.engine are injected there too (late binding — no
 import cycle).
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import math
 import time
@@ -40,8 +41,8 @@ def _tier_for(self, symbol: str, tf: str, score: float,
                          if v is not None and abs(float(v)) > 0]
             if len(ring_vals) >= 10:
                 pool, source = ring_vals, "persisted |score| ring"
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("engine_tiers:43", _sexc)
     med = sorted(pool)[len(pool) // 2] if len(pool) >= 10 else 0.0
     floor_s = max(0.02, 0.5 * med)
     x = abs(float(score)) / floor_s if floor_s > 0 else 0.0
@@ -63,8 +64,8 @@ def _tier_for(self, symbol: str, tf: str, score: float,
             if conf <= floor:
                 notes.append(f"confidence {conf:.3f} is below reference "
                              f"floor {floor:.3f}; risk accepted")
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("engine_tiers:66", _sexc)
     no_side = direction == 0
     if no_side:
         notes.append("direction fallback is unavailable; nothing to size")
@@ -83,8 +84,8 @@ def _tier_for(self, symbol: str, tf: str, score: float,
             if (_nearest and _hs.get("win_rate") is None
                     and _nearest.get("tf_min") != _hp.TF_MINUTES.get(tf)):
                 notes.append(str(_nearest.get("note") or "nearest measured lane disclosed"))
-    except Exception:
-        pass
+    except Exception as _sexc:
+        _silence_rec("engine_tiers:86", _sexc)
 
     issue_note = "; ".join(notes)
     return {"tier": "watch-only" if no_side else "full",
@@ -116,8 +117,8 @@ def _direction_ladder(self, symbol: str, tf: str, score: float,
     try:
         self.hist.ring(self.hist.tf_key(symbol, tf, "score_abs"),
                        200).append(abs(float(score)))
-    except Exception:
-        pass
+    except Exception as _sexc:
+        _silence_rec("engine_tiers:119", _sexc)
     if len(hist) >= 10:
         ordered = sorted(hist)
         med = ordered[len(ordered) // 2]
@@ -497,8 +498,8 @@ def _tier_win_record(self, symbol: str, tf: str, won: bool) -> None:
                       "tier_win", None)
         if ctl is not None:
             ctl.record(tier, bool(won))
-    except Exception:  # noqa: BLE001, S110 — advisory telemetry
-        pass
+    except Exception as _sexc:  # noqa: BLE001, S110 — advisory telemetry
+        _silence_rec("engine_tiers:500", _sexc)
 
 def _tier_gate(self, symbol: str, tf: str, conf, *,
                entry=None, sl=None, direction=None,
@@ -800,8 +801,8 @@ def _tier_gate(self, symbol: str, tf: str, conf, *,
             try:
                 flow = reynolds_regime(
                     self.feed.state(symbol).closes[-40:])
-            except Exception:  # noqa: BLE001, S110 — advisory leg
-                pass
+            except Exception as _sexc:  # noqa: BLE001, S110 — advisory leg
+                _silence_rec("engine_tiers:803", _sexc)
             lam_ok = (True if flow.get("ok") is None
                       else bool(flow.get("ok")))
             ev = out.get("ev_net")
@@ -891,8 +892,8 @@ def _tier_gate(self, symbol: str, tf: str, conf, *,
             _last = _ring[-1] if len(_ring) else None
             if _last is None or _now - float(_last) > 60.0:
                 _ring.append(_now)
-        except Exception:  # noqa: BLE001, S110 — history advisory
-            pass
+        except Exception as _sexc:  # noqa: BLE001, S110 — history advisory
+            _silence_rec("engine_tiers:894", _sexc)
     else:
         self._tier_rr[(symbol, tf)] = 2.0
         self._tier_s[(symbol, tf)] = None

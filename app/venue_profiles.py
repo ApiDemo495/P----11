@@ -17,6 +17,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .silence import record as _silence_rec
+
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE_STATE_PATH = ROOT / "data" / "venue_profile.json"
 
@@ -374,8 +376,8 @@ def _load_state() -> None:
         ov = raw.get("overrides") or {}
         if isinstance(ov, dict):
             _OVERRIDES = ov
-    except Exception:  # noqa: BLE001
-        pass
+    except (OSError, ValueError) as _sexc:
+        _silence_rec("venue_profiles:377", _sexc)
 
 
 def _save_state() -> None:
@@ -387,8 +389,8 @@ def _save_state() -> None:
             encoding="utf-8",
         )
         os.replace(tmp, PROFILE_STATE_PATH)
-    except Exception:  # noqa: BLE001
-        pass
+    except (OSError, ValueError) as _sexc:
+        _silence_rec("venue_profiles:390", _sexc)
 
 
 _load_state()

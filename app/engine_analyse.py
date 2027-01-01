@@ -6,6 +6,7 @@ globals from app.engine are injected there too (late binding — no
 import cycle).
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import asyncio
 import json
@@ -216,8 +217,8 @@ async def _run_analyse(self, job: dict) -> None:
             try:
                 from . import hold_policy as _hp_rel
                 _hp_rel.cell_locks().clear(job["symbol"], job["tf"])
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("engine_analyse:219", _sexc)
         self._start_queued_analyse()
 
 def _journal_analyse(self, job: dict) -> None:
@@ -273,8 +274,8 @@ def _journal_analyse(self, job: dict) -> None:
                 lines = fh.readlines()
             with open(path, "w", encoding="utf-8") as fh:
                 fh.writelines(lines[-2000:])
-    except OSError:
-        pass
+    except OSError as _sexc:
+        _silence_rec("engine_analyse:276", _sexc)
 
 
 def _realign_after_flips(_lv, direction, cyc, minutes, entry_used, sl,
@@ -1504,17 +1505,17 @@ async def _analyse_body(self, job: dict) -> None:
                            pillar_report=None,
                            allows_capital=MC.allows_capital(symbol, tf),
                            symbol=symbol)
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("engine_analyse:1507", _sexc)
         try:
             final["committee"] = self._committee_contribution(
                 symbol, tf, final)
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("engine_analyse:1512", _sexc)
         try:
             final["metacog"] = _metacog_block()
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("engine_analyse:1516", _sexc)
         if not recheck["passed"]:
             # advisory only: the call stands; the failed checks are
             # printed so the arithmetic can be audited (doc §1)
@@ -1648,8 +1649,8 @@ async def _analyse_body(self, job: dict) -> None:
                         True if _tgate2.get("enabled")
                         else (_pa.get("fee_floor") or {}).get(
                             "ok", True))
-            except Exception:  # noqa: BLE001, S110 — advisory stamp
-                pass
+            except Exception as _sexc:  # noqa: BLE001, S110 — advisory stamp
+                _silence_rec("engine_analyse:1651", _sexc)
             _w2 = final.get("worth") or {}
             if _tgate2.get("enabled"):
                 _w2["abstention"] = {
@@ -1988,8 +1989,8 @@ def _parse_ai_review(text: str, fallback: dict) -> dict:
         out["direction"] = int(data.get("direction") or 0)
         out["confidence"] = float(data.get("confidence") or 0.0)
         out["reason"] = str(data.get("reason") or out["reason"])[:300]
-    except Exception:
-        pass
+    except Exception as _sexc:
+        _silence_rec("engine_analyse:1991", _sexc)
     if not out["direction"]:
         out["direction"] = int(fallback.get("direction") or 0)
     if not out["confidence"]:

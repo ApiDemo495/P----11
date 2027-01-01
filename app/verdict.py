@@ -29,6 +29,7 @@ filters and unmeasured certification are explanatory risk notes only. The
 trend interaction may flip a chasing side, but never withholds it.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 from typing import Any
 
@@ -195,8 +196,8 @@ def resolve(symbol: str, tf: str, direction: int, confidence: float,
                 side_out = -1
                 _pa_fold_note = (f"PA score fold {(_ps_v):+.3f} "
                                  f"(confluence {_pc_v}) flipped this side")
-    except Exception:  # noqa: BLE001, S110 — never break a card on PA
-        pass
+    except Exception as _sexc:  # noqa: BLE001, S110 — never break a card on PA
+        _silence_rec("verdict:198", _sexc)
 
     verdict = "ISSUE" if gate_ok else "NO CALL"
 

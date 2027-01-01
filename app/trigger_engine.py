@@ -18,6 +18,7 @@ Primary live decision engine upgraded from 6-year causal benchmark
     recalibration, PAXG kept honestly as WAIT / telemetry-only.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import datetime as dt
 import json
@@ -139,8 +140,8 @@ def load_recalibration_state() -> dict[str, Any]:
     if RECAL_STATE_PATH.exists():
         try:
             return json.loads(RECAL_STATE_PATH.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as _sexc:  # noqa: BLE001
+            _silence_rec("trigger_engine:142", _sexc)
     return {
         "last_recal_utc": "2025-12-31T23:59:59Z",
         "next_recal_due_days": 30,
@@ -199,8 +200,8 @@ def maybe_monthly_recalibrate(db_path: Path = LAKE_DB_DEFAULT, force: bool = Fal
             tmp = RECAL_STATE_PATH.with_suffix(".tmp")
             tmp.write_text(json.dumps(out, indent=2), encoding="utf-8")
             os.replace(tmp, RECAL_STATE_PATH)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as _sexc:  # noqa: BLE001
+            _silence_rec("trigger_engine:202", _sexc)
         return out
 
 
@@ -472,8 +473,8 @@ def _load_paxg_stats() -> dict[str, Any]:
                         "not statistically conclusive; PAPER-ONLY experimental sleeve"
                     ),
                 }
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as _sexc:  # noqa: BLE001
+            _silence_rec("trigger_engine:475", _sexc)
     return dict(_PAXG_VERIFIED_FALLBACK)
 
 

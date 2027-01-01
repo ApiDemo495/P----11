@@ -21,6 +21,7 @@ simulated store as the always-available backup source (sandbox egress and
 Codespaces firewalls otherwise block the API).
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import math
 import random
@@ -617,8 +618,8 @@ class NewsSystem:
             while not self._rss_stop:
                 try:
                     self.poll_rss_step(max_feeds=3, force=False, timeout=5.0)
-                except Exception:
-                    pass
+                except Exception as _sexc:
+                    _silence_rec("news:620", _sexc)
                 time.sleep(max(3.0, float(NEWS_LIVE_CYCLE_SECONDS)))
 
         t = threading.Thread(target=_loop, name="p11-rss-5s", daemon=True)
@@ -1014,8 +1015,8 @@ class NewsSystem:
                 data = _json.loads(kr.read_text())
                 if isinstance(data, list):
                     keys += [str(k) for k in data if k][: 3 - len(keys)]
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("news:1017", _sexc)
         if not keys and NEWS_API_KEY:
             keys = [NEWS_API_KEY]
         self.api_keys = keys[:3]
@@ -1092,8 +1093,8 @@ class NewsSystem:
                     reset = resp.headers.get("X-RateLimit-Reset")
                     if reset and int(reset) > 0:
                         reset_s = max(0.0, int(reset) - time.time())
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("news:1095", _sexc)
             self._backoff(name, reset_s)
             self._rotate_key()
             return resp
@@ -1114,8 +1115,8 @@ class NewsSystem:
                 limit = int(resp.headers.get("X-RateLimit-Limit") or 0)
                 if limit:
                     self.plan = "free" if limit <= 100 else "paid"
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("news:1117", _sexc)
         return resp
 
     def _poll_newsapi(self, now: float) -> None:

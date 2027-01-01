@@ -27,6 +27,7 @@ Thing 2: B1 Market Pattern Analyzer, B2 User Experience Predictor,
 B3 Market State Observer, B4 Auto-Learning Controller.
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import logging
 import math
@@ -858,8 +859,8 @@ class BrainSystem:
         if fw_payload and getattr(self, "fw", None) is not None:
             try:
                 self.fw.load_state(fw_payload)
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("brain:861", _sexc)
 
     # ------------------------------------------------------------------
     # advice §3.3/§3.4 probes: odd-symmetry (A-2), channel polarity (A-3),
@@ -972,12 +973,12 @@ class BrainSystem:
         if getattr(self, "fw", None) is not None:
             try:
                 self.fw.rebuild()
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("brain:975", _sexc)
         try:
             self.initialize()
-        except Exception:
-            pass
+        except Exception as _sexc:
+            _silence_rec("brain:979", _sexc)
         return self.status()
 
     def status(self) -> dict:
@@ -1289,8 +1290,8 @@ class TradeMutator:
                     "wr": float(self.baseline_wr),
                     "generation": int(self.generation)}
             self.log = list(d.get("log") or [])[-40:]
-        except (OSError, ValueError, TypeError):
-            pass
+        except (OSError, ValueError, TypeError) as _sexc:
+            _silence_rec("brain:1292", _sexc)
 
     def _save(self) -> None:
         try:
@@ -1323,8 +1324,8 @@ class TradeMutator:
                         if isinstance(self.consolidated, dict) else None),
                 }, fh)
             _os.replace(tmp, self.path)
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as _sexc:
+            _silence_rec("brain:1326", _sexc)
 
     # ── the settle seam ────────────────────────────────────────────
     def on_settle(self, *, symbol: str, tf: str, won: bool,
@@ -1490,8 +1491,8 @@ class TradeMutator:
             inst = getattr(_fw, "_GLOBAL", None)
             if inst is not None:
                 inst.drg = float(self.bias)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as _sexc:  # noqa: BLE001
+            _silence_rec("brain:1493", _sexc)
 
     def status(self) -> dict:
         dominant = max(self.pathways, key=self.pathways.get)
@@ -1565,8 +1566,8 @@ def mutate_on_settle(*, symbol: str, tf: str, won: bool,
                       p_hat=p_hat, confidence=confidence)
     try:
         m.maybe_rollback()
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as _sexc:  # noqa: BLE001
+        _silence_rec("brain:1568", _sexc)
     return out
 
 
@@ -1771,8 +1772,8 @@ class ConnectomeStore:
         for p in (self.dest, self._part_path, self._meta_path):
             try:
                 p.unlink()
-            except OSError:
-                pass
+            except OSError as _sexc:
+                _silence_rec("brain:1774", _sexc)
 
     def _verify(self) -> None:
         """Checksum + minimum size. Raises _CorruptError on bad bytes."""
@@ -1967,8 +1968,8 @@ def _free_ram_bytes() -> int:
             for line in fh:
                 if line.startswith("MemAvailable:"):
                     return int(line.split()[1]) * 1024
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as _sexc:  # noqa: BLE001
+        _silence_rec("brain:1970", _sexc)
     return 1 << 62
 
 
@@ -1978,8 +1979,8 @@ def _content_total(resp, have: int) -> int:
     if "/" in cr:
         try:
             return int(cr.rsplit("/", 1)[1])
-        except ValueError:
-            pass
+        except ValueError as _sexc:
+            _silence_rec("brain:1981", _sexc)
     cl = headers.get("content-length")
     try:
         return have + int(cl) if cl is not None else 0

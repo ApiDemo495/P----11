@@ -18,6 +18,7 @@ run produces exactly one era record (or a documented invalid-scale
 skip, mirroring the benchmark).
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import json
 import os
@@ -220,8 +221,8 @@ class EraAccountant:
                     "totals": self.totals,
                 }, fh)
             os.replace(tmp, self.path)
-        except OSError:
-            pass
+        except OSError as _sexc:
+            _silence_rec("hold_era:223", _sexc)
 
     # ── events ─────────────────────────────────────────────────────
     def on_window(self, side: int, entry_px: float, scale_px: float,

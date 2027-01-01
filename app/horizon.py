@@ -25,6 +25,7 @@ realised σ and the measured friction and decides:
     "untradable"    σ < 2 × friction          → do not present as a trade
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import math
 
@@ -263,8 +264,8 @@ def _weibull_quantiles(vals: list[float]
                                                      scale=scale)), 2),
                     round(float(_st.weibull_min.ppf(0.95, c, loc=0,
                                                      scale=scale)), 2))
-    except Exception:  # noqa: BLE001, S110 — scipy guard
-        pass
+    except Exception as _sexc:  # noqa: BLE001, S110 — scipy guard
+        _silence_rec("horizon:266", _sexc)
     try:
         n = len(vals)
         mean = sum(vals) / n
@@ -389,8 +390,8 @@ def _p95_window(vals: list[float], atr_ratio: float, p90: float,
             if float(atr_ratio) < SPARSE_SLOW_ATR:
                 tail = round(tail * SPARSE_SLOW_MULT, 2)
                 notes.append("slow×1.20")
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as _sexc:
+            _silence_rec("horizon:392", _sexc)
     p95 = max(p90f, tail)
     if p90f > 0 and p95 < P95_OVER_P90 * p90f:
         p95 = round(P95_OVER_P90 * p90f, 2)

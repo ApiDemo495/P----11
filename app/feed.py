@@ -13,6 +13,7 @@ The feed maintains, per asset:
     flowing between GRCs for the UI and hit/SL detection
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import asyncio
 import itertools
@@ -1040,8 +1041,8 @@ class MarketFeed:
                 self._anchor_at = now
                 try:
                     await self._refresh_sim_anchors()
-                except Exception:  # noqa: BLE001, S110 — fail-open
-                    pass
+                except Exception as _sexc:  # noqa: BLE001, S110 — fail-open
+                    _silence_rec("feed:1043", _sexc)
             if FEED_MODE == "sim":
                 return          # explicit FEED_MODE=sim: no revive ever
         delivering = (self.last_real_delivery > 0
@@ -1169,8 +1170,8 @@ class MarketFeed:
                 try:
                     await asyncio.wait_for(self._stop.wait(), timeout=REST_TICKER_POLL_S)
                     break
-                except TimeoutError:
-                    pass
+                except TimeoutError as _sexc:
+                    _silence_rec("feed:1172", _sexc)
                 if self.mode != "binance" or self.provider != provider:
                     break
                 now = time.time()
@@ -1523,8 +1524,8 @@ class MarketFeed:
                 retry_s = 1.0
                 try:
                     retry_s = min(10.0, max(0.5, float(response.headers.get("Retry-After", "1"))))
-                except (TypeError, ValueError):
-                    pass
+                except (TypeError, ValueError) as _sexc:
+                    _silence_rec("feed:1526", _sexc)
                 await asyncio.sleep(retry_s)
                 response = await client.get(
                     url,
@@ -1659,8 +1660,8 @@ class MarketFeed:
                         self.states[sym].last_tick = time.time()
                 await asyncio.gather(*(_pull_tkr(s, ex) for s, ex in SYMBOLS.items()),
                                      return_exceptions=True)
-            except Exception:
-                pass
+            except Exception as _sexc:
+                _silence_rec("feed:1662", _sexc)
         return pushed
 
     def _apply_backfill_rows(self, rows_by_sym: dict[str, list[tuple]]) -> int:
@@ -1812,8 +1813,8 @@ class MarketFeed:
                     if lp and math.isfinite(lp) and lp > 0:
                         self.states[sym].live_price = lp
                         self.states[sym].last_tick = time.time()
-            except Exception:  # noqa: BLE001, S110 — fail-open
-                pass
+            except Exception as _sexc:  # noqa: BLE001, S110 — fail-open
+                _silence_rec("feed:1815", _sexc)
         return pushed
 
     async def _start_binance(self) -> None:
@@ -1860,8 +1861,8 @@ class MarketFeed:
                 try:
                     await asyncio.wait_for(self._stop.wait(), timeout=REST_TICKER_POLL_S)
                     break
-                except TimeoutError:
-                    pass
+                except TimeoutError as _sexc:
+                    _silence_rec("feed:1863", _sexc)
                 if self.mode != "binance" or self.provider not in ("", "binance"):
                     continue
                 now = time.time()
@@ -1995,8 +1996,8 @@ class MarketFeed:
                                     _ofe.record_depth_snapshot(
                                         _bs, _bb or [], _aa or [],
                                         src="ws_depth20")
-                                except Exception:
-                                    pass
+                                except Exception as _sexc:
+                                    _silence_rec("feed:1998", _sexc)
                             continue
                         if ev == "aggTrade":
                             # exchange physics: T (engine) vs E (gateway)
@@ -2027,8 +2028,8 @@ class MarketFeed:
                                     # real when LIVE, honest empty offline
                                     _ews.note_aggtrade(
                                         _sym, float(data.get("q") or 0))
-                                except Exception:
-                                    pass
+                                except Exception as _sexc:
+                                    _silence_rec("feed:2030", _sexc)
                                 # Block 2: the venue's per-symbol trade id
                                 # is the channel's dynamic sequence — gaps
                                 # here are REAL dropped prints.
@@ -2216,8 +2217,8 @@ class MarketFeed:
             try:
                 await asyncio.wait_for(self._stop.wait(),
                                        timeout=FAPI_POLL_S)
-            except TimeoutError:
-                pass
+            except TimeoutError as _sexc:
+                _silence_rec("feed:2219", _sexc)
 
     async def _fapi_once(self) -> None:
         """One fapi pass: all-symbol premiumIndex + per-symbol funding
@@ -2316,8 +2317,8 @@ class MarketFeed:
                         quotes_meta[sym] = (
                             f"{res.get('venue') or 'venue'} REST snapshot "
                             f"{age:.0f}s ago")
-        except Exception:  # noqa: BLE001, S110 — fail-open, base/previous stands
-            pass
+        except Exception as _sexc:  # noqa: BLE001, S110 — fail-open, base/previous stands
+            _silence_rec("feed:2319", _sexc)
         for sym in SYMBOL_ORDER:
             st = self.states[sym]
             tape_close = (float(st.closes[-1])

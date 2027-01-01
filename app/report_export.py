@@ -23,6 +23,7 @@ Design rules (the report must never be the thing that lies):
     honest "withheld" notes instead of silent stalls).
 """
 from __future__ import annotations
+from .silence import record as _silence_rec
 
 import collections
 import json
@@ -130,8 +131,8 @@ class _RingHandler(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         try:
             self.records.append(self.format(record))
-        except Exception:  # noqa: BLE001, S110 — a log hook must never raise
-            pass
+        except Exception as _sexc:  # noqa: BLE001, S110 — a log hook must never raise
+            _silence_rec("report_export:133", _sexc)
 
 
 LOG_HANDLER = _RingHandler()
@@ -222,8 +223,8 @@ def _data_mode(eng: Any, stats: dict) -> tuple[str | None, str | None]:
                 dm = fn() or {}
                 mode = mode or dm.get("mode")
                 reason = reason or dm.get("reason")
-            except Exception:  # noqa: BLE001, S110
-                pass
+            except Exception as _sexc:  # noqa: BLE001, S110
+                _silence_rec("report_export:225", _sexc)
     return (str(mode) if mode else None,
             str(reason) if reason else None)
 
@@ -486,8 +487,8 @@ def _sizing_block(eng: Any, lock: dict) -> dict:
         risk_pct = _num(cfg.get("risk_pct"))
         if equity is not None or risk_pct is not None:
             source = "app.trading config (load_cfg)"
-    except Exception:  # noqa: BLE001, S110
-        pass
+    except Exception as _sexc:  # noqa: BLE001, S110
+        _silence_rec("report_export:489", _sexc)
     if equity is None:
         equity = _num(getattr(eng, "equity_usdt", None))
     entry, sl = lock.get("entry"), lock.get("sl")
@@ -539,8 +540,8 @@ def _section_1(eng: Any, sym: str, tf: str, scope: str,
         st = (getattr(eng.agents, "settings", None) or {})
         if st.get("abstention_enabled"):
             abstention = "ON"
-    except Exception:  # noqa: BLE001, S110
-        pass
+    except Exception as _sexc:  # noqa: BLE001, S110
+        _silence_rec("report_export:542", _sexc)
     bd = res.get("breakdown") or {}
     chain = [] if no_data else (res.get("confidence_chain") or [])
     # live ticker strip (all 5 assets, off the snapshot when available)
@@ -1547,8 +1548,8 @@ def _section_10(eng: Any, sym: str, tf: str, snapshot: Any,
                   "gemini_model", "openai_model", "anthropic_model"):
             if k in raw_settings:
                 settings[k] = raw_settings[k]
-    except Exception:  # noqa: BLE001, S110
-        pass
+    except Exception as _sexc:  # noqa: BLE001, S110
+        _silence_rec("report_export:1550", _sexc)
     try:
         from .trading import load_cfg
         cfg = load_cfg() or {}
@@ -1556,8 +1557,8 @@ def _section_10(eng: Any, sym: str, tf: str, snapshot: Any,
                   "testnet", "max_order_usdt", "max_orders_day"):
             if k in cfg:
                 settings[f"trading_{k}"] = cfg[k]
-    except Exception:  # noqa: BLE001, S110
-        pass
+    except Exception as _sexc:  # noqa: BLE001, S110
+        _silence_rec("report_export:1559", _sexc)
     # Phase 2: the simulator was removed — P11_ALLOW_SIM is read by
     # NOTHING any more (kept as an inert env echo for provenance) and
     # the report states the removal as a fact.
@@ -3105,8 +3106,8 @@ def save_report(data: bytes, filename: str) -> Path:
     for old in files[KEEP_NEWEST:]:
         try:
             old.unlink()
-        except OSError:
-            pass
+        except OSError as _sexc:
+            _silence_rec("report_export:3108", _sexc)
     return target
 
 
