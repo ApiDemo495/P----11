@@ -480,11 +480,13 @@ class BrainSystem:
         formula vector — or an honest absence (never a stand-in, B-3)."""
         fw = self.fw
         if fw.state != "ready":
+            ch = fw.chip()
+            msg = (ch.get("text") if ch.get("kind") == "disabled"
+                   else (fw.last_error or "brain absent"))
             return {"ready": False, "vote": None,
-                    "reason": fw.last_error or "brain absent",
-                    "zero_reasons": {"ccsv2": "brain absent",
-                                     "kcae": "brain absent"},
-                    "chip": fw.chip()}
+                    "reason": msg,
+                    "zero_reasons": {"ccsv2": msg, "kcae": msg},
+                    "chip": ch}
         if not raws:
             return {"ready": False, "vote": None,
                     "reason": "no input vector",

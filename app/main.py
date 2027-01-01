@@ -1385,12 +1385,9 @@ def system_status() -> JSONResponse:
              "waiting for enough graded windows (n≥8)"),
             "ok" if changes else "idle")
         row("auto-predict",
-            eng.agents.settings.get("auto_predict", False),
-            "on — analysis re-runs itself every ≥45 s (user-enabled)"
-            if eng.agents.settings.get("auto_predict", False)
-            else "off — manual ▶ ANALYSE only (default; user-controlled)",
-            "ok" if eng.agents.settings.get("auto_predict", False)
-            else "idle")
+            False,
+            "removed — manual ▶ ANALYSE only (auto-predict disabled by user directive)",
+            "idle")
     except Exception as exc:
         row("hindsight", False, f"error: {exc}", "err")
     # HISTORY / SETTLEMENT — is the ledger actually grading windows?
@@ -2526,8 +2523,8 @@ async def settings_put(body: dict) -> JSONResponse:
     from .agents import KEY_ALIASES, KEY_FIELDS
     rejected, applied = [], []
     for k, v in body.items():
-        if k == "feed_mode":
-            rejected.append(k)      # applied through /api/feeds/connect
+        if k in ("feed_mode", "auto_predict"):
+            rejected.append(k)      # feed_mode via /api/feeds/connect; auto_predict removed
         elif k in engine.agents.settings or k in KEY_ALIASES:
             # blank key field = keep: never reported as applied.
             # Phase-3: the GET mask ("•••• set") must also count as
@@ -3078,6 +3075,37 @@ def tsmom_portfolio_endpoint(equity: float = 10.0, top_k: int = 4, max_lev: floa
             top_k=max(1, min(9, int(top_k))),
             max_lev=max(0.25, min(3.0, float(max_lev))),
             live_prices=prices,
+        ))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
+@app.get("/api/sleeves/c7")
+def sleeve_c7_endpoint(equity: float = 10.0) -> JSONResponse:
+    """Live C7_Donch20d_OF24z1.5_KER30 breakout radar across 9 real USD-M perps."""
+    from . import sleeve_c7 as _c7
+    try:
+        _p = getattr(engine.feed, "prices", None)
+        prices = dict(_p() if callable(_p) else (_p or {}))
+        return JSONResponse(_c7.c7_radar_snapshot(
+            equity_usdt=max(1.0, float(equity)),
+            live_prices=prices,
+        ))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
+@app.get("/api/portfolio/advanced")
+def portfolio_advanced_endpoint(equity: float = 10.0, force: bool = False) -> JSONResponse:
+    """Unified Institutional Quant Desk payload (C7 radar, 9x9 corr, VaR/CVaR, bootstrap cone, venues, forward log)."""
+    from . import portfolio_risk as _pr
+    try:
+        _p = getattr(engine.feed, "prices", None)
+        prices = dict(_p() if callable(_p) else (_p or {}))
+        return JSONResponse(_pr.advanced_portfolio_snapshot(
+            equity_usdt=max(1.0, float(equity)),
+            live_prices=prices,
+            force=bool(force),
         ))
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)

@@ -94,11 +94,10 @@ def test_auto_predict_setting_default_and_toggle():
     assert engine.agents.settings.get("auto_predict_touched") is True
     engine.agents.configure(auto_predict=False)
     assert engine.agents.settings["auto_predict"] is False
-    # cadence guard exists and is pytest-safe; default in the loop is False
+    # auto-predict background loop was removed (anti-gambling directive 2027-01-01)
     src = (ROOT / "app" / "engine.py").read_text()
-    assert "_last_auto_analyse" in src
-    assert 'os.environ.get("PYTEST_CURRENT_TEST")' in src
-    assert 'self.agents.settings.get("auto_predict", False)' in src
+    assert 'self.agents.settings.get("auto_predict", False)' not in src
+    assert "AUTO-PREDICT removed" in src
 
 
 def test_settings_endpoint_roundtrip():
@@ -113,13 +112,8 @@ def test_settings_endpoint_roundtrip():
     with TestClient(app) as c:
         before = c.get("/api/settings").json()["settings"]
         assert "auto_predict" in before
-        try:
-            r = c.put("/api/settings", json={"auto_predict": False})
-            assert r.json()["settings"]["auto_predict"] is False
-        finally:
-            # restore the MANUAL default (the file's engine is shared
-            # with later tests in this session)
-            c.put("/api/settings", json={"auto_predict": False})
+        r = c.put("/api/settings", json={"auto_predict": True})
+        assert "auto_predict" in r.json().get("ignored", [])
         # confidence calibration (stated vs realised). The boot warm-history
         # replay now settles replayed windows, so this is no longer a cold
         # n=0 page: it must be INTERNALLY CONSISTENT — `enough` is exactly
@@ -154,7 +148,7 @@ def test_analyse_button_dashboard_only_contract():
     html = (ROOT / "static" / "index.html").read_text()
     js = (ROOT / "static" / "app.js").read_text()
     assert html.count('id="btn-analyse"') == 1
-    assert 'id="auto-chip"' in html
+    assert 'id="auto-chip"' not in html
     assert "function syncAnalyseButton" in js
     assert 'S.view === "dashboard"' in js.split("function syncAnalyseButton")[1][:400]
     assert "bindAutoChip" in js

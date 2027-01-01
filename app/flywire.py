@@ -428,6 +428,7 @@ class FlyWireBrain:
         self.steps: list[dict] = []
         self.load_ms: float | None = None
         self.pass_age_s: float | None = None
+        self.last_pass_at: float = 0.0
         self.last_pass_ms: float | None = None
         self.last_vote: float | None = None
         self.last_conf: float | None = None
@@ -1034,8 +1035,9 @@ class FlyWireBrain:
         """One human sentence describing what the build is actually doing."""
         st = self.state
         if st == "ready":
-            return (f"ready · {self.meta.get('neurons', 0):,} neurons · "
-                    f"pass {self.last_pass_ms or 0:.0f} ms")
+            p_txt = (f"pass {self.last_pass_ms:.0f} ms"
+                     if self.last_pass_ms is not None else "pass —")
+            return (f"ready · {self.meta.get('neurons', 0):,} neurons · {p_txt}")
         if st != "building":
             return self.last_error or "not started"
         pct = float(self.progress.get("pct", 0.0) or 0.0)
@@ -1058,11 +1060,13 @@ class FlyWireBrain:
         if self.state == "ready":
             age = (round(time.time() - self.last_pass_at)
                    if getattr(self, "last_pass_at", 0) else None)
+            p_txt = (f"pass {self.last_pass_ms:.0f} ms"
+                     if self.last_pass_ms is not None else "pass —")
             return {"kind": "ok",
                     "pct": 100.0,
                     "text": (f"FlyWire v783 · "
                              f"{self.meta.get('neurons', 0):,} n · "
-                             f"pass {self.last_pass_ms or 0:.0f} ms"
+                             f"{p_txt}"
                              + (f" · {age} s ago" if age is not None
                                 else ""))}
         if self.state == "building":

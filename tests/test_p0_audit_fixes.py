@@ -418,3 +418,67 @@ def test_math_log_guards_and_paxg_venue_parity():
         lows=[max(0.0, x - 1.0) for x in c], closes=c, volumes=[10.0] * n,
     )
     assert all(f["value"] is None or math.isfinite(f["value"]) for f in hf["formulas"])
+
+
+def test_brain_fixes_quant_desk_and_antigambling(tmp_path, monkeypatch):
+    import sqlite3
+    from pathlib import Path
+    from app import brain as brain_mod, flywire, portfolio_risk, sleeve_c7
+
+    # 1. Brain fixes: last_pass_at initialized, chip prints 'pass —' when None, disabled reason honest
+    monkeypatch.delenv("P11_ENABLE_FLYWIRE", raising=False)
+    fw = flywire.FlyWireBrain()
+    assert fw.last_pass_at == 0.0
+    fw.state = "ready"
+    fw.last_pass_ms = None
+    assert "pass —" in fw.chip()["text"]
+    fw.state = "absent"
+    fw.last_error = None
+    bm = brain_mod.BrainSystem()
+    bm.fw = fw
+    ev = bm._flywire_eval("BTC", "tf1", {1: 0.2})
+    assert ev["ready"] is False and ev["reason"] == "brain disabled (opt-in)"
+
+    # 2. Quant Desk C7 radar + Risk/VaR + Bootstrap cone (self-contained tmp_path SQLite for CI)
+    db = tmp_path / "lake.db"
+    con = sqlite3.connect(str(db))
+    con.execute(
+        "CREATE TABLE bars (symbol TEXT, market TEXT, interval TEXT, open_time_ms INTEGER, "
+        "high REAL, low REAL, close REAL, volume REAL, taker_buy_base REAL)"
+    )
+    t0 = 1_700_000_000_000
+    rows = []
+    for sym, base, drift in (("BTCUSDT", 50000.0, 12.0), ("ETHUSDT", 3000.0, 0.8)):
+        for i in range(900):
+            c = base + i * drift + ((i % 7) - 3) * (base * 0.0005)
+            rows.append((sym, "futures_um", "1h", t0 + i * 3_600_000, c * 1.004, c * 0.996, c, 100.0, 56.0))
+    con.executemany("INSERT INTO bars VALUES (?,?,?,?,?,?,?,?,?)", rows)
+    con.commit()
+    con.close()
+
+    c7 = sleeve_c7.c7_radar_snapshot(lake_db=db, basket_db=tmp_path / "no_basket.db", equity_usdt=100.0)
+    assert c7["ok"] is True and len(c7["items"]) == 2
+    assert c7["status_badge"] == "CANDIDATE (FORWARD-TEST)"
+
+    assets, rets = portfolio_risk._load_aligned_returns(db, tmp_path / "no_basket.db", hours=720)
+    rk = portfolio_risk.compute_corr_and_var(assets, rets, {"BTC": 0.5, "ETH": 0.5}, 100.0)
+    assert rk["ok"] is True and rk["effective_bets_neff"] >= 1.0
+    assert rk["var_95_24h_pct"] > 0 and rk["cvar_95_24h_pct"] >= rk["var_95_24h_pct"]
+
+    cone = portfolio_risk.compute_bootstrap_cone(rets, {"BTC": 0.5, "ETH": 0.5}, assets, 100.0, horizon_days=30, n_paths=200)
+    assert cone["ok"] is True and cone["p05"][-1] <= cone["p50"][-1] <= cone["p95"][-1]
+
+    vs = portfolio_risk.compute_venue_survival()
+    assert len(vs) >= 4
+    fw_sc = portfolio_risk.read_forward_scorecard(paper_db=tmp_path / "no_paper.db")
+    assert fw_sc["closed_count"] == 0 and fw_sc["status"] == "NO_FORWARD_TRADES_YET"
+
+    # 3. Approved anti-gambling removals present in static HTML/JS
+    root = Path(__file__).resolve().parents[1]
+    html = (root / "static" / "index.html").read_text(encoding="utf-8")
+    js = (root / "static" / "app.js").read_text(encoding="utf-8")
+    assert 'id="auto-chip"' not in html
+    assert 'id="tier-pills"' not in html
+    assert "STREAK/BEST" not in js
+    assert "$10→$247.13" not in js
+    assert "loadQuantDesk(" in js

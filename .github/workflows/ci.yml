@@ -27,6 +27,7 @@ jobs:
         run: |
           node --check static/app.js
           node --check static/orderflow_ui.js
+          node --check static/quant_desk.js
           test "$(rg -c 'setInterval\(' static/app.js || grep -c 'setInterval(' static/app.js)" = "1"
       - name: Core fast pytest suite
         run: |

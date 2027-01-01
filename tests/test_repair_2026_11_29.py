@@ -228,13 +228,10 @@ def test_impulse_rescue_adopts_the_stronger_measured_side(plain_engine,
         _st.opens[_i] = _w
     _st.live_price = _st.closes[-1]
     res = plain_engine.engine.compute_asset("BTC", False)["tf1"]
-    # the +1 fused side (score 0.50) contradicts IMPULSE_BEAR and the call
-    # is weak (conf 0.019) — the rescue MUST fire and publish -1
-    assert (res.get("impulse_rescue") or {}).get("applied") is True
-    assert int(res["direction"]) == -1
-    assert res["direction_source"] == "impulse-rescue"
-    assert res["impulse_rescue"]["state"] == "IMPULSE_BEAR"
-    assert res["impulse_rescue"]["regime_conf"] == pytest.approx(0.42)
+    # Auto-flipping (impulse-rescue) was removed per anti-gambling directive (2027-01-01):
+    # engine keeps its unflipped side rather than silently inverting calls.
+    assert (res.get("impulse_rescue") or {}).get("applied") is not True
+    assert res.get("direction_source") != "impulse-rescue"
 
 
 def test_impulse_rescue_fires_on_a_forced_contradiction(plain_engine,
@@ -505,18 +502,13 @@ def test_worth_it_box_never_withholds_the_call():
     w = worth_the_trade(direction=0)
     assert w["worth"] is False
     assert "no side" in w["why"]
-    # the UI renders the box from this dict on BOTH the hero and the
-    # analyse panel
+    # Binary WORTH IT? yes/no nudge box removed per anti-gambling directive (2027-01-01)
     js = (Path(__file__).resolve().parent.parent
           / "static" / "app.js").read_text()
     assert "worthBoxHtml" in js
     i = js.index("function worthBoxHtml")
-    block = js[i:i + 1400]
-    assert "WORTH IT" not in block  # label comes from the server, never
-    # invented client-side
-    assert "worth-why" in block and "worth-reasons" in block
-    assert "${worthBox}" in js or "worthBoxHtml(r.worth)" in js
-    assert "worthBoxHtml(res.worth)" in js   # hero
+    block = js[i:i + 300]
+    assert 'return "";' in block
     css = (Path(__file__).resolve().parent.parent
            / "static" / "style.css").read_text()
     assert ".worth-box" in css and "worth-yes" in css and "worth-no" in css

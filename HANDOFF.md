@@ -211,3 +211,21 @@ Previous sequential `_simulate_trades` allowed hidden multi-slot concurrency; `s
   - **`70%` WR on `1:1`: NOT achieved (0/28 variants).** Pure mean-reversion / RSI-2 / funding-flush dip-buyers all failed OOS (`38.9–46.4%` WR, PF `0.34–0.93`). Best disciplined candidate **`C7_Donch20d_OF24z1.5_KER30`** (demeaned 30d OrderFlow Z-score, fixing raw `-0.01..-0.04` alt delta bias) reached **`57.9%` full 6Y (`n=457`, CI `[53.3%, 62.3%]`, PF `1.30`, `+55.2 bp/trade`, DSR `0.538`, 5/6 green yrs, `$10→$18.22`, MDD `-17.4%`)**.
   - **`45%` WR on `2:1`: right at the edge, not yet cleared out-of-sample.** Same **`C7_Donch20d_OF24z1.5_KER30`** reached **`42.8%` full 6Y (`n=408`, CI `[38.0%, 47.6%]`, Core-4 2025–26: `44.7%`, PF `1.44`, `+108.3 bp/trade`, DSR `0.769`, 5/6 green yrs, both longs `42.5%` & shorts `43.0%` profitable, `$10→$27.82`, MDD `-15.1%`)**.
   - Kept honestly as **`CANDIDATE (FORWARD-TEST)`** in [`docs/FORWARD_SCORECARD.md`](docs/FORWARD_SCORECARD.md) — NOT promoted to live default until forward `2026-12-30+` paper fills confirm.
+
+### Brain Fixes, Anti-Gambling Cleanup, Quant Desk & 15-Coin Data Expansion (`2027-01-01`)
+- **Data expansion (gitignored `data/market_store/`):**
+  - Core `lake.db` (`BTC/ETH/BNB/SOL/PAXG`, `1500h` → `2027-01-01`): `bars_written=13,500`, `funding_written=2,000`, `metrics_written=800`.
+  - `research_basket.db` expanded from **9 → 15** real liquid USD-M perpetuals (`XRP/DOGE/ADA/AVAX/LINK` + **`LTC/DOT/ATOM/NEAR/BCH/UNI`**, `1500h` → `2027-01-01`): `bars_written=16,500`, `funding_written=5,500`, `metrics_written=2,200`.
+- **Brain fixes (`app/flywire.py`, `app/brain.py`):**
+  - Initialized `FlyWireBrain.last_pass_at = 0.0` (fixes dead `pass_age_s` watchdog).
+  - Updated `progress_line()` and `chip()` to render `pass —` when `last_pass_ms is None` instead of misleading `pass 0 ms`.
+  - Updated `BrainSystem._flywire_eval()` to report `brain disabled (opt-in)` when `P11_ENABLE_FLYWIRE` is unset instead of `brain absent`.
+  - Verified live opt-in probe (`P11_ENABLE_FLYWIRE=1`): `138,639` neurons, `15,091,983` edges, `0` dead channels, exact odd symmetry (`vote(+0.5) = +0.094647`, `vote(-0.5) = -0.094647`, `vote(0.0) = 0.0`).
+- **Approved anti-gambling removals (user-selected via prompt):**
+  - Removed hype ROI copy (`$10→$247.13`, `$10→$55.38`, `6/6 green yrs`, `PF 2.11`) from live Dashboard UI headers → replaced with honest `2026-survivor basket · hist MDD −49.0% · paper-only below $500`.
+  - Removed unrealistic `WR TIER` pills (`#tier-pills`), `45s AUTO-PREDICT` toggle (`#auto-chip`, backend trigger, and `PUT /api/settings` write access), `"WORTH IT?"` yes/no box, `impulse-rescue` / `trend_flip` auto-flipping (`app/engine.py`), and `STREAK/BEST` win-streak column.
+  - Hidden short-term `TF1/TF2` binary countdown cards (`#quad-grid`) and speculative zero-weighted nav tabs (`Emotion V2`, `Physics`, `Hedge`) from default UI (backend routes kept intact).
+  - Preserved `sound` / `haptics` / `grcFlash` defaults (not selected for removal).
+- **Institutional Quant Desk (`app/sleeve_c7.py`, `app/portfolio_risk.py`, `static/quant_desk.js`, `GET /api/sleeves/c7`, `GET /api/portfolio/advanced`):**
+  - 6-subtab mobile-friendly desk beneath Trigger Hero (`RADAR (C7)`, `RISK / VaR`, `CORR 9×9`, `CONE (MC)` SVG, `VENUES`, `FORWARD`) with `$10 / $100 / $250 / $500` equity selector and zero extra `setInterval`.
+  - Real 30d hourly correlation matrix + `N_eff`, 24h parametric/empirical VaR & CVaR (95%/99%), cross-venue cost survival across all 5 `VenueProfile` presets, deterministic zero-drift block-bootstrap risk cone (`600` paths, seed `20261230`), and forward-only `2026-12-30+` paper book scorecard.

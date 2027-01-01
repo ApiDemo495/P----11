@@ -56,10 +56,9 @@ def test_server_never_auto_runs_when_auto_is_off():
     """The engine auto-gate must honour the persisted AUTO setting —
     with it off (default) no background /api/analyse is started."""
     engine = (ROOT / "app" / "engine.py").read_text(encoding="utf-8")
-    # the auto loop is gated on the user's persisted setting — with it
-    # off (the default) no background start_analyse ever fires
+    # auto-predict background loop was completely removed (anti-gambling directive 2027-01-01)
     m = re.search(
         r'settings\.get\("auto_predict", False\).{0,600}?'
         r"self\.start_analyse",
         engine, re.DOTALL)
-    assert m, "auto start_analyse must sit behind the auto_predict setting"
+    assert m is None, "background auto_predict start_analyse loop must stay removed"

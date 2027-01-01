@@ -3,7 +3,8 @@
    One snapshot contract, one tick stream, nine views.
    ═══════════════════════════════════════════════════════════════ */
 
-import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r71";
+import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r72";
+import { loadQuantDesk } from "./quant_desk.js?v=r72";
 
 const TF = ["tf1", "tf2", "tf3", "tf4", "tf5"];
 const TF_META = {
@@ -1965,6 +1966,12 @@ function _worthState(w, cg) {
   return { i: w.ev_negative ? "⚠" : (w.worth ? "✅" : "⛔"), cls: (w.worth && !w.ev_negative) ? "worth-yes" : "worth-no", lbl: String(w.label) };
 }
 function worthBoxHtml(w, costGate) {
+  // Removed per user anti-gambling directive (2027-01-01):
+  // no binary WORTH IT? yes/no nudge boxes.
+  void w; void costGate;
+  return "";
+}
+function _worthBoxHtml_removed(w, costGate) {
   if (!w || !w.label) return "";
   const reasons = (w.reasons || []).map(x =>
     `<div class="wr wr-${esc(x.kind || "info")}">` +
@@ -2130,7 +2137,7 @@ function renderHero() {
     const _clash = conflict
       ? (_flip
         ? `<span class="chip-err" title="the 5-state regime reads ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) and this ${dir > 0 ? "BUY" : "SELL"} deliberately FADES that chase — measured fade wins 56.2% vs 46.0% for the chase on 861 windows. The call stands and is graded; only ORDER ROUTING is held">⚠ ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) is the chase this ${dir > 0 ? "BUY" : "SELL"} deliberately fades (measured 56.2% fade) · call stands and is graded</span>`
-        : `<span class="chip-err" title="the 5-state regime reads ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) while the certified side is ${dir > 0 ? "BUY" : "SELL"}. A weak fused call under a measured impulse state is resolved by the impulse rescue. The call stands and is graded; only ORDER ROUTING is held back. A withheld call is not a safer call — it is an ungraded one">⚠ ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) OPPOSES THIS ${dir > 0 ? "BUY" : "SELL"} — weak calls are rescued to the impulse side automatically · call stands and is graded, routing held</span>`)
+        : `<span class="chip-err" title="the 5-state regime reads ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) while the raw side is ${dir > 0 ? "BUY" : "SELL"}. Auto-flipping is removed — regime is read-only context.">⚠ ${esc(conflict.state)} (conf ${num(conflict.regime_conf)}) OPPOSES ${dir > 0 ? "BUY" : "SELL"} — auto-flipping disabled (read-only context)</span>`)
       : "";
     badge.innerHTML = `${_sideTxt}${weak && dir ? "*" : ""}<small>${S.symbol} · ${tf.toUpperCase()} ${m.mins}m · conf ${fx(res.confidence ?? 0, 3)} · ${verdict}${cyc?.tier ? ` · ${cyc.tier}` : ""}${_pTag(cyc, res)}${lockedId ? ` · lock ${lockedId.slice(-6)}` : ""}</small>${conflict ? "" : chopChip(tf, dir)}${_clash}`;
   }
@@ -2754,78 +2761,28 @@ function renderQuads(opts = {}) {
   renderRail();
   try { renderLedger(); renderHindsight(); renderMeta(); } catch (e) { console.error("ledger", e); }
 }
-/* ═══════ AUTO-PREDICT toggle (dashboard chip + settings row) ═══════ */
+/* ═══════ AUTO-PREDICT removed (manual ▶ ANALYSE only) ═══════ */
 async function loadAutoPredict() {
-  try {
-    const st = await api("/api/settings");
-    // MANUAL IS THE DEFAULT (user directive): auto only when the
-    // server says the user explicitly enabled it — undefined/off
-    // renders OFF.  Only the user flips this chip.
-    const on = st?.settings?.auto_predict === true;
-    S.autoPredict = on;
-    const chip = $("#auto-chip");
-    if (chip) {
-      chip.textContent = on ? "AUTO: ON" : "AUTO: OFF";
-      chip.className = "btn-analyse btn-auto " + (on ? "auto-on" : "auto-off");
-      chip.title = on
-        ? "AUTO-PREDICT on (you enabled it) — analysis re-runs by itself every ~45 s. Click for MANUAL mode (▶ ANALYSE only)."
-        : "MANUAL mode (default) — press ▶ ANALYSE on the dashboard for a fresh full analysis. Only you can turn AUTO on.";
-    }
-    const row = $("#st-auto");
-    if (row) row.textContent = on ? "ON — analysis runs itself (click to toggle)" : "OFF — manual ▶ ANALYSE only (default, click to toggle)";
-    refreshAnalyseIdle();                   // IDLE ↔ AUTO line follows the chip
-  } catch { /* offline */ }
+  S.autoPredict = false;
+  const row = $("#st-auto");
+  if (row) row.textContent = "REMOVED — manual ▶ ANALYSE only";
+  refreshAnalyseIdle();
 }
 function bindAutoChip() {
-  const chip = $("#auto-chip");
-  if (chip) chip.addEventListener("click", async () => {
-    const next = !(S.autoPredict === true);
-    try {
-      await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" },
-                                   body: JSON.stringify({ auto_predict: next }) });
-      toast(next ? "AUTO-PREDICT on — analysis runs itself (user-enabled)" : "MANUAL — press ▶ ANALYSE for a fresh run", "ok");
-    } catch (e) { toast("toggle: " + e.message, "err"); }
-    loadAutoPredict();
-  });
-  const row = $("#st-auto");
-  if (row) row.addEventListener("click", () => chip && chip.click());
+  S.autoPredict = false;
   loadAutoPredict();
 }
 
-/* ═══════ ABSTENTION TOGGLE + 5 WR TIER PILLS (feature 2026-12-10) ═══ */
-const WR_TIERS = [
-  { id: "easy", label: "Easy", wr: 50 },
-  { id: "normal", label: "Normal", wr: 60 },
-  { id: "ok_ok", label: "OK OK", wr: 70 },
-  { id: "hard", label: "Hard", wr: 80 },
-  { id: "extreme", label: "Extreme", wr: 90 },
-];
+/* ═══════ WR TIER pills removed (anti-gambling directive 2027-01-01) ═══════ */
+const WR_TIERS = [];
 function renderTierPills() {
   const box = $("#tier-pills");
-  if (!box) return;
-  const on = S.abstention === true;
-  box.classList.toggle("hidden", !on);
-  if (!on) { box.innerHTML = '<span class="seg-lbl">WR TIER</span>'; return; }
-  box.innerHTML = '<span class="seg-lbl">WR TIER</span>' + WR_TIERS.map(t =>
-    `<button class="tier-pill ${S.tier === t.id ? "active" : ""}" data-tier="${t.id}"
-       title="${t.label} tier — the CALIBRATED win probability must clear ${t.wr}% before a trade is taken (WAIT otherwise).">${t.label} <span class="tp-wr">· ${t.wr}% WR</span></button>`).join("");
-  box.querySelectorAll(".tier-pill").forEach(b => b.addEventListener("click", async () => {
-    S.tier = b.dataset.tier || "easy";
-    try { localStorage.setItem("abstTier", S.tier); } catch (e) { /* private */ }
-    renderTierPills();
-    const t = WR_TIERS.find(x => x.id === S.tier);
-    toast(`WR tier: ${t ? t.label : S.tier} — calibrated floor ${t ? t.wr : "?"}%`, "ok");
-    try {
-      await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" },
-                                   body: JSON.stringify({ abstention_tier: S.tier }) });
-    } catch (e) { /* settings mirror is best-effort */ }
-  }));
+  if (box) { box.classList.add("hidden"); box.innerHTML = ""; }
 }
 function bindAbstention() {
-  // Continuous mode removed (Phase 1): selective WAIT/ARMED/ACTIVE is always active.
   S.abstention = true;
   try { localStorage.setItem("abstention", "1"); } catch (e) { /* private */ }
-  try { S.tier = localStorage.getItem("abstTier") || "easy"; } catch (e) { S.tier = "easy"; }
+  S.tier = "easy";
   renderTierPills();
 }
 
@@ -4138,7 +4095,6 @@ function renderLedger() {
       <td class="mono">${st.skipped}</td>
       <td class="mono">${rateTxt}</td>
       <td class="mono" title="mean signed bps per graded window · payoff = avg win ÷ avg loss (bps)">${st.exp_bps != null ? `${st.exp_bps >= 0 ? "+" : ""}${fmt(st.exp_bps, 1)}bp` : "—"}${st.payoff != null ? ` · payoff ${fmt(st.payoff, 2)}× <span class="dim">(avg win ÷ avg loss)</span>` : ""}</td>
-      <td class="mono">${st.streak} / ${st.best_streak}</td>
       <td class="mono">${(st.last20 || []).map(r => r === "win" ? "W" : r === "loss" ? "L" : "·").join("") || "·"}</td>
     </tr>`;
   }).join("");
@@ -4168,7 +4124,7 @@ function renderLedger() {
     }
   }
   el.innerHTML = `<table class="tbl">
-    <thead><tr><th>ASSET</th><th>TF</th><th>n</th><th>W</th><th>L</th><th>SKIP</th><th>STRICT-SIGN</th><th>EXPECTANCY</th><th>STREAK/BEST</th><th>LAST 20</th></tr></thead>
+    <thead><tr><th>ASSET</th><th>TF</th><th>n</th><th>W</th><th>L</th><th>SKIP</th><th>STRICT-SIGN</th><th>EXPECTANCY</th><th>LAST 20</th></tr></thead>
     <tbody>${rows}</tbody></table>
     <div class="kv-row" style="margin-top:8px">${pooled}</div>
     <div class="hint">${led.rule} — every accuracy number in the app is read from this ledger, nowhere else.</div>`;
@@ -9372,7 +9328,7 @@ async function loadTriggerHero() {
     }
     const sum = d.summary || {};
     if (headEl) headEl.textContent = sum.headline || "WAIT";
-    if (metaEl) metaEl.textContent = `${d.strategy || "TURTLE_20_10_55_20_6Y"} + TSMOM_B9_TOP4 · true 1.0× concurrent: TSMOM $10→$247.13 (WR 40.1%, 6/6 yrs) · T55/20 $10→$55.38 (PF 2.11)`;
+    if (metaEl) metaEl.textContent = `${d.strategy || "TURTLE_20_10_55_20_6Y"} + TSMOM_B9_TOP4 · 1.0× max gross cap · paper-only below $500 · 2026-survivor basket · forward OOS starts 2026-12-30`;
     if (venueEl && d.venue) {
       venueEl.textContent = `venue: ${d.venue.id} (taker ${Number(d.venue.effective_taker_rt_bps || 0).toFixed(1)}bp)`;
     }
@@ -9442,13 +9398,14 @@ async function loadTriggerHero() {
     if (tmEl) {
       fetch("/api/tsmom/portfolio?equity=10&top_k=4&max_lev=1.0").then(x => x.json()).then(tm => {
         if (!tm || !tm.ok || !Array.isArray(tm.items)) return;
-        tmEl.innerHTML = `<div style="margin-bottom:4px"><b>SLEEVE C — TSMOM Top-4 (9-Coin Basket · 1.0× unleveraged)</b> <span class="dim">6y $10→$247.13 · WR 40.1% · Blind OOS 2025–26 +71.4% (PF 1.63) · 6/6 green yrs · gross ${Number(tm.gross_exposure || 0).toFixed(2)}×</span></div>`
+        tmEl.innerHTML = `<div style="margin-bottom:4px"><b>SLEEVE C — TSMOM Top-4 (9-Coin Basket · 1.0× cap)</b> <span class="dim">2026-survivor basket · hist MDD −49.0% · paper-only below $500 · gross ${Number(tm.gross_exposure || 0).toFixed(2)}×</span></div>`
           + `<div style="display:flex;gap:6px;flex-wrap:wrap">`
           + tm.items.map(it => {
             const c = it.action === "LONG" ? "#22c98a" : it.action === "SHORT" ? "#f0385a" : "#64748b";
             return `<span class="feed-chip" style="border-color:${c};color:${c};font-size:10.5px">${esc(it.asset)} <b>${esc(it.action)}</b> ${it.target_weight ? (it.target_weight > 0 ? "+" : "") + Math.round(it.target_weight * 100) + "%" : ""} <span class="dim">sc ${Number(it.score).toFixed(2)}</span></span>`;
           }).join("") + `</div>`;
       }).catch(() => {});
+      loadQuantDesk(tmEl).catch(() => {});
     }
 
     if (pendEl) {

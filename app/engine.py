@@ -1811,7 +1811,7 @@ class PredictionEngine:
             fin["locked_direction"] = _locked_dir
             _lad_e, _lad_src_e, _lad_floor_e = self._direction_ladder(
                 symbol, tf, float(_beh["score"]), _comps_e, br, _locked_dir,
-                impulse=_imp_reg,
+                impulse=None,  # auto-flipping removed (user directive 2027-01-01)
                 conf=float(_beh.get("confidence") or 0.0))
             _dir_final = int(_lad_e)
             _chain_t = (getattr(self, "_side_chain_last", {}) or {}).get(
@@ -6915,49 +6915,9 @@ class PredictionEngine:
         # cycle.
         _dir_raw = res["direction"] or 1
         _dir = int(_dir_raw)
-        _trend_flip: dict | None = None
-        # impulse-tier side = the trend's own side; the fade skips it.
-        # The guard keys on the CHAIN SOURCE (the real provenance), not
-        # just the rescue disclosure — an impulse-confirmed side must
-        # never be faded away from the measured state.
-        _rsc = (int(res.get("direction") or 0)
-                if (str(res.get("direction_source") or "") == "impulse-rescue"
-                    or (res.get("impulse_rescue") or {}).get("applied"))
-                else 0)
-        if _rsc in (-1, 1):
-            _trend_flip = {"applied": False, "skipped": "impulse-rescue"}
-        else:
-            try:
-                from .trend_gate import check as _tg_check
-                _tdec = _tg_check(symbol, tf, int(_dir))
-                if _tdec.get("flipped") and int(_tdec.get("side_out") or 0) in (-1, 1):
-                    _dir = int(_tdec["side_out"])
-                    _trend_flip = {
-                        "applied": True, "from": int(_dir_raw), "to": _dir,
-                        "why": str(_tdec.get("why") or ""),
-                        "trend": _tdec.get("trend"),
-                        "trend_bps": _tdec.get("trend_bps"),
-                        "min_trend_bps": _tdec.get("min_trend_bps"),
-                        "measured": _tdec.get("measured"),
-                    }
-                    res = dict(res)
-                    res["direction_before_flip"] = int(_dir_raw)
-                    res["direction"] = _dir
-                    res["trend_flip"] = _trend_flip
-                    log.info("trend flip %s/%s %+d -> %+d (%.1f bps vs %.1f bps "
-                             "min)", symbol, tf, int(_dir_raw), _dir,
-                             float(_tdec.get("trend_bps") or 0.0),
-                             float(_tdec.get("min_trend_bps") or 0.0))
-                elif _tdec.get("blocked"):
-                    # legacy TREND_GATE=abstain mode kept for A/B
-                    _trend_flip = {"applied": False, "withheld": True,
-                                   "why": str(_tdec.get("why") or "")}
-                    res = dict(res)
-                    res["trend_withheld"] = _trend_flip
-            except Exception:
-                log.exception("trend rule failed for %s/%s", symbol, tf)
-                _dir = int(_dir_raw)
-                _trend_flip = None
+        # Automatic side flipping removed (user directive 2027-01-01):
+        # keep the engine's actual side unflipped; trend_gate remains telemetry only.
+        _trend_flip: dict | None = {"applied": False, "skipped": "auto-flip-removed"}
         res["_trend_flip"] = _trend_flip
         _edge = min(1.0, abs(float(res.get("confidence") or 0.0)) / 0.35)
         _st = self.feed.state(symbol)
@@ -7088,11 +7048,6 @@ class PredictionEngine:
             symbol, tf, int(res.get("direction") or 0),
             float(res.get("confidence") or 0.0), res.get("tier"),
             res.get("issue_note"))
-        # the fade never inverts an impulse-rescue side (2026-11-29)
-        if _rsc in (-1, 1) and _side_rule in (-1, 1) and _side_rule != _rsc:
-            _side_rule = _rsc
-            _issue_note = str(_issue_note or "") + (
-                "; trend-fade not applied to an impulse-rescue side")
         cyc = TFCycle(
             symbol=symbol,
             tf=tf,
@@ -8146,26 +8101,8 @@ class PredictionEngine:
                         self._last_auto_analyse = 0.0
                 except Exception:
                     log.exception("lock watchdog failed")
-            # AUTO-PREDICT (user toggle): keep the full staged analysis
-            # fresh without a click — one run at most every 45 s, never
-            # stacked on a running job (manual ▶ ANALYSE behaves as before)
-            # DEFAULT = MANUAL (user directive): the loop only runs when
-            # the user explicitly turned auto-predict ON; only the user
-            # can change it.  The auto scope also honours the per-cell
-            # ANALYSE timers (a locked cell is never auto-run).
-            if (self.agents.settings.get("auto_predict", False)
-                    and not os.environ.get("PYTEST_CURRENT_TEST")
-                    and (self.analyse_job is None
-                         or self.analyse_job.get("status") != "running")
-                    and now - self._last_auto_analyse >= 45.0):
-                self._last_auto_analyse = now
-                try:
-                    from . import hold_policy as _hp_auto
-                    _sym_a = SYMBOL_ORDER[0]
-                    if not _hp_auto.cell_locks().locked(_sym_a, "tf1"):
-                        self.start_analyse(_sym_a, "tf1")
-                except Exception:
-                    log.exception("auto-predict analyse failed")
+            # AUTO-PREDICT removed (user directive 2027-01-01):
+            # analysis runs only on explicit manual trigger.
             # BRAIN SELF-HEAL: whatever flipped the connectome to
             # absent (failed build, dead worker, restart), retry the
             # load every 60 s without the user hunting for RECONNECT.
