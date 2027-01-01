@@ -159,14 +159,19 @@ export async function loadNexusView(symbol) {
   if (!el) return;
   const sym = String(symbol || "BTC").toUpperCase();
   try {
-    const [rn, rd, ri] = await Promise.all([
+    const [rn, rd, ri, rk, reh] = await Promise.all([
       fetch(`/api/nexus/state?symbol=${encodeURIComponent(sym)}`),
       fetch(`/api/sync/deep?symbol=${encodeURIComponent(sym)}`),
       fetch(`/api/intraday/state?tf=tf5`),
+      fetch(`/api/khot/state?symbol=${encodeURIComponent(sym)}`),
+      fetch(`/api/emotion-hedge/state?symbol=${encodeURIComponent(sym)}`),
     ]);
     const nx = await rn.json();
     const dp = rd.ok ? await rd.json() : null;
     const intra = ri.ok ? await ri.json() : null;
+    const kh = rk.ok ? await rk.json() : null;
+    const eh = reh.ok ? await reh.json() : null;
+    const ehOk = eh && eh.ok && (!eh.asset || eh.asset === sym);
     if (!rn.ok || !nx?.ok) {
       el.innerHTML = `<div class="dim" style="padding:10px">Λ NEXUS unavailable (${_esc(nx?.error || rn.status)})</div>`;
       return;
@@ -289,6 +294,25 @@ export async function loadNexusView(symbol) {
           </tr>`).join("")}</tbody></table></div>
         <div class="dim" style="font-size:8.8px;margin-top:4px">Active winners: ${Object.entries(intra.active_weights || {}).map(([k, w]) => `<b>${_esc(k)}</b> (${_num(w, 2)})`).join(" · ")}. Disabled losers (0.00): ${(intra.disabled_components || []).map(_esc).join(", ")}.</div>
         <div class="dim" style="font-size:8.8px;margin-top:2px;color:#fbbf24">${_esc(intra.execution_note || "")}</div>
+      </div>` : ""}
+
+      ${kh && kh.ok && kh.focus ? `
+      <div class="card" style="border-color:#38bdf8">
+        <h3>KH-OT-TE Operator &amp; Verified Emotion / Hedge <span class="dim" style="font-size:8.8px">${_esc(kh.status_badge || "RESEARCH")}</span></h3>
+        <div class="grid g4" style="gap:6px;font-size:9.8px">
+          <div><span class="dim">KOOPMAN ρ</span><br><b>${_num(kh.focus.koopman?.rho, 3)}</b></div>
+          <div><span class="dim">W₁ SHIFT</span><br><b>${_num(kh.focus.wasserstein?.w1_dist, 3)} (${_num(kh.focus.risk_scale, 2)}×)</b></div>
+          <div><span class="dim">HAMILTON</span><br><b>${_esc(kh.focus.hamiltonian?.state || "—")}</b></div>
+          <div><span class="dim">TE LEADER</span><br><b>${_esc(kh.top_leader || "—")} (${_sgn(kh.focus.te_impulse, 2)})</b></div>
+        </div>
+        ${ehOk ? `
+        <div class="grid g2" style="gap:4px;margin-top:6px;font-size:9.4px">
+          <div class="kv"><span>E_EMOTION_CONT (24h)</span><b>${_sgn(eh.signals?.E_EMOTION_CONT?.value, 1)} · ${_esc(eh.signals?.E_EMOTION_CONT?.state || "—")}</b></div>
+          <div class="kv"><span>E_RETAIL_LS_FADE (7d)</span><b>${eh.signals?.E_RETAIL_LS_FADE?.value !== null && eh.signals?.E_RETAIL_LS_FADE?.value !== undefined ? _sgn(eh.signals.E_RETAIL_LS_FADE.value, 2) : "—"} (L/S ${_num(eh.signals?.E_RETAIL_LS_FADE?.ls_ratio, 2)})</b></div>
+          <div class="kv"><span>H_FUND_FADE_7D</span><b>${eh.signals?.H_FUND_FADE_7D?.value !== null && eh.signals?.H_FUND_FADE_7D?.value !== undefined ? _sgn(eh.signals.H_FUND_FADE_7D.value, 2) : "—"} (${_pct(eh.signals?.H_FUND_FADE_7D?.carry_7d_ann_pct, 1)})</b></div>
+          <div class="kv"><span>Spot-Perp Basis</span><b>${eh.telemetry?.basis_bps !== null && eh.telemetry?.basis_bps !== undefined ? `${_sgn(eh.telemetry.basis_bps, 1)} bp` : "n/a"}</b></div>
+        </div>` : `<div class="dim" style="font-size:9.2px;margin-top:5px">${_esc(eh?.reason || "Emotion/Hedge unavailable for this asset")}</div>`}
+        ${kh.paxg_note ? `<div class="dim" style="font-size:8.6px;margin-top:3px;color:#fbbf24">${_esc(kh.paxg_note)}</div>` : ""}
       </div>` : ""}
 
       <div class="card">

@@ -3168,6 +3168,26 @@ def intraday_state_endpoint(tf: str = "tf5") -> JSONResponse:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
+@app.get("/api/khot/state")
+def khot_state_endpoint(symbol: str = "BTC") -> JSONResponse:
+    """Live KH-OT-TE unified dynamical-systems operator (Koopman, W_1 shift, Hamiltonian, TE)."""
+    from . import khot_operator as _ko
+    try:
+        return JSONResponse(_ko.khot_snapshot(symbol=symbol))
+    except (OSError, ValueError, RuntimeError) as exc:
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
+@app.get("/api/emotion-hedge/state")
+def emotion_hedge_state_endpoint(symbol: str = "BTC") -> JSONResponse:
+    """Verified opt-in emotion + hedge edge signals (E_EMOTION_CONT, E_RETAIL_LS_FADE, H_FUND_FADE_7D)."""
+    from . import emotion_hedge_edge as _eh
+    try:
+        return JSONResponse(_eh.compute_emotion_hedge_edge(symbol=symbol))
+    except (OSError, ValueError, RuntimeError) as exc:
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
 @app.get("/api/macro/status")
 def macro_status_endpoint() -> JSONResponse:
     """Real-world macro & crypto-liquidity snapshot from data/market_store/macro.db."""
