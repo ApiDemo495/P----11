@@ -15,7 +15,7 @@ INITIAL_ANALYSIS_MAX_SECONDS = 4 * 60  # Initial Analysis Phase cap: 4 minutes
 # ---------------------------------------------------------------------------
 # PAXG is restored at the user's request. Historical rows remain historical;
 # historical results are reused only for lanes whose duration exactly
-# matches the source walk (currently tf4); no neighboring rate is carried
+# matches the source walk (currently tf4 = 360m / 6h); no neighboring rate is carried
 # across. SOL remains available as a separate
 # asset with unmeasured status where its own data is absent.
 SYMBOLS: dict[str, str] = {
@@ -50,7 +50,7 @@ TF_MAX_DURATION_MULT: dict[str, float] = {k: float(v["max_duration_mult"]) for k
 TF_MAX_DURATION_MIN: dict[str, int] = {k: int(v["max_duration_min"]) for k, v in TIMEFRAMES.items()}
 INTRADAY_MIN_TRADES_PER_DAY: int = 2
 INTRADAY_MAX_TRADES_PER_DAY: int = 4
-#: Six-hour lane requested as tf5; this is the canonical 2:1 lane.
+#: Twelve-hour lane (longest ascending window, max 24h); canonical 2:1 lane.
 TWO_TO_ONE_LANE = "tf5"
 TWO_TO_ONE_STOP_PCT = 0.014
 
@@ -159,7 +159,7 @@ MACRO_PROBATION = 0.4             # below -> halve weight + flag
 MACRO_BONUS = 0.7                 # above -> +20% weight
 MACRO_CORR_REDUNDANCY = 0.85      # pairwise correlation above -> cut 30%
 MACRO_CUT = 0.30
-DEEP_PERIOD_MINUTES = 360         # one full six-hour TF5 cycle
+DEEP_PERIOD_MINUTES = 360         # one full six-hour TF4 cycle
 DEEP_DIAGNOSTIC_HR = 0.5          # HR below -> diagnostic mode
 DEEP_WRONG_CUT = 0.40             # top-3 wrong formulas: -40%
 DEEP_RIGHT_BOOST = 0.50           # rescued formulas: +50%

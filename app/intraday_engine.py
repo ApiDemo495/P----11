@@ -1,19 +1,21 @@
 """Live Intraday 2-4 Trades/Day Engine (`INTRADAY_NX_v1`).
 
-Built strictly from the 6-year (2021-2026) causal audit (`scripts/research_intraday_2to4_6y.py`,
-n = 4,337–6,508 real trades per component, exact TF `max_duration_min` hard exits, SL-first,
-exact 8h funding, Maker 4 bp RT vs Taker 12 bp RT honesty lenses).
+Built from the 6-year (2021-2026) causal audit (`scripts/research_intraday_2to4_6y.py`,
+digest `3a5d6846c8bfbe2e`, exact ascending `app.config.TF_MAX_DURATION_MIN` hard exits,
+SL-first, exact 8h funding, Maker 4 bp RT vs Taker 12 bp RT honesty lenses).
 
-KEPT (positive full 6Y + positive blind OOS 2025-2026 under Maker 4 bp RT):
+ACTIVE_WEIGHTS (unchanged pending explicit weight-review approval; `TF5` = 12h target /
+max `24h`, `2/d`, `R:R 2.0:1`, `n=4,338` Maker 4 bp RT):
   - NX_XS_LEADER_MOM (weight 0.40) : cross-sectional 24h leader vs laggard
-      TF5 (max 12h, 3/d): WR 48.9%, PF 1.09, +8.0 bp (OOS +2.5), MonWR 55.6% (+7.22%/mo)
-      TF1 (max 36h, 2/d): WR 48.2%, PF 1.10, +16.2 bp (OOS +13.9), MonWR 56.9% (+9.76%/mo)
+      TF5 (max 24h, 2/d): WR 48.5%, PF 1.12, +15.7 bp (OOS +6.3), MonWR 54.2% (+9.47%/mo) KEEP
   - F_MOM_24H        (weight 0.25) : 24h vol-normalized momentum
-      TF1 (max 36h, 2/d): WR 46.8%, PF 1.09, +16.3 bp (OOS +17.2), MonWR 58.3% (+9.84%/mo)
+      TF5 (max 24h, 2/d): WR 46.8%, PF 1.07, +10.9 bp (OOS +19.8), MonWR 52.8% (+6.58%/mo) KEEP
   - F_FUND_FADE      (weight 0.20) : 8h funding crowding fade
-      TF1 (max 36h, 2/d): WR 48.0%, PF 1.07, +11.7 bp (OOS +23.8), MonWR 56.9% (+7.03%/mo)
+      TF5 (max 24h, 2/d): WR 47.6%, PF 1.01, +1.3 bp (OOS +12.0), MonWR 47.2% (+0.78%/mo) DISABLE*
   - F_OF_CONT        (weight 0.15) : real `taker_buy_base` delta continuation
-      TF1 (max 36h, 2/d): WR 47.2%, PF 1.07, +11.8 bp (OOS +5.7), MonWR 56.9% (+7.09%/mo)
+      TF5 (max 24h, 2/d): WR 47.9%, PF 1.05, +7.9 bp (OOS +2.9), MonWR 61.1% (+4.76%/mo) KEEP
+  - Combined `INTRADAY_NX_v1`: WR 46.6%, PF 1.06, +9.4 bp (OOS +17.3), MonWR 59.7% (+5.65%/mo) KEEP
+  (*Flagged for review: stayed +11.7 bp in `reference_36h_legacy`, dipped to +1.3 bp at 24h.)
 
 DISABLED (weight 0.00 — proven negative expectancy on daily & monthly horizons):
   - F_MR_24H_FADE, F_MR_6H_FADE, F_OF_FADE, F_VOL_SHOCK_FADE,
@@ -21,8 +23,8 @@ DISABLED (weight 0.00 — proven negative expectancy on daily & monthly horizons
 
 Honest execution note:
   - PAXG is strictly excluded from crypto-beta shorts/rankings (`spot_generic` long-only).
-  - Under Taker 12 bp RT, forced 2-4/day trading breaks even or loses (-0.0 to -22.2 bp/trade).
-    Use POST-ONLY MAKER LIMIT entries (4 bp RT VIP 0) for intraday frequency.
+  - Under Taker 12 bp RT, `tf1`–`tf4` lose or barely break even; only `tf5` (24h) is
+    marginally positive (+1.4 bp blend, PF 1.01). Use POST-ONLY MAKER LIMIT entries (4 bp RT).
 """
 from __future__ import annotations
 

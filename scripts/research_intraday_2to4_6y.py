@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
 """Strict 6-Year Intraday Research (2-4 trades/day) with Exact TF max_duration_min Hard Exits.
 
-Evaluates EVERY major signal component & formula family honestly on real 2021-2026 Binance bars:
-  - Forced daily quota: 2-4 trades/day (highest-conviction picks across BTC/ETH/BNB/SOL perps)
-  - Exact TF max-duration hard expiry (`app.config.TF_MAX_DURATION_MIN`):
-      tf1 (12h -> max 36h), tf2 (1h -> max 3h), tf3 (130m -> max 5h25m),
-      tf4 (247m -> max 8h14m), tf5 (6h -> max 12h)
-  - Causal `close[t-1]` -> `open[t]` fills, SL-first intrabar tie-break, exact 8h funding
-  - Reports BOTH Taker RT (12-14 bp) AND Maker RT (4 bp) honesty lenses side-by-side
-  - Reports EXACT Daily Win %, Mean Daily bp, Monthly Win %, Mean Monthly %, 6Y Net %, OOS 2025-26 %
+Evaluates every intraday signal component and the live `INTRADAY_NX_v1` blend honestly
+on real 2021-2026 Binance `1h` `futures_um` bars (`BASKET9`, `PAXG` excluded):
+  - Lanes, target durations, and hard-expiry caps are derived dynamically from
+    `app.config.TIMEFRAMES` / `app.config.TF_MAX_DURATION_MIN` (zero hardcoded labels).
+  - Causal `close[t-1]` -> `open[t]` fills, SL-first intrabar tie-break, exact 8h funding.
+  - Reports Taker RT (12 bp) and Maker RT (4 bp) honesty lenses side-by-side.
+  - Includes a separate `reference_36h_legacy` entry for apples-to-apples context against
+    the pre-`42d4fb0` 36h hold (NOT labeled as any active `tf` lane).
 
 Zero fabrication: if a component loses after fees on daily & monthly horizons, it is flagged
-`DISABLE/REPLACE` honestly.
+`DISABLE` honestly.
 """
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import math
 import sqlite3
@@ -29,9 +30,17 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.config import TF_MAX_DURATION_MIN  # noqa: E402
+from app.config import (  # noqa: E402
+    INTRADAY_MAX_TRADES_PER_DAY,
+    INTRADAY_MIN_TRADES_PER_DAY,
+    TF_MAX_DURATION_MIN,
+    TF_ORDER,
+    TIMEFRAMES,
+)
+from app.intraday_engine import ACTIVE_WEIGHTS  # noqa: E402
 from app.tsmom_engine import BASKET9, BASKET_DB_DEFAULT, CORE4, LAKE_DB_DEFAULT  # noqa: E402
 
+SCHEMA_VERSION = 2
 OUT_PATH = ROOT / "backtest" / "out" / "hydrated" / "research_intraday_2to4_6y.json"
 
 
@@ -163,6 +172,12 @@ def _build_signals(t_grid: np.ndarray, data: dict[str, dict[str, np.ndarray]]) -
     sig_pullback = 0.45 * np.tanh(sig_mom72 * 0.6) + 0.35 * np.tanh(sig_mr6 * 0.7) + 0.20 * np.tanh(sig_fund_fade * 0.5)
     sig_fade_combo = 0.40 * np.tanh(sig_mr24 * 0.6) + 0.30 * np.tanh(sig_xs_mr * 0.7) + 0.20 * np.tanh(sig_of_fade * 0.6) + 0.10 * np.tanh(sig_fund_fade * 0.5)
     sig_nexus_intra = 0.45 * np.tanh(sig_mom24 * 0.6) + 0.25 * np.tanh(sig_of_mom * 0.6) + 0.20 * np.tanh(sig_fund_fade * 0.5) + 0.10 * np.tanh(sig_xs_mr * 0.6)
+    sig_intraday_nx_v1 = (
+        float(ACTIVE_WEIGHTS["NX_XS_LEADER_MOM"]) * np.tanh(sig_xs_mom * 0.65)
+        + float(ACTIVE_WEIGHTS["F_MOM_24H"]) * np.tanh(sig_mom24 * 0.60)
+        + float(ACTIVE_WEIGHTS["F_FUND_FADE"]) * np.tanh(sig_fund_fade * 0.50)
+        + float(ACTIVE_WEIGHTS["F_OF_CONT"]) * np.tanh(sig_of_mom * 0.60)
+    )
 
     # 11. News proxy note: real RSS historical archive does not exist across 2021-2026
     return syms, {
@@ -181,6 +196,7 @@ def _build_signals(t_grid: np.ndarray, data: dict[str, dict[str, np.ndarray]]) -
         "COMBO_TREND_PB": sig_pullback,
         "COMBO_FADE_NEXUS": sig_fade_combo,
         "COMBO_MOM_NEXUS": sig_nexus_intra,
+        "INTRADAY_NX_v1": sig_intraday_nx_v1,
     }
 
 
@@ -285,34 +301,101 @@ def _eval_intraday(
     }
 
 
+def build_lane_specs() -> list[dict[str, Any]]:
+    """Derive 1h-bar intraday audit specs strictly from app.config.TIMEFRAMES."""
+    specs: list[dict[str, Any]] = []
+    for tf in TF_ORDER:
+        cfg = TIMEFRAMES[tf]
+        target_min = int(cfg["minutes"])
+        cfg_max_min = int(TF_MAX_DURATION_MIN[tf])
+        actual_hold_h = max(1, round(cfg_max_min / 60.0))
+        actual_hold_min = actual_hold_h * 60
+        if tf == "tf1":
+            tpd = int(INTRADAY_MAX_TRADES_PER_DAY)  # 4/d
+        elif tf == "tf5":
+            tpd = int(INTRADAY_MIN_TRADES_PER_DAY)  # 2/d
+        else:
+            tpd = 3
+        rr = 2.0 if tf in ("tf4", "tf5") else 1.5
+        specs.append({
+            "tf": tf,
+            "target_min": target_min,
+            "configured_max_duration_min": cfg_max_min,
+            "actual_hold_h": actual_hold_h,
+            "actual_hold_min": actual_hold_min,
+            "rounding": "round_1h" if actual_hold_min != cfg_max_min else "exact",
+            "trades_per_day": tpd,
+            "rr": rr,
+        })
+    return specs
+
+
+def compute_config_digest(specs: list[dict[str, Any]]) -> str:
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "timeframes": TIMEFRAMES,
+        "tf_max_duration_min": TF_MAX_DURATION_MIN,
+        "daily_quota": [INTRADAY_MIN_TRADES_PER_DAY, INTRADAY_MAX_TRADES_PER_DAY],
+        "active_weights": ACTIVE_WEIGHTS,
+        "lanes": specs,
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
 def main() -> None:
     print("Loading 9-asset 6Y universe (2021-2026)...")
     t_grid, data = _load_universe(list(BASKET9))
     syms, feat = _build_signals(t_grid, data)
     sig_keys = [k for k in feat if k not in ("o", "h", "l", "c", "f", "atr24", "vol24")]
-    max_h_tf5 = TF_MAX_DURATION_MIN["tf5"] // 60  # 720m -> 12h exact hard expiry!
-    max_h_tf1 = TF_MAX_DURATION_MIN["tf1"] // 60  # 2160m -> 36h exact hard expiry!
 
-    out: dict[str, Any] = {"tf_max_duration_min": TF_MAX_DURATION_MIN, "taker_tf5_12h": [], "maker_tf5_12h": [], "maker_tf1_36h": []}
+    specs = build_lane_specs()
+    digest = compute_config_digest(specs)
+    out: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "config_digest": digest,
+        "generated_at_utc": dt.datetime.now(dt.UTC).isoformat(),
+        "design_split": "2021-2024",
+        "blind_oos_split": "2025-2026",
+        "universe": list(syms),
+        "active_weights": dict(ACTIVE_WEIGHTS),
+        "tf_max_duration_min": dict(TF_MAX_DURATION_MIN),
+        "lanes": {s["tf"]: s for s in specs},
+        "results": {},
+    }
 
-    for label, key, fee_bps, mh, tpd in [
-        ("TAKER 12bp RT | TF5 max=12h | 3 trades/day | R:R 1.5:1", "taker_tf5_12h", 12.0, max_h_tf5, 3),
-        ("MAKER  4bp RT | TF5 max=12h | 3 trades/day | R:R 1.5:1", "maker_tf5_12h", 4.0,  max_h_tf5, 3),
-        ("MAKER  4bp RT | TF1 max=36h | 2 trades/day | R:R 2.0:1", "maker_tf1_36h", 4.0,  max_h_tf1, 2),
-    ]:
-        rr = 2.0 if "2.0:1" in label else 1.5
+    runs: list[tuple[str, str, float, int, int, float, bool]] = []
+    for s in specs:
+        tf, mh, tpd, rr = s["tf"], int(s["actual_hold_h"]), int(s["trades_per_day"]), float(s["rr"])
+        exact_tag = f"{mh}h" if s["rounding"] == "exact" else f"{mh}h (cfg {s['configured_max_duration_min']}m)"
+        runs.append((f"TAKER 12bp RT | {tf.upper()} max={exact_tag} | {tpd}/d | R:R {rr:.1f}:1", f"taker_{tf}_{mh}h", 12.0, mh, tpd, rr, False))
+        runs.append((f"MAKER  4bp RT | {tf.upper()} max={exact_tag} | {tpd}/d | R:R {rr:.1f}:1", f"maker_{tf}_{mh}h", 4.0, mh, tpd, rr, False))
+    # Explicit legacy non-lane reference (NOT an active tf lane)
+    runs.append(("LEGACY REF (non-lane) | MAKER 4bp RT | max=36h | 2/d | R:R 2.0:1", "reference_36h_legacy", 4.0, 36, 2, 2.0, True))
+
+    for label, key, fee_bps, mh, tpd, rr, is_legacy in runs:
         print(f"\n=== {label} ===")
         print(f"{'COMPONENT':18s} {'N':>5s} {'t/d':>4s} {'WR%':>5s} {'PF':>5s} {'EV bp':>6s} {'OOS bp':>7s} {'DayWR':>6s} {'MonWR':>6s} {'Mon%':>6s} {'STATUS':>10s}")
         print("-" * 92)
         rows = [_eval_intraday(t_grid, syms, feat, sk, max_hold_h=mh, rr=rr, trades_per_day=tpd, fee_rt_bps=fee_bps) for sk in sig_keys]
         rows.sort(key=lambda r: -r["ev_bp"])
-        out[key] = rows
+        if is_legacy:
+            out[key] = {
+                "note": "Legacy pre-42d4fb0 36h hold reference; NOT mapped to any active tf1..tf5 lane.",
+                "fee_rt_bps": fee_bps,
+                "actual_hold_h": mh,
+                "trades_per_day": tpd,
+                "rr": rr,
+                "rows": rows,
+            }
+        else:
+            out["results"][key] = rows
         for r in rows:
             print(f"{r['signal']:18s} {r['n']:5d} {r['tpd']:4.1f} {r['wr_pct']:5.1f} {r['pf']:5.2f} {r['ev_bp']:+6.1f} {r['oos_ev_bp']:+7.1f} {r['daily_wr_pct']:5.1f}% {r['monthly_wr_pct']:5.1f}% {r['monthly_ev_pct']:+5.2f}% {r['verdict']:>10s}")
 
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     OUT_PATH.write_text(json.dumps(out, indent=2), encoding="utf-8")
-    print(f"\nSaved -> {OUT_PATH}")
+    print(f"\nSaved (digest={digest}) -> {OUT_PATH}")
 
 
 if __name__ == "__main__":

@@ -287,7 +287,7 @@ export async function loadNexusView(symbol) {
             <td class="dim">${_num(p.sl, p.sl > 100 ? 1 : 4)}</td>
             <td style="color:#4ade80">${_num(p.tp, p.tp > 100 ? 1 : 4)}</td>
           </tr>`).join("")}</tbody></table></div>
-        <div class="dim" style="font-size:8.8px;margin-top:4px">Active winners: <b>NX_XS_LEADER_MOM</b> (0.40) · <b>F_MOM_24H</b> (0.25) · <b>F_FUND_FADE</b> (0.20) · <b>F_OF_CONT</b> (0.15). Disabled losers (0.00): ${intra.disabled_components.join(", ")}.</div>
+        <div class="dim" style="font-size:8.8px;margin-top:4px">Active winners: ${Object.entries(intra.active_weights || {}).map(([k, w]) => `<b>${_esc(k)}</b> (${_num(w, 2)})`).join(" · ")}. Disabled losers (0.00): ${(intra.disabled_components || []).map(_esc).join(", ")}.</div>
         <div class="dim" style="font-size:8.8px;margin-top:2px;color:#fbbf24">${_esc(intra.execution_note || "")}</div>
       </div>` : ""}
 
