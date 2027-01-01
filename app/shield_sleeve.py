@@ -43,13 +43,15 @@ PAIR_TAKER_RT_BPS = 32.0
 COLLATERAL_FACTOR = 1.5
 
 LOW_MDD_SPECTRUM: list[dict[str, Any]] = [
-    {"id": "CASH_BENCHMARK", "role": "Risk-free floor", "eq_10_6y": 10.00, "oos_25_26_pct": 0.0, "mdd_pct": 0.00, "sharpe": 0.00, "green_yrs": "—", "risk_band": "ZERO RISK"},
-    {"id": "Carry_DN_12pct_taker32bp", "role": "Delta-neutral funding", "eq_10_6y": 13.21, "oos_25_26_pct": 0.3, "mdd_pct": -1.10, "sharpe": 3.59, "green_yrs": "5/6", "risk_band": "ULTRA LOW"},
-    {"id": "SHIELD_75Carry_25C7r10", "role": "75% Carry + 25% C7_SC", "eq_10_6y": 14.98, "oos_25_26_pct": 5.6, "mdd_pct": -2.40, "sharpe": 2.71, "green_yrs": "6/6", "risk_band": "ULTRA LOW"},
-    {"id": "C7_9c_SC_r0.25pct", "role": "C7 SCAlign @ 0.25% risk", "eq_10_6y": 12.22, "oos_25_26_pct": 5.7, "mdd_pct": -3.00, "sharpe": 1.30, "green_yrs": "6/6", "risk_band": "LOW"},
-    {"id": "C7_9c_SC_r0.5pct", "role": "C7 SCAlign @ 0.50% risk", "eq_10_6y": 14.87, "oos_25_26_pct": 11.6, "mdd_pct": -5.90, "sharpe": 1.30, "green_yrs": "6/6", "risk_band": "LOW"},
-    {"id": "C7_9c_SC_r2.0pct", "role": "C7 SCAlign @ 2.00% risk", "eq_10_6y": 27.99, "oos_25_26_pct": 27.8, "mdd_pct": -12.40, "sharpe": 1.42, "green_yrs": "6/6", "risk_band": "MODERATE"},
-    {"id": "TSMOM9_Top4_eqwt_1x", "role": "Unhedged alt trend (legacy)", "eq_10_6y": 70.96, "oos_25_26_pct": -15.4, "mdd_pct": -67.50, "sharpe": 0.86, "green_yrs": "3/6", "risk_band": "HIGH MDD"},
+    {"id": "C7_9c_2to1_SCAlign", "role": "Balanced best PF (9c + SC Δ30d)", "eq_10_6y": 27.99, "net_6y_pct": 179.9, "oos_25_26_pct": 27.8, "n_trades": 186, "wr_pct": 49.5, "pf": 1.97, "mdd_pct": -12.40, "sharpe": 1.42, "green_yrs": "6/6", "risk_band": "BALANCED"},
+    {"id": "C7_9c_2to1", "role": "Higher return (9c breakout)", "eq_10_6y": 32.34, "net_6y_pct": 223.4, "oos_25_26_pct": 32.4, "n_trades": 258, "wr_pct": 48.1, "pf": 1.70, "mdd_pct": -13.40, "sharpe": 1.39, "green_yrs": "6/6", "risk_band": "BALANCED"},
+    {"id": "C7_15c_2to1", "role": "Max C7 return (15c, 6 untouched)", "eq_10_6y": 32.92, "net_6y_pct": 229.2, "oos_25_26_pct": 36.5, "n_trades": 353, "wr_pct": 45.0, "pf": 1.44, "mdd_pct": -17.40, "sharpe": 1.14, "green_yrs": "6/6", "risk_band": "GROWTH"},
+    {"id": "C7_15c_2to1_SCDXY", "role": "Best OOS 25–26 (15c + SC + DXY)", "eq_10_6y": 26.84, "net_6y_pct": 168.4, "oos_25_26_pct": 37.6, "n_trades": 244, "wr_pct": 46.7, "pf": 1.61, "mdd_pct": -14.70, "sharpe": 1.20, "green_yrs": "6/6", "risk_band": "BALANCED"},
+    {"id": "C7_15c_1to1", "role": "Highest C7 WR (15c, 1:1 R:R)", "eq_10_6y": 24.80, "net_6y_pct": 148.0, "oos_25_26_pct": 16.3, "n_trades": 436, "wr_pct": 60.8, "pf": 1.37, "mdd_pct": -10.30, "sharpe": 1.10, "green_yrs": "6/6", "risk_band": "HIGH WR"},
+    {"id": "C7_9c_SC_r0.5pct", "role": "Conservative C7 (0.5% risk)", "eq_10_6y": 14.87, "net_6y_pct": 48.7, "oos_25_26_pct": 11.6, "n_trades": 186, "wr_pct": 49.5, "pf": 1.97, "mdd_pct": -5.90, "sharpe": 1.30, "green_yrs": "6/6", "risk_band": "LOW"},
+    {"id": "SHIELD_75Carry_25C7r10", "role": "Optional defense (75% Carry + 25% C7)", "eq_10_6y": 14.98, "net_6y_pct": 49.8, "oos_25_26_pct": 5.6, "n_trades": None, "wr_pct": None, "pf": None, "mdd_pct": -2.40, "sharpe": 2.71, "green_yrs": "6/6", "risk_band": "DEFENSIVE"},
+    {"id": "Carry_DN_12pct_taker32bp", "role": "Delta-neutral funding (bull-skewed)", "eq_10_6y": 13.21, "net_6y_pct": 32.1, "oos_25_26_pct": 0.3, "n_trades": 29, "wr_pct": 86.2, "pf": None, "mdd_pct": -1.10, "sharpe": 3.59, "green_yrs": "5/6", "risk_band": "DEFENSIVE"},
+    {"id": "TSMOM9_Top4_eqwt_1x", "role": "Unhedged alt trend (daily eq-wt)", "eq_10_6y": 70.96, "net_6y_pct": 609.6, "oos_25_26_pct": -15.4, "n_trades": None, "wr_pct": None, "pf": None, "mdd_pct": -67.50, "sharpe": 0.86, "green_yrs": "3/6", "risk_band": "HIGH MDD"},
 ]
 
 

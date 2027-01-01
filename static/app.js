@@ -3,8 +3,8 @@
    One snapshot contract, one tick stream, nine views.
    ═══════════════════════════════════════════════════════════════ */
 
-import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r74";
-import { loadQuantDesk } from "./quant_desk.js?v=r74";
+import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r75";
+import { loadQuantDesk } from "./quant_desk.js?v=r75";
 
 const TF = ["tf1", "tf2", "tf3", "tf4", "tf5"];
 const TF_META = {

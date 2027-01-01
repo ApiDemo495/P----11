@@ -24,7 +24,7 @@ let _qdBound = false;
 
 const _TAB_DEFS = [
   ["radar", "RADAR (C7)"],
-  ["shield", "SHIELD (LOW MDD)"],
+  ["shield", "STRATEGIES (WR/PF)"],
   ["macro", "MACRO"],
   ["risk", "RISK / VaR"],
   ["corr", "CORR 9×9"],
@@ -121,29 +121,34 @@ function _renderShield(sh) {
   }).join("");
   const sRows = (sh.spectrum || []).map((sp) => {
     const isHi = sp.risk_band === "HIGH MDD";
-    const mCol = sp.mdd_pct === 0 ? "#94a3b8" : sp.mdd_pct >= -3.5 ? "#22c98a" : sp.mdd_pct >= -10 ? "#38bdf8" : isHi ? "#f0385a" : "#f59e0b";
+    const mCol = sp.mdd_pct >= -6 ? "#22c98a" : sp.mdd_pct >= -18 ? "#38bdf8" : isHi ? "#f0385a" : "#f59e0b";
+    const wrTxt = sp.wr_pct == null ? "—" : `${_num(sp.wr_pct, 1)}%${sp.n_trades ? ` (${sp.n_trades})` : ""}`;
+    const pfTxt = sp.pf == null ? "—" : _num(sp.pf, 2);
+    const netTxt = sp.net_6y_pct != null ? `${Number(sp.net_6y_pct) >= 0 ? "+" : ""}${_num(sp.net_6y_pct, 0)}%` : "—";
+    const bandCol = sp.risk_band === "BALANCED" ? "#22c98a" : sp.risk_band === "HIGH WR" ? "#38bdf8" : sp.risk_band === "GROWTH" ? "#a78bfa" : isHi ? "#f0385a" : "#94a3b8";
     return `<tr style="border-top:1px solid #1e293b">
-      <td style="padding:4px 5px"><b>${_esc(sp.id)}</b><div class="dim" style="font-size:9px">${_esc(sp.role)}</div></td>
-      <td style="padding:4px 5px;color:${mCol};font-weight:700">${_num(sp.mdd_pct, 2)}%</td>
-      <td style="padding:4px 5px">$${_num(sp.eq_10_6y, 2)}</td>
-      <td style="padding:4px 5px">${Number(sp.oos_25_26_pct) >= 0 ? "+" : ""}${_num(sp.oos_25_26_pct, 1)}%</td>
+      <td style="padding:4px 5px"><b>${_esc(sp.id)}</b><div style="font-size:8.5px;color:${bandCol}">${_esc(sp.risk_band)} · ${_esc(sp.role)}</div></td>
+      <td style="padding:4px 5px;font-weight:700;white-space:nowrap">${_esc(wrTxt)}</td>
+      <td style="padding:4px 5px;font-weight:700;color:${Number(sp.pf) >= 1.6 ? "#22c98a" : "#e2e8f0"}">${_esc(pfTxt)}</td>
+      <td style="padding:4px 5px;white-space:nowrap"><b>${_esc(netTxt)}</b> <span class="dim" style="font-size:9px">($${_num(sp.eq_10_6y, 2)})</span></td>
+      <td style="padding:4px 5px;color:${Number(sp.oos_25_26_pct) >= 0 ? "#22c98a" : "#f0385a"}">${Number(sp.oos_25_26_pct) >= 0 ? "+" : ""}${_num(sp.oos_25_26_pct, 1)}%</td>
+      <td style="padding:4px 5px;color:${mCol};font-weight:700">${_num(sp.mdd_pct, 1)}%</td>
       <td style="padding:4px 5px">${_num(sp.sharpe, 2)}</td>
     </tr>`;
   }).join("");
   return `<div style="font-size:10px;color:#94a3b8;margin-bottom:6px;line-height:1.4">
-      <b style="color:#e2e8f0">${_esc(sh.strategy)}</b> · <span style="color:#22c98a;font-weight:700">${_esc(sh.status_badge)}</span><br/>
-      ${_esc(sh.mdd_math_note)}<br/>
+      <b style="color:#e2e8f0">6Y Strategy Leaderboard — Real Risk vs Reward (2021–2026, n_trials=${sh.n_trials_total || 82})</b><br/>
+      All rows: exact <code>cash+unreal</code> MTM, 12–14 bp RT (32 bp carry pair) + exact 8h funding. Trading carries real drawdown; MDD is always ≤ 0%.<br/>
       <b>C7 Macro Gate:</b> ${_esc(sh.c7_macro_gate)}
     </div>
-    <div style="font-size:10px;color:#94a3b8;margin-bottom:3px"><b>Live Spot–Perp Funding Carry (enter ≥ +${_num(sh.enter_ann_pct, 0)}% ann., 32 bp pair RT)</b></div>
-    <div style="overflow-x:auto;margin-bottom:8px"><table style="width:100%;border-collapse:collapse;font-size:10px;min-width:360px">
+    <div style="overflow-x:auto;margin-bottom:8px"><table style="width:100%;border-collapse:collapse;font-size:10px;min-width:540px">
+      <thead><tr style="color:#64748b;text-align:left"><th style="padding:3px 5px">Strategy</th><th style="padding:3px 5px">WR% (n)</th><th style="padding:3px 5px">PF</th><th style="padding:3px 5px">6Y Net ($10→)</th><th style="padding:3px 5px">OOS 25–26</th><th style="padding:3px 5px">MDD</th><th style="padding:3px 5px">Sh</th></tr></thead>
+      <tbody>${sRows}</tbody>
+    </table></div>
+    <div style="font-size:10px;color:#94a3b8;margin-bottom:3px"><b>Optional Carry Sleeve — Live Spot–Perp Funding (enter ≥ +${_num(sh.enter_ann_pct, 0)}% ann.)</b></div>
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:10px;min-width:360px">
       <thead><tr style="color:#64748b;text-align:left"><th style="padding:3px 5px">Asset</th><th style="padding:3px 5px">State</th><th style="padding:3px 5px">7d Ann</th><th style="padding:3px 5px">Last 8h</th><th style="padding:3px 5px">Fit</th></tr></thead>
       <tbody>${cRows}</tbody>
-    </table></div>
-    <div style="font-size:10px;color:#94a3b8;margin-bottom:3px"><b>Honest 6Y MDD Spectrum (2021–2026, n_trials=${sh.n_trials_total || 82})</b></div>
-    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:10px;min-width:380px">
-      <thead><tr style="color:#64748b;text-align:left"><th style="padding:3px 5px">Strategy</th><th style="padding:3px 5px">MDD</th><th style="padding:3px 5px">$10→</th><th style="padding:3px 5px">OOS 25–26</th><th style="padding:3px 5px">Sh</th></tr></thead>
-      <tbody>${sRows}</tbody>
     </table></div>
     <div class="dim" style="font-size:9px;margin-top:4px">${_esc(sh.caveat || "")}</div>`;
 }
