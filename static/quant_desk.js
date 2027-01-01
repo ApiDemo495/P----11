@@ -24,6 +24,7 @@ let _qdBound = false;
 
 const _TAB_DEFS = [
   ["radar", "RADAR (C7)"],
+  ["shield", "SHIELD (LOW MDD)"],
   ["macro", "MACRO"],
   ["risk", "RISK / VaR"],
   ["corr", "CORR 9×9"],
@@ -102,6 +103,49 @@ function _fmtUsdB(v) {
   if (n >= 1e12) return `$${(n / 1e12).toFixed(2)}T`;
   if (n >= 1e9) return `$${(n / 1e9).toFixed(1)}B`;
   return `$${(n / 1e6).toFixed(0)}M`;
+}
+
+function _renderShield(sh) {
+  if (!sh || !sh.ok) {
+    return `<div class="dim" style="padding:8px 0">SHIELD low-MDD sleeve unavailable (needs lake.db funding rows).</div>`;
+  }
+  const cRows = (sh.carry_items || []).map((it) => {
+    const col = it.state === "ARM_CARRY" ? "#22c98a" : it.state === "EXIT_WAIT_CASH" ? "#f0385a" : "#94a3b8";
+    return `<tr style="border-top:1px solid #1e293b">
+      <td style="padding:4px 5px"><b>${_esc(it.asset)}</b></td>
+      <td style="padding:4px 5px;color:${col};font-weight:700;font-size:10px">${_esc(it.state.replace(/_/g, " "))}</td>
+      <td style="padding:4px 5px">${Number(it.funding_7d_ann_pct) >= 0 ? "+" : ""}${_num(it.funding_7d_ann_pct, 2)}%</td>
+      <td style="padding:4px 5px">${_num(it.latest_8h_bps, 2)} bp</td>
+      <td style="padding:4px 5px;font-size:9.5px" class="dim">${_esc(it.eligibility)}</td>
+    </tr>`;
+  }).join("");
+  const sRows = (sh.spectrum || []).map((sp) => {
+    const isHi = sp.risk_band === "HIGH MDD";
+    const mCol = sp.mdd_pct === 0 ? "#94a3b8" : sp.mdd_pct >= -3.5 ? "#22c98a" : sp.mdd_pct >= -10 ? "#38bdf8" : isHi ? "#f0385a" : "#f59e0b";
+    return `<tr style="border-top:1px solid #1e293b">
+      <td style="padding:4px 5px"><b>${_esc(sp.id)}</b><div class="dim" style="font-size:9px">${_esc(sp.role)}</div></td>
+      <td style="padding:4px 5px;color:${mCol};font-weight:700">${_num(sp.mdd_pct, 2)}%</td>
+      <td style="padding:4px 5px">$${_num(sp.eq_10_6y, 2)}</td>
+      <td style="padding:4px 5px">${Number(sp.oos_25_26_pct) >= 0 ? "+" : ""}${_num(sp.oos_25_26_pct, 1)}%</td>
+      <td style="padding:4px 5px">${_num(sp.sharpe, 2)}</td>
+    </tr>`;
+  }).join("");
+  return `<div style="font-size:10px;color:#94a3b8;margin-bottom:6px;line-height:1.4">
+      <b style="color:#e2e8f0">${_esc(sh.strategy)}</b> · <span style="color:#22c98a;font-weight:700">${_esc(sh.status_badge)}</span><br/>
+      ${_esc(sh.mdd_math_note)}<br/>
+      <b>C7 Macro Gate:</b> ${_esc(sh.c7_macro_gate)}
+    </div>
+    <div style="font-size:10px;color:#94a3b8;margin-bottom:3px"><b>Live Spot–Perp Funding Carry (enter ≥ +${_num(sh.enter_ann_pct, 0)}% ann., 32 bp pair RT)</b></div>
+    <div style="overflow-x:auto;margin-bottom:8px"><table style="width:100%;border-collapse:collapse;font-size:10px;min-width:360px">
+      <thead><tr style="color:#64748b;text-align:left"><th style="padding:3px 5px">Asset</th><th style="padding:3px 5px">State</th><th style="padding:3px 5px">7d Ann</th><th style="padding:3px 5px">Last 8h</th><th style="padding:3px 5px">Fit</th></tr></thead>
+      <tbody>${cRows}</tbody>
+    </table></div>
+    <div style="font-size:10px;color:#94a3b8;margin-bottom:3px"><b>Honest 6Y MDD Spectrum (2021–2026, n_trials=${sh.n_trials_total || 82})</b></div>
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:10px;min-width:380px">
+      <thead><tr style="color:#64748b;text-align:left"><th style="padding:3px 5px">Strategy</th><th style="padding:3px 5px">MDD</th><th style="padding:3px 5px">$10→</th><th style="padding:3px 5px">OOS 25–26</th><th style="padding:3px 5px">Sh</th></tr></thead>
+      <tbody>${sRows}</tbody>
+    </table></div>
+    <div class="dim" style="font-size:9px;margin-top:4px">${_esc(sh.caveat || "")}</div>`;
 }
 
 function _renderMacro(macro) {
@@ -298,6 +342,7 @@ function _paint(host) {
   let bodyHtml = `<div class="dim" style="padding:6px 0">Loading Quant Desk analytics…</div>`;
   if (d && d.ok) {
     if (_qdTab === "radar") bodyHtml = _renderRadar(d.c7_radar);
+    else if (_qdTab === "shield") bodyHtml = _renderShield(d.shield);
     else if (_qdTab === "macro") bodyHtml = _renderMacro(d.macro);
     else if (_qdTab === "risk") bodyHtml = _renderRisk(d.risk, d.equity_usdt || _qdEquity);
     else if (_qdTab === "corr") bodyHtml = _renderCorr(d.risk);

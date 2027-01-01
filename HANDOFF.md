@@ -249,3 +249,11 @@ Previous sequential `_simulate_trades` allowed hidden multi-slot concurrency; `s
   - Removed dead `_worthBoxHtml_removed` in `static/app.js`; fixed narrow KPI card wrapping (`NO_FORWARD_TRADES_YET`) in `static/quant_desk.js`; bumped cache-busters to `v=r73`.
   - Fixed contradictory FlyWire auto-download claim in `API_SETUP.md` §2 to match `P11_ENABLE_FLYWIRE=1` opt-in policy; added macro/maintenance docs.
   - Updated `tests/test_ux_sync.py` (`requirements-dev.txt`), `tests/test_phase3_card_truth.py`, and `tests/test_repair_2026_11_29.py` (`abstention_enabled=False` on legacy continuous EV tests).
+
+### Ultra-Low-MDD `SHIELD` Sleeve (`2027-01-01`, `n_trials_total = 82`)
+- **Math rule:** Drawdown `(equity - running_peak) / running_peak <= 0.0%` always — MDD can mathematically never be positive (`0.0%` = cash benchmark).
+- **Live sleeve ([`app/shield_sleeve.py`](app/shield_sleeve.py), `GET /api/sleeves/shield`, Quant Desk `SHIELD (LOW MDD)` tab, `v=r74`):**
+  - `Carry_DN_12pct_taker32bp` (delta-neutral spot+perp funding carry, 32 bp pair RT, real basis MTM): `$10 → $13.21`, OOS `25–26 +0.3%`, Sh `3.59`, **MDD `-1.10%`**, `5/6` green yrs.
+  - **`SHIELD_75Carry_25C7r10`** (75% DN carry + 25% `C7_9c_2to1_SCAlign @ 1%` risk): `$10 → $14.98`, OOS `25–26 +5.6%`, Sh `2.71` (`OOS 1.27`), **MDD `-2.40%`**, **`6/6` green yrs**.
+  - `C7_9c_SC_r0.25pct` / `r0.5pct`: **MDD `-3.00%` / `-5.90%`**, `$10 → $12.22 / $14.87`, OOS `+5.7% / +11.6%`, `6/6` green yrs.
+  - Demoted `TSMOM9_Top4` explicitly as `HIGH-MDD TREND` (`-49.0%` to `-67.5%`).

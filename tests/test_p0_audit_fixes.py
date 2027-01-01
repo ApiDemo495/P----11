@@ -516,3 +516,30 @@ def test_macro_data_causal_lag_and_desk_tab(tmp_path):
     qd = (Path(__file__).resolve().parents[1] / "static" / "quant_desk.js").read_text(encoding="utf-8")
     assert '["macro", "MACRO"]' in qd
     assert "overflow-wrap:anywhere" in qd
+
+
+def test_shield_low_mdd_sleeve(tmp_path):
+    import sqlite3
+    import time
+    from app import shield_sleeve
+
+    db = tmp_path / "lake.db"
+    con = sqlite3.connect(str(db))
+    con.execute("CREATE TABLE funding (symbol TEXT, market TEXT, open_time_ms INTEGER, funding_rate REAL)")
+    now_ms = int(time.time() * 1000)
+    # 0.0002 per 8h -> 0.0002 * 1095 * 100 = +21.9% ann (>= 12% -> ARM_CARRY)
+    rows = [("BTCUSDT", "futures_um", now_ms - i * 28_800_000, 0.0002) for i in range(21)]
+    # 0.00003 per 8h -> +3.29% ann (WAIT_CASH)
+    rows += [("ETHUSDT", "futures_um", now_ms - i * 28_800_000, 0.00003) for i in range(21)]
+    con.executemany("INSERT INTO funding VALUES (?,?,?,?)", rows)
+    con.commit()
+    con.close()
+
+    snap = shield_sleeve.shield_snapshot(lake_db=db, macro_db=tmp_path / "missing_macro.db", equity_usdt=10.0)
+    assert snap["ok"] is True and snap["active_carry_legs"] == 1
+    by_a = {it["asset"]: it for it in snap["carry_items"]}
+    assert by_a["BTC"]["state"] == "ARM_CARRY"
+    assert by_a["ETH"]["state"] == "WAIT_CASH"
+    assert by_a["BTC"]["eligibility"] == "PAPER_ONLY"
+    # Math honesty: every MDD in spectrum must be <= 0.0%
+    assert all(sp["mdd_pct"] <= 0.0 for sp in snap["spectrum"])

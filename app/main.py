@@ -3111,6 +3111,16 @@ def portfolio_advanced_endpoint(equity: float = 10.0, force: bool = False) -> JS
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
+@app.get("/api/sleeves/shield")
+def sleeve_shield_endpoint(equity: float = 10.0) -> JSONResponse:
+    """Live SHIELD ultra-low-MDD sleeve (75% delta-neutral carry + 25% C7_SC)."""
+    from . import shield_sleeve as _sh
+    try:
+        return JSONResponse(_sh.shield_snapshot(equity_usdt=max(1.0, float(equity))))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
 @app.get("/api/macro/status")
 def macro_status_endpoint() -> JSONResponse:
     """Real-world macro & crypto-liquidity snapshot from data/market_store/macro.db."""
