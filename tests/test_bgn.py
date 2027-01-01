@@ -46,9 +46,9 @@ def test_adjust_weighted_average_bootstrap():
 
 
 def test_coupling_tracks_retimed_short_lanes_and_tf5_six_hours():
-    assert [TIMEFRAMES[t]["minutes"] for t in TF_ORDER] == [40, 60, 130, 247, 360]
-    # Nearby 40m and 60m lanes are more coupled than either is to the six-hour lane.
-    assert BASE_COUPLING[("tf1", "tf2")] > BASE_COUPLING[("tf1", "tf5")]
+    assert [TIMEFRAMES[t]["minutes"] for t in TF_ORDER] == [720, 60, 130, 247, 360]
+    # 12h (tf1) is much more coupled to 6h (tf5) than to 60m (tf2).
+    assert BASE_COUPLING[("tf1", "tf5")] > BASE_COUPLING[("tf1", "tf2")]
     assert BASE_COUPLING[("tf2", "tf5")] < BASE_COUPLING[("tf2", "tf3")]
 
 

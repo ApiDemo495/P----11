@@ -538,11 +538,11 @@ def test_grc_is_the_only_scheduled_mutation(live_engine):
 
 def test_timeframe_window_constants_match_spec():
     assert TIMEFRAMES == {
-        "tf1": {"minutes": 40, "targets": [10, 20, 30, 40]},
-        "tf2": {"minutes": 60, "targets": [15, 30, 45, 60]},
-        "tf3": {"minutes": 130, "targets": [30, 60, 90, 130]},
-        "tf4": {"minutes": 247, "targets": [60, 120, 180, 247]},
-        "tf5": {"minutes": 360, "targets": [90, 180, 270, 360]},
+        "tf1": {"minutes": 720, "targets": [180, 360, 540, 720], "hard_expiry": True, "max_trades_cap": 1},
+        "tf2": {"minutes": 60,  "targets": [15, 30, 45, 60],     "hard_expiry": True, "max_trades_cap": 3},
+        "tf3": {"minutes": 130, "targets": [30, 60, 90, 130],    "hard_expiry": True, "max_trades_cap": 3},
+        "tf4": {"minutes": 247, "targets": [60, 120, 180, 247],  "hard_expiry": True, "max_trades_cap": 2},
+        "tf5": {"minutes": 360, "targets": [90, 180, 270, 360],  "hard_expiry": True, "max_trades_cap": 2},
     }
     from app.config import TWO_TO_ONE_LANE
     assert TWO_TO_ONE_LANE == "tf5"
