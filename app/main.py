@@ -3141,6 +3141,16 @@ def deep_sync_endpoint(symbol: str = "BTC") -> JSONResponse:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
+@app.get("/api/meta/config")
+def meta_config_endpoint(equity: float = 10.0) -> JSONResponse:
+    """Single source of truth for TIMEFRAMES, SYMBOLS, PAXG policy, VenueProfiles, and floors."""
+    from .config_schema import build_runtime_config
+    try:
+        return JSONResponse(build_runtime_config(equity_usdt=max(1.0, float(equity))))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
 @app.get("/api/intraday/state")
 def intraday_state_endpoint(tf: str = "tf5") -> JSONResponse:
     """Live 2-4 trades/day intraday engine powered by 6Y proven positive-expectancy components."""

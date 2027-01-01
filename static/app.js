@@ -8938,6 +8938,28 @@ async function loadProfitEngines() {
   } catch (e) { /* private mode */ }
   buildRail(); buildTabs(); buildToolbar(); buildQuads(); bindGlobal(); bindAnalyse(); bindAutoChip(); bindAbstention(); loadCells(); bindChartSrc(); bindTrading(); bindDemoSync(); bindRiskCalc(); syncAnalyseButton(); bindAllTf(); renderDashboardMode(); refreshAnalyseIdle();
   connectWS();
+  api("/api/meta/config").then(cfg => {
+    if (!cfg || !cfg.ok || !cfg.timeframes) return;
+    window.__P11_META_CONFIG = cfg;
+    if (Array.isArray(cfg.tf_order) && cfg.tf_order.length) {
+      TF.length = 0;
+      cfg.tf_order.forEach(t => TF.push(t));
+    }
+    Object.entries(cfg.timeframes).forEach(([k, v]) => {
+      TF_META[k] = {
+        mins: Number(v.minutes),
+        tps: Array.isArray(v.targets) ? v.targets.slice() : [],
+        hardExpiry: Boolean(v.hard_expiry),
+        maxMult: Number(v.max_duration_mult),
+        maxMin: Number(v.max_duration_min),
+        ...(v.two_to_one ? { twoToOne: true } : {}),
+      };
+    });
+    if (Array.isArray(cfg.symbol_order) && cfg.symbol_order.length) {
+      ASSETS.length = 0;
+      cfg.symbol_order.forEach(a => ASSETS.push(a));
+    }
+  }).catch(() => {});
   api("/api/snapshot").then(applySnapshot).catch(() => {});
   loadQuantCore().catch(() => {});
   loadProfitEngines().catch(() => {});

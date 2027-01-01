@@ -152,8 +152,12 @@ def compute_intraday_rankings(
         px = d["price"]
         sl_pct = max(0.006, min(0.06, d["atr24"] * math.sqrt(max_h) * 0.75))
         rr = 2.0 if tf_k in ("tf4", "tf5") else 1.5
-        # Post-only maker entry offset (2 bp inside current price to target 4 bp RT maker fee)
-        maker_entry = px * (1.0 - side * 0.0002)
+        from .config_schema import route_venue_profile
+        vp = route_venue_profile(sym)
+        maker_rt_bps = float(vp.effective_maker_rt_bps())
+        maker_leg_frac = (maker_rt_bps / 2.0) / 1e4
+        # Post-only maker entry offset (one maker leg inside price)
+        maker_entry = px * (1.0 - side * maker_leg_frac)
         sl_px = maker_entry * (1.0 - side * sl_pct)
         tp_px = maker_entry * (1.0 + side * rr * sl_pct)
         items.append({
@@ -163,7 +167,9 @@ def compute_intraday_rankings(
             "side": "BUY" if side > 0 else "SELL",
             "score": round(comp, 4),
             "abs_score": round(abs(comp), 4),
-            "order_type": "LIMIT_MAKER (post-only, 4 bp RT)",
+            "order_type": f"LIMIT_MAKER (post-only, {maker_rt_bps:g} bp RT)",
+            "venue_id": vp.id,
+            "maker_rt_bps": maker_rt_bps,
             "entry": round(maker_entry, 6),
             "sl": round(sl_px, 6),
             "tp": round(tp_px, 6),
