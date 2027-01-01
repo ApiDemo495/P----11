@@ -10,10 +10,12 @@
 6. Free tier: 15 requests per minute, 1 million tokens per day
 7. The app uses approximately 15 requests per hour (one per GRC), well within free tier limits
 
-## 2. Brain data — FlyWire v783 (automatic, no key) + optional neuPrint
+## 2. Brain data — FlyWire v783 (opt-in via `P11_ENABLE_FLYWIRE=1`) + optional neuPrint
 
-**No key, no action needed.** The brain is the real FlyWire v783
-connectome: `Connectivity_783.parquet` (~96 MB) + neuron annotations
+**Opt-in by default (no key needed).** To keep boot fast and low-RAM,
+FlyWire v783 restore/load/download/heal is gated behind `P11_ENABLE_FLYWIRE=1`
+(when unset, the brain pill honestly reads `brain disabled (opt-in)`).
+When enabled, `Connectivity_783.parquet` (~96 MB) + neuron annotations
 (~30 MB) are downloaded once from GitHub (with resume, size checks and a
 curl fallback), built into `flywire_783.npz` in a worker process, and
 cached outside the repo:
@@ -25,9 +27,9 @@ cached outside the repo:
   flywire_783.npz          ~192 MB, BUILD_VERSION inside — never committed
 ```
 
-- First boot starts with the brain **absent** (fusion weight 0, both
-  brain formulas say `brain absent`) and hot-swaps in when the build
-  finishes — first prediction is never blocked.
+- Boot starts with the brain **absent** (fusion weight 0, brain pill reads
+  `brain disabled (opt-in)` unless `P11_ENABLE_FLYWIRE=1`) and hot-swaps
+  in when an enabled build finishes — first prediction is never blocked.
 - `POST /api/brain/reconnect` re-runs the five-step verification and
   restarts a failed build; `GET /api/brain/status` shows each step,
   durations, counts and the chip.
@@ -335,3 +337,8 @@ are stored masked and never echoed into status text or logs.
     `scipy` `beta0` fallback, `Mind` `hedge-flow` withheld fix, `11px` PA
     overlay labels, multi-TF Emotion/Physics strips, Honey/Fire brain strip,
     and `GET /api/backtest/hydrated` serving `backtest/out/hydrated/`.
+- **Macro, Liquidity & 15-Coin Data Maintenance (2027-01-01):**
+  - `app/macro_data.py` stores keyless public real-world macro/liquidity series in gitignored `data/market_store/macro.db` (DefiLlama stablecoin supply + DeFi TVL, FRED `DTWEXBGS`, `DGS10`, `VIXCLS`, `BAMLH0A0HYM2`, `FEDFUNDS` with explicit publication lags, display-only Alternative.me Fear & Greed, and CoinGecko global dominance).
+  - `scripts/backfill_basket_6y.py` populates full `2021-01 → 2027-01` 1h bars + 8h funding for all 15 USD-M perpetuals across `lake.db` + `research_basket.db`.
+  - `scripts/maintain_data.py` audits freshness/staleness across all three databases (`--refresh` updates `macro.db` and tops up recent bars; `--json` outputs machine-readable health status).
+  - Served live via `GET /api/macro/status` and the `MACRO` subtab in the Institutional Quant Desk.

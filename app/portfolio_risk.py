@@ -363,12 +363,15 @@ def advanced_portfolio_snapshot(
     assets, rets = _load_aligned_returns(lake_db, basket_db, hours=720)
     risk = compute_corr_and_var(assets, rets, w_map, eq)
     cone = compute_bootstrap_cone(rets, w_map, assets, eq, horizon_days=90, n_paths=600)
+    from . import macro_data as _md
+    macro_ctx = _md.latest_macro_context()
     payload = {
         "ok": True,
         "asof_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
         "equity_usdt": round(eq, 2),
         "venue_profile": prof.id,
         "c7_radar": c7,
+        "macro": macro_ctx,
         "risk": risk,
         "bootstrap_cone": cone,
         "venue_survival": compute_venue_survival(),

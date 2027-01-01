@@ -218,11 +218,15 @@ def next_catalyst(now: float | None = None) -> dict:
         except Exception:
             continue
 
-    nxt, sess, kinds, is_fund = min(cands, key=lambda x: x[0])
-    # Merge kinds if funding reset and a session open coincide within 60s
-    if abs((nxt - fund_dt).total_seconds()) <= 60.0 and not is_fund:
-        kinds = ["funding-reset"] + kinds
-        is_fund = True
+    nxt, sess, _kinds0, is_fund = min(cands, key=lambda x: x[0])
+    kinds: list[str] = []
+    for cand_dt, _lbl, c_kinds, c_fund in cands:
+        if abs((cand_dt - nxt).total_seconds()) <= 60.0:
+            for k in c_kinds:
+                if k not in kinds:
+                    kinds.append(k)
+            if c_fund:
+                is_fund = True
     mins = round(max(0.0, (nxt - now_dt).total_seconds() / 60.0), 1)
     return {
         "utc": nxt.strftime("%Y-%m-%d %H:%M:%S UTC"),

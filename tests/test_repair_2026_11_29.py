@@ -436,7 +436,7 @@ def test_worth_it_box_calls_the_trade_and_justifies_it():
     w = worth_the_trade(
         direction=1, confidence=0.4, entry=100.0, tp=102.0, sl=99.0,
         ratio=2.0, p_correct=0.55, p_correct_n=60,
-        strength=0.7,
+        strength=0.7, abstention_enabled=False,
         brain_recheck={"systems": {
             "formulas": {"agreement": 0.75, "disputed": False},
             "emotions": {"agreement": 0.62, "disputed": False}}})
@@ -449,7 +449,7 @@ def test_worth_it_box_calls_the_trade_and_justifies_it():
     # a trade whose calibrated win rate is BELOW break-even is not worth it
     w2 = worth_the_trade(
         direction=-1, confidence=0.2, entry=100.0, tp=101.0, sl=99.0,
-        ratio=1.0, p_correct=0.35, p_correct_n=80)
+        ratio=1.0, p_correct=0.35, p_correct_n=80, abstention_enabled=False)
     assert w2["worth"] is False
     assert w2["label"] == "NOT WORTH IT"
     assert any("break-even" in r["text"] for r in w2["reasons"])
@@ -457,7 +457,7 @@ def test_worth_it_box_calls_the_trade_and_justifies_it():
     # routing held by a regime disagreement: continuous evidence, never
     # a blocker (2026-12-09 rule — only measured negative EV blocks)
     w3 = worth_the_trade(
-        direction=1, confidence=0.3, ratio=2.0,
+        direction=1, confidence=0.3, ratio=2.0, abstention_enabled=False,
         regime_conflict={"state": "IMPULSE_BEAR", "regime_conf": 0.2})
     assert w3["worth"] is True
     assert any("HELD" in r["text"] for r in w3["reasons"])
@@ -466,13 +466,13 @@ def test_worth_it_box_calls_the_trade_and_justifies_it():
     # the fresh analysis contradicting the sealed window sizes down the
     # fresh side — it does not flip the box to "don't act"
     w4 = worth_the_trade(
-        direction=1, confidence=0.3, ratio=2.0,
+        direction=1, confidence=0.3, ratio=2.0, abstention_enabled=False,
         locked_call={"direction": -1})
     assert w4["worth"] is True
     assert any(r["kind"] == "against" for r in w4["reasons"])
 
     # nothing measured yet: the payoff arithmetic carries it, honestly
-    w5 = worth_the_trade(direction=1, ratio=2.0)
+    w5 = worth_the_trade(direction=1, ratio=2.0, abstention_enabled=False)
     assert w5["label"] in ("WORTH IT", "NOT WORTH IT")
     assert w5["why"]
     assert all(isinstance(r["text"], str) and r["text"] for r in w5["reasons"])
@@ -480,7 +480,7 @@ def test_worth_it_box_calls_the_trade_and_justifies_it():
     # an AI correction against the call is advisory evidence — it moves
     # the score, it never withholds acting (2026-12-09 rule)
     w6 = worth_the_trade(
-        direction=1, ratio=2.0,
+        direction=1, ratio=2.0, abstention_enabled=False,
         ai={"correction": {"direction": -1, "by": "gemini",
                            "reason": "the impulse is bearish"}})
     assert w6["worth"] is True
@@ -489,7 +489,7 @@ def test_worth_it_box_calls_the_trade_and_justifies_it():
     # a whisper under the issue floor: the call ships, the box sizes it
     # down — the floor is a continuous weight, not a veto (2026-12-09)
     w7 = worth_the_trade(direction=1, confidence=0.01, conf_floor=0.15,
-                         ratio=2.0)
+                         ratio=2.0, abstention_enabled=False)
     assert w7["worth"] is True
     assert any("floor" in r["text"] for r in w7["reasons"])
     assert any(r["kind"] == "against" for r in w7["reasons"])

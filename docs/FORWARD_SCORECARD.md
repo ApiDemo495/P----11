@@ -8,7 +8,9 @@
 | `BO_stp_d20_s2.0_k0.18_LS` | `futures_um` (`binance_usdm`) | `12.0 bp` RT taker+slip + 8h funding | `LIVE PAPER (SELECTIVE TRIGGER)` | `n_trials = 52`; IS `DSR = 0.405`; 2026 OOS reused |
 | `TSMOM_B9_TOP4_1X` | `futures_um` (`binance_usdm`) | `12.0 bp` RT taker+slip + 8h funding | `LIVE PAPER (RESEARCH BASKET)` | 9-coin **2026-survivor basket**; MDD `-49.0%` at `1.0x` |
 | `PAXG_tsmom_30_60_LO` | `spot` (`spot_generic`, long-only) | `22.0 bp` RT (`20 bp` fee + `1 bp`/side slip), no funding | **`EXPERIMENTAL (PAPER-ONLY)`** | `n_trials = 7`; OOS `n = 21`, `DSR = 0.523`; 6Y `$16.98` vs B&H `$20.76` |
-| `C7_Donch20d_OF24z1.5_KER30` | `futures_um` (research candidate, **not live default**) | `12–14 bp` RT (`ROUND_TRIP_BPS`) + 8h funding | `CANDIDATE (FORWARD-TEST)` | `n_trials_total = 56`; 6Y `1:1`: `57.9%` (`n=457`, PF `1.30`, MDD `-17.4%`, DSR `0.538`); `2:1`: `42.8%` (`n=408`, PF `1.44`, MDD `-15.1%`, DSR `0.769`); 2025–26 reused |
+| `C7_Donch20d_OF24z1.5_KER30` | `futures_um` (research candidate, **not live default**) | `12–14 bp` RT (`_venue_fee_bps`) + 8h funding | `CANDIDATE (FORWARD-TEST)` | `n_trials_total = 56`; 6Y `1:1`: `57.9%` (`n=457`, PF `1.30`, MDD `-17.4%`, DSR `0.538`); `2:1`: `42.8%` (`n=408`, PF `1.44`, MDD `-15.1%`, DSR `0.769`); 2025–26 reused |
+| `C7_9c_2to1_SCAlign` | `futures_um` + DefiLlama stablecoin Δ30d (`lag=1d`) | `12–14 bp` RT (`_venue_fee_bps`) + 8h funding | `CANDIDATE (FORWARD-TEST)` | `n_trials_total = 72` (`cash+unreal` concurrent `1.0x`, `max_open=4`, `ATR24`); 6Y `n=186`, WR `49.5%`, **PF `1.97`**, Sh `1.42`, MDD `-12.4%`, DSR `0.857`, `6/6` green yrs |
+| `C7_15c_2to1_SCDXY` | `futures_um` (15 coins incl. 6 untouched) + SC + FRED DXY (`lag=2d`) | `12–14 bp` RT (`_venue_fee_bps`) + 8h funding | `CANDIDATE (FORWARD-TEST)` | `n_trials_total = 72`; 6Y `n=244`, WR `46.7%`, PF `1.61`, OOS `25–26 +37.6%`, Sh `1.20` (`OOS 1.29`), MDD `-14.7%`, DSR `0.700`, `6/6` green yrs |
 
 ## Realistic Capital Feasibility Table (Binance USD-M + Spot Filters)
 | Equity (`USDT`) | 4-Slot Budget | Mode | Constraint Notes |

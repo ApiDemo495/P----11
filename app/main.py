@@ -3111,6 +3111,35 @@ def portfolio_advanced_endpoint(equity: float = 10.0, force: bool = False) -> JS
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
+@app.get("/api/macro/status")
+def macro_status_endpoint() -> JSONResponse:
+    """Real-world macro & crypto-liquidity snapshot from data/market_store/macro.db."""
+    from . import macro_data as _md
+    try:
+        return JSONResponse(_md.latest_macro_context())
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
+@app.post("/api/macro/refresh")
+def macro_refresh_endpoint() -> JSONResponse:
+    """Refresh DefiLlama, FRED (lagged), Alternative.me, and CoinGecko global into macro.db."""
+    from . import macro_data as _md
+    try:
+        res = _md.refresh_macro_db()
+        return JSONResponse({**res, "context": _md.latest_macro_context()})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
+@app.get("/api/data/health")
+def data_health_endpoint() -> JSONResponse:
+    """Unified health report across lake.db, research_basket.db, and macro.db."""
+    try:
+        from scripts.maintain_data import audit_all
+        return JSONResponse(audit_all())
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
 @app.get("/api/hedge/sources")

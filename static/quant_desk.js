@@ -24,6 +24,7 @@ let _qdBound = false;
 
 const _TAB_DEFS = [
   ["radar", "RADAR (C7)"],
+  ["macro", "MACRO"],
   ["risk", "RISK / VaR"],
   ["corr", "CORR 9×9"],
   ["cone", "CONE (MC)"],
@@ -86,11 +87,65 @@ function _renderRadar(c7) {
 }
 
 function _kpi(label, val, sub, color = "#e2e8f0") {
-  return `<div style="background:#0f172a;border:1px solid #1e293b;border-radius:6px;padding:6px 8px;min-width:0">
+  const vs = String(val == null ? "—" : val);
+  const fsz = vs.length > 14 ? "9.5px" : vs.length > 9 ? "11px" : "13px";
+  return `<div style="background:#0f172a;border:1px solid #1e293b;border-radius:6px;padding:6px 8px;min-width:0;overflow:hidden">
     <div style="font-size:9.5px;color:#64748b;text-transform:uppercase">${_esc(label)}</div>
-    <div style="font-size:13px;font-weight:700;color:${color};margin-top:1px">${_esc(val)}</div>
-    <div style="font-size:9.5px;color:#94a3b8">${_esc(sub)}</div>
+    <div style="font-size:${fsz};font-weight:700;color:${color};margin-top:1px;line-height:1.25;overflow-wrap:anywhere">${_esc(vs)}</div>
+    <div style="font-size:9.5px;color:#94a3b8;overflow-wrap:anywhere">${_esc(sub)}</div>
   </div>`;
+}
+
+function _fmtUsdB(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return "—";
+  if (n >= 1e12) return `$${(n / 1e12).toFixed(2)}T`;
+  if (n >= 1e9) return `$${(n / 1e9).toFixed(1)}B`;
+  return `$${(n / 1e6).toFixed(0)}M`;
+}
+
+function _renderMacro(macro) {
+  if (!macro || !macro.ok) {
+    return `<div class="dim" style="padding:8px 0">${_esc((macro && macro.reason) || "Macro data unavailable — run scripts/ingest_macro_data.py.")}</div>`;
+  }
+  const s = macro.series || {};
+  const g = macro.global || {};
+  const liqCol = macro.liquidity_regime === "EXPANDING" ? "#22c98a" : macro.liquidity_regime === "CONTRACTING" ? "#f0385a" : "#f59e0b";
+  const macCol = macro.macro_regime === "RISK_ON" ? "#22c98a" : macro.macro_regime === "RISK_OFF" ? "#f0385a" : "#f59e0b";
+  const rowDefs = [
+    ["stablecoin_mcap_usd", (v) => _fmtUsdB(v)],
+    ["defi_tvl_usd", (v) => _fmtUsdB(v)],
+    ["dxy_broad", (v) => _num(v, 2)],
+    ["us10y_yield", (v) => `${_num(v, 2)}%`],
+    ["vix", (v) => _num(v, 2)],
+    ["hy_spread", (v) => `${_num(v, 2)}%`],
+    ["fedfunds", (v) => `${_num(v, 2)}%`],
+    ["fng_index", (v) => `${_num(v, 0)}/100`],
+  ];
+  const rows = rowDefs.map(([k, fmt]) => {
+    const it = s[k] || {};
+    const d30 = it.delta_30d == null ? "—" : `${Number(it.delta_30d) >= 0 ? "+" : ""}${_num(it.delta_30d, it.delta_kind === "abs" ? 2 : 1)}${it.delta_kind === "abs" ? "" : "%"}`;
+    const stCol = it.stale ? "#f0385a" : "#22c98a";
+    return `<tr style="border-top:1px solid #1e293b">
+      <td style="padding:4px 5px">${_esc(it.label || k)} <span class="dim" style="font-size:9px">(${_esc(it.source || "?")}, lag ${it.lag_days ?? "?"}d)</span></td>
+      <td style="padding:4px 5px;font-weight:700">${_esc(it.value == null ? "—" : fmt(it.value))}</td>
+      <td style="padding:4px 5px">${_esc(d30)}</td>
+      <td style="padding:4px 5px;color:${stCol};font-size:9.5px">${_esc(it.asof_day || "—")}${it.stale ? " STALE" : ""}</td>
+    </tr>`;
+  }).join("");
+  return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:6px;margin-bottom:8px">
+      ${_kpi("Liquidity", macro.liquidity_regime || "UNKNOWN", "DefiLlama Δ30d", liqCol)}
+      ${_kpi("Macro Regime", macro.macro_regime || "UNKNOWN", "FRED DXY / VIX / HY", macCol)}
+      ${_kpi("BTC.D", g.btc_dominance_pct != null ? `${_num(g.btc_dominance_pct, 1)}%` : "—", g.eth_dominance_pct != null ? `ETH.D ${_num(g.eth_dominance_pct, 1)}%` : "CoinGecko global", "#38bdf8")}
+      ${_kpi("Crypto Mcap", _fmtUsdB(g.total_mcap_usd), g.mcap_change_24h_pct != null ? `24h ${Number(g.mcap_change_24h_pct) >= 0 ? "+" : ""}${_num(g.mcap_change_24h_pct, 1)}%` : "—", "#e2e8f0")}
+    </div>
+    <div style="overflow-x:auto">
+      <table style="width:100%;border-collapse:collapse;font-size:10px;min-width:420px">
+        <thead><tr style="color:#64748b;text-align:left"><th style="padding:3px 5px">Series</th><th style="padding:3px 5px">Value</th><th style="padding:3px 5px">Δ30d</th><th style="padding:3px 5px">As Of</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+    <div class="dim" style="font-size:9.5px;margin-top:4px">${_esc(macro.display_only_note || "")}</div>`;
 }
 
 function _renderRisk(risk, eq) {
@@ -243,6 +298,7 @@ function _paint(host) {
   let bodyHtml = `<div class="dim" style="padding:6px 0">Loading Quant Desk analytics…</div>`;
   if (d && d.ok) {
     if (_qdTab === "radar") bodyHtml = _renderRadar(d.c7_radar);
+    else if (_qdTab === "macro") bodyHtml = _renderMacro(d.macro);
     else if (_qdTab === "risk") bodyHtml = _renderRisk(d.risk, d.equity_usdt || _qdEquity);
     else if (_qdTab === "corr") bodyHtml = _renderCorr(d.risk);
     else if (_qdTab === "cone") bodyHtml = _renderCone(d.bootstrap_cone);

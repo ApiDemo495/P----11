@@ -85,7 +85,7 @@ def test_sell_pnl_sign_and_r_live():
 def _worth(**kw):
     base = {"direction": 1, "confidence": 0.7, "entry": 100.0, "tp": 102.0, "sl": 99.0,
                 "ratio": 2.0, "round_trip_bps": 0.0, "strength": 0.7, "gate_ok": True,
-                "recheck_passed": True, "levels_ok": True}
+                "recheck_passed": True, "levels_ok": True, "abstention_enabled": False}
     base.update(kw)
     return worth_the_trade(**base)
 

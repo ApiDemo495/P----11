@@ -180,12 +180,12 @@ def test_docs_and_requirements_in_sync():
     ini = (ROOT / "pytest.ini").read_text()
     assert "asyncio_mode = strict" in ini
     assert "no:cacheprovider" in ini
-    pins = (ROOT / "requirements.txt").read_text()
-    assert re.search(r"pytest==9\.", pins), pins
-    assert "pytest-asyncio==1." in pins
+    dev_pins = (ROOT / "requirements-dev.txt").read_text()
+    assert re.search(r"pytest==9\.", dev_pins), dev_pins
+    assert "pytest-asyncio==1." in dev_pins
     api = (ROOT / "API_SETUP.md").read_text()
-    for token in ("flywire_783.npz", "qwen2.5-coder:3b",
-                  "setup_local_llm.sh", "no fallback matrix"):
+    for token in ("flywire_783.npz", "gemma3:1b",
+                  "download_models.py", "no fallback matrix"):
         assert token in api, token
     docs = (ROOT / "docs.html").read_text()
     assert "FlyWire" in docs and "/api/explain" in docs

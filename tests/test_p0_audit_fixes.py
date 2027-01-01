@@ -482,3 +482,37 @@ def test_brain_fixes_quant_desk_and_antigambling(tmp_path, monkeypatch):
     assert "STREAK/BEST" not in js
     assert "$10→$247.13" not in js
     assert "loadQuantDesk(" in js
+
+
+def test_macro_data_causal_lag_and_desk_tab(tmp_path):
+    import sqlite3
+    from pathlib import Path
+    from app import macro_data
+
+    db = tmp_path / "macro.db"
+    con = sqlite3.connect(str(db))
+    con.executescript(macro_data.SCHEMA_SQL)
+    now_day_ms = (int(__import__("time").time()) // 86400) * 86400 * 1000
+    rows_sc = [(now_day_ms - (40 - i) * 86_400_000, 150e9 + i * 2e8) for i in range(41)]
+    rows_dxy = [(now_day_ms - (40 - i) * 86_400_000, 102.0) for i in range(41)]
+    rows_vix = [(now_day_ms - (40 - i) * 86_400_000, 15.0) for i in range(41)]
+    macro_data._upsert_series(con, "stablecoin_mcap_usd", rows_sc)
+    macro_data._upsert_series(con, "dxy_broad", rows_dxy)
+    macro_data._upsert_series(con, "vix", rows_vix)
+    con.commit()
+    con.close()
+
+    # Verify causal lag shifts available_at_ms forward by lag_days (2d for DTWEXBGS)
+    ts, vals = macro_data.load_causal_series("dxy_broad", db_path=db)
+    assert len(ts) == 41 and vals[-1] == 102.0
+    assert ts[0] == rows_dxy[0][0] + 2 * 86_400_000
+
+    ctx = macro_data.latest_macro_context(db_path=db)
+    assert ctx["ok"] is True
+    assert ctx["liquidity_regime"] == "EXPANDING"
+    assert ctx["macro_regime"] == "RISK_ON"
+    assert ctx["series"]["stablecoin_mcap_usd"]["stale"] is False
+
+    qd = (Path(__file__).resolve().parents[1] / "static" / "quant_desk.js").read_text(encoding="utf-8")
+    assert '["macro", "MACRO"]' in qd
+    assert "overflow-wrap:anywhere" in qd

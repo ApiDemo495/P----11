@@ -3,8 +3,8 @@
    One snapshot contract, one tick stream, nine views.
    ═══════════════════════════════════════════════════════════════ */
 
-import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r72";
-import { loadQuantDesk } from "./quant_desk.js?v=r72";
+import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r73";
+import { loadQuantDesk } from "./quant_desk.js?v=r73";
 
 const TF = ["tf1", "tf2", "tf3", "tf4", "tf5"];
 const TF_META = {
@@ -1970,21 +1970,6 @@ function worthBoxHtml(w, costGate) {
   // no binary WORTH IT? yes/no nudge boxes.
   void w; void costGate;
   return "";
-}
-function _worthBoxHtml_removed(w, costGate) {
-  if (!w || !w.label) return "";
-  const reasons = (w.reasons || []).map(x =>
-    `<div class="wr wr-${esc(x.kind || "info")}">` +
-    `${x.kind === "for" ? "▲" : x.kind === "against" ? "▼" : "·"} ` +
-    `${esc(x.text)}</div>`).join("");
-  const s = _worthState(w, costGate);
-  return `<div class="worth-box ${s.cls}" style="grid-column:1/-1">
-    <div class="worth-head">${s.i} <b>${esc(s.lbl)}</b>${tierPassBadge(w)}
-      ${w.breakeven != null ? `<span class="worth-be">break-even ${Math.round(w.breakeven * 100)}% wins</span>` : ""}
-      <span class="worth-be">score ${fx(w.score ?? 0, 2)}</span>${(w.route && w.route.kind === "sleeve") ? ` <span class="worth-be" title="${esc(String(w.route.why || ""))}">⚖ routes to ${esc(String(w.route.sleeve || "sleeve"))} sleeve</span>` : ""}</div>
-    <div class="worth-why">${esc(w.why || "")}</div>
-    ${reasons ? `<div class="worth-reasons">${reasons}</div>` : ""}
-  </div>${tierWaitHtml(w)}`;
 }
 // ── Phase-3 (2): locked-entry R:R vs live-spot R:R, drift warning, 0.01 BTC
 // P&L preview. Reads the server's ONE lock snapshot (app/lock_snapshot.py);

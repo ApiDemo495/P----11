@@ -35,13 +35,16 @@ A single-process FastAPI application for multi-asset market analysis, prediction
 - **Mandatory caveats:** 9-coin basket is a **2026-survivor basket** backfilled to 2021; `2025–2026` was inspected across prior runs. **Only forward paper fills on/after `2026-12-30`** in [`docs/FORWARD_SCORECARD.md`](docs/FORWARD_SCORECARD.md) count as untouched OOS.
 - **Capital reality (`binance_usdm` / `spot_generic`):** `$10` = `PAPER_ONLY` for perps (`0.001 BTC` min ≈ `$50–$98`, `ETH/BNB/SOL` min `$20`; `PAXG` spot min `$5`) · `$100` = `LIMITED_LIVE` · `$250` = `PARTIAL_BASKET_LIVE` · **`$500+` = `FULL_BASKET_LIVE`**.
 
-### Local Data Lake (gitignored `data/market_store/`)
-- Core `lake.db`: `BTC`, `ETH`, `BNB`, `SOL` (`futures_um`) + `PAXG` (`spot`), topped up through **`2027-01-01`**.
-- `research_basket.db`: expanded from 9 → **15** real liquid USD-M perpetuals (`XRP`, `DOGE`, `ADA`, `AVAX`, `LINK`, `LTC`, `DOT`, `ATOM`, `NEAR`, `BCH`, `UNI`), topped up through **`2027-01-01`**.
+### Local Data Lake & Maintenance (gitignored `data/market_store/`)
+- Core `lake.db` (`414 MB`): `BTC`, `ETH`, `BNB`, `SOL` (`futures_um` + `spot`) + `PAXG` (`spot`), **`2021-01-01 → 2027-01-01`**.
+- `research_basket.db` (`117 MB`): **15-coin full 6Y universe** (`ADA`, `ATOM`, `AVAX`, `BCH`, `DOGE`, `DOT`, `LINK`, `LTC`, `NEAR`, `UNI`, `XRP` — all `52,469–52,589` 1h bars, `72,314` funding rows, **`2021-01-01 → 2027-01-01`**).
+- `macro.db` (`1.55 MB`, [`app/macro_data.py`](app/macro_data.py)): DefiLlama `stablecoin_mcap_usd` & `defi_tvl_usd`, FRED `DTWEXBGS` (`lag 2d`), `DGS10` (`lag 2d`), `VIXCLS` (`lag 1d`), `BAMLH0A0HYM2` (`lag 2d`), `FEDFUNDS` (`lag 30d`), Alternative.me Fear & Greed (display-only), and CoinGecko global (`BTC.D`, `ETH.D`, mcap). Served via `GET /api/macro/status`, `POST /api/macro/refresh`, `GET /api/data/health`, and the Quant Desk **`MACRO`** subtab.
+- One-command maintenance: `.venv/bin/python scripts/maintain_data.py` (audit) or `--refresh` (refresh `macro.db` + top up recent klines).
+- Latest 6Y causal macro test (`scripts/research_15coin_macro_6y.py`, `n_trials_total = 72`): DefiLlama stablecoin Δ30d lifted `C7_9c_2to1` PF **`1.70 → 1.97`** (WR `49.5%`, MDD `-12.4%`, DSR `0.857`, `6/6` green yrs) and validated untouched 6 new coins (`C7_15c_2to1_SCDXY`: WR `46.7%`, PF `1.61`, `OOS 25–26 +37.6%`, `6/6` green yrs).
 - Never commit `data/`, `models/`, `backtest/cache/`, `backtest/out/`, or `data/reports/`.
 
 ### Verification & Key Docs
-- **CI (`.github/workflows/ci.yml` & `boot.yml`):** both green on `5e2dd29` (`boot` `53091472449`, `ci` `53091472457`).
+- **CI (`.github/workflows/ci.yml` & `boot.yml`):** green on `arena/cd3d9df2-p-11`.
 - **Static checks:** `ruff check --select E9,F821 app/ scripts/ tests/` (zero `F821` ignores in `ruff.toml`), `node --check static/app.js && node --check static/orderflow_ui.js && node --check static/quant_desk.js`, `setInterval == 1` in `static/app.js`.
 - **Install dev tools:** `pip install -r requirements-dev.txt` (runtime deps live in `requirements.txt`).
 - **Maintained docs:** [`HANDOFF.md`](HANDOFF.md) · [`docs/FORWARD_SCORECARD.md`](docs/FORWARD_SCORECARD.md) · [`AGENTS.md`](AGENTS.md) · [`API_SETUP.md`](API_SETUP.md).

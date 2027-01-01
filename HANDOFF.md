@@ -229,3 +229,23 @@ Previous sequential `_simulate_trades` allowed hidden multi-slot concurrency; `s
 - **Institutional Quant Desk (`app/sleeve_c7.py`, `app/portfolio_risk.py`, `static/quant_desk.js`, `GET /api/sleeves/c7`, `GET /api/portfolio/advanced`):**
   - 6-subtab mobile-friendly desk beneath Trigger Hero (`RADAR (C7)`, `RISK / VaR`, `CORR 9×9`, `CONE (MC)` SVG, `VENUES`, `FORWARD`) with `$10 / $100 / $250 / $500` equity selector and zero extra `setInterval`.
   - Real 30d hourly correlation matrix + `N_eff`, 24h parametric/empirical VaR & CVaR (95%/99%), cross-venue cost survival across all 5 `VenueProfile` presets, deterministic zero-drift block-bootstrap risk cone (`600` paths, seed `20261230`), and forward-only `2026-12-30+` paper book scorecard.
+
+### 15-Coin 6Y Backfill, Real Macro Data (`macro.db`), Causal Results & Maintenance (`2027-01-01`)
+- **Data lake expansion & maintenance (`scripts/backfill_basket_6y.py`, `scripts/ingest_macro_data.py`, `scripts/maintain_data.py`):**
+  - Backfilled 6 new liquid USD-M perpetuals (`LTC`, `DOT`, `ATOM`, `NEAR`, `BCH`, `UNI`) across `2021-01 → 2026-11` (`426/426` symbol-month pairs, `errs=0`, header-safe `fundingRate` parsing) into `research_basket.db` (`117.3 MB`, `72,314` funding rows). Combined with `lake.db` (`414.0 MB`, `26,371` funding rows), **all 15 USD-M perpetuals + 5 spot pairs span `2021-01-01 .. 2027-01-01` with `0` stale symbols** (`maintain_data.py` → `healthy=True`).
+  - Added keyless real-world macro & crypto-liquidity store [`app/macro_data.py`](app/macro_data.py) (`data/market_store/macro.db`, `1.55 MB`, `9/9` sources `ok`): DefiLlama `stablecoin_mcap_usd` (`2,558`d) & `defi_tvl_usd` (`2,558`d), FRED `dxy_broad` (`DTWEXBGS`, `1,745`d, lag `2d`), `us10y_yield` (`DGS10`, `1,749`d, lag `2d`), `vix` (`VIXCLS`, `1,792`d, lag `1d`), `hy_spread` (`BAMLH0A0HYM2`, `785`d, lag `2d`), `fedfunds` (`FEDFUNDS`, `83`m, lag `30d`), Alternative.me `fng_index` (`2,500`d, display-only), and CoinGecko global (`BTC.D=54.39%`, `ETH.D=10.7%`).
+  - Live routes: `GET /api/macro/status`, `POST /api/macro/refresh`, `GET /api/data/health`, embedded `macro` context inside `/api/portfolio/advanced`, and new **`MACRO`** subtab in `static/quant_desk.js` (`v=r73`).
+- **Causal 15-coin + lagged macro 6Y benchmark (`scripts/research_15coin_macro_6y.py`, `n_trials_total = 72`, `cash + unreal` exact MTM, `1.0×` gross cap, `12–14 bp` RT from `app/cost_gate._venue_fee_bps` + exact 8h funding):**
+  - *Note:* an initial draft double-counted `unreal` inside `_sim_c7` (`$20K` outlier) and was immediately caught and fixed by separating realized `cash` from unrealized MTM.
+  - **Untouched 6-coin expansion (`LTC/DOT/ATOM/NEAR/BCH/UNI`) validated `C7` with zero retuning:** `C7_15c_2to1` (`n=353`, WR `45.0%`, PF `1.44`, `OOS 25–26 +36.5%`, MDD `-17.4%`, `6/6` green yrs); `C7_15c_1to1` (`n=436`, WR **`60.8%`**, PF `1.37`, MDD **`-10.3%`**, `6/6` green yrs).
+  - **Orthogonal macro data improved BOTH strategies causally:**
+    - `C7_9c_2to1` → **`C7_9c_2to1_SCAlign`** (`+ DefiLlama stablecoin Δ30d`): WR `48.1% → 49.5%`, **PF `1.70 → 1.97`**, Sh `1.39 → 1.42`, MDD `-13.4% → -12.4%`, DSR `0.842 → 0.857`, `6/6` green yrs.
+    - `C7_15c_2to1` → **`C7_15c_2to1_SCDXY`** (`+ SC + FRED DXY Δ30d`): WR `45.0% → 46.7%`, PF `1.44 → 1.61`, `OOS 25–26 +36.5% → +37.6%`, Sh `1.14 → 1.20` (`OOS 1.10 → 1.29`), MDD `-17.4% → -14.7%`, `6/6` green yrs.
+    - `TSMOM9_Top4` (`daily equal-wt`) → **`+ SC + VIX`**: `$10 → $70.96 → $84.09`, Sh `0.86 → 0.94`, MDD `-67.5% → -60.0%`, green yrs `3/6 → 4/6`.
+    - `TSMOM15_Top5` (`daily equal-wt`, note naive 15-coin dilution hurt vs 9-coin) → **`+ SC + VIX`**: `$10 → $23.38 → $44.37`, Sh `0.54 → 0.73`, MDD `-77.5% → -65.6%`.
+  - All `C7` variants remain honestly badged **`CANDIDATE (FORWARD-TEST)`** until untouched `2026-12-30+` forward paper fills confirm.
+- **Architecture & Documentation Integrity Fixes:**
+  - Fixed `app/clock.py` `next_catalyst()` tie-merge bug (collects all coincident kinds within 60s regardless of `min()` order).
+  - Removed dead `_worthBoxHtml_removed` in `static/app.js`; fixed narrow KPI card wrapping (`NO_FORWARD_TRADES_YET`) in `static/quant_desk.js`; bumped cache-busters to `v=r73`.
+  - Fixed contradictory FlyWire auto-download claim in `API_SETUP.md` §2 to match `P11_ENABLE_FLYWIRE=1` opt-in policy; added macro/maintenance docs.
+  - Updated `tests/test_ux_sync.py` (`requirements-dev.txt`), `tests/test_phase3_card_truth.py`, and `tests/test_repair_2026_11_29.py` (`abstention_enabled=False` on legacy continuous EV tests).
