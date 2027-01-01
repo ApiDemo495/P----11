@@ -257,3 +257,19 @@ Previous sequential `_simulate_trades` allowed hidden multi-slot concurrency; `s
   - **`SHIELD_75Carry_25C7r10`** (75% DN carry + 25% `C7_9c_2to1_SCAlign @ 1%` risk): `$10 → $14.98`, OOS `25–26 +5.6%`, Sh `2.71` (`OOS 1.27`), **MDD `-2.40%`**, **`6/6` green yrs**.
   - `C7_9c_SC_r0.25pct` / `r0.5pct`: **MDD `-3.00%` / `-5.90%`**, `$10 → $12.22 / $14.87`, OOS `+5.7% / +11.6%`, `6/6` green yrs.
   - Demoted `TSMOM9_Top4` explicitly as `HIGH-MDD TREND` (`-49.0%` to `-67.5%`).
+
+### Step 1 & Step 2 — Pre-Cleanup Baseline Snapshot (`2027-01-01`)
+- **Backup ref (tag-only on `origin`, verified via `git ls-remote`):** `backup/pre-cleanup-2027-01-01` → `19ac84bb54d28e24c90c4d5efba7c05aba7a2f43` (annotated tag pointing at `797836c`). Protected: never delete, move, or force-push. Tags do not trigger CI (`boot.yml` / `ci.yml` watch branches only).
+- **Step 1 complete (`797836c`, `boot` `53144218894` + `ci` `53144218878` green):** eliminated `tf1`/`tf5` drift across `app/config.py`, `app/intraday_engine.py`, `scripts/research_intraday_2to4_6y.py`, `static/nexus_ui.js` (`?v=r82`), and added `tests/test_intraday_tf_sync.py`.
+- **Intraday 6Y audit digest:** `3a5d6846c8bfbe2e` (`schema_version=2`, `2021–2024` design / `2025–2026` blind OOS, `BASKET9` `futures_um` `1h` bars, `PAXG` excluded):
+  - `tf1` (`max 3h`, `4/d`, `1.5:1`): `INTRADAY_NX_v1` `-1.2 bp` Maker / `-9.2 bp` Taker (`DISABLE`)
+  - `tf2` (`max 6h`, `3/d`, `1.5:1`): `INTRADAY_NX_v1` `-3.7 bp` Maker / `-11.7 bp` Taker (`DISABLE`)
+  - `tf3` (`max 10h`, `3/d`, `1.5:1`): `NX_XS_LEADER_MOM` `+6.9 bp` Maker (`OOS +1.4`, `KEEP`); `INTRADAY_NX_v1` `+0.1 bp` (`DISABLE`)
+  - `tf4` (`max 12h`, `3/d`, `2.0:1`): `NX_XS_LEADER_MOM` `+10.4 bp` Maker (`OOS +5.4`, `PF 1.11`, `KEEP`); `INTRADAY_NX_v1` `+1.3 bp` (`DISABLE`)
+  - `tf5` (`max 24h`, `2/d`, `2.0:1`, `n=4,338`): `INTRADAY_NX_v1` **`+9.4 bp`** Maker (`OOS +17.3`, `PF 1.06`, `MonWR 59.7%`, `KEEP`), Taker `+1.4 bp` (`PF 1.01`). Flagged: `F_FUND_FADE` dipped to `+1.3 bp` (`OOS +12.0`, `MonWR 47.2%`, `DISABLE` at 24h vs `+11.7 bp` in `reference_36h_legacy`); `ACTIVE_WEIGHTS` unchanged pending Steps 15–17.
+- **Before-cleanup baseline metrics (to track progress through Steps 3–14):**
+  - Tracked files: **`587`** · LOC: **`176,486`** · Tracked size: **`111.7 MB`** (`111,665,851` bytes)
+  - Ruff (`ruff check .`): **`1,893`** issues (`563` auto-fixable; `E9/F821 = 0`, zero ignores)
+  - CI test coverage: **`13 / 190`** test files (`6.8%`)
+  - Local gitignored caches (read-only, untouched): `models/` `2.8G`, `data/market_store/` `606M` (`lake.db` `414M`, `research_basket.db` `118M`, `macro.db` `1.6M`), `data/connectome/` `193M`, `backtest/cache/` `2.8M`, `backtest/out/` `1.1M`
+- **Next:** Await user sign-off on deletion candidates before Step 3 (delete dead subsystems outright rather than hiding/patching) and Step 4 (evict tracked binaries/dumps from Git).
