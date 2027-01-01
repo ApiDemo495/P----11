@@ -3146,7 +3146,7 @@ def deep_sync_endpoint(symbol: str = "BTC") -> JSONResponse:
 
 
 @app.get("/api/intraday/state")
-def intraday_state_endpoint(tf: str = "tf1") -> JSONResponse:
+def intraday_state_endpoint(tf: str = "tf5") -> JSONResponse:
     """Live 2-4 trades/day intraday engine powered by 6Y proven positive-expectancy components."""
     from . import intraday_engine as _ie
     try:

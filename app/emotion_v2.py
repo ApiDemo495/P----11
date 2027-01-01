@@ -15,13 +15,9 @@ import math
 from typing import Any, Mapping, Sequence
 
 LOSS_LAMBDA = 2.25
-TF_MINUTES: dict[str, int] = {
-    "tf1": 40,
-    "tf2": 60,
-    "tf3": 130,
-    "tf4": 247,
-    "tf5": 360,
-}
+from .config import TIMEFRAMES as _CANON_TF
+
+TF_MINUTES: dict[str, int] = {k: int(v["minutes"]) for k, v in _CANON_TF.items()}
 _SPOT_ONLY = frozenset({"PAXG", "PAXGUSDT"})
 
 _COMP_WEIGHTS: dict[str, float] = {

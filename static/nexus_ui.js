@@ -162,7 +162,7 @@ export async function loadNexusView(symbol) {
     const [rn, rd, ri] = await Promise.all([
       fetch(`/api/nexus/state?symbol=${encodeURIComponent(sym)}`),
       fetch(`/api/sync/deep?symbol=${encodeURIComponent(sym)}`),
-      fetch(`/api/intraday/state?tf=tf1`),
+      fetch(`/api/intraday/state?tf=tf5`),
     ]);
     const nx = await rn.json();
     const dp = rd.ok ? await rd.json() : null;

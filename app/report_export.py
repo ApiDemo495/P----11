@@ -2386,8 +2386,8 @@ def render_markdown(report: dict) -> str:
     L += _table(["Asset", "Price", "Mode"],
                 [[s, (tick.get(s) or {}).get("price"),
                   (tick.get(s) or {}).get("mode")] for s in _SYMBOLS])
-    L.append("**All 5 TF rows (tf1=720m/12h tf2=60m tf3=130m tf4=247m "
-             "tf5=360m)**")
+    L.append("**All 5 TF rows (tf1=60m tf2=130m tf3=247m tf4=360m/6h "
+             "tf5=720m/12h)**")
     L.append("")
     L += _table(["TF", "Minutes", "Side", "Verdict", "Confidence", "Tier",
                  "Entry", "TP", "SL", "Expiry UTC", "Status", "Lock"],

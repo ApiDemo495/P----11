@@ -62,14 +62,14 @@ DISABLED_COMPONENTS: tuple[str, ...] = (
 
 def compute_intraday_rankings(
     *,
-    tf: str = "tf1",
+    tf: str = "tf5",
     lake_db: Path = LAKE_DB_DEFAULT,
     basket_db: Path = BASKET_DB_DEFAULT,
 ) -> dict[str, Any]:
     """Rank all 9 liquid USD-M perps using the 4 proven positive-expectancy intraday factors."""
-    tf_k = str(tf or "tf1").strip().lower()
+    tf_k = str(tf or "tf5").strip().lower()
     if tf_k not in TIMEFRAMES:
-        tf_k = "tf1"
+        tf_k = "tf5"
     tf_min = int(TIMEFRAMES[tf_k]["minutes"])
     max_min = int(TF_MAX_DURATION_MIN[tf_k])
     max_mult = float(TF_MAX_DURATION_MULT[tf_k])
@@ -149,7 +149,7 @@ def compute_intraday_rankings(
         side = 1 if comp >= 0 else -1
         px = d["price"]
         sl_pct = max(0.006, min(0.06, d["atr24"] * math.sqrt(max_h) * 0.75))
-        rr = 2.0 if tf_k in ("tf1", "tf5") else 1.5
+        rr = 2.0 if tf_k in ("tf4", "tf5") else 1.5
         # Post-only maker entry offset (2 bp inside current price to target 4 bp RT maker fee)
         maker_entry = px * (1.0 - side * 0.0002)
         sl_px = maker_entry * (1.0 - side * sl_pct)
