@@ -299,7 +299,8 @@ def test_boot_data_and_brain_download_fixes(tmp_path, monkeypatch):
     import json
     import os
     import start as boot_start
-    from app import agents, data_lake
+    from app import data_lake
+    from app.settings_store import SettingsStore
 
     # 1. start.py reads/unlinks ENGINE_PIDFILE safely
     ep = tmp_path / "engine.pid"
@@ -309,16 +310,12 @@ def test_boot_data_and_brain_download_fixes(tmp_path, monkeypatch):
     boot_start.stop_engine(None)
     assert not ep.exists()
 
-    # 2. agents.model_present accepts any valid installed GGUF fallback, not only #1 preferred
-    mdir = tmp_path / "models"
-    mdir.mkdir()
-    fb = mdir / "Llama-3.2-1B-Instruct-Q4_K_M.gguf"
-    fb.write_bytes(b"GGUF" + b"\x00" * 1024)
-    monkeypatch.setattr(agents, "MODELS_DIR", str(mdir))
-    lm = agents.LocalModel()
-    lm.ram_gb = 8.0
-    inst = agents.AgentInstaller(lm)
-    assert inst.model_present() is True
+    # 2. app/agents.py was removed in Step 3; verify minimal SettingsStore persists atomically
+    ss = SettingsStore(path=tmp_path / "settings.json", secrets_path=tmp_path / "secrets.json")
+    ss.configure(theme="light", auto_predict=False)
+    ss2 = SettingsStore(path=tmp_path / "settings.json", secrets_path=tmp_path / "secrets.json")
+    assert ss2.settings["theme"] == "light"
+    assert ss2.status()["mode"] == "removed"
 
     # 3. data_lake.top_up_recent_lake paginates spot 1h (>1000) into explicit db_path
     import urllib.request
@@ -614,10 +611,10 @@ def test_nexus_deepsync_footprint_news_and_flywire_policy(monkeypatch):
     assert ns.dupes_merged == 1
     assert ns.items[0]["corroboration_count"] == 2
 
-    # 6. Legacy 3 bloated tabs stay hidden; new Λ nexus tab is visible
+    # 6. Legacy physics tab removed; emotion & hedge stay hidden; Λ nexus tab visible
     html = (Path(__file__).resolve().parents[1] / "static" / "index.html").read_text(encoding="utf-8")
     assert 'data-view="field"' in html
     assert "nexus</span>" in html
     assert 'data-view="emotion" hidden' in html
-    assert 'data-view="physics" hidden' in html
+    assert 'data-view="physics"' not in html
     assert 'data-view="hedge" hidden' in html

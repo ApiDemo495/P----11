@@ -525,49 +525,13 @@ async def _analyse_body(self, job: dict) -> None:
             f"CERC {e1['cerc']:+.4f} · top {e1['top_emotion']} · "
             f"brain {e1['brain_state']} ({e1['polarity']:+d})",
             em_out)
-        # 3 ── physics (P1..P21 + UFP) --------------------------------
+        # 3 ── physics removed in Step 3 cleanup (backup/pre-cleanup-2027-01-01)
         t0 = time.time()
-        long_closes = {sym: list(self.feed.state(sym).closes)
-                       for sym in SYMBOL_ORDER}
-        news_minutes = self.news.arrival_minutes_last(600)
-        def _stage_physics():
-            out = {}
-            for t in TF_ORDER:
-                _gov.cooperate()
-                ctx = self.build_ctx(symbol, t)
-                w = self.cci.get_weights(symbol, t)
-                comp_core = {fid: raws[t].get(fid, 0.0)
-                             for fid in FORMULA_FUNCTIONS}
-                wsum = sum(w.get(fid, 0.0) for fid in comp_core) or 1.0
-                cci_ref = sum(w.get(fid, 0.0) * v
-                              for fid, v in comp_core.items()) / wsum
-
-                def _recompute(c, only=None):
-                    return compute_all(c, record=False, only=only)
-                ph = self.physics.evaluate(
-                    symbol, t, ctx, atr=self._atr(ctx), raws=raws[t],
-                    cci_ref=cci_ref, long_closes=long_closes,
-                    news_minutes=news_minutes, weights=w,
-                    recompute=_recompute, hist=self.hist, record=False)
-                mech = ph.get("mechanisms") or []
-                out[t] = {
-                    "ufp": round(ph["ufp"]["value"], 4),
-                    "wfcp": round(ph["wfcp"], 4),
-                    "drpt": round(ph["drpt"], 4),
-                    "gspi": round(ph["gspi"], 4),
-                    "mech_active": sum(1 for m in mech if m["active"]),
-                    "mech_total": len(mech),
-                }
-            return out
-
-        phys_out = await run_pass(_stage_physics)
+        phys_out = {t: {"ufp": 0.0, "wfcp": 0.0, "drpt": 0.0, "gspi": 0.0, "mech_active": 0, "mech_total": 0, "removed": True} for t in TF_ORDER}
         store["physics"] = phys_out
-        pe = phys_out[tf]
         await self._emit_stage(
-            job, "physics", "done", t0, time.time(),
-            f"UFP {pe['ufp']:+.4f} · {pe['mech_active']}/{pe['mech_total']} "
-            f"mechanisms active · WFCP {pe['wfcp']:.3f} DRPT {pe['drpt']:.3f}",
-            phys_out)
+            job, "physics", "skipped", t0, time.time(),
+            "physics subsystem removed (Step 3 cleanup)", phys_out)
         # 4 ── news ----------------------------------------------------
         t0 = time.time()
         await run_pass(self.news.refresh)
@@ -1935,18 +1899,15 @@ async def _analyse_ai_review(self, job: dict, store: dict,
     Review is advisory: a correction at confidence >= 0.60 is printed, but
     the deterministic ladder underneath is never overwritten.
     """
-    from .agents import build_review_prompt
     t0 = time.time()
     symbol = job["symbol"]
-    stub = {"direction": int((self.last_result.get((symbol, tf)) or {})
-                             .get("direction") or 0)}
     # Deep sync: inject EVERY active individual feature (OrderFlow Footprint,
     # Λ NEXUS, High-Impact News, Macro, Trigger, TSMOM, Brain) + correlation dampener
     try:
-        from . import sync_hub as _sh
         from . import deep_sync as _ds
-        from . import orderflow_engine as _ofe
         from . import nexus_engine as _nx
+        from . import orderflow_engine as _ofe
+        from . import sync_hub as _sh
         _bk = getattr(self.feed, "book", None)
         _us = _sh.build_unified_state(self, symbol, tf)
         _of_sig = _ofe.orderflow_signal(symbol, book_obj=_bk, max_age_s=15.0)
@@ -1976,186 +1937,41 @@ async def _analyse_ai_review(self, job: dict, store: dict,
             _lr["deep_sync"] = store["deep_sync"]
             _lr["orderflow_signal"] = _of_sig
             _lr["nexus_summary"] = store["nexus"]
-    except Exception:
-        pass
-    try:
-        review = await asyncio.wait_for(
-            self.agents.review(symbol, tf, store, result=stub,
-                               include_local=False),
-            timeout=15.0)
-    except TimeoutError:
-        review = {"available": False, "backend": "", "reviews": {},
-                  "correction": None,
-                  "note": ("cloud AI exceeded the 15 s budget — skipped "
-                           "(deterministic pipeline only)")}
-    except Exception as exc:                     # never fail the stage
-        log.exception("cloud AI review failed")
-        review = {"available": False, "backend": "", "reviews": {},
-                  "correction": None,
-                  "note": f"cloud review error: {type(exc).__name__}"}
-    reviews = _stage8_reviews(review.get("reviews") or {})
-    if self.agents.settings.get("local_enabled", True):
-        job["_stage8_local"] = {
-            "symbol": symbol, "tf": tf, "t0": t0,
-            "prompt": build_review_prompt(symbol, tf, store, stub),
-            "cloud": reviews}
-        await self._emit_stage(
-            job, "ai_review", "pending", t0, time.time(),
-            "pending (0s) — local agent queued after Stage 10"
-            + (f" · {len(reviews)} cloud slot(s) answered"
-               if reviews else ""),
-            {"pending": True, "reviews": reviews})
-        return
-    await self._stage8_compose(job, reviews, review, t0, time.time())
+    except Exception as exc:
+        log.warning("deep_sync injection skipped %s/%s: %s", symbol, tf, exc)
+    # Stage 8 local/cloud LLM review removed in Step 3 cleanup (app/agents.py deleted).
+    job["ai"] = {
+        "available": False,
+        "backend": "",
+        "note": "Stage 8 LLM review removed (Step 3 cleanup; deterministic pipeline only).",
+        "reviews": {},
+        "correction": None,
+    }
+    await self._emit_stage(
+        job, "ai_review", "skipped", t0, time.time(),
+        "Stage 8 LLM review removed (Step 3 cleanup)",
+        job["ai"])
+
 
 def _stage8_reviews(raw: dict) -> dict[str, dict]:
-    """Normalise agent review rows into the stage-8 shape."""
-    out: dict[str, dict] = {}
-    for name, rv in raw.items():
-        if rv.get("ok"):
-            fed = {"direction": rv.get("direction"),
-                   "confidence": rv.get("confidence"),
-                   "insight": rv.get("reason")}
-            parsed = _parse_ai_review(rv.get("reason") or "", fed)
-            parsed["errors"] = list(rv.get("errors") or [])
-            parsed["backend"] = rv.get("backend") or name
-            parsed["ok"] = True
-            out[name] = parsed
-        else:
-            out[name] = {"ok": False,
-                         "error": str(rv.get("error") or "failed")}
-    return out
+    return {}
+
 
 async def _stage8_compose(self, job: dict, reviews: dict, review: dict,
                           t0: float, t1: float) -> None:
-    """Final stage-8 row: done with a verdict, or an honest error/skip that
-    names the exact reason per slot (never a key, never a fake answer)."""
-    ok = {k: v for k, v in reviews.items() if v.get("ok")}
-    if not ok:
-        bits = [f"{k}: {v.get('error', 'failed')}"
-                for k, v in reviews.items()]
-        if not any(k != "local" for k in reviews):
-            bits.append("cloud: no key configured")
-        note = ("no AI answered — " + "; ".join(bits)
-                + ". The call above stands on formulas + brains + physics.")
-        job["ai"] = {"available": False, "backend": "", "note": note,
-                     "reviews": reviews, "correction": None}
-        try:
-            if isinstance(job.get("result"), dict):
-                job["result"]["ai"] = dict(job["ai"])
-            _sym = job.get("symbol")
-            _tf = job.get("tf")
-            if _sym and _tf and isinstance(self.last_result.get((_sym, _tf)), dict):
-                self.last_result[(_sym, _tf)]["ai"] = dict(job["ai"])
-        except Exception:
-            pass
-        await self._emit_stage(job, "ai_review",
-                               "error" if reviews else "skipped",
-                               t0, t1, note[:220],
-                               {"backend": "", "reviews": reviews, "note": note})
-        return
-    correction = review.get("correction")
-    if not correction:
-        for name, rv in reviews.items():
-            if (rv.get("ok") and abs(int(rv.get("direction") or 0)) == 1
-                    and float(rv.get("confidence") or 0) >= 0.60):
-                correction = {"by": name,
-                              "direction": int(rv["direction"]),
-                              "confidence": float(rv["confidence"]),
-                              "reason": rv.get("reason", "")}
-                break
-    backend = next(iter(ok.values())).get("backend", "")
-    model_used = next(iter(ok.values())).get("model", "")
-    sw_from = next(iter(ok.values())).get("switched_from", "")
-    job["ai"] = {"available": True, "backend": backend, "model": model_used,
-                 "switched_from": sw_from,
-                 "note": (f"reviewed by {', '.join(ok)} ({backend}"
-                          + (f" · {model_used}" if model_used else "")
-                          + (f" · switched from {sw_from}" if sw_from else "")
-                          + ")"),
-                 "reviews": reviews, "correction": correction}
-    # Deep sync: keep job["result"]["ai"] and last_result[(sym, tf)]["ai"] in lockstep
-    try:
-        if isinstance(job.get("result"), dict):
-            job["result"]["ai"] = dict(job["ai"])
-        _sym = job.get("symbol")
-        _tf = job.get("tf")
-        if _sym and _tf and isinstance(self.last_result.get((_sym, _tf)), dict):
-            self.last_result[(_sym, _tf)]["ai"] = dict(job["ai"])
-    except Exception:
-        pass
-    bits = []
-    for name, rv in reviews.items():
-        if rv.get("ok"):
-            n_err = len(rv.get("errors") or [])
-            verdict = ("CORRECTS to " + ("BUY" if rv["direction"] > 0
-                                         else "SELL")
-                       if correction and correction.get("by") == name
-                       else "concurs")
-            bits.append(f"{name}: {n_err} issue(s), {verdict}")
-        else:
-            bits.append(f"{name}: {rv.get('error', 'failed')}")
-    _tag = f"{backend or 'agent'}" + (f"/{model_used}" if model_used else "")
-    await self._emit_stage(job, "ai_review", "done", t0, t1,
-                           " · ".join(bits) + f" [{_tag}]",
-                           job["ai"])
+    job["ai"] = {
+        "available": False,
+        "backend": "",
+        "note": "Stage 8 LLM review removed (Step 3 cleanup).",
+        "reviews": {},
+        "correction": None,
+    }
+    await self._emit_stage(job, "ai_review", "skipped", t0, t1, job["ai"]["note"], job["ai"])
+
 
 async def _stage8_local_bg(self, job: dict, st: dict) -> None:
-    """Runs AFTER Stage 10 publishes. Streams `pending (Ns)` every 2 s to the
-    card (WS events only, not appended to job stages), then the local answer."""
-    started = time.time()
-    t0 = st["t0"]
-    symbol = st["symbol"]
-    stop = asyncio.Event()
+    return
 
-    async def _ticker() -> None:
-        while not stop.is_set():
-            try:
-                await asyncio.wait_for(stop.wait(), timeout=2.0)
-            except TimeoutError:
-                pass
-            if stop.is_set():
-                break
-            now = time.time()
-            _lbl = (getattr(getattr(self.agents, "local", None), "model", None)
-                    or getattr(self.agents, "local_model_label", None)
-                    or "local model")
-            await self.emit({
-                "type": "analyse_stage", "symbol": symbol,
-                "timeframe": job.get("tf"),
-                "request_id": job.get("request_id"),
-                "stage": {"stage": "ai_review", "status": "pending",
-                          "t_start_ms": int(t0 * 1000),
-                          "t_end_ms": int(now * 1000),
-                          "duration_ms": round((now - t0) * 1000, 1),
-                          "summary": f"pending ({int(now - started)}s) — "
-                                     f"local agent ({_lbl}) answering"}})
-
-    tick = asyncio.create_task(_ticker())
-    try:
-        _local_timeout = float(os.environ.get("P11_LOCAL_STAGE8_TIMEOUT_S", "45.0") or 45.0)
-        res = await self.agents._call_local(
-            st["prompt"], max_tokens=160, temperature=0.1, timeout=_local_timeout)
-    except Exception as exc:                     # never fail the job
-        log.exception("local stage-8 review failed")
-        res = {"ok": False, "reason": f"local error: {type(exc).__name__}"}
-    finally:
-        stop.set()
-        await tick
-    reviews = dict(st["cloud"])
-    if res.get("ok"):
-        reviews["local"] = {"ok": True,
-                            "reason": res.get("insight", ""),
-                            "errors": res.get("errors") or [],
-                            "direction": res.get("direction"),
-                            "confidence": res.get("confidence"),
-                            "backend": res.get("backend") or "local",
-                            "model": res.get("model") or "",
-                            "switched_from": res.get("switched_from") or ""}
-    else:
-        reviews["local"] = {"ok": False,
-                            "error": str(res.get("reason") or "no answer")}
-    await self._stage8_compose(job, reviews, {}, t0, time.time())
 
 @staticmethod
 def _parse_ai_review(text: str, fallback: dict) -> dict:

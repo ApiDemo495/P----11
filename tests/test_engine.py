@@ -568,10 +568,8 @@ def test_display_systems_cross_keys_and_agents_readiness(tmp_path, monkeypatch):
     assert disp["confidence"] == round(res["confidence"], 4)
     assert disp["issued"] == bool(res.get("issued"))
     assert disp["double_check"]["label"] == res["double_check"]["label"]
-    # physics details now expose every formula (Term Breakdown)
-    det = disp["physics"]["details"]
-    assert "p1" in det or "p2" in det  # at least the base formulas present
-    assert any(k.startswith("p") for k in det)
+    # physics subsystem was removed cleanly in Step 3
+    assert disp["physics"]["removed"] is True
     # readiness carries agents so the overlay checklist can turn green
     assert "agents" in engine.readiness
     snap = engine.build_snapshot()

@@ -957,7 +957,7 @@ def run_formula_ic_audit(data: dict[str, dict]) -> dict[str, Any]:
     from app.formulas import compute_all
     from app.hedgefund import compute_hedgefund_suite
     from app.models import FormulaContext
-    from app.physics_blocks import blocks as pb_blocks
+    def pb_blocks(*_a, **_kw): raise RuntimeError('physics_blocks removed in Step 3')
 
     # Sample every 24h across 2021-2026 on BTC & ETH & SOL & BNB (IS vs OOS separated!)
     horizon = 24  # 24h forward return

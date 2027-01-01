@@ -16,10 +16,11 @@ def test_no_tradingview_dependency():
 
 def test_bottom_tab_bar_and_nine_views():
     assert 'id="tabs"' in INDEX_HTML
-    for v in ("dashboard", "formulas", "emotion", "physics", "news",
+    for v in ("dashboard", "formulas", "emotion", "news",
               "brains", "agents", "history", "settings"):
         assert f'id="view-{v}"' in INDEX_HTML, v
         assert f'data-view="{v}"' in INDEX_HTML, v
+    assert 'data-view="physics"' not in INDEX_HTML
 
 
 def test_boot_overlay_updated_before_content_render():
@@ -192,9 +193,9 @@ def test_measured_system_only_and_confidence_pair():
     html = (root / "static" / "index.html").read_text()
     js = (root / "static" / "app.js").read_text()
     eng = (root / "app" / "engine.py").read_text()
-    agents = (root / "app" / "agents.py").read_text()
+    settings_src = (root / "app" / "settings_store.py").read_text()
     assert 'id="btn-system"' not in html
-    assert "system_mode" not in js + eng + agents
+    assert "system_mode" not in js + eng + settings_src
     assert "cyc.forecast" not in eng
     assert "below_ratio_floor" not in eng
     assert "strength (voter agreement)" in js

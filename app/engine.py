@@ -125,7 +125,7 @@ def np_var(xs):
 AGENT_DEADLINE_S = 20.0        # agent budget is independent of lane expiry
 from . import hedgefund, orderflow  # noqa: F401 (mirror-injected into engine_* satellites)
 from . import levels as _levels
-from .agents import AgentManager
+from .settings_store import SettingsStore
 from .formulas._helpers import mean as _mean
 from .formulas._helpers import pearson as _pearson
 from .formulas._helpers import sign as _sign
@@ -137,7 +137,6 @@ from .historydb import HistoryDB, empty_record  # noqa: F401 (mirror-injected in
 from .learning import LearningSystem
 from .models import FormulaContext, TargetState, TFCycle
 from .news import NewsSystem
-from .physics import PhysicsSystem
 from .risk import arc_ratio, dynamic_level_placement
 
 log = logging.getLogger("engine")
@@ -726,7 +725,6 @@ class PredictionEngine:
         self.brains = BrainSystem()
         self.emotions = EmotionSystem()
         self.news = NewsSystem()
-        self.physics = PhysicsSystem()
 
         # --- session phase -------------------------------------------------
         self.phase = "analysis"                       # analysis -> live
@@ -789,7 +787,6 @@ class PredictionEngine:
             "brains": False,
             "emotions": False,
             "news": False,
-            "physics": False,
             "weights": False,
             "agents": True,        # optional subsystem — never blocks analysis
         }
@@ -840,7 +837,7 @@ class PredictionEngine:
 
         # --- Part-4 learning / agents / history ---------------------------
         self.learning = LearningSystem()
-        self.agents = AgentManager()
+        self.agents = SettingsStore()
         from .auditor import FormulaAuditor
         self.auditor = FormulaAuditor()
         from .ledger import SettlementLedger
@@ -960,7 +957,6 @@ class PredictionEngine:
         _seen = getattr(self, "_mode_seen", None) or {"on": True}
         if _seen.get("on", True):
             self.cci.save()
-            self.physics.save()
             self.learning.save(self)
         if _seen.get("off"):
             self.cci.save(path=os.path.join(
@@ -976,11 +972,9 @@ class PredictionEngine:
         self.brains.initialize()
         self.emotions.initialize()
         self.news.initialize()
-        self.physics.initialize()
         self.readiness["brains"] = self.brains.ready
         self.readiness["emotions"] = self.emotions.ready
         self.readiness["news"] = self.news.ready
-        self.readiness["physics"] = self.physics.ready
         # bootstrap warm-up: replay the real backfill through the record
         # path so every baseline ring (sigma/tau/SS/R, emotion lag rings)
         # has its first samples IMMEDIATELY — otherwise the first ~5 GRCs
@@ -1158,30 +1152,7 @@ class PredictionEngine:
                 from .metacognition import SUBREG as _SUBREG6
                 _reg6 = str((getattr(self, "_tape_regime_last", {}) or {})
                             .get("regime") or "unknown")
-                prev_ph = self.prev_physics.get((symbol, tf))
-                if prev_ph and move != 0:
-                    from .physics import _NON_DIRECTIONAL as _p_nondirectional
-                    for pid in range(1, 22):
-                        try:
-                            _pv = float(prev_ph.get(pid, 0.0))
-                        except (TypeError, ValueError, OverflowError):
-                            continue
-                        _ps = 2.0 * _pv - 1.0 if pid in _p_nondirectional else _pv
-                        if _sign(_ps):
-                            self.hist.ring(self.hist.tf_key(
-                                symbol, tf, f"pacc{pid}"), 50).append(
-                                1.0 if _sign(_ps) == _sign(move) else -1.0)
-                    _ufp_s = _sign(float(prev_ph.get(22, 0.0) or 0.0))
-                    if _ufp_s:
-                        self.hist.ring(self.hist.tf_key(
-                            symbol, tf, "pacc22"), 50).append(
-                            1.0 if _ufp_s == _sign(move) else -1.0)
-                    self.physics.reward_update(symbol, tf, prev_ph, move,
-                                               eta=self.learning.rates["physics"],
-                                               scale=_scale)
-                    if _ufp_s:      # abstention is not a miss
-                        _SUBREG6.record("physics", _reg6,
-                                        _ufp_s == _sign(move))
+                # Physics subsystem removed in Step 3 cleanup (backup/pre-cleanup-2027-01-01).
                 # CERC emotion-weight rewards (21 channels, eta rule).
                 # Score the PREVIOUS pass, not the values just computed below.
                 prev_em = self.prev_emotions.get((symbol, tf))
@@ -1242,15 +1213,7 @@ class PredictionEngine:
                                     signs)
                 # agent scorecard: each cloud agent's realized accuracy
                 # ("best of best" auto-routing ranks on this)
-                if self.last_agent_signal and self.agents.active_slot:
-                    _adir = int(self.last_agent_signal.get("direction") or 0)
-                    if _adir != 0:
-                        _ok = _adir == _sign(move)
-                        self.agents.record_outcome(_ok)
-                        # agent re-grade ring (advice §8.3: every system)
-                        self.hist.ring(
-                            self.hist.tf_key(symbol, tf, "facc_agent"), 50
-                        ).append(1.0 if _ok else -1.0)
+                # Stage 8 agent runtime removed in Step 3 cleanup (app/agents.py deleted).
                 # calibration rings (paired): this window's LOCKED
                 # confidence bucket + its realised strict-sign hit — the
                 # calibration panel plots hit-rate vs stated confidence
@@ -1385,32 +1348,13 @@ class PredictionEngine:
             else:
                 tracer_raw[tf], tracer_detail = 0.0, {"skipped": True, "reason": "zero_weight"}
             self._tracer_last[(symbol, tf)] = tracer_raw[tf]
-            if _run_phys:
-                comp_core: dict[int, float] = {fid: adj[tf][fid] for fid in FORMULA_FUNCTIONS}
-                comp_core[BRAIN_COMPONENT_ID] = brain_sync[tf]
-                comp_core[EMOTION_COMPONENT_ID] = cerc_sync[tf]
-                comp_core[TRACER_COMPONENT_ID] = tracer_raw[tf]
-                w = self.cci.get_weights(symbol, tf)
-                wsum = sum(w.get(fid, 0.0) for fid in comp_core)
-                cci_ref = (
-                    sum(w.get(fid, 0.0) * v for fid, v in comp_core.items()) / wsum
-                    if wsum else 0.0
-                )
-                phys_raw[tf] = self.physics.evaluate(
-                    symbol, tf, ctxs[tf], atr=self._atr(ctxs[tf]), raws=raws[tf],
-                    cci_ref=cci_ref, long_closes=long_closes,
-                    news_minutes=news_minutes, weights=w,
-                    recompute=_recompute, hist=self.hist,
-                    record=record, move=move,
-                )
-            else:
-                phys_raw[tf] = {
-                    "skipped": True, "reason": "zero_weight",
-                    "values": {}, "details": {"p21": {"tau": 0.0}},
-                    "ufp": {"value": 0.0, "alpha": 0.0, "couplings": {}},
-                    "tme": 1.0, "wfcp": 1.0, "drpt": 0.0, "gspi": 0.0,
-                    "mechanisms": [], "estimators": {},
-                }
+            phys_raw[tf] = {
+                "skipped": True, "reason": "removed",
+                "values": {}, "details": {"p21": {"tau": 0.0}},
+                "ufp": {"value": 0.0, "alpha": 0.0, "couplings": {}},
+                "tme": 1.0, "wfcp": 1.0, "drpt": 0.0, "gspi": 0.0,
+                "mechanisms": [], "estimators": {},
+            }
             if _run_hf:
                 ifr = hedgefund.institutional_flow(ctxs[tf])
                 dpad = hedgefund.dark_pool_flow(ctxs[tf])
@@ -1441,8 +1385,7 @@ class PredictionEngine:
                 }
 
         # 7b) Bgn synchronization of the part-3 signals across timeframes
-        physics_sync = (BgnSynchronizer.adjust(matrix, {tf: phys_raw[tf]["ufp"]["value"] for tf in TF_ORDER})
-                        if _run_phys else {tf: 0.0 for tf in TF_ORDER})
+        physics_sync = {tf: 0.0 for tf in TF_ORDER}
         hedge_sync = BgnSynchronizer.adjust(matrix, hedge_raw)
         news_sync = BgnSynchronizer.adjust(
             matrix, {tf: news_agg["value"] for tf in TF_ORDER}
@@ -2744,27 +2687,9 @@ class PredictionEngine:
                 "brain": brain_consensus,
                 "emotion": emotion_agg,
                 "physics": {
-                    "mechanisms": phys.get("mechanisms") or [],
-                    "estimators": phys.get("estimators") or {},
-                    "values": phys["values"],
-                    "ufp": phys["ufp"]["value"],
-                    "tme": phys["tme"],
-                    "wfcp": phys["wfcp"],
-                    "drpt": phys["drpt"],
-                    "gspi": phys["gspi"],
-                    "p1": phys["details"].get("p1"),
-                    "alpha": {str(k): round(v, 5) for k, v in
-                              self.physics._weights(symbol, tf).items()},
-                    "accuracy": {
-                        **{str(k): round(v, 4) for k, v in
-                           self.physics._accuracy(symbol, tf).items()},
-                        # P22 (UFP) is graded from its own pacc22 ring (±1 per
-                        # pass); map mean-sign to a 0..1 accuracy like the rest.
-                        "22": round((sum(_ufp_ring) / len(_ufp_ring) + 1.0) / 2.0, 4)
-                        if (_ufp_ring := list(self.hist.ring(self.hist.tf_key(
-                            symbol, tf, "pacc22"), 50))) else 0.5,
-                    },
-                    "n_updates": self.physics.n_updates.get((symbol, tf), 0),
+                    "removed": True, "mechanisms": [], "estimators": {}, "values": {},
+                    "ufp": 0.0, "tme": 1.0, "wfcp": 1.0, "drpt": 0.0, "gspi": 0.0,
+                    "p1": None, "alpha": {}, "accuracy": {}, "n_updates": 0,
                 },
                 "hedge": phys["hedge"],
                 "news_value": news_sync[tf],
@@ -3132,26 +3057,10 @@ class PredictionEngine:
                         "n_updates": self.emotions.n_updates.get((symbol, tf), 0),
                     },
                     "physics": {
-                        "mechanisms": phys.get("mechanisms") or [],
-                        "estimators": phys.get("estimators") or {},
-                        "values": phys["values"],
-                        "ufp": round(physics_sync[tf], 5),
-                        "alpha": phys["ufp"]["alpha"],
-                        "alpha_accuracy": {str(k): round(v, 4) for k, v in
-                                           self.physics._accuracy(symbol, tf).items()},
-                        "n_updates": self.physics.n_updates.get((symbol, tf), 0),
-                        "couplings": phys["ufp"]["couplings"],
-                        "tme": round(phys["tme"], 5),
-                        "wfcp": round(phys["wfcp"], 5),
-                        "drpt": round(phys["drpt"], 5),
-                        "gspi": round(phys["gspi"], 5),
-                        "p1": phys["details"].get("p1"),
-                        "qtpb": phys["details"].get("p4", {}),
-                        # every physics formula's detail dict (Term Breakdown)
-                        "details": {
-                            k: v for k, v in phys["details"].items()
-                            if str(k).startswith("p")
-                        },
+                        "removed": True, "mechanisms": [], "estimators": {}, "values": {},
+                        "ufp": 0.0, "alpha": 0.0, "alpha_accuracy": {}, "n_updates": 0,
+                        "couplings": {}, "tme": 1.0, "wfcp": 1.0, "drpt": 0.0, "gspi": 0.0,
+                        "p1": None, "qtpb": {}, "details": {},
                     },
                     "news": {
                         "value": news_sync[tf],
@@ -3782,74 +3691,13 @@ class PredictionEngine:
         return out
 
     async def _apply_agents(self, symbol: str, res_pack: dict[str, dict]) -> None:
-        """Section 11: one Gemini call per GRC (+ local model), then the
-        CCI multiplier, then the Section-16 mandatory double-check."""
-        if symbol != SYMBOL_ORDER[0]:
-            # one agent call per GRC (BTC anchor) — the signal is shared
-            # across assets with each asset's own CCI/confidence multipliers
-            sig = self.last_agent_signal or {}
-        else:
-            tf1 = res_pack.get("tf1") or {}
-            prices = self.feed.prices()
-            returns = {}
-            for s2 in SYMBOL_ORDER:
-                st = self.feed.state(s2)
-                cl = st.closes
-                if len(cl) >= 11 and cl[-11]:
-                    returns[s2] = round(cl[-1] / cl[-11] - 1.0, 6)
-            w = self.cci.get_weights(symbol, "tf1")
-            top5 = sorted(
-                ((fid, v) for fid, v in w.items() if fid <= 31),
-                key=lambda kv: -abs(kv[1]))[:5]
-            ctx = {
-                "prices": prices,
-                "returns": returns,
-                "cci_dir": tf1.get("direction"),
-                "cci_conf": round(tf1.get("confidence", 0.0), 4),
-                "top5": [{"formula": int(f), "weight": round(v, 5),
-                          "signal": round((tf1.get("adj") or {}).get(int(f), 0.0), 4)}
-                         for f, v in top5],
-                "brain_consensus": tf1.get("brain", {}).get("polarity"),
-                "headline": ((self.news._live_items() or [{}])[0]
-                             .get("headline", "")),
-                # Phase-5: reuse this pass's news snapshot (same number the card
-                # shows) instead of a second aggregate() at a later timestamp.
-                "news_sentiment": round(float(((getattr(self, "_news_snap", {}) or {}).get(symbol)
-                                               or self.news.aggregate(symbol)).get("polarity", 0.0)), 4),
-                "cerc": tf1.get("emotion", {}).get("cerc"),
-            }
-            # §11.2: one call per (asset, window) — never two calls for
-            # one lock — and a hard deadline BEFORE the boundary; a late
-            # answer is discarded and logged, never applied mid-window (I-3)
-            _start_w, _end_w = self._grid_window("tf1", time.time())
-            _cache_key = (symbol, _end_w)
-            cached = self._agent_cache.get("sig") if \
-                self._agent_cache.get("key") == _cache_key else None
-            if cached is not None:
-                sig = dict(cached)
-                sig["cached"] = True
-            else:
-                t_call = time.monotonic()
-                try:
-                    sig = await asyncio.wait_for(
-                        self.agents.query(ctx), timeout=AGENT_DEADLINE_S)
-                except TimeoutError:
-                    late_by = round(time.monotonic() - t_call, 1)
-                    self.agent_deadline_misses += 1
-                    log.warning("agent late by %.1fs — discarded (deadline %ss)",
-                                late_by, AGENT_DEADLINE_S)
-                    sig = {"direction": 0, "confidence": 0.0, "weight": 0.0,
-                           "source": "none",
-                           "insight": "",
-                           "warning": f"late by {late_by}s — discarded, "
-                                      f"deadline {AGENT_DEADLINE_S}s"}
-                except Exception:
-                    log.exception("agent query failed")
-                    sig = {"direction": 0, "confidence": 0.0, "weight": 0.0,
-                           "source": "error", "insight": ""}
-                if sig.get("source") not in ("error", "none"):
-                    self._agent_cache = {"key": _cache_key, "sig": dict(sig)}
-            self.last_agent_signal = sig
+        """Stage 8 LLM agent runtime removed in Step 3 cleanup (app/agents.py deleted).
+
+        Runs the mandatory Section-16 double-check and display sync with a neutral
+        agent signal so `res["double_check"]` and `display_systems` stay in lockstep.
+        """
+        sig = {"direction": 0, "confidence": 0.0, "weight": 0.0, "source": "removed", "insight": ""}
+        self.last_agent_signal = sig
         gd = float(sig.get("confidence") or 0.0)
         g_dir = int(sig.get("direction") or 0)
         gw = float(sig.get("weight") or 0.0)
@@ -3857,174 +3705,46 @@ class PredictionEngine:
             res = res_pack.get(tf)
             if not res:
                 continue
-            # Section 11: CCI × (1 + w_agent × gd × gc)
-            # brain.md §6: × (1 + w_brain × vote × conf) with
-            # w_brain = 0.25 × hindsight, 0 when the connectome is absent
-            factor = 1.0
-            _factors = []
-            if gw > 0 and gd > 0:
-                factor *= 1.0 + gw * gd * res.get("base_confidence", 0.0)
-                _factors.append(f"agent ×{factor:.3f}")
-            w_fw = self.brain_fusion_weight(symbol, tf)
-            fv = self._fw_last_vote.get((symbol, tf), 0.0)
-            if w_fw > 0 and fv:
-                _fwf = 1.0 + w_fw * fv * res.get("base_confidence", 0.0)
-                factor *= _fwf
-                _factors.append(f"brain vote {fv:+.3f} ×{w_fw:.2f} → {_fwf:.3f}")
-            # mandate cells trade the side the 2y measurement selected;
-            # the GRC fusion re-ladder / double-check override must not
-            # silently move it (the walk measured compute_asset output)
-            from . import mandate_cfg as _mcfg_g
-            _md_lock = (_mcfg_g.cfg(symbol) is not None
-                        and _mcfg_g.allows(symbol, tf))
-            if factor != 1.0 and not _md_lock:
-                res["cci_adjusted"] = res["cci_adjusted"] * factor
-                # ── THE PUBLISHED FUSION MUST REACH THE CONFIDENCE
-                #    (fixed 2026-11-26) ─────────────────────────────────
-                # The confidence chain was computed earlier from the
-                # pre-fusion CCI, and this block then scales the CCI by the
-                # agent/brain factor WITHOUT recomputing it. Live proof:
-                # PAXG tf4 published `cci_adjusted −0.1436` while its own
-                # chain read step 1 = `|+0.0000| / floor 0.020 = snr 0.00`
-                # and published confidence 0.020 — a card whose confidence
-                # describes a number it is not showing, in the one panel
-                # built to audit that. (It also meant a window with a real
-                # −0.14 net bearish signal could never clear the floor.)
-                # The chain is recomputed on the fused CCI so the two agree
-                # by construction, and `fusion_conf` records the shift.
-                try:
-                    _pre_c = float(res.get("confidence") or 0.0)
-                    _fk = res.get("fusion_inputs") or {}
-                    if not _fk:
-                        # no inputs were carried (an older cycle shape) —
-                        # skip rather than recalibrate against DEFAULTS,
-                        # which would silently invent a different chain.
-                        raise KeyError("fusion_inputs not carried")
-                    _beh_pre = res.get("behavior") or {}
-                    _fcal = calibrate_confidence(
-                        {**(res.get("_pack") or {}),
-                         "cci_adjusted": float(res["cci_adjusted"]),
-                         "drhe": float(res.get("drhe") or 1.0)},
-                        experience_quality=_fk.get("experience_quality", 0.5),
-                        p_dominant=_fk.get("p_dominant", 0.0),
-                        state_aligned=_fk.get("state_aligned", False),
-                        rtp=_fk.get("rtp", 0.0),
-                        pcv=_fk.get("pcv", 0.0),
-                        wfcp=_fk.get("wfcp", 1.0),
-                        drpt=_fk.get("drpt", 0.0),
-                        gspi=_fk.get("gspi", 0.0),
-                    )
-                    # the asset-personality temper ran AFTER the original
-                    # chain and is a stated multiplication (0.78–1.12) —
-                    # apply the SAME factor so the recompute is a re-run of
-                    # the same formula, not a second opinion
-                    _bfac = float(_beh_pre.get("factor") or 1.0)
-                    if _bfac != 1.0:
-                        _fcal = dict(_fcal)
-                        _fcal["confidence"] = (
-                            min(1.0, float(_fcal["confidence"]) * _bfac)
-                            if _bfac < 1.0 else
-                            min(1.0, float(_fcal["confidence"])
-                                * (1.0 + (_bfac - 1.0) * 0.5)))
-                    res["confidence"] = _fcal["confidence"]
-                    res["confidence_base_snr"] = _fcal["base_confidence"]
-                    res["confidence_modulator"] = _fcal["modulator"]
-                    res["confidence_chain"] = _fcal["steps"]
-                    res["snr"] = _fcal["snr"]
-                    res["noise_floor"] = _fcal["noise_floor"]
-                    res["fusion_conf"] = {
-                        "before": round(_pre_c, 4),
-                        "after": round(float(_fcal["confidence"]), 4),
-                        "factor": round(float(factor), 4),
-                    }
-                except Exception:
-                    log.exception("fusion confidence recompute failed %s/%s",
-                                  symbol, tf)
-                # ONE WRITER: the side was decided once, at compute
-                # time, by the side chain. A refresh re-deriving a side
-                # here was yet another writer that could undo the
-                # window's call — removed in the deep-contradiction
-                # cleanup. The disclosure stays in sync with the side.
-                _lad2 = int(res.get("direction") or 0)
-                _lad_pub2 = res.get("ladder") or {}
-                _src2 = str(_lad_pub2.get("source") or "")
-                _fl2 = float(_lad_pub2.get("noise_floor") or 0.0)
-                res["direction"] = _lad2
-                res["ladder"] = {"source": _src2,
-                                 "noise_floor": round(_fl2, 5),
-                                 "score": round(float(res["cci_adjusted"]), 5),
-                                 "trace": _lad_pub2.get("trace") or []}
-                res["fusion_factors"] = _factors
             res["agent"] = {
                 "direction": g_dir, "confidence": round(gd, 4),
-                "weight": round(gw, 5), "source": sig.get("source", "none"),
-                "insight": sig.get("insight", ""),
-                "warning": sig.get("warning", ""),
+                "weight": round(gw, 5), "source": "removed",
+                "insight": "", "warning": "",
             }
-            # Section 16: mandatory 4-vote double-check
             votes = {
-                "pcv": 1 if res.get("pcv", 0.0) > 0 else (
-                    -1 if res.get("pcv", 0.0) < 0 else 0),
-                "agent": g_dir,
-                # the REAL circuit's vote when connected (brain.md §6),
-                # legacy consensus only as the pre-connectome fallback
-                "brain": (int(np.sign(fv)) if fv
-                          else int(res.get("brain", {}).get("polarity", 0))),
+                "pcv": 1 if res.get("pcv", 0.0) > 0 else (-1 if res.get("pcv", 0.0) < 0 else 0),
+                "agent": 0,
+                "brain": int(res.get("brain", {}).get("polarity", 0)),
             }
             dc = self.cci.double_check(res["direction"], res["confidence"], votes)
             if dc["label"] == "mixed":
                 dc["message"] = "MIXED SIGNALS"
             res["double_check"] = dc
             if not dc["issued"]:
-                # Disagreement is a visible risk note, not a size or side veto.
                 res["tier"] = "full"
                 res["degraded_evidence"] = True
-                res["issue_note"] = (str(res.get("issue_note") or "")
-                                     + "; mixed votes; risk accepted")
+                res["issue_note"] = str(res.get("issue_note") or "") + "; mixed votes; risk accepted"
             _dc_before = float(res.get("confidence") or 0.0)
             res["confidence"] = dc["confidence"]
-            try:
-                _t = (res.setdefault("conf_trace", []))
-                if abs(float(dc["confidence"]) - _dc_before) > 1e-9:
-                    _t.append({
-                        "stage": "4-vote double-check",
-                        "before": round(_dc_before, 4),
-                        "after": round(float(dc["confidence"]), 4),
-                        "why": str(dc.get("label") or "")})
-            except Exception:
-                pass
-            if dc["label"] == "overridden" and not _md_lock:
-                res["direction"] = dc["direction"]
-            # The previous-signal cache must match the final post-agent /
-            # double-check direction used by the next learning pass —
-            # but a mandate cell's ladder continuity stays on the RAW
-            # side compute_asset already stored (the rule is defined
-            # against the raw ladder, not against itself).
-            if not _md_lock:
-                self.prev_cci_dir[(symbol, tf)] = int(res.get("direction") or 0)
+            if abs(float(dc["confidence"]) - _dc_before) > 1e-9:
+                res.setdefault("conf_trace", []).append({
+                    "stage": "4-vote double-check",
+                    "before": round(_dc_before, 4),
+                    "after": round(float(dc["confidence"]), 4),
+                    "why": str(dc.get("label") or ""),
+                })
+            self.prev_cci_dir[(symbol, tf)] = int(res.get("direction") or 0)
             self.last_result[(symbol, tf)] = res
-            # keep the snapshot display in sync with the post-agent values
             disp = self.display_systems.get((symbol, tf))
             if disp is not None:
                 disp["agent"] = res.get("agent")
+                disp["direction"] = res["direction"]
+                disp["confidence"] = round(float(res["confidence"]), 4)
+                disp["issued"] = bool(res.get("issued"))
+                disp["double_check"] = dc
                 if res.get("ladder"):
                     disp["ladder"] = dict(res["ladder"])
                 disp["lock"] = dict(self.locks.get((symbol, tf)) or {})
-                disp["double_check"] = dc
-                disp["confidence"] = round(res.get("confidence", 0.0), 4)
-                disp["cci_adjusted"] = res.get("cci_adjusted")
-                disp["direction"] = res.get("direction")
-                disp["issued"] = bool(res.get("issued"))
-        # ---- Groq qualitative synthesis (Prompt 2) ----
-        try:
-            await self._apply_groq_synthesis(symbol, res_pack)
-        except Exception:
-            log.exception("groq synthesis failed")
-        # ---- tape veto + lock sync (advice 8.1) ----
-        self._record_adverse_tape_risk(symbol, res_pack)
-        # Do not rewrite the settlement lock from a later live recompute.
-        # Its side/confidence/reason are the frozen prediction for this W;
-        # only a new cycle or an explicit emergency re-lock may replace it.
+        return
 
     def emergency_relock(self, symbol: str, tf: str = "tf1",
                          reason: str = "", *, automatic: bool = False) -> dict:
@@ -4396,9 +4116,7 @@ class PredictionEngine:
         the free-tier 30 RPM cap. Pre-aggregates the formula summary
         (compact JSON) instead of shipping raw series.
         """
-        ag = self.agents
-        if not ag.groq_key:
-            return
+        return  # app/agents.py removed in Step 3 cleanup
         mixed = any((res_pack.get(tf) or {}).get("double_check", {})
                     .get("label") == "mixed" for tf in TF_ORDER)
         self._groq_n = getattr(self, "_groq_n", 0) + 1
@@ -4423,7 +4141,7 @@ class PredictionEngine:
             "double_check": [(tf, (res_pack.get(tf) or {}).get("double_check", {}).get("label"))
                              for tf in TF_ORDER],
         }
-        syn = await ag.synthesize(compact)
+        syn = {}
         for tf in TF_ORDER:
             res = res_pack.get(tf)
             if res is None:
@@ -7280,7 +6998,6 @@ class PredictionEngine:
         self.readiness["brains"] = self.brains.ready
         self.readiness["emotions"] = self.emotions.ready
         self.readiness["news"] = self.news.ready
-        self.readiness["physics"] = self.physics.ready
         # Phase-2b: "agents" = the agent layer is constructed (answers honestly
         # even with no key/model). It was never set, so the chip stayed grey.
         self.readiness["agents"] = getattr(self, "agents", None) is not None
@@ -7462,7 +7179,6 @@ class PredictionEngine:
             except Exception:
                 log.exception("macro/deep learning cycle failed")
             await run_pass(self.cci.save)
-            await run_pass(self.physics.save)
             _t("learning_saves", _mark)
             _mark = time.time()
             await self._broadcast_full("grc")
@@ -9088,7 +8804,7 @@ class PredictionEngine:
                 "29": "DLP (risk)",
                 "30": "PCV (validator)",
             },
-            "physics": self.physics.status(),
+            "physics": {"ready": False, "removed": True},
             "news_meta": {
                 "status": self.news.status(),
                 "categories": {
@@ -9117,9 +8833,7 @@ class PredictionEngine:
                          else "live"),
                 # Phase-2b: three honest states, not on/off. "off" was shown
                 # during boot before the lazy load even ran (the race).
-                "local_model": ("on" if getattr(self.agents.local, "available", False)
-                                else "error" if getattr(self.agents.local, "error", "")
-                                else "loading"),
+                "local_model": "removed",
                 "agents": (self.agents.status().get("mode")
                            if hasattr(self.agents, "status") else "unknown"),
                 "news": (str(getattr(self.news, "source", "") or "offline")

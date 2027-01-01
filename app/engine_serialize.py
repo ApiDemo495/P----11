@@ -129,8 +129,8 @@ def formula_history(self, symbol: str, tf: str) -> dict:
                 for f in list(FORMULA_FUNCTIONS) + [20, 28, 30]}
     emotion = {str(e): r(f"emospark{e}", 100) for e in range(1, 23)}
     emotion_acc = {str(e): r(f"eacc{e}", 50) for e in range(1, 23)}
-    physics = {str(p): r(f"pspark{p}", 100) for p in range(1, 23)}
-    physics_acc = {str(p): r(f"pacc{p}", 50) for p in range(1, 23)}
+    physics: dict[str, list[float]] = {}
+    physics_acc: dict[str, list[float]] = {}
     return {
         "symbol": symbol, "tf": tf,
         "core": core, "core_accuracy": core_acc,
@@ -138,17 +138,13 @@ def formula_history(self, symbol: str, tf: str) -> dict:
         "physics": physics, "physics_accuracy": physics_acc,
         "names": {
             "core": {str(f): FORMULA_NAMES[f] for f in core_ids},
-            "physics": {str(p): _P_NAMES[p] for p in range(1, 23)},
+            "physics": {},
         },
         "weights": {str(fid): round(damp_all(
             self.cci.get_weights(symbol, tf)).get(fid, 0.0), 5)
                     for fid in WEIGHT_IDS},
-        "alpha": ({p: round(w, 5) for p, w in
-                   self.physics._weights(symbol, tf).items()}
-                  if self.physics.ready else {}),
-        "alpha_accuracy": ({str(p): round(v, 4) for p, v in
-                            self.physics._accuracy(symbol, tf).items()}
-                           if self.physics.ready else {}),
+        "alpha": {},
+        "alpha_accuracy": {},
     }
 
 def brain_wiring(self, symbol: str = "BTC", tf: str = "tf1") -> dict:

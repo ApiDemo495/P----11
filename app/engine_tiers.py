@@ -237,20 +237,8 @@ def _direction_ladder(self, symbol: str, tf: str, score: float,
     # measured fade sits ABOVE this as the trend-fade tier; this
     # fallback is the coin flip that exists only so the window is
     # never skipped, and it never pretends to be more).
-    # ── THE PHYSICS CONSENSUS (app/physics.py) ─────────────────
-    # Eight physics estimators (kinematics, spectral, OU, thermo,
-    # elasticity, Boltzmann, potential, diffusion); the measured
-    # consensus speaks only past its artifact margin gate (train-
-    # fitted; OOS 52.6% on 576 held-out readings). No scan: silent.
-    try:
-        from . import physics as _ph
-        _phv = _ph.vote(list(_st_tr.closes or []), None, None,
-                        list(_st_tr.volumes or []) or None,
-                        W=int(_TFS.get(tf, {}).get("minutes") or 60))
-    except Exception:
-        log.exception("physics read failed %s/%s", symbol, tf)
-        _phv = {"side": 0, "margin": 0.0, "blocks": {}}
-    self._physics_last = dict(_phv)
+    # Physics subsystem removed in Step 3 cleanup (backup/pre-cleanup-2027-01-01).
+    self._physics_last = {"side": 0, "margin": 0.0, "blocks": {}}
     # ── Part 2 (2026-12): the mandated anti-trap / sleeve inputs
     #    (OFF-WR lift, 0 abstentions).  `pa_rejection` is the FADE
     #    direction, priority: cheap 20-bar liquidity sweep (the
@@ -391,8 +379,8 @@ def _direction_ladder(self, symbol: str, tf: str, score: float,
     _side, _src, _trace = _chain_resolve({
         "cell": (symbol, tf),
         "tape_regime": _tape,
-        "phys_side": int(_phv.get("side") or 0),
-        "phys_margin": float(_phv.get("margin") or 0.0),
+        "phys_side": int(self._physics_last.get("side") or 0),
+        "phys_margin": float(self._physics_last.get("margin") or 0.0),
         "score": float(score), "gate": float(floor),
         "conf": float(conf or 0.0),
         "lock": int(prev_side or 0),

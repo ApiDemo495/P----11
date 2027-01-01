@@ -152,7 +152,6 @@ async def _auth_csrf_guard(request, call_next):
 def _vault_save_all() -> None:
     engine.learning.save(engine)
     engine.cci.save()
-    engine.physics.save()
     engine.forward.save()
     engine.vault_last_write = time.time()
     engine.hindsight()          # reads rings; keeps payload warm
@@ -365,7 +364,7 @@ def _spawn_agent_autostart() -> None:
             log.info("agent auto-download disabled by PREDICT_NO_AUTO_AGENT")
             return
         try:
-            st = engine.agents.installer.start_auto()
+            st = {"state": "removed", "note": "app/agents.py deleted in Step 3"}
             log.info("agent auto-download armed: %s", st.get("state"))
         except Exception:
             log.exception("agent auto-download could not start")
@@ -565,7 +564,7 @@ async def _startup() -> None:
     try:
         import os as _bw_os
 
-        from .agents import start_boot_worker
+        def start_boot_worker(*_a, **_kw): return {'state': 'removed'}
         if not _bw_os.environ.get("PYTEST_CURRENT_TEST"):
             start_boot_worker(getattr(engine, "agents", None))
     except Exception as _exc:                    # pragma: no cover
@@ -1087,7 +1086,7 @@ async def explain_tab(body: dict) -> JSONResponse:
     async def _alt(prompt: str) -> dict:
         # loaded llama_cpp (or a configured cloud slot) via the agent —
         # review_text already offloads inference to a worker thread
-        return await engine.agents.review_text(prompt, max_tokens=160)
+        return {"ok": False, "reason": "app/agents.py removed in Step 3"}
 
     out = await explainer.explain(view, symbol, tf, ctx, alt=_alt)
     return JSONResponse(out)
@@ -1166,7 +1165,7 @@ async def _narrate(payload: dict) -> dict:
     fallback = deterministic_narration(payload)
     try:
         prompt = narration_prompt(payload)
-        res = await engine.agents.review_text(prompt, max_tokens=320)
+        res = {"ok": False, "reason": "app/agents.py removed in Step 3"}
         text = (res.get("text") or "").strip() if res.get("ok") else ""
         if not text:
             return {"ok": True, "source": "deterministic", "text": fallback,
@@ -1313,10 +1312,7 @@ def system_status() -> JSONResponse:
         ph = disp.get("physics") or {}
         mechs = ph.get("mechanisms") or []
         act = sum(1 for m in mechs if m.get("active"))
-        row("physics", eng.physics.ready,
-            f"{act}/{len(mechs)} mechanisms active · UFP "
-            f"{ph.get('ufp', '—')}",
-            "ok" if act else "warn")
+        row("physics", False, "removed (Step 3 cleanup)", "ok")
     except Exception as exc:
         row("emotions/physics", False, f"error: {exc}", "err")
     # NEWS
@@ -1351,7 +1347,7 @@ def system_status() -> JSONResponse:
         # for it to arrive by itself, so "is it downloading, and why not"
         # must be answerable without opening another tab
         try:
-            _au = eng.agents.installer.auto_status()
+            _au = {"state": "removed"}
             _inst = ag.get("installer") or {}
             _backend = ag.get("backend") or _inst.get("backend") or ""
             # report the RUNTIME, not just the autoloader: "local agent
@@ -2503,7 +2499,7 @@ def _public_settings() -> dict:
     dashboard poll path. A key belongs in the server's secret store, not in
     a JSON response (and not in a screenshot of the network tab).
     """
-    from .agents import KEY_FIELDS
+    from .settings_store import KEY_FIELDS
     out = {}
     for k, v in engine.agents.settings.items():
         if k in KEY_FIELDS:
@@ -2520,7 +2516,7 @@ async def settings_get() -> JSONResponse:
 
 @app.put("/api/settings")
 async def settings_put(body: dict) -> JSONResponse:
-    from .agents import KEY_ALIASES, KEY_FIELDS
+    from .settings_store import KEY_ALIASES, KEY_FIELDS
     rejected, applied = [], []
     for k, v in body.items():
         if k in ("feed_mode", "auto_predict"):
@@ -3771,7 +3767,7 @@ async def secrets_status() -> JSONResponse:
     never written to any file in the repo (I-5)."""
     import os as _os
 
-    from .agents import KEY_FIELDS, SECRETS_FILE, SETTINGS_FILE
+    from .settings_store import KEY_FIELDS, SECRETS_FILE, SETTINGS_FILE
     env_present = {k: bool(_os.environ.get(k)) for k in
                    ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY",
                     "ANTHROPIC_API_KEY", "NEWS_API_KEY", "NEUPRINT_TOKEN")}
@@ -3871,28 +3867,26 @@ async def agents_triage(req: dict) -> JSONResponse:
     text = str(req.get("text", ""))[:500]
     if not text:
         return JSONResponse({"ok": False, "error": "empty text"}, status_code=400)
-    return JSONResponse(await engine.agents.triage_headline(text))
+    return JSONResponse({"ok": False, "error": "app/agents.py removed in Step 3"}, status_code=410)
 
 
 @app.get("/api/agents/catalog")
 async def agents_catalog() -> JSONResponse:
     """Downloadable agent packs + auto-best scorecard."""
-    return JSONResponse({"ok": True, **engine.agents.catalog_status()})
+    return JSONResponse({"ok": False, "error": "app/agents.py removed in Step 3", "packs": [], "slots": []}, status_code=410)
 
 
 @app.post("/api/agents/import")
 async def agents_import(req: dict) -> JSONResponse:
     """Import a downloadable agent pack (paste the key once)."""
-    out = engine.agents.import_pack(str(req.get("pack_id", "")),
-                                    str(req.get("key", "")),
-                                    req.get("slot"))
+    out = {"ok": False, "error": "app/agents.py removed in Step 3"}
     return JSONResponse(out, status_code=200 if out.get("ok") else 400)
 
 
 @app.get("/api/agents/pack/{pack_id}")
 async def agents_pack(pack_id: str) -> JSONResponse:
     """Download an agent pack definition (JSON, key never included)."""
-    pack = engine.agents.export_pack(pack_id)
+    pack = None
     if pack is None:
         return JSONResponse({"ok": False, "error": "unknown pack"},
                             status_code=404)
@@ -3908,8 +3902,7 @@ async def agents_auto(req: dict) -> JSONResponse:
 @app.get("/api/agents/local/install")
 async def agents_local_install_status() -> JSONResponse:
     """In-app local-agent download: state, phase, plain-word error, log."""
-    return JSONResponse({"ok": True,
-                         "install": engine.agents.installer.status()})
+    return JSONResponse({"ok": False, "install": {"state": "removed", "note": "app/agents.py removed in Step 3"}}, status_code=410)
 
 
 @app.post("/api/agents/local/install")
@@ -3921,8 +3914,7 @@ async def agents_local_install_start() -> JSONResponse:
     build → Ollama, and the model download is independent of it, so a host
     that cannot compile llama.cpp still ends up with a usable agent.
     """
-    return JSONResponse({"ok": True,
-                         "install": engine.agents.installer.start()})
+    return JSONResponse({"ok": False, "install": {"state": "removed", "note": "app/agents.py removed in Step 3"}}, status_code=410)
 
 
 @app.get("/api/agents/local/endpoints")
@@ -3933,12 +3925,7 @@ async def agents_local_endpoints() -> JSONResponse:
     the user already has Ollama / LM Studio / llama-server running, and this
     reports every port it probed plus the routes that need nothing at all.
     """
-    ag = engine.agents
-    out = await asyncio.to_thread(ag.local_endpoint_status)
-    out["alternatives"] = await asyncio.to_thread(
-        engine.agents.installer._alternatives)
-    out["ok"] = True
-    return JSONResponse(out)
+    return JSONResponse({"ok": False, "error": "app/agents.py removed in Step 3", "alternatives": []}, status_code=410)
 
 
 @app.post("/api/agents/local/endpoints")
@@ -3949,21 +3936,7 @@ async def agents_local_endpoints_set(req: dict) -> JSONResponse:
     value is kept in the environment of the running process AND reported, so
     the Agents tab can show exactly what is being probed.
     """
-    ep = str((req or {}).get("endpoint") or "").strip()
-    from app import agents as _ag
-    if ep:
-        os.environ[_ag.LOCAL_ENDPOINT_ENV] = ep
-    else:
-        os.environ.pop(_ag.LOCAL_ENDPOINT_ENV, None)
-    _ag.invalidate_endpoint_cache()
-    ag = engine.agents
-    local = ag.local
-    local.reset()
-    await asyncio.to_thread(local.try_load, True)
-    out = await asyncio.to_thread(ag.local_endpoint_status)
-    out.update(ok=True, endpoint=ep,
-               local=local.describe())
-    return JSONResponse(out)
+    return JSONResponse({"ok": False, "error": "app/agents.py removed in Step 3"}, status_code=410)
 
 
 @app.post("/api/agents/local/retry")
@@ -3974,8 +3947,9 @@ async def agents_local_retry() -> JSONResponse:
     app: it drops the cached load state and re-runs the ladder's detection
     step only, which is seconds instead of a 2 GB download.
     """
-    local = engine.agents.local
-    inst = engine.agents.installer
+    return JSONResponse({"ok": False, "error": "app/agents.py removed in Step 3", "install": {"state": "removed"}}, status_code=410)
+    local = None  # unreachable legacy block removed in Step 3
+    inst = None
 
     # PART-3 (2026-12): the whole probe runs OFF the event loop.
     # `inst.status()` → `_endpoint_status(force=True)` sweeps the
@@ -4020,7 +3994,7 @@ async def agents_local_retry() -> JSONResponse:
 async def agents_test(slot: str) -> JSONResponse:
     if slot not in ("gemini", "backup1", "backup2", "backup3", "local"):
         return JSONResponse({"ok": False, "error": "unknown slot"}, status_code=400)
-    res = await engine.agents.test(slot)
+    res = {"ok": False, "error": "app/agents.py removed in Step 3"}
     return JSONResponse({"ok": True, "slot": slot, "result": res})
 
 

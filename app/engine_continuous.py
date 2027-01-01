@@ -193,7 +193,7 @@ def _record_learning(self, symbol: str, res_pack: dict[str, dict],
         record["news_impact"] = round(res.get("news_value") or 0.0, 5)
         record["agent_signals"] = {
             "gemini": (res.get("agent") or {}),
-            "local": self.agents.status().get("local", {}).get("last") or {},
+            "local": {},
         }
         w = self.cci.get_weights(symbol, tf)
         # namespaced by asset: the flat key was overwritten by each
@@ -257,13 +257,8 @@ def learn_from_prediction_lock(self, lock: dict) -> None:
                            400).append(round(min(1.0, conf) * 20) / 20.0)
             self.hist.ring(self.hist.tf_key(symbol, tf, "calib_h"),
                            400).append(1.0 if outcome == "won" else 0.0)
-        # thought record + agent scorecard
+        # thought record (app/agents.py removed in Step 3 cleanup)
         self._grade_thought_by_lock(lock)
-        ai = ev.get("ai") or {}
-        if (ai.get("direction") not in (None, 0)
-                and ai.get("source") not in (None, "", "none")):
-            self.agents.record_outcome(
-                int(ai.get("direction") or 0) == move_sign)
         # EVERY settled trade fans out to the outcome log, the live
         # neural network and the per-trade brain mutator (Part 1.2/3/4)
         self.note_settlement(
