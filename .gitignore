@@ -56,3 +56,12 @@ data/market_store/
 data/connectome/
 data/paper_book.db*
 data/reports/
+
+# Evicted legacy dumps & compiled native binary (Step 4)
+backtest/audit/results/
+backtest/results/*
+!backtest/results/hold_wr.json
+!backtest/results/mandate_configs.json
+!backtest/results/wr_rereg_5m.json
+!backtest/results/tier_calibration_seed.json
+p11_fast_core/_native.so
