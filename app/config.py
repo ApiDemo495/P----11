@@ -426,17 +426,40 @@ NEWS_RELIABILITY_MID = 0.7         # SILVER: CoinTelegraph, The Block, Decrypt, 
 NEWS_RELIABILITY_LOW = 0.4         # BRONZE: blogs, opinion, social media
 NEWS_TOP_SOURCES = {
     "reuters", "bloomberg", "coindesk", "wsj", "ft", "financial times",
-    "cnbc", "sec", "sec.gov", "federal reserve", "federalreserve.gov",
+    "cnbc", "cnbc_economy", "marketwatch", "sec", "sec_press", "sec.gov",
+    "federal reserve", "fedpress", "federalreserve.gov",
     "treasury.gov", "doj", "cftc", "ap news", "associated press",
     "forex factory", "faireconomy",
 }
 NEWS_MID_SOURCES = {
     "cointelegraph", "theblock", "the block", "coingeek", "decrypt",
     "cryptoslate", "blockworks", "messari", "glassnode", "cryptoquant",
-    "dlnews", "dl news", "coingape", "bitcoin magazine",
+    "dlnews", "dl news", "bitcoin magazine", "bitcoinmag",
+    "investing_crypto", "investing_commodities", "yahoo_gold", "yahoo_btc",
 }
+# Single source of truth for real public keyless RSS/Atom feeds.
+# tuple: (display_name, url, cooldown_seconds)
+NEWS_RSS_FEEDS: tuple[tuple[str, str, int], ...] = (
+    ("FedPress",              "https://www.federalreserve.gov/feeds/press_monetary.xml",                              90),
+    ("SEC_Press",             "https://www.sec.gov/news/pressreleases.rss",                                           90),
+    ("CNBC_Economy",          "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258",  60),
+    ("MarketWatch",           "https://feeds.content.dowjones.io/public/rss/mw_topstories",                           60),
+    ("TheBlock",              "https://www.theblock.co/rss.xml",                                                      45),
+    ("Blockworks",            "https://blockworks.co/feed",                                                           45),
+    ("CoinTelegraph",         "https://cointelegraph.com/rss",                                                        45),
+    ("Decrypt",               "https://decrypt.co/feed",                                                              45),
+    ("DLNews",                "https://www.dlnews.com/arc/outboundfeeds/rss/",                                        60),
+    ("BitcoinMag",            "https://bitcoinmagazine.com/.rss/full/",                                               60),
+    ("Yahoo_BTC",             "https://feeds.finance.yahoo.com/rss/2.0/headline?s=BTC-USD&region=US&lang=en-US",      60),
+    ("Yahoo_Gold",            "https://feeds.finance.yahoo.com/rss/2.0/headline?s=GC=F&region=US&lang=en-US",         60),
+    ("Investing_Crypto",      "https://www.investing.com/rss/news_301.rss",                                           60),
+    ("Investing_Commodities", "https://www.investing.com/rss/news_11.rss",                                            60),
+    ("BeInCrypto",            "https://beincrypto.com/feed/",                                                         60),
+    ("CoinDesk",              "https://www.coindesk.com/arc/outboundfeeds/rss/",                                     180),
+)
+NEWS_LIVE_CYCLE_SECONDS = 5        # rotating poll/refresh cadence (respects per-feed cooldowns & ETag/304)
 NEWS_API_URL = "https://newsapi.org/v2/everything"
-NEWS_API_KEY = ""                  # optional live key -> falls back to simulator
-NEWS_POLL_SECONDS = 60             # live poll cadence
+NEWS_API_KEY = ""                  # optional live key -> falls back to RSS feeds
+NEWS_POLL_SECONDS = 60             # NewsAPI poll cadence when key configured
 NEWS_QUERY = "bitcoin OR ethereum OR crypto"
 PHYSICS_STATE_FILE = "data/physics_weights.json"

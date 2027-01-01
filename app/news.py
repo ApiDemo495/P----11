@@ -33,11 +33,13 @@ from .config import (
     NEWS_API_URL,
     NEWS_CATEGORIES,
     NEWS_FRESHNESS_RATE,
+    NEWS_LIVE_CYCLE_SECONDS,
     NEWS_MID_SOURCES,
     NEWS_QUERY,
     NEWS_RELIABILITY_LOW,
     NEWS_RELIABILITY_MID,
     NEWS_RELIABILITY_TOP,
+    NEWS_RSS_FEEDS,
     NEWS_TOP_SOURCES,
     SYMBOL_ORDER,
     TIMEFRAMES,
@@ -325,6 +327,10 @@ _PHRASE_BULL = (
     ("lifts withdrawal", 0.65), ("restores withdrawals", 0.7),
     ("resumes bitcoin purchases", 0.65),
     ("liquidity rescue", 0.6),
+    ("gold rises", 0.6), ("gold climbs", 0.6), ("gold jumps", 0.7), ("gold surges", 0.8),
+    ("safe-haven demand", 0.55), ("bullion rally", 0.7), ("sec approves", 0.85),
+    ("bill passes", 0.65), ("senate passes", 0.65), ("hits new high", 0.75),
+    ("tops $", 0.55), ("crosses $", 0.5), ("surges past", 0.7), ("institutional buy", 0.7),
 )
 _PHRASE_BEAR = (
     ("pauses bitcoin purchases", -0.65), ("pause bitcoin purchases", -0.65),
@@ -333,11 +339,18 @@ _PHRASE_BEAR = (
     ("halts purchases", -0.6), ("suspends purchases", -0.6),
     ("mt. gox", -0.65), ("mt gox", -0.65),
     ("unwind", -0.65), ("unwinds", -0.65), ("unwinding", -0.65),
-    ("cuba strike", -0.75), ("retaliatory strike", -0.75),
+    ("cuba strike", -0.75), ("retaliatory strike", -0.75), ("iran strike", -0.75), ("oil surges", -0.55), ("oil jumps", -0.5), ("resuming iran", -0.7),
     ("fines ", -0.6), ("fined ", -0.6), ("hits with fine", -0.65),
     ("compliance violations", -0.5),
     ("coinbase exploit", -0.85), ("m exploit", -0.85),
     ("surrenders part of", -0.8), ("surrenders ", -0.7), ("gives back", -0.7),
+    ("gold falls", -0.6), ("gold drops", -0.6), ("gold slides", -0.65),
+    ("sec sues", -0.85), ("sec charges", -0.8), ("sec rejects", -0.8),
+    ("billions wiped", -0.8), ("massive liquidation", -0.75), ("tumbles below", -0.7),
+    ("falls below", -0.6), ("slides below", -0.6), ("slips below", -0.55),
+    ("outflows hit", -0.7), ("record outflow", -0.8), ("etf outflow", -0.75), ("etf outflows", -0.75),
+    ("rate hike", -0.7), ("hawkish", -0.65), ("tariff threat", -0.65), ("emergency halt", -0.9),
+    ("drain", -0.7), ("drained", -0.75), ("rug pull", -0.9), ("subpoena", -0.7),
     ("erases gains", -0.8), ("erases rally", -0.8), ("pares gains", -0.6),
     ("pares early surge", -0.75), ("pares surge", -0.7), ("rally fades", -0.7),
     ("profit turns into loss", -0.9),
@@ -537,6 +550,44 @@ class NewsSystem:
         self.stats_bugs: list[dict] = []      # symbol -> accel (SMD)
         self._niv_hist: dict[str, list] = {}        # symbol -> [(ts, niv)]
         self.last_eval: dict[str, dict] = {}        # symbol -> evaluate()
+        # Multi-feed 5s live RSS rotation state
+        self._rss_cursor: int = 0
+        self._rss_last_try: dict[str, float] = {}
+        self._rss_urls_seen: dict[str, dict] = {}
+        self._rss_thread_started: bool = False
+        self._rss_stop = False
+        self.last_cycle_ts: float = 0.0
+        self.filtered_low_impact: int = 0
+        self.dupes_merged: int = 0
+
+    _LOW_IMPACT_PATTERNS = (
+        "price prediction", "could hit $", "could reach $", "top 3 ", "top 5 ", "top 10 ",
+        "3 coins to", "5 coins to", "altcoins to watch", "meme coin to", "memecoin to",
+        "here's why", "how to buy", "best crypto wallet", "sponsored", "press release",
+        "giveaway", "airdrop guide", "quiz:", "horoscope", "daily recap", "morning briefing",
+        "weekly wrap", "weekend read", "podcast:", "video:", "watch live", "what $100 invested", "if you had invested", "what $1,000 invested", "would be worth",
+    )
+
+    @staticmethod
+    def _norm_url(raw_url: str) -> str:
+        from urllib.parse import urlsplit, urlunsplit
+        u = str(raw_url or "").strip()
+        if not u:
+            return ""
+        try:
+            sp = urlsplit(u)
+            return urlunsplit((sp.scheme.lower(), sp.netloc.lower(), sp.path.rstrip("/"), "", ""))
+        except Exception:
+            return u.split("?")[0].rstrip("/").lower()
+
+    @classmethod
+    def _is_low_impact_fluff(cls, headline: str, category: str) -> bool:
+        low = (headline or "").lower()
+        if any(pat in low for pat in cls._LOW_IMPACT_PATTERNS):
+            return True
+        if len(low.split()) < 4:
+            return True
+        return False
 
     # -- lifecycle ----------------------------------------------------------
     def initialize(self) -> None:
@@ -545,101 +596,189 @@ class NewsSystem:
             self._seed()
             self.source = "seed"
         self.refresh()
-        if not any(not it.get("synthetic") for it in self.items):
-            self.fetch_rss_feeds()
+        is_pytest = bool(_os.environ.get("PYTEST_CURRENT_TEST"))
+        no_live_rss = _os.environ.get("P11_NO_LIVE_RSS", "").strip().lower() in ("1", "true", "yes")
+        if not is_pytest and not no_live_rss:
+            if not any(not it.get("synthetic") for it in self.items):
+                self.poll_rss_step(max_feeds=6, force=True, timeout=5.0)
+            self.start_live_rss_loop()
 
-    def fetch_rss_feeds(self, timeout: float = 8.0, opener=None) -> dict:
-        """Fetch real public keyless crypto RSS/Atom feeds (zero fake data)."""
-        import xml.etree.ElementTree as ET
+    def start_live_rss_loop(self) -> None:
+        """Background daemon cycling NEWS_RSS_FEEDS every NEWS_LIVE_CYCLE_SECONDS (5s)."""
+        if self._rss_thread_started:
+            return
+        if _os.environ.get("PYTEST_CURRENT_TEST") or _os.environ.get("P11_NO_LIVE_RSS", "").strip() in ("1", "true"):
+            return
+        import threading
+        self._rss_thread_started = True
+        self._rss_stop = False
+
+        def _loop() -> None:
+            while not self._rss_stop:
+                try:
+                    self.poll_rss_step(max_feeds=3, force=False, timeout=5.0)
+                except Exception:
+                    pass
+                time.sleep(max(3.0, float(NEWS_LIVE_CYCLE_SECONDS)))
+
+        t = threading.Thread(target=_loop, name="p11-rss-5s", daemon=True)
+        t.start()
+
+    def _fetch_one_rss(self, name: str, url: str, timeout: float = 6.0, opener=None) -> tuple[int, int, str | None]:
+        """Fetch and ingest a single RSS/Atom feed with ETag/If-Modified-Since conditional GET."""
+        import html as _html
+        import urllib.error
         import urllib.request
-        feeds = (
-            ("CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/"),
-            ("CoinTelegraph", "https://cointelegraph.com/rss"),
-            ("Decrypt", "https://decrypt.co/feed"),
-            ("CryptoSlate", "https://cryptoslate.com/feed/"),
-            ("BitcoinMag", "https://bitcoinmagazine.com/.rss/full/"),
-        )
-        added = 0
-        errors = 0
-        for name, url in feeds:
-            st = self.source_stats.setdefault(
-                name, {"ok": 0, "dupes": 0, "errors": 0, "last_ok": 0.0})
-            try:
-                if opener is not None:
-                    raw = opener(url, timeout)
-                else:
-                    req = urllib.request.Request(
-                        url, headers={"User-Agent": "P11-Trader/1.0 (+rss)"})
+        import xml.etree.ElementTree as ET
+        from email.utils import parsedate_to_datetime as _parse_rfc822
+
+        st = self.source_stats.setdefault(
+            name, {"ok": 0, "dupes": 0, "errors": 0, "last_ok": 0.0, "tier": source_tier(name), "tier_label": TIER_LABEL.get(source_tier(name), "BRONZE")})
+        st["tier"] = source_tier(name)
+        st["tier_label"] = TIER_LABEL.get(st["tier"], "BRONZE")
+        now = time.time()
+        self._rss_last_try[name] = now
+        try:
+            if opener is not None:
+                raw = opener(url, timeout)
+            else:
+                headers = {"User-Agent": "Mozilla/5.0 (compatible; P11-Trader/2.0; +rss)"}
+                etag, last_mod = self._etag.get(url, ("", ""))
+                if etag:
+                    headers["If-None-Match"] = etag
+                if last_mod:
+                    headers["If-Modified-Since"] = last_mod
+                req = urllib.request.Request(url, headers=headers)
+                try:
                     with urllib.request.urlopen(req, timeout=timeout) as r:
                         raw = r.read()
-                root = ET.fromstring(raw)
-                items = root.findall(".//item") or root.findall(".//{http://www.w3.org/2005/Atom}entry")
-                now = time.time()
-                got_src = 0
-                for el in items[:25]:
-                    import html as _html
-                    from email.utils import parsedate_to_datetime as _parse_rfc822
+                        ne = r.headers.get("ETag") or ""
+                        nl = r.headers.get("Last-Modified") or ""
+                        if ne or nl:
+                            self._etag[url] = (ne, nl)
+                except urllib.error.HTTPError as he:
+                    if he.code == 304:
+                        st["last_ok"] = now
+                        st["not_modified"] = int(st.get("not_modified") or 0) + 1
+                        return 0, 0, None
+                    raise
+            root = ET.fromstring(raw)
+            items = root.findall(".//item") or root.findall(".//{http://www.w3.org/2005/Atom}entry")
+            got_src = 0
+            rel_src = source_reliability(name)
+            for el in items[:25]:
+                title_el = (el.find("title")
+                            if el.find("title") is not None
+                            else el.find("{http://www.w3.org/2005/Atom}title"))
+                headline = _html.unescape(
+                    (title_el.text or "").strip() if title_el is not None else ""
+                )
+                if not headline:
+                    continue
+                link_el = el.find("link")
+                if link_el is None:
+                    link_el = el.find("{http://www.w3.org/2005/Atom}link")
+                link_url = ""
+                if link_el is not None:
+                    link_url = (link_el.get("href") or link_el.text or "").strip()
+                pub_el = None
+                for tag in (
+                    "pubDate",
+                    "{http://www.w3.org/2005/Atom}published",
+                    "{http://www.w3.org/2005/Atom}updated",
+                    "{http://purl.org/dc/elements/1.1/}date",
+                ):
+                    cand = el.find(tag)
+                    if cand is not None and (cand.text or "").strip():
+                        pub_el = cand
+                        break
+                pub_ts = None
+                if pub_el is not None and pub_el.text:
+                    raw_dt = pub_el.text.strip()
+                    try:
+                        pub_ts = _parse_rfc822(raw_dt).timestamp()
+                    except Exception:
+                        pub_ts = _parse_ts(raw_dt)
+                pub_missing = pub_ts is None or pub_ts <= 0
+                ts_use = now if pub_missing else min(now, float(pub_ts))
+                cat = classify_category(headline)
+                sent = sentiment_score(headline)
+                syms = [s for s in SYMBOL_ORDER if relevance(s, headline) > 0.0]
+                if self._append({
+                    "headline": headline,
+                    "url": link_url,
+                    "category": cat,
+                    "sentiment": sent,
+                    "reliability": rel_src,
+                    "source": name,
+                    "symbols": syms,
+                    "ts": ts_use,
+                    "pub_time_missing": pub_missing,
+                    "synthetic": False,
+                }):
+                    got_src += 1
+            st["ok"] = int(st.get("ok") or 0) + got_src
+            st["last_ok"] = now
+            st["backoff_level"] = 0
+            st.pop("cooldown_until", None)
+            st.pop("last_error", None)
+            return got_src, 0, None
+        except Exception as exc:  # noqa: BLE001
+            st["errors"] = int(st.get("errors") or 0) + 1
+            msg = f"{type(exc).__name__}: {str(exc)[:80]}"
+            st["last_error"] = msg
+            if "429" in msg or "403" in msg:
+                st["dropped_429"] = int(st.get("dropped_429") or 0) + 1
+                lvl = min(5, int(st.get("backoff_level") or 0) + 1)
+                st["backoff_level"] = lvl
+                st["cooldown_until"] = now + (180.0 * lvl)
+            return 0, 1, msg
 
-                    title_el = (el.find("title")
-                                if el.find("title") is not None
-                                else el.find("{http://www.w3.org/2005/Atom}title"))
-                    headline = _html.unescape(
-                        (title_el.text or "").strip() if title_el is not None else ""
-                    )
-                    if not headline:
-                        continue
-                    # Parse real publication timestamp (never reset decay to poll time!)
-                    pub_el = None
-                    for tag in (
-                        "pubDate",
-                        "{http://www.w3.org/2005/Atom}published",
-                        "{http://www.w3.org/2005/Atom}updated",
-                        "{http://purl.org/dc/elements/1.1/}date",
-                    ):
-                        cand = el.find(tag)
-                        if cand is not None and (cand.text or "").strip():
-                            pub_el = cand
-                            break
-                    pub_ts = None
-                    if pub_el is not None and pub_el.text:
-                        raw_dt = pub_el.text.strip()
-                        try:
-                            dt_obj = _parse_rfc822(raw_dt)
-                            pub_ts = dt_obj.timestamp()
-                        except Exception:
-                            pub_ts = _parse_ts(raw_dt)
-                    pub_missing = pub_ts is None or pub_ts <= 0
-                    ts_use = now if pub_missing else min(now, float(pub_ts))
-                    cat = classify_category(headline)
-                    sent = sentiment_score(headline)
-                    syms = [s for s in SYMBOL_ORDER if relevance(s, headline) > 0.0]
-                    if self._append({
-                        "headline": headline,
-                        "category": cat,
-                        "sentiment": sent,
-                        "reliability": NEWS_RELIABILITY_MID,
-                        "source": name,
-                        "symbols": syms,
-                        "ts": ts_use,
-                        "pub_time_missing": pub_missing,
-                        "synthetic": False,
-                    }):
-                        got_src += 1
-                        added += 1
-                st["ok"] = int(st.get("ok") or 0) + got_src
-                st["last_ok"] = now
-            except Exception as exc:                   # noqa: BLE001
-                st["errors"] = int(st.get("errors") or 0) + 1
-                msg = f"{type(exc).__name__}: {str(exc)[:80]}"
-                st["last_error"] = msg
-                if "429" in msg:
-                    st["dropped_429"] = int(st.get("dropped_429") or 0) + 1
-                    st["cooldown_until"] = time.time() + 300.0
-                    st["backoff_level"] = min(5, int(st.get("backoff_level") or 0) + 1)
-                errors += 1
+    def poll_rss_step(self, max_feeds: int = 3, *, force: bool = False, timeout: float = 5.0, opener=None) -> dict:
+        """Rotate through NEWS_RSS_FEEDS respecting per-feed cooldowns & 429 backoff."""
+        now = time.time()
+        self.last_cycle_ts = now
+        feeds = list(NEWS_RSS_FEEDS)
+        n = len(feeds)
+        added = 0
+        errors = 0
+        polled: list[str] = []
+        tried = 0
+        while tried < n and len(polled) < max_feeds:
+            name, url, cd = feeds[self._rss_cursor % n]
+            self._rss_cursor = (self._rss_cursor + 1) % n
+            tried += 1
+            st = self.source_stats.get(name) or {}
+            if not force:
+                if float(st.get("cooldown_until") or 0.0) > now:
+                    continue
+                if (now - float(self._rss_last_try.get(name) or 0.0)) < float(cd):
+                    continue
+            a, e, _ = self._fetch_one_rss(name, url, timeout=timeout, opener=opener)
+            added += a
+            errors += e
+            polled.append(name)
         if added > 0 and self.source in ("offline", "seed", "sim"):
             self.source = "rss"
-        return {"ok": added > 0, "added": added, "errors": errors, "source": self.source}
+        self.items = [it for it in self.items if (now - float(it.get("ts") or now)) / 60.0 < NEWS_AGGREGATE_WINDOW]
+        return {"ok": len(polled) > 0, "polled": polled, "added": added, "errors": errors, "source": self.source}
+
+    def fetch_rss_feeds(self, timeout: float = 8.0, opener=None) -> dict:
+        """Fetch all configured keyless crypto/macro/gold RSS/Atom feeds (zero fake data)."""
+        now = time.time()
+        self.last_cycle_ts = now
+        added = 0
+        errors = 0
+        for name, url, _cd in NEWS_RSS_FEEDS:
+            st = self.source_stats.get(name) or {}
+            if opener is None and float(st.get("cooldown_until") or 0.0) > now:
+                continue
+            a, e, _ = self._fetch_one_rss(name, url, timeout=timeout, opener=opener)
+            added += a
+            errors += e
+        if added > 0 and self.source in ("offline", "seed", "sim"):
+            self.source = "rss"
+        return {"ok": added > 0, "added": added, "errors": errors, "feeds_total": len(NEWS_RSS_FEEDS), "source": self.source}
 
     def brain_shock_inputs(self, symbol: str) -> tuple[float, float]:
         """Return (dopamine_surprise, octopamine_stress) from live non-synthetic news."""
@@ -682,15 +821,29 @@ class NewsSystem:
     @staticmethod
     def _title_tokens(headline: str) -> frozenset[str]:
         import re as _re
-        alias = {"btc": "bitcoin", "eth": "ethereum", "ether": "ethereum", "sol": "solana", "microstrategy": "strategy"}
-        stop = {"the", "a", "an", "of", "to", "in", "on", "for", "and", "or", "is", "are", "as", "by", "at", "with", "after", "amid", "says", "over"}
+        alias = {
+            "btc": "bitcoin", "eth": "ethereum", "ether": "ethereum",
+            "sol": "solana", "microstrategy": "strategy", "xau": "gold",
+            "bullion": "gold", "fomc": "fed", "federal": "fed",
+        }
+        stop = {
+            "the", "a", "an", "of", "to", "in", "on", "for", "and", "or",
+            "is", "are", "as", "by", "at", "with", "after", "amid", "says",
+            "over", "from", "into", "about", "that", "this", "will", "new",
+        }
         return frozenset(alias.get(w, w) for w in _re.findall(r"[a-z0-9]+", (headline or "").lower()) if len(w) > 2 and w not in stop)
 
-    def _is_fuzzy_dupe(self, headline: str, now: float, window_s: float = 21600.0) -> bool:
+    def _find_fuzzy_match(self, headline: str, url: str, now: float, window_s: float = 86400.0) -> dict | None:
+        """Find existing story covering the same event (URL or token overlap)."""
+        nurl = self._norm_url(url)
+        if nurl and nurl in self._rss_urls_seen:
+            cand = self._rss_urls_seen[nurl]
+            if now - float(cand.get("ts") or 0.0) <= window_s:
+                return cand
         toks = self._title_tokens(headline)
         if len(toks) < 3:
-            return False
-        for prev in reversed(self.items[-80:]):
+            return None
+        for prev in reversed(self.items[-180:]):
             if now - float(prev.get("ts") or 0.0) > window_s:
                 continue
             ptoks = self._title_tokens(str(prev.get("headline") or ""))
@@ -699,20 +852,21 @@ class NewsSystem:
             inter = len(toks & ptoks)
             union = len(toks | ptoks)
             overlap = inter / min(len(toks), len(ptoks))
-            if (union > 0 and (inter / union) >= 0.58) or (inter >= 4 and overlap >= 0.72):
-                return True
-        return False
+            if (union > 0 and (inter / union) >= 0.54) or (inter >= 4 and overlap >= 0.70):
+                return prev
+        return None
+
+    def _is_fuzzy_dupe(self, headline: str, now: float, window_s: float = 21600.0) -> bool:
+        return self._find_fuzzy_match(headline, "", now, window_s=window_s) is not None
 
     def _append(self, item: dict[str, Any]) -> bool:
-        """False when the fingerprint or fuzzy title was already seen (dedupe)."""
+        """False when irrelevant, low-impact fluff, or duplicate (cross-source dupes corroborate!)."""
         now = time.time()
-        # The sim generator labels its own output (`_sim_tick`); ingestion of
-        # real wire items must NOT be relabelled here — the relevance gate
-        # below counts non-synthetic drops and tests/sources rely on it.
         enrich_item(item)
-        # docs11 §4.1 / error N-5: an item irrelevant to EVERY asset is
-        # dropped at ingest and COUNTED with examples — never hidden.
-        # Synthetic/seed packs are the labelled offline layer (excepted).
+        if "reliability" not in item or item.get("reliability") is None:
+            item["reliability"] = source_reliability(str(item.get("source") or ""))
+        item.setdefault("corroboration_count", 1)
+        item.setdefault("corroborated_by", [str(item.get("source") or "?")])
         rb = item.get("relevance_by_asset") or {}
         if not item.get("synthetic") and all(v == 0.0 for v in rb.values()):
             self.filtered += 1
@@ -724,34 +878,51 @@ class NewsSystem:
                                                "errors": 0, "last_ok": 0.0})
             st["filtered"] = st.get("filtered", 0) + 1
             return False
+        if not item.get("synthetic") and self._is_low_impact_fluff(
+            str(item.get("headline") or ""), str(item.get("category") or "")
+        ):
+            self.filtered_low_impact += 1
+            self.filtered += 1
+            st = self.source_stats.setdefault(item.get("source", "?"),
+                                              {"ok": 0, "dupes": 0,
+                                               "errors": 0, "last_ok": 0.0})
+            st["filtered"] = st.get("filtered", 0) + 1
+            return False
         fp = self._fingerprint(str(item.get("headline") or ""))
         first = self._fingerprints.get(fp)
         is_exact_dupe = first is not None and now - first < 600.0
-        # Near-duplicate rephrased titles collapse over 6h, while exact
-        # repeats obey the 600s window pinned by test_acc2_dedupe_600s.
-        is_fuzzy = (first is None) and (not item.get("synthetic")) and self._is_fuzzy_dupe(str(item.get("headline") or ""), now)
-        if is_exact_dupe or is_fuzzy:
-            # heartbeat: counted as a duplicate drop, not hidden
+        if is_exact_dupe:
             st = self.source_stats.setdefault(item.get("source", "?"),
-                                              {"ok": 0, "dupes": 0, "errors": 0,
-                                               "last_ok": 0.0})
+                                              {"ok": 0, "dupes": 0,
+                                               "errors": 0, "last_ok": 0.0})
             st["dupes"] += 1
             return False
-        # Near-duplicate detection across syndicated wires (token Jaccard >= 0.72)
-        import re as _re
-        _toks = frozenset(w for w in _re.findall(r"[a-z0-9]+", str(item.get("headline") or "").lower()) if len(w) > 2)
-        if len(_toks) >= 4:
-            for _prev in self.items[-40:]:
-                if self._fingerprint(str(_prev.get("headline") or "")) == fp:
-                    continue
-                if now - float(_prev.get("ts") or 0.0) > 600.0:
-                    continue
-                _ptoks = frozenset(w for w in _re.findall(r"[a-z0-9]+", str(_prev.get("headline") or "").lower()) if len(w) > 2)
-                if len(_ptoks) >= 4 and (len(_toks & _ptoks) / max(1, len(_toks | _ptoks))) >= 0.72:
-                    st = self.source_stats.setdefault(item.get("source", "?"), {"ok": 0, "dupes": 0, "errors": 0, "last_ok": 0.0})
-                    st["dupes"] += 1
-                    return False
+        if (first is None) and (not item.get("synthetic")):
+            match = self._find_fuzzy_match(str(item.get("headline") or ""), str(item.get("url") or ""), now)
+            if match is not None:
+                src = str(item.get("source") or "?")
+                cby = list(match.get("corroborated_by") or [str(match.get("source") or "?")])
+                if src not in cby:
+                    cby.append(src)
+                    match["corroborated_by"] = cby
+                    match["corroboration_count"] = len(cby)
+                    match["reliability"] = min(1.0, round(float(match.get("reliability") or 0.4) + 0.15, 2))
+                    if len(cby) >= 3 and int(match.get("tier") or 3) > 1:
+                        match["tier"] = 1
+                        match["tier_label"] = "GOLD"
+                    elif len(cby) >= 2 and int(match.get("tier") or 3) > 2:
+                        match["tier"] = 2
+                        match["tier_label"] = "SILVER"
+                self.dupes_merged += 1
+                st = self.source_stats.setdefault(src, {"ok": 0, "dupes": 0, "errors": 0, "last_ok": 0.0})
+                st["dupes"] += 1
+                return False
         self._fingerprints[fp] = now
+        nurl = self._norm_url(str(item.get("url") or ""))
+        if nurl:
+            self._rss_urls_seen[nurl] = item
+            if len(self._rss_urls_seen) > 1200:
+                self._rss_urls_seen.pop(next(iter(self._rss_urls_seen)), None)
         dur = NEWS_CATEGORIES[item["category"]]["duration"]
         item["duration"] = dur
         item["arrival_impact"] = impact_score(
@@ -1212,7 +1383,12 @@ class NewsSystem:
                 "duration": dur,
                 "age_min": round(age, 1),
                 "source": it["source"],
-                "reliability": it["reliability"],
+                "url": it.get("url") or "",
+                "tier": int(it.get("tier") or source_tier(str(it.get("source") or ""))),
+                "tier_label": str(it.get("tier_label") or TIER_LABEL.get(int(it.get("tier") or 3), "BRONZE")),
+                "corroboration_count": int(it.get("corroboration_count") or 1),
+                "corroborated_by": list(it.get("corroborated_by") or [str(it.get("source") or "?")]),
+                "reliability": round(float(it["reliability"]), 2),
                 "synthetic": bool(it.get("synthetic")),
             })
         # NIV with resting evidence (advice C-3): divide by (sum|w| + W0)
@@ -1270,6 +1446,12 @@ class NewsSystem:
                 / (sum(_TF_HORIZON_WEIGHT.get(tf, 1.0) for tf in TF_ORDER) or 1.0),
                 4),
             "resting_evidence": 0.5,
+            "source_count": len({str(it.get("source") or "") for it in live}),
+            "active_feeds": len(NEWS_RSS_FEEDS),
+            "dupes_merged": int(self.dupes_merged),
+            "filtered_low_impact": int(self.filtered_low_impact),
+            "cycle_interval_s": int(NEWS_LIVE_CYCLE_SECONDS),
+            "last_cycle_ts": round(float(self.last_cycle_ts or now), 3),
             # in-window zeros + ingest-gate drops (N-5): never hidden
             "relevance_dropped": dropped + self.filtered,
             "critical": self._critical_check(live, now),
@@ -1277,6 +1459,7 @@ class NewsSystem:
                                for kk, vv in v.items()}
                            for k, v in self.source_stats.items()},
             "items": rows,
+            "high_impact_items": sorted([r for r in rows if abs(float(r.get("impact") or 0.0)) > 0.005 or int(r.get("tier") or 3) == 1], key=lambda r: (-abs(float(r.get("impact") or 0.0)), int(r.get("tier") or 3)))[:30],
             "_opposing": {"bull": max(0.0, min(1.0, bull)),
                           "bear": max(0.0, min(1.0, -bear))},
             # live decayed NIV + 90 s ring (guide §5.2)
@@ -1624,6 +1807,12 @@ class NewsSystem:
             "source": self.source,
             "categories": len(NEWS_CATEGORIES),
             "filtered": self.filtered,
+            "filtered_low_impact": int(self.filtered_low_impact),
+            "dupes_merged": int(self.dupes_merged),
+            "active_feeds": len(NEWS_RSS_FEEDS),
+            "source_count": len({str(it.get("source") or "") for it in live if not it.get("synthetic")}),
+            "cycle_interval_s": int(NEWS_LIVE_CYCLE_SECONDS),
+            "last_cycle_ts": round(float(self.last_cycle_ts or 0.0), 3),
             "filtered_examples": self.filtered_examples,
             "niv": {sym: self.niv_live(sym) for sym in SYMBOL_ORDER},
             "coverage": self.coverage_string(),
