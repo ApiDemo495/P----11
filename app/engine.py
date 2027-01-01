@@ -3705,6 +3705,9 @@ class PredictionEngine:
             res = res_pack.get(tf)
             if not res:
                 continue
+            from . import mandate_cfg as _mcfg_g
+            _md_lock = (_mcfg_g.cfg(symbol) is not None and _mcfg_g.allows(symbol, tf))
+            fv = self._fw_last_vote.get((symbol, tf), 0.0)
             res["agent"] = {
                 "direction": g_dir, "confidence": round(gd, 4),
                 "weight": round(gw, 5), "source": "removed",
@@ -3713,7 +3716,7 @@ class PredictionEngine:
             votes = {
                 "pcv": 1 if res.get("pcv", 0.0) > 0 else (-1 if res.get("pcv", 0.0) < 0 else 0),
                 "agent": 0,
-                "brain": int(res.get("brain", {}).get("polarity", 0)),
+                "brain": (int(np.sign(fv)) if fv else int(res.get("brain", {}).get("polarity", 0))),
             }
             dc = self.cci.double_check(res["direction"], res["confidence"], votes)
             if dc["label"] == "mixed":
@@ -3732,7 +3735,10 @@ class PredictionEngine:
                     "after": round(float(dc["confidence"]), 4),
                     "why": str(dc.get("label") or ""),
                 })
-            self.prev_cci_dir[(symbol, tf)] = int(res.get("direction") or 0)
+            if dc["label"] == "overridden" and not _md_lock:
+                res["direction"] = dc["direction"]
+            if not _md_lock:
+                self.prev_cci_dir[(symbol, tf)] = int(res.get("direction") or 0)
             self.last_result[(symbol, tf)] = res
             disp = self.display_systems.get((symbol, tf))
             if disp is not None:
