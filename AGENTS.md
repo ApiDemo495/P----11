@@ -7,7 +7,7 @@
 - Keep `start.py` non-destructive: no auto `git pull`, no silent `git checkout --`, no editor extension installs unless explicitly enabled via env flag.
 
 ## Runtime Subsystems & PAXG Policy
-- Keep all UI tabs intact; skip runtime compute for zero-weighted subsystems by default (override via `P11_COMPUTE_ZERO_WEIGHT=1`) and gate FlyWire connectome restore/load/download/heal behind `P11_ENABLE_FLYWIRE=1`.
+- Keep all UI tabs intact in the DOM; skip runtime compute for zero-weighted subsystems by default (override via `P11_COMPUTE_ZERO_WEIGHT=1`) and use `flywire.flywire_enabled()` (ON automatically in live/Codespace runtime to restore/download the real FlyWire v783 connectome, OFF by default inside pytest or when `P11_ENABLE_FLYWIRE=0`).
 - `PAXG` is active and auto-routed strictly to `spot_generic` (long-only, no funding, `market='spot'`, `20 bp` RT taker / `15 bp` w/ BNB discount + slip) — never `binance_usdm` or `futures_um`.
 - Keep `PAXG` excluded from crypto-beta peer baskets (`pairs_vote`, `lead_lag_vote`), while preserving PAXG/gold/bullion/XAU news terms. Keep `PAXG_tsmom_30_60_LO` honestly badged `EXPERIMENTAL (PAPER-ONLY)` until fresh forward/OOS sample justifies promotion.
 

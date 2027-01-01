@@ -9,6 +9,7 @@
     }
   },
   "postStartCommand": "python3 start.py --detach",
+  "postAttachCommand": "python3 start.py --detach",
   "customizations": {
     "vscode": {
       "extensions": [

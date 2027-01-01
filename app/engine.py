@@ -927,7 +927,8 @@ class PredictionEngine:
         # brain.md B-11 / Audit A1: FlyWire connectome restore/load/download is
         # gated behind explicit opt-in (P11_ENABLE_FLYWIRE=1) so cold boot stays
         # fast and zero-weighted subsystems do not stall startup.
-        if os.environ.get("P11_ENABLE_FLYWIRE", "").strip().lower() in ("1", "true", "yes", "on"):
+        from .flywire import flywire_enabled as _fw_on
+        if _fw_on():
             try:
                 import asyncio as _aio
                 _aio.get_running_loop().create_task(
@@ -935,7 +936,7 @@ class PredictionEngine:
             except Exception:
                 log.exception("flywire ensure failed")
         else:
-            log.info("flywire disabled by default (set P11_ENABLE_FLYWIRE=1 to load/download)")
+            log.info("flywire disabled (pytest default or P11_ENABLE_FLYWIRE=0)")
         # Section 10: learned weights/brain state resume from the JSON file
         self.learning.load_state(engine=self, brains=self.brains)
         try:
@@ -1291,7 +1292,8 @@ class PredictionEngine:
         # 5) brains + emotions — skip heavy runtime compute when live share is 0.0
         _eff_sh = damp_shares(self.learning.subsystem_shares)
         _force_zw = os.environ.get("P11_COMPUTE_ZERO_WEIGHT", "").strip().lower() in ("1", "true", "yes", "on")
-        _run_brain = _force_zw or float(_eff_sh.get("brain", 0.0) or 0.0) > 0.0
+        _fw_ready = getattr(getattr(self.brains, "fw", None), "state", "") == "ready"
+        _run_brain = _force_zw or _fw_ready or float(_eff_sh.get("brain", 0.0) or 0.0) > 0.0
         _run_emo = _force_zw or float(_eff_sh.get("emotion", 0.0) or 0.0) > 0.0
         _run_phys = _force_zw or float(_eff_sh.get("physics", 0.0) or 0.0) > 0.0
         _run_hf = _force_zw or float(_eff_sh.get("hf", 0.0) or 0.0) > 0.0
@@ -8183,10 +8185,11 @@ class PredictionEngine:
         Returns a small report so /api/health can show what was done.
         """
         out: dict[str, Any] = {"at": time.time()}
-        if os.environ.get("P11_ENABLE_FLYWIRE", "").strip().lower() not in ("1", "true", "yes", "on"):
+        from .flywire import flywire_enabled as _fw_on
+        if not _fw_on():
             fw_opt = getattr(getattr(self, "brains", None), "fw", None)
             out["brain_state"] = getattr(fw_opt, "state", "absent") if fw_opt is not None else "absent"
-            out["action"] = "flywire-disabled-opt-in"
+            out["action"] = "flywire-disabled"
             return out
         fw = getattr(getattr(self, "brains", None), "fw", None)
         if fw is not None:

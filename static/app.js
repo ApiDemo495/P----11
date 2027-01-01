@@ -3,8 +3,9 @@
    One snapshot contract, one tick stream, nine views.
    ═══════════════════════════════════════════════════════════════ */
 
-import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r75";
-import { loadQuantDesk } from "./quant_desk.js?v=r75";
+import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r76";
+import { loadQuantDesk } from "./quant_desk.js?v=r76";
+import { loadQuantumFieldView } from "./quantum_field_ui.js?v=r76";
 
 const TF = ["tf1", "tf2", "tf3", "tf4", "tf5"];
 const TF_META = {
@@ -2527,6 +2528,7 @@ function refreshActiveView(force) {
   if (!force && Date.now() - (S.lastViewFetch || 0) < 30000) return;
   S.lastViewFetch = Date.now();
   if (S.view === "formulas") { ensureExplainPanel("formulas"); loadFormulas(); loadExplain("formulas"); }
+  else if (S.view === "field") { loadQuantumFieldView(S.symbol); }
   else if (S.view === "emotion") { ensureExplainPanel("emotion"); loadEmotion(); loadExplain("emotion"); }
   else if (S.view === "physics") { ensureExplainPanel("physics"); loadPhysics(); loadExplain("physics"); }
   else if (S.view === "hedge") { loadHedgeFund(); }
@@ -5857,13 +5859,16 @@ async function loadBrains() {
     try {
       const w = await api(`/api/brain/wiring?symbol=${S.symbol}&tf=${S.focusTf}`);
       const pp = w.push_pull || {};
+      const fwReady = Boolean(s.flywire && s.flywire.ready) || (S.snap && S.snap.brain && S.snap.brain.state === "ready");
+      const chCls = fwReady ? (w.all_oriented ? "acc-up" : "acc-dn") : "dim";
+      const chSuffix = fwReady ? ((w.calibrated || []).length ? ` · calibrated ${w.calibrated.length}` : "") : " · connectome NOT loaded yet";
       $("#br-wiring").innerHTML = `<div class="kv-row">
-        <div class="kv"><span>channels oriented</span><b class="${w.all_oriented ? "acc-up" : "acc-dn"}">${(w.channels || []).length - (w.misoriented || 0)}/${(w.channels || []).length}${(w.calibrated || []).length ? ` · calibrated ${w.calibrated.length}` : ""}</b></div>
-        <div class="kv"><span>push-pull odd-sum (0 = perfect ✓)</span><b class="${pp.odd_ok ? "acc-up" : "acc-dn"}">${fmt(pp.odd_sum, 4)}${pp.odd_ok ? " ✓" : ""}</b></div>
-        <div class="kv"><span>DC offset removed</span><b>${fmt(pp.dc_offset, 4)}</b></div>
-        <div class="kv"><span>+1 probe reads</span><b>${pp.oriented ? "approach ✓" : "WRONG VALENCE ✗"}</b></div>
+        <div class="kv"><span>channels oriented</span><b class="${chCls}">${(w.channels || []).length - (w.misoriented || 0)}/${(w.channels || []).length}${chSuffix}</b></div>
+        <div class="kv"><span>push-pull odd-sum (0 = perfect ✓)</span><b class="${fwReady && pp.odd_ok ? "acc-up" : "dim"}">${fwReady ? fmt(pp.odd_sum, 4) + (pp.odd_ok ? " ✓" : "") : "pending brain load"}</b></div>
+        <div class="kv"><span>DC offset removed</span><b>${fwReady ? fmt(pp.dc_offset, 4) : "—"}</b></div>
+        <div class="kv"><span>+1 probe reads</span><b>${fwReady ? (pp.oriented ? "approach ✓" : "WRONG VALENCE ✗") : "offline"}</b></div>
       </div>
-      <div class="hint">${esc(pp.note || "")} · raw odd-sum ${fmt(pp.raw_odd_sum, 4)} · ${esc(w.rule || "")}</div>`;
+      <div class="hint">${esc(fwReady ? (pp.note || "") : "Waiting for real FlyWire v783 connectome (138,639 neurons) to load — static calibration table hidden until ready.")}${fwReady ? ` · raw odd-sum ${fmt(pp.raw_odd_sum, 4)} · ${esc(w.rule || "")}` : ""}</div>`;
     } catch (e) {
       console.warn("wiring:", e);
       // Phase-4 §1: a failed wiring probe must not leave "loading…" behind
@@ -8126,6 +8131,7 @@ setInterval(() => {
   // Formula Lab + dashboard ride the snapshot poll already.
   if (_tickN % 5 === 0) {
     if (S.view === "priceaction") schedRun("pa-live", loadPriceAction);
+    else if (S.view === "field") schedRun("field-live", () => loadQuantumFieldView(S.symbol));
     else if (S.view === "emotion") schedRun("emo-live", loadEmotion);
     else if (S.view === "physics") schedRun("phx-live", loadPhysics);
     else if (S.view === "hedge") schedRun("hf-live", loadHedgeFund);

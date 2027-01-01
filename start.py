@@ -538,6 +538,41 @@ def serve() -> int:
         threading.Thread(target=_deferred_backtest, daemon=True).start()
     py = ensure_env()
 
+    if (not os.environ.get("PYTEST_CURRENT_TEST")
+            and os.environ.get("P11_NO_AUTO_DOWNLOAD") != "1"):
+        def _auto_bootstrap_assets() -> None:
+            import glob
+            # 1) Real macro & liquidity DB (DefiLlama + FRED + CoinGecko)
+            macro_db = os.path.join(DATA, "market_store", "macro.db")
+            try:
+                need_macro = (not os.path.exists(macro_db)) or (
+                    time.time() - os.path.getmtime(macro_db) > 86400)
+                if need_macro and os.path.exists(os.path.join(ROOT, "scripts", "ingest_macro_data.py")):
+                    log("auto-download: refreshing data/market_store/macro.db …")
+                    _run([py, "scripts/ingest_macro_data.py"], 180, BOOTLOG)
+            except Exception as exc:
+                log(f"auto-download macro skipped ({exc})")
+            # 2) Real market data lake top-up if missing
+            lake_db = os.path.join(DATA, "market_store", "lake.db")
+            try:
+                if (not os.path.exists(lake_db) or os.path.getsize(lake_db) < 5_000_000) and os.path.exists(os.path.join(ROOT, "scripts", "ingest_massive_history.py")):
+                    log("auto-download: bootstrapping data/market_store/lake.db …")
+                    _run([py, "scripts/ingest_massive_history.py", "--profile", "standard", "--days", "65"], 900, BOOTLOG)
+            except Exception as exc:
+                log(f"auto-download lake skipped ({exc})")
+            # 3) Local LLM GGUF (only if models/ is empty and auto-agent not disabled)
+            try:
+                ggufs = glob.glob(os.path.join(ROOT, "models", "*.gguf"))
+                if (not ggufs
+                        and os.environ.get("PREDICT_NO_AUTO_AGENT") != "1"
+                        and os.path.exists(os.path.join(ROOT, "scripts", "download_models.py"))):
+                    log("auto-download: fetching local GGUF model …")
+                    _run([py, "scripts/download_models.py"], 900, BOOTLOG)
+            except Exception as exc:
+                log(f"auto-download LLM skipped ({exc})")
+        threading.Thread(target=_auto_bootstrap_assets, name="auto-bootstrap",
+                         daemon=True).start()
+
     if (os.environ.get("P11_AUTO_INSTALL_LOCAL_LLM") == "1"
             and os.environ.get("PREDICT_NO_AUTO_AGENT") != "1"):
         def _warm_local_llm() -> None:

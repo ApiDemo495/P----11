@@ -28,6 +28,7 @@ jobs:
           node --check static/app.js
           node --check static/orderflow_ui.js
           node --check static/quant_desk.js
+          node --check static/quantum_field_ui.js
           test "$(rg -c 'setInterval\(' static/app.js || grep -c 'setInterval(' static/app.js)" = "1"
       - name: Core fast pytest suite
         run: |

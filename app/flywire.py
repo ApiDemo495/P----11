@@ -41,6 +41,24 @@ from typing import Any
 import numpy as np
 
 BUILD_VERSION = 1
+
+
+def flywire_enabled() -> bool:
+    """Single source of truth for whether the real FlyWire v783 connectome loads.
+
+    - Explicit P11_ENABLE_FLYWIRE=0/false/no/off -> False
+    - Explicit P11_ENABLE_FLYWIRE=1/true/yes/on  -> True
+    - Default in live runtime / Codespaces       -> True (auto-restore / download)
+    - Default inside pytest                      -> False (fast isolated CI)
+    """
+    raw = os.environ.get("P11_ENABLE_FLYWIRE", "").strip().lower()
+    if raw in ("0", "false", "no", "off"):
+        return False
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    return not bool(os.environ.get("PYTEST_CURRENT_TEST"))
+
+
 CACHE_DIR = Path(
     os.environ.get("CONNECTOME_CACHE",
                    str(Path(__file__).resolve().parent.parent
@@ -1088,7 +1106,7 @@ class FlyWireBrain:
                              f" · retrying automatically"
                              + (f" (attempt {self.attempt})"
                                 if self.attempt else ""))}
-        if os.environ.get("P11_ENABLE_FLYWIRE", "").strip().lower() not in ("1", "true", "yes", "on"):
+        if not flywire_enabled():
             return {"kind": "disabled", "pct": 0.0,
                     "text": "brain disabled (opt-in)"}
         return {"kind": "absent",

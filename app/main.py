@@ -3121,6 +3121,16 @@ def sleeve_shield_endpoint(equity: float = 10.0) -> JSONResponse:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
+@app.get("/api/field/state")
+def quantum_field_endpoint(symbol: str = "BTC") -> JSONResponse:
+    """Unified Market State & Superposition Field (Emotion + Hedge + Quantum Superposition)."""
+    from . import quantum_field as _qf
+    try:
+        return JSONResponse(_qf.quantum_field_snapshot(symbol=symbol))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
 @app.get("/api/macro/status")
 def macro_status_endpoint() -> JSONResponse:
     """Real-world macro & crypto-liquidity snapshot from data/market_store/macro.db."""

@@ -543,3 +543,40 @@ def test_shield_low_mdd_sleeve(tmp_path):
     assert by_a["BTC"]["eligibility"] == "PAPER_ONLY"
     # Math honesty: every MDD in spectrum must be <= 0.0%
     assert all(sp["mdd_pct"] <= 0.0 for sp in snap["spectrum"])
+
+
+def test_quantum_field_and_flywire_default_policy(monkeypatch):
+    import math
+    from pathlib import Path
+    from app import flywire, quantum_field
+
+    # 1. FlyWire enabled policy: explicit off/on wins; pytest defaults False
+    monkeypatch.delenv("P11_ENABLE_FLYWIRE", raising=False)
+    assert flywire.flywire_enabled() is False  # inside pytest
+    monkeypatch.setenv("P11_ENABLE_FLYWIRE", "1")
+    assert flywire.flywire_enabled() is True
+    monkeypatch.setenv("P11_ENABLE_FLYWIRE", "0")
+    assert flywire.flywire_enabled() is False
+
+    # 2. Superposition probabilities sum to 1, entropy bounded, constructive collapse works
+    bull = quantum_field.compute_superposition_state(
+        trend_score=1.2, of_z=1.8, funding_z=0.3, ker72=0.50, macro_liq_score=0.6
+    )
+    assert math.isclose(bull["p_bull"] + bull["p_bear"] + bull["p_chop"], 1.0, abs_tol=1e-3)
+    assert 0.0 <= bull["entropy"] <= 1.0
+    assert bull["state"] == "COLLAPSED_BULL" and bull["side"] == 1
+    assert bull["interference_label"] == "CONSTRUCTIVE"
+
+    # Conflicting signals -> SUPERPOSED_WAIT (destructive interference)
+    chop = quantum_field.compute_superposition_state(
+        trend_score=1.0, of_z=-1.8, funding_z=2.2, ker72=0.18, macro_liq_score=-0.8
+    )
+    assert math.isclose(chop["p_bull"] + chop["p_bear"] + chop["p_chop"], 1.0, abs_tol=1e-3)
+    assert chop["state"] == "SUPERPOSED_WAIT" and chop["side"] == 0
+
+    # Legacy 3 bloated tabs stay hidden; new unified Φ field tab is visible
+    html = (Path(__file__).resolve().parents[1] / "static" / "index.html").read_text(encoding="utf-8")
+    assert 'data-view="field"' in html
+    assert 'data-view="emotion" hidden' in html
+    assert 'data-view="physics" hidden' in html
+    assert 'data-view="hedge" hidden' in html
