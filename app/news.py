@@ -838,13 +838,13 @@ class NewsSystem:
         nurl = self._norm_url(url)
         if nurl and nurl in self._rss_urls_seen:
             cand = self._rss_urls_seen[nurl]
-            if now - float(cand.get("ts") or 0.0) <= window_s:
+            if abs(now - float(cand.get("ts") or 0.0)) <= window_s:
                 return cand
         toks = self._title_tokens(headline)
         if len(toks) < 3:
             return None
         for prev in reversed(self.items[-180:]):
-            if now - float(prev.get("ts") or 0.0) > window_s:
+            if abs(now - float(prev.get("ts") or 0.0)) > window_s:
                 continue
             ptoks = self._title_tokens(str(prev.get("headline") or ""))
             if len(ptoks) < 3:
@@ -898,7 +898,8 @@ class NewsSystem:
             st["dupes"] += 1
             return False
         if (first is None) and (not item.get("synthetic")):
-            match = self._find_fuzzy_match(str(item.get("headline") or ""), str(item.get("url") or ""), now)
+            item_ts = float(item.get("ts") or now)
+            match = self._find_fuzzy_match(str(item.get("headline") or ""), str(item.get("url") or ""), item_ts)
             if match is not None:
                 src = str(item.get("source") or "?")
                 cby = list(match.get("corroborated_by") or [str(match.get("source") or "?")])

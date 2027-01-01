@@ -1940,14 +1940,42 @@ async def _analyse_ai_review(self, job: dict, store: dict,
     symbol = job["symbol"]
     stub = {"direction": int((self.last_result.get((symbol, tf)) or {})
                              .get("direction") or 0)}
-    # Deep sync: let Stage-8 AI review see Trigger, OrderFlow, and Macro state
+    # Deep sync: inject EVERY active individual feature (OrderFlow Footprint,
+    # Λ NEXUS, High-Impact News, Macro, Trigger, TSMOM, Brain) + correlation dampener
     try:
         from . import sync_hub as _sh
+        from . import deep_sync as _ds
+        from . import orderflow_engine as _ofe
+        from . import nexus_engine as _nx
+        _bk = getattr(self.feed, "book", None)
         _us = _sh.build_unified_state(self, symbol, tf)
+        _of_sig = _ofe.orderflow_signal(symbol, book_obj=_bk, max_age_s=15.0)
+        _dp = _ds.compute_deep_sync(symbol, engine=self, book_obj=_bk, record=True)
+        _nxs = _nx.nexus_snapshot(symbol=symbol)
         store = dict(store)
         store["orderflow"] = _us.get("orderflow") or {}
+        store["orderflow_signal"] = _of_sig
+        store["nexus"] = {
+            "absorption_ratio": _nxs.get("absorption_ratio"),
+            "ar_regime": _nxs.get("ar_regime"),
+            "top_leader": _nxs.get("top_leader"),
+            "focus": _nxs.get("focus"),
+        }
+        store["deep_sync"] = {
+            "consensus_score": _dp.get("consensus_score"),
+            "consensus_label": _dp.get("consensus_label"),
+            "n_features_live": _dp.get("n_features_live"),
+            "divergences": _dp.get("divergences"),
+            "redundant_pairs": _dp.get("redundant_pairs"),
+            "attribution": _dp.get("attribution"),
+        }
         store["trigger"] = _us.get("trigger") or {}
         store["macro"] = (_us.get("subsystems") or {}).get("macro") or {}
+        _lr = self.last_result.get((symbol, tf))
+        if isinstance(_lr, dict):
+            _lr["deep_sync"] = store["deep_sync"]
+            _lr["orderflow_signal"] = _of_sig
+            _lr["nexus_summary"] = store["nexus"]
     except Exception:
         pass
     try:

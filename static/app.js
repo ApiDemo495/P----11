@@ -3,9 +3,9 @@
    One snapshot contract, one tick stream, nine views.
    ═══════════════════════════════════════════════════════════════ */
 
-import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r76";
-import { loadQuantDesk } from "./quant_desk.js?v=r76";
-import { loadQuantumFieldView } from "./quantum_field_ui.js?v=r76";
+import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r78";
+import { loadQuantDesk } from "./quant_desk.js?v=r78";
+import { loadNexusView } from "./nexus_ui.js?v=r78";
 
 const TF = ["tf1", "tf2", "tf3", "tf4", "tf5"];
 const TF_META = {
@@ -2528,7 +2528,7 @@ function refreshActiveView(force) {
   if (!force && Date.now() - (S.lastViewFetch || 0) < 30000) return;
   S.lastViewFetch = Date.now();
   if (S.view === "formulas") { ensureExplainPanel("formulas"); loadFormulas(); loadExplain("formulas"); }
-  else if (S.view === "field") { loadQuantumFieldView(S.symbol); }
+  else if (S.view === "field") { loadNexusView(S.symbol); }
   else if (S.view === "emotion") { ensureExplainPanel("emotion"); loadEmotion(); loadExplain("emotion"); }
   else if (S.view === "physics") { ensureExplainPanel("physics"); loadPhysics(); loadExplain("physics"); }
   else if (S.view === "hedge") { loadHedgeFund(); }
@@ -5189,9 +5189,9 @@ async function loadNews() {
       const st = await api("/api/news/status");
       $("#nw-coverage").textContent = st.coverage || "—";
       $("#nw-plan").textContent =
-        `plan ${st.plan || "?"} · ${st.keys || 0} key(s) · poll ${st.poll_interval_s || "?"}s`;
+        `${st.active_feeds || 16} feeds (${st.source_count || 0} active) · cycle ${st.cycle_interval_s || 5}s · merged ${st.dupes_merged || 0} · fluff ${st.filtered_low_impact || 0}`;
       $("#nw-sources").innerHTML = (st.sources || []).map(x =>
-        `<div class="kv"><span>${esc(x.source)} t${x.tier}</span><b>${x.state}` +
+        `<div class="kv"><span style="overflow-wrap:anywhere;font-size:10px">${esc(x.source)} T${x.tier}</span><b>${x.state}` +
         `${x.backoff_level ? " L" + x.backoff_level : ""}` +
         `${x.dropped_429 ? " · 429×" + x.dropped_429 : ""}</b></div>`).join("");
       const ex = st.filtered_examples || [];
@@ -5286,11 +5286,12 @@ async function loadNews() {
       const cat = cats[it.category] || {};
       const age = Math.max(0, (Date.now() / 1000 - (it.ts || 0)) / 60);
       const decay = Math.max(0, (cat.duration || 60) - age);
-      const tier = it.reliability >= 0.8 ? "GOLD" : it.reliability >= 0.5 ? "SILVER" : "BRONZE";
+      const tier = it.tier_label || (it.reliability >= 0.8 ? "GOLD" : it.reliability >= 0.5 ? "SILVER" : "BRONZE");
+      const corrN = Number(it.corroboration_count || 1);
       const tr = document.createElement("tr");
       tr.innerHTML = `
         <td>${new Date((it.ts || 0) * 1000).toLocaleTimeString()}</td>
-        <td style="font-family:inherit">${it.synthetic ? `<span class="chip ${it.source === "seed" ? "chip-warn" : "chip-err"}" title="synthetic item — never scored as live">${it.source === "seed" ? "seed" : it.source === "sim" ? "sim" : "offline"}</span> ` : ""}${esc(it.headline)}</td>
+        <td style="font-family:inherit">${it.synthetic ? `<span class="chip ${it.source === "seed" ? "chip-warn" : "chip-err"}" title="synthetic item — never scored as live">${it.source === "seed" ? "seed" : it.source === "sim" ? "sim" : "offline"}</span> ` : ""}${corrN > 1 ? `<span class="chip chip-ok" title="${esc((it.corroborated_by || []).join(", "))}">×${corrN}</span> ` : ""}${esc(it.headline)} <span class="dim" style="font-size:9px">[${esc(it.source || "")}]</span></td>
         <td class="tier-${tier}">${tier} ${fmt(it.reliability, 2)}</td>
         <td>${it.category}${cat.weight != null ? ` <span class="dim">×${fmt(cat.weight, 2)}</span>` : ""}</td>
         <td style="color:${it.sentiment >= 0 ? "var(--green)" : "var(--red)"}">${it.sentiment >= 0 ? "+" : ""}${fmt(it.sentiment, 2)}</td>
@@ -8131,7 +8132,9 @@ setInterval(() => {
   // Formula Lab + dashboard ride the snapshot poll already.
   if (_tickN % 5 === 0) {
     if (S.view === "priceaction") schedRun("pa-live", loadPriceAction);
-    else if (S.view === "field") schedRun("field-live", () => loadQuantumFieldView(S.symbol));
+    else if (S.view === "field") schedRun("field-live", () => loadNexusView(S.symbol));
+    else if (S.view === "news") schedRun("news-live", loadNews);
+    else if (S.view === "dashboard") schedRun("of-live", () => loadOrderFlowPanel(S.symbol));
     else if (S.view === "emotion") schedRun("emo-live", loadEmotion);
     else if (S.view === "physics") schedRun("phx-live", loadPhysics);
     else if (S.view === "hedge") schedRun("hf-live", loadHedgeFund);

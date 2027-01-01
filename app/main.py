@@ -3123,12 +3123,24 @@ def sleeve_shield_endpoint(equity: float = 10.0) -> JSONResponse:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
+@app.get("/api/nexus/state")
 @app.get("/api/field/state")
-def quantum_field_endpoint(symbol: str = "BTC") -> JSONResponse:
-    """Unified Market State & Superposition Field (Emotion + Hedge + Quantum Superposition)."""
-    from . import quantum_field as _qf
+def nexus_state_endpoint(symbol: str = "BTC") -> JSONResponse:
+    """Λ NEXUS — Cross-Asset Information Geometry, Contagion Graph, Eigen-AR & 6Y Manifold."""
+    from . import nexus_engine as _nx
     try:
-        return JSONResponse(_qf.quantum_field_snapshot(symbol=symbol))
+        return JSONResponse(_nx.nexus_snapshot(symbol=symbol))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+
+@app.get("/api/sync/deep")
+def deep_sync_endpoint(symbol: str = "BTC") -> JSONResponse:
+    """Deep individual-feature correlation matrix, redundancy dampener, divergences & attribution."""
+    from . import deep_sync as _ds
+    try:
+        bk = getattr(engine.feed, "book", None)
+        return JSONResponse(_ds.compute_deep_sync(symbol=symbol, engine=engine, book_obj=bk))
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 

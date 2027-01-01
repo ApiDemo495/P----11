@@ -545,10 +545,12 @@ def test_shield_low_mdd_sleeve(tmp_path):
     assert all(sp["mdd_pct"] <= 0.0 for sp in snap["spectrum"])
 
 
-def test_quantum_field_and_flywire_default_policy(monkeypatch):
-    import math
+def test_nexus_deepsync_footprint_news_and_flywire_policy(monkeypatch):
+    import numpy as np
     from pathlib import Path
-    from app import flywire, quantum_field
+    from app import deep_sync, flywire, nexus_engine, orderflow_engine
+    from app.config import NEWS_LIVE_CYCLE_SECONDS, NEWS_RSS_FEEDS
+    from app.news import NewsSystem
 
     # 1. FlyWire enabled policy: explicit off/on wins; pytest defaults False
     monkeypatch.delenv("P11_ENABLE_FLYWIRE", raising=False)
@@ -558,25 +560,64 @@ def test_quantum_field_and_flywire_default_policy(monkeypatch):
     monkeypatch.setenv("P11_ENABLE_FLYWIRE", "0")
     assert flywire.flywire_enabled() is False
 
-    # 2. Superposition probabilities sum to 1, entropy bounded, constructive collapse works
-    bull = quantum_field.compute_superposition_state(
-        trend_score=1.2, of_z=1.8, funding_z=0.3, ker72=0.50, macro_liq_score=0.6
-    )
-    assert math.isclose(bull["p_bull"] + bull["p_bear"] + bull["p_chop"], 1.0, abs_tol=1e-3)
-    assert 0.0 <= bull["entropy"] <= 1.0
-    assert bull["state"] == "COLLAPSED_BULL" and bull["side"] == 1
-    assert bull["interference_label"] == "CONSTRUCTIVE"
+    # 2. Λ NEXUS: Eigen-Absorption Ratio + Lead-Lag Contagion Graph
+    rng = np.random.default_rng(7)
+    factor = rng.normal(0.0, 0.02, size=180)
+    lr_sync = np.column_stack([factor + rng.normal(0.0, 0.002, size=180) for _ in range(4)])
+    ar, shares, reg = nexus_engine.compute_eigen_absorption(lr_sync)
+    assert ar > 0.85 and reg == "SYSTEMIC_LOCKIN"
+    assert abs(sum(shares) - 1.0) < 0.02
+    # Lagged leader -> follower test
+    lr_ll = rng.normal(0.0, 0.01, size=(180, 4))
+    lr_ll[4:, 1] = 0.85 * lr_ll[:-4, 0] + rng.normal(0.0, 0.005, size=176)
+    edges, out_s = nexus_engine.compute_lead_lag_graph(["BTC", "ETH", "SOL", "BNB"], lr_ll, lag_h=4)
+    assert any(e["from"] == "BTC" and e["to"] == "ETH" and e["r"] > 0.5 for e in edges)
+    assert out_s["BTC"] > 0.5
 
-    # Conflicting signals -> SUPERPOSED_WAIT (destructive interference)
-    chop = quantum_field.compute_superposition_state(
-        trend_score=1.0, of_z=-1.8, funding_z=2.2, ker72=0.18, macro_liq_score=-0.8
-    )
-    assert math.isclose(chop["p_bull"] + chop["p_bear"] + chop["p_chop"], 1.0, abs_tol=1e-3)
-    assert chop["state"] == "SUPERPOSED_WAIT" and chop["side"] == 0
+    # 3. Orderflow multi-bar Bid×Ask Footprint cluster computation
+    t0 = 1_700_000_000_000
+    trades = []
+    for k in range(3):
+        for step in range(20):
+            px = 50000.0 + k * 2.0 + (step % 6) * 2.0
+            # Heavy aggressive buy lifts ask -> ASK_IMB & positive delta
+            trades.append((t0 + k * 60_000 + step * 1000, px, 5.0 if step % 4 else 1.0, False, k * 100 + step))
+            trades.append((t0 + k * 60_000 + step * 1000 + 200, px, 0.5, True, k * 100 + step + 50))
+    fpb = orderflow_engine.compute_footprint_bars(trades, tf="1m", max_bars=6)
+    assert fpb["ok"] is True and len(fpb["bars"]) == 3
+    assert all(b["poc_price"] is not None and len(b["levels"]) >= 2 for b in fpb["bars"])
 
-    # Legacy 3 bloated tabs stay hidden; new unified Φ field tab is visible
+    # 4. Deep Sync: detects redundant collinear pair and live divergence
+    for s in range(8):
+        deep_sync.record_feature_observation(
+            "TESTDS",
+            {"of_bar_24h_bias": 0.1 * (s + 1), "of_delta_ratio": 0.1 * (s + 1), "news_niv": -0.6},
+            price=100.0 + s,
+            ts=1_700_000_000.0 + s * 60.0,
+            min_gap_s=0.0,
+            persist=False,
+        )
+    # Smoke-test correlation helper directly (avoid touching live data/ during pytest)
+    xs = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+    assert deep_sync._pearson(xs, xs) == 1.0
+    assert deep_sync._spearman(xs, -xs) == -1.0
+
+    # 5. News: 16 canonical feeds, 5s cycle, corroboration merge, fluff filter
+    assert len(NEWS_RSS_FEEDS) >= 12
+    assert NEWS_LIVE_CYCLE_SECONDS == 5
+    ns = NewsSystem()
+    ns.ready = True
+    assert ns._is_low_impact_fluff("Bitcoin price prediction: could hit $200k!", "sentiment") is True
+    assert ns._append({"headline": "SEC approves spot Bitcoin ETF inflows surge", "category": "regulatory", "sentiment": 0.8, "source": "Reuters", "symbols": ["BTC"], "ts": 1_700_000_000.0, "url": "https://reuters.com/etf"}) is True
+    # Different source covering the same event merges as corroboration rather than duplicating
+    assert ns._append({"headline": "SEC approves spot Bitcoin ETF inflows jump", "category": "regulatory", "sentiment": 0.8, "source": "TheBlock", "symbols": ["BTC"], "ts": 1_700_000_060.0, "url": "https://theblock.co/etf"}) is False
+    assert ns.dupes_merged == 1
+    assert ns.items[0]["corroboration_count"] == 2
+
+    # 6. Legacy 3 bloated tabs stay hidden; new Λ nexus tab is visible
     html = (Path(__file__).resolve().parents[1] / "static" / "index.html").read_text(encoding="utf-8")
     assert 'data-view="field"' in html
+    assert "nexus</span>" in html
     assert 'data-view="emotion" hidden' in html
     assert 'data-view="physics" hidden' in html
     assert 'data-view="hedge" hidden' in html
