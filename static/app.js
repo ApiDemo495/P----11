@@ -3,17 +3,17 @@
    One snapshot contract, one tick stream, nine views.
    ═══════════════════════════════════════════════════════════════ */
 
-import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r78";
-import { loadQuantDesk } from "./quant_desk.js?v=r78";
-import { loadNexusView } from "./nexus_ui.js?v=r78";
+import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r79";
+import { loadQuantDesk } from "./quant_desk.js?v=r79";
+import { loadNexusView } from "./nexus_ui.js?v=r79";
 
 const TF = ["tf1", "tf2", "tf3", "tf4", "tf5"];
 const TF_META = {
-  tf1: { mins: 40, tps: [10, 20, 30, 40] },
-  tf2: { mins: 60, tps: [15, 30, 45, 60] },
-  tf3: { mins: 130, tps: [30, 60, 90, 130] },
-  tf4: { mins: 247, tps: [60, 120, 180, 247] },
-  tf5: { mins: 360, tps: [90, 180, 270, 360], twoToOne: true },
+  tf1: { mins: 720, tps: [180, 360, 540, 720], hardExpiry: true, maxCap: 1 },
+  tf2: { mins: 60, tps: [15, 30, 45, 60], hardExpiry: true, maxCap: 3 },
+  tf3: { mins: 130, tps: [30, 60, 90, 130], hardExpiry: true, maxCap: 3 },
+  tf4: { mins: 247, tps: [60, 120, 180, 247], hardExpiry: true, maxCap: 2 },
+  tf5: { mins: 360, tps: [90, 180, 270, 360], twoToOne: true, hardExpiry: true, maxCap: 2 },
 };
 // PAXG is restored as a live analysis asset. Its current hold-policy and
 // win-rate figures remain unmeasured until data is collected for these lanes.
@@ -6841,7 +6841,7 @@ function renderContinuous75Table() {
       <thead><tr><th>Asset</th><th>TF</th><th>R:R</th><th>N</th><th>TP/SL/T</th><th>ResWR</th><th>BE WR</th><th>Net bp</th><th>t</th><th>F+</th></tr></thead>
       <tbody>${trs}</tbody>
     </table></div>
-    ${abRows ? `<details style="margin-top:8px"><summary class="dim" style="cursor:pointer;font-size:11px">Feature-group ablation (tf1 40m vs shuffled null)</summary>
+    ${abRows ? `<details style="margin-top:8px"><summary class="dim" style="cursor:pointer;font-size:11px">Feature-group ablation (tf1 12h vs shuffled null)</summary>
       <div class="c75-wrap"><table class="c75-tbl"><thead><tr><th>Asset</th><th>Group</th><th>Acc</th><th>IC</th><th>N</th></tr></thead><tbody>${abRows}</tbody></table></div>
     </details>` : ""}`;
   body.querySelectorAll("[data-c75]").forEach(btn => btn.addEventListener("click", () => {
@@ -7542,7 +7542,7 @@ function renderViewLiveDots() {
 // Inline SVG anatomy + BULL/BEAR + Binance·TradingView badge +
 // VERIFIED (2/2) | FORMING (1/2) pill + trigger price/zone + distance.
 const PA7_TF = {
-  tf1: { binance: "40m", tv: "40m" },
+  tf1: { binance: "12H", tv: "12h" },
   tf2: { binance: "1H", tv: "1h" },
   tf3: { binance: "130m", tv: "130m" },
   tf4: { binance: "247m", tv: "247m" },

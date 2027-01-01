@@ -30,16 +30,20 @@ SYMBOL_ORDER: list[str] = ["BTC", "PAXG", "ETH", "BNB", "SOL"]
 # ---------------------------------------------------------------------------
 # Prediction timeframes and sub-targets
 # ---------------------------------------------------------------------------
-# These are prediction expiries, not just UI labels. Unresolved calls are
-# settled as losses at the expiry; later price action belongs to a new call.
+# These are STRICT prediction expiries, not just UI labels. Every trade opened
+# on a TF MUST end within that TF duration (`hard_expiry=True`); unresolved calls
+# are settled/closed at expiry. `max_trades_cap` caps repeated attempts per lane
+# (tf2/tf3 max 3x, tf4/tf5 max 2x, tf1 12h max 1x). 40m lane removed completely.
 TIMEFRAMES: dict[str, dict] = {
-    "tf1": {"minutes": 40, "targets": [10, 20, 30, 40]},
-    "tf2": {"minutes": 60, "targets": [15, 30, 45, 60]},
-    "tf3": {"minutes": 130, "targets": [30, 60, 90, 130]},
-    "tf4": {"minutes": 247, "targets": [60, 120, 180, 247]},
-    "tf5": {"minutes": 360, "targets": [90, 180, 270, 360]},
+    "tf1": {"minutes": 720, "targets": [180, 360, 540, 720], "hard_expiry": True, "max_trades_cap": 1},
+    "tf2": {"minutes": 60,  "targets": [15, 30, 45, 60],     "hard_expiry": True, "max_trades_cap": 3},
+    "tf3": {"minutes": 130, "targets": [30, 60, 90, 130],    "hard_expiry": True, "max_trades_cap": 3},
+    "tf4": {"minutes": 247, "targets": [60, 120, 180, 247],  "hard_expiry": True, "max_trades_cap": 2},
+    "tf5": {"minutes": 360, "targets": [90, 180, 270, 360],  "hard_expiry": True, "max_trades_cap": 2},
 }
 TF_ORDER: list[str] = list(TIMEFRAMES)
+TF_HARD_EXPIRY: bool = True
+TF_MAX_TRADES_CAP: dict[str, int] = {k: int(v["max_trades_cap"]) for k, v in TIMEFRAMES.items()}
 #: Six-hour lane requested as tf5; this is the canonical 2:1 lane.
 TWO_TO_ONE_LANE = "tf5"
 TWO_TO_ONE_STOP_PCT = 0.014

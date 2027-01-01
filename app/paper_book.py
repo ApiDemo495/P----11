@@ -147,6 +147,16 @@ class LocalPaperBook:
         _tp3 = float(tp3) if tp3 else round(fill_entry + sign * rdist * 3.5, 6)
         _tp4 = float(tp4) if tp4 else round(t, 6)
         with self._lock:
+            from .config import TF_MAX_TRADES_CAP
+            tf_k = str(tf or "").strip().lower()
+            cap = TF_MAX_TRADES_CAP.get(tf_k)
+            if cap is not None:
+                n_tf_open = int(self._conn.execute(
+                    "SELECT COUNT(*) FROM positions WHERE status='open' AND LOWER(tf)=?",
+                    (tf_k,),
+                ).fetchone()[0])
+                if n_tf_open >= cap:
+                    return {"ok": False, "error": f"{tf_k.upper()} max_trades_cap reached ({n_tf_open}/{cap})"}
             acct = dict(self._conn.execute(
                 "SELECT * FROM account WHERE id=1").fetchone())
             cash = float(acct["cash"])
@@ -263,6 +273,12 @@ class LocalPaperBook:
                     reason = "TP"
                 elif (side == "BUY" and px <= sl) or (side == "SELL" and px >= sl):
                     reason = "BE" if be_armed else "SL"
+                else:
+                    from .config import TIMEFRAMES
+                    _tf_meta = TIMEFRAMES.get(str(r["tf"] or "").strip().lower())
+                    if _tf_meta and _tf_meta.get("hard_expiry") and r["opened_at"]:
+                        if time.time() >= float(r["opened_at"]) + float(_tf_meta["minutes"]) * 60.0:
+                            reason = "TF_EXPIRY"
                 sym_fee_bps, sym_slip_bps = self._resolve_costs(r["symbol"], fee_bps, slip_bps)
                 if reason:
                     events.append(self._close_locked(

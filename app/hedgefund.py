@@ -2,7 +2,7 @@
 
 Preserves original HF1/HF2/HF3/combined_signal contracts (used by engine/tests),
 AND adds 15 timeframe-specific institutional formulas (3 distinct formulas per TF:
-tf1=40m, tf2=60m, tf3=130m, tf4=247m, tf5=360m) for the dedicated HEDGE tab.
+tf1=720m(12h), tf2=60m, tf3=130m, tf4=247m, tf5=360m) for the dedicated HEDGE tab.
 """
 from __future__ import annotations
 
@@ -189,7 +189,7 @@ def compute_hedgefund_suite(
         drift = math.log(max(c_w[-1], 1e-12) / max(c_w[0], 1e-12)) / max(sd * math.sqrt(ww), 1e-9)
         return vwap, atr, imbal, drift, c_w, o_w, h_w, l_w, v_w
 
-    # TF1 (40m) — Microstructure / Execution Sweeps (HF-T1B 6y winner: +0.0193 IS / +0.0107 OOS)
+    # TF1 (12h) — Microstructure / Execution Sweeps (HF-T1B 6y winner: +0.0193 IS / +0.0107 OOS)
     vw1, atr1, imb1, dr1, c1, o1, h1, l1, v1 = _window_stats(40)
     kyle_num = sum(abs(math.log(max(c1[i], 1e-12) / max(c1[i - 1], 1e-12))) for i in range(1, len(c1)))
     kyle_den = max(sum(v1[i] * c1[i] for i in range(1, len(c1))), 1.0)
@@ -198,9 +198,9 @@ def compute_hedgefund_suite(
     sweep_dn = sum(1 for i in range(len(c1)) if v1[i] > 2.2 * avg_v and c1[i] < o1[i])
     sweep_score = math.tanh((sweep_up - sweep_dn) / 2.5)
     tf1_f = [
-        _rec("HF-T1A", "tf1", "Kyle-λ Micro Impact Drift", kyle_dir, "40m", "price impact per dollar volume × short drift"),
-        _rec("HF-T1B", "tf1", "Aggressive Sweep Imbalance", sweep_score, "40m", f"up={sweep_up} vs dn={sweep_dn} high-vol bars (>2.2×)"),
-        _rec("HF-T1C", "tf1", "L2 Cancel Elasticity Λ", math.tanh(float(lam) / 2.0) if lam is not None else None, "40m",
+        _rec("HF-T1A", "tf1", "Kyle-λ Micro Impact Drift", kyle_dir, "12h", "price impact per dollar volume × short drift"),
+        _rec("HF-T1B", "tf1", "Aggressive Sweep Imbalance", sweep_score, "12h", f"up={sweep_up} vs dn={sweep_dn} high-vol bars (>2.2×)"),
+        _rec("HF-T1C", "tf1", "L2 Cancel Elasticity Λ", math.tanh(float(lam) / 2.0) if lam is not None else None, "12h",
              "live orderbook pull asymmetry" if lam is not None else "needs live L2 @depth20 stream",
              "active" if lam is not None else "unavailable"),
     ]
