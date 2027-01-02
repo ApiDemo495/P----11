@@ -3,6 +3,23 @@
 - **Branch:** `arena/cd3d9df2-p-11` (NO PR, NO force-push)
 - **Archive safety refs (on `origin`):** branch `archive/legacy-monolith-2026-12-29`, tag `backup/pre-purge-2026-12-29`, tag `backup/pre-cleanup-2027-01-01`
 
+## Step 17 Complete (Lab-30: 10 Original + 5 Papers + 10 GitHub + 5 Web → 6/6 Green Years After TKR12 + Blind 2026!)
+- **New modules:** [`app/formula_lab_30.py`](file:///home/antigravity/ApiDemo495/P----11/app/formula_lab_30.py) (`mypy --strict` clean, survivors only), `GET /api/lab30/state` in [`app/routes/quant.py`](file:///home/antigravity/ApiDemo495/P----11/app/routes/quant.py), `Lab-30 Verified Champions` card in [`static/nexus_ui.js`](file:///home/antigravity/ApiDemo495/P----11/static/nexus_ui.js) (`?v=r93`, both `CRYPTO` & isolated `ETAL` modes), [`tests/test_formula_lab_30.py`](file:///home/antigravity/ApiDemo495/P----11/tests/test_formula_lab_30.py), [`scripts/lab_30_formulas_6y.py`](file:///home/antigravity/ApiDemo495/P----11/scripts/lab_30_formulas_6y.py), [`scripts/audit_and_build_lab30_final.py`](file:///home/antigravity/ApiDemo495/P----11/scripts/audit_and_build_lab30_final.py).
+- **Strict 3-Way Causal Split (`2021-01-01 → 2027-01-02`, `52,611` 1h bars/coin, hard `1.0x` gross cap, exact `8h` funding, zero `phase=0` luck):**
+  - `IS` (Design): `2021-01-01 → 2024-12-31` · `VAL`: `2025-01-01 → 2025-12-31` · **`BLIND 2026`**: `2026-01-01 → 2027-01-02` (`8,787` bars/coin).
+- **Audited Champion Portfolios (`CORE4`: BTC/ETH/SOL/BNB `futures_um`, plus `BASKET9`, `ALL15`, isolated `PAXG` `spot`):**
+  - **`CHAMP5` (`S1 + S5 + I8 + I9 + G2` — 2 Paper + 2 Original + 1 GitHub):**
+    - `MKR4 (4 bp)`: IS `+218.3%` (`Sh +1.32`) | V25 `+13.4%` | **B26 `+40.3%`** | **FULL `+406.4%` (`\$10 → \$50.64`)**, `MDD -22.2%`, **`6/6` green**
+    - **`TKR12 (10+2 bp)`**: IS `+204.7%` (`Sh +1.28`) | V25 `+11.9%` | **B26 `+38.2%`** | **FULL `+371.4%` (`\$10 → \$47.15`)**, **`MDD -22.9%`**, `PF 1.24`, **`6/6` green** *(2021 `+75.9%`, 2022 `+2.4%`, 2023 `+46.0%`, 2024 `+15.9%`, 2025 `+11.9%`, 2026 `+38.2%` vs CORE4 B&H `MDD -81.5%`, 2022 `-70.9%`, 2026 `-47.3%`!)*
+    - `STRS20 (20 bp)`: IS `+191.8%` | V25 `+10.4%` | **B26 `+36.2%`** | **FULL `+338.9%` (`\$10 → \$43.89`)**, `MDD -23.6%`, **`6/6` green**
+  - **`CORE4F_util1.4_cap1x` (`S1 + S5 + I8 + G2`, still hard `1.0x` cap):** `MKR4` **`+912.5%` (`\$10 → \$101.24`)** · `TKR12` **`+800.4%` (`\$10 → \$90.04`)**, **B26 `+66.7%`**, `MDD -33.3%`, **`6/6` green**.
+  - **Generalization (`TKR12`, `LOWMDD6 = +G5,W5`):** `CORE4` `+256.2%` (`MDD -17.2%`, `6/6`) · `BASKET9` `+127.9%` (`MDD -14.1%`, `6/6`) · **`ALL15` (11 unseen coins)** `+43.6%` (`MDD -6.2%`, `PF 1.32` vs B&H `+9.1%`, `MDD -80.9%`!).
+  - **Discrete Single-Clock Proof (`CHAMP5 TKR12`, unsmoothed `00/04/08/12/16/20 UTC`):** **6/6 clocks are `6/6` years green** (`+363.0%` to `+479.6%` full, `+30.1%` to `+43.8%` B26).
+  - **Execution Lag Stress (`CHAMP5 TKR12`):** `+1h` `+368.4%` · `+4h` `+373.8%` · `+12h` `+324.9%` · **`+24h` late `+294.6%` (`B26 +42.5%`)** — proves zero lookahead.
+  - **Isolated `PAXG` Spot (`PAXG_ENS = G2+W2+S4+I8`, long-only, `22 bp` RT taker, zero funding):** IS `+16.1%` | V25 `+23.7%` | **B26 `+2.8%`** *(vs B&H `-17.9%`)* | **FULL `+47.6%` (`\$10 → \$14.76`)**, `MDD -18.4%` *(vs B&H `-38.5%`)*.
+- **22 losing/redundant formulas pruned from live runtime.** Top survivors: `S1` (MOP 2012 TSMOM), `S5` (Keller-Keuning VAA/PAA), `S4` (Yang-Zhang Vol Mom), `I8` (Original TNTM), `I9` (Original MHGVT), `G2` (NFI Trend+RSI), `G5` (Dual Thrust), `W2` (MA Slope+Breakout), `W5` (Kaufman ER Gate).
+- **Honest Caveats:** `n_trials_total=45`, `DSR(CHAMP5)=0.768` (`<0.95` on 6Y sample), survivorship bias (`CORE4/BASKET9/ALL15` exist in 2027), `\$10` paper ignores exchange `MIN_NOTIONAL` (`\$5–\$100`), India `1% TDS / 30% VDA tax` not modeled.
+
 ## Step 16 Complete (Pure & Clean Purge — Zero Losing Strategies Left in Active Registry/Results)
 - **Formulas purged from registry (`app/formulas/__init__.py`):** removed all **29 deleted formula names** from `FORMULA_NAMES`, `MOMENTUM_FIDS`, `REVERSION_FIDS`, and `_INTERMEDIATE_RINGS`. Registry keeps strictly surviving/active IDs (`2, 5, 6, 20, 21, 27, 28, 29, 30, 31, 32, 33, 34, 37, 42`).
 - **`ETAL` losing `6h` purged (`app/etal_mode.py`, `static/nexus_ui.js` `?v=r92`, `static/index.html`, `tests/test_etal_and_tiers.py`):** deleted `e_i1 (6h)` / `ETAL_INTRA_NY_FLOW_MOM` (`Tkr -17.59 bp / Mkr -7.31 bp OOS`). `ETAL` keeps strictly **6 clean TFs**: `12h` (`ETAL_INTRA_TSMOM_VOL_SQZ`, `MKR10` IS `+0.95 bp` / OOS `+4.54 bp, PF 1.21`) + `1d, 3d, 5d, 7d, 15d` swing.

@@ -158,6 +158,15 @@ def build_quant_router(get_engine: EngineGetter) -> APIRouter:
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
             return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
+    @router.get("/api/lab30/state")
+    def lab30_state_endpoint(symbol: str = "BTC", mode: str = "crypto") -> JSONResponse:
+        """Live verified Lab-30 champion signals (6/6 yrs TKR12 on CORE4; PAXG isolated)."""
+        from .. import formula_lab_30 as _l30
+        try:
+            return JSONResponse(_l30.lab30_live_snapshot(symbol=symbol, mode=mode))
+        except _QUANT_ERRS as exc:
+            return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
     @router.get("/api/formula-tiers")
     def formula_tiers_endpoint() -> JSONResponse:
         """Canonical 4-tier formula promotion thresholds & live re-audit status."""

@@ -154,26 +154,39 @@ function _corrHeatmapHtml(deep) {
     }</tr>`).join("")}</tbody></table></div>`;
 }
 
+let _nxSeq = 0;
+
 export async function loadNexusView(symbol) {
   const el = document.getElementById("field-root") || document.getElementById("qfield-body");
   if (!el) return;
+  const seq = ++_nxSeq;
   const sym = String(symbol || "BTC").toUpperCase();
   const isEtal = (typeof window !== "undefined" && window.__P11_MODE === "etal");
   try {
     if (isEtal) {
-      el.innerHTML = `<div class="dim" style="padding:10px">Loading ETAL 7-TF PAXG gold-only state…</div>`;
-      const re = await fetch("/api/etal/state?tf=e_s5");
+      if (!el.dataset.etalReady) {
+        el.innerHTML = `<div class="dim" style="padding:10px">Loading ETAL 6-TF PAXG gold-only state…</div>`;
+      }
+      const [re, rl] = await Promise.all([
+        fetch("/api/etal/state?tf=e_s5"),
+        fetch("/api/lab30/state?symbol=PAXG&mode=etal").catch(() => null),
+      ]);
+      if (seq !== _nxSeq) return;
       const et = re.ok ? await re.json() : null;
+      const l30p = rl && rl.ok ? await rl.json().catch(() => null) : null;
+      if (seq !== _nxSeq) return;
       if (!et || !et.ok) {
         el.innerHTML = `<div class="dim" style="padding:10px">ETAL mode unavailable (${_esc(et?.error || re.status)})</div>`;
         return;
       }
+      el.dataset.etalReady = "1";
       const lv = et.live || {};
       const macro = lv.macro || {};
       const tech = lv.technical || {};
       const bt = et.backtest_7tf || et.backtest_8tf || {};
       const tfs = bt.timeframes || [];
       const mkr = bt.maker_comparison || [];
+      const pxAudit = l30p?.audit?.paxg_ens_tkr22 || null;
       el.innerHTML = `
         <div class="card" style="border-color:#f59e0b">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
@@ -191,6 +204,17 @@ export async function loadNexusView(symbol) {
           </div>
           <div class="dim" style="font-size:9px;margin-top:6px">${_esc(et.isolation_note || "")}</div>
         </div>
+        ${l30p && l30p.ok && pxAudit ? `
+        <div class="card" style="border-color:#22c55e">
+          <h3>Lab-30 PAXG_ENS (G2+W2+S4+I8) <span class="dim" style="font-size:8.8px">LONG-ONLY · 22bp RT · NO FUNDING</span></h3>
+          <div class="grid g4" style="gap:6px;font-size:9.5px;margin-top:4px">
+            <div><span class="dim">LIVE</span><br><b>${_esc(l30p.action)} (${_num(l30p.target_weight * 100, 0)}%)</b></div>
+            <div><span class="dim">IS 21-24</span><br><b style="color:#4ade80">${_pct(pxAudit.is_pct, 1)}</b></div>
+            <div><span class="dim">V25 / B26</span><br><b>${_pct(pxAudit.val_pct, 1)} / ${_pct(pxAudit.b26_pct, 1)}</b></div>
+            <div><span class="dim">6Y / MDD</span><br><b>$${_num(pxAudit.eq10, 2)} / ${_num(pxAudit.mdd_pct, 1)}%</b></div>
+          </div>
+          <div class="dim" style="font-size:8.6px;margin-top:4px">${(l30p.votes || []).map(v => `${_esc(v.fid)}:${_sgn(v.signal, 2)}`).join(" · ")}</div>
+        </div>` : ""}
         <div class="card">
           <h3>ETAL 6-TF Separate Intraday vs Swing Audit <span class="dim" style="font-size:9px">Taker 22 bp RT · long-only · IS 2021-24 vs Blind OOS 2025-26</span></h3>
           <div style="overflow-x:auto"><table class="tbl" style="font-size:9.0px;width:100%">
@@ -234,6 +258,7 @@ export async function loadNexusView(symbol) {
       `;
       return;
     }
+    delete el.dataset.etalReady;
     el.innerHTML = `<div class="dim" style="padding:10px">Loading Λ NEXUS manifold &amp; live frontier state…</div>`;
     const _safeJson = async (url) => {
       const ctrl = new AbortController();
@@ -247,7 +272,7 @@ export async function loadNexusView(symbol) {
         clearTimeout(tid);
       }
     };
-    const [nxR, dpR, intraR, ehR, frR, pxR, scR] = await Promise.allSettled([
+    const [nxR, dpR, intraR, ehR, frR, pxR, scR, l30R] = await Promise.allSettled([
       _safeJson(`/api/nexus/state?symbol=${encodeURIComponent(sym)}`),
       _safeJson(`/api/sync/deep?symbol=${encodeURIComponent(sym)}`),
       _safeJson(`/api/intraday/state?tf=tf5`),
@@ -255,7 +280,9 @@ export async function loadNexusView(symbol) {
       _safeJson(`/api/frontier/state?symbol=${encodeURIComponent(sym)}`),
       _safeJson(`/api/paxg/gold-state`),
       _safeJson(`/api/frontier/scorecard`),
+      _safeJson(`/api/lab30/state?symbol=${encodeURIComponent(sym)}&mode=crypto`),
     ]);
+    if (seq !== _nxSeq) return;
     const nx = nxR.status === "fulfilled" ? nxR.value : null;
     const dp = dpR.status === "fulfilled" ? dpR.value : null;
     const intra = intraR.status === "fulfilled" ? intraR.value : null;
@@ -263,6 +290,7 @@ export async function loadNexusView(symbol) {
     const fr = frR.status === "fulfilled" ? frR.value : null;
     const px = pxR.status === "fulfilled" ? pxR.value : null;
     const fsc = scR.status === "fulfilled" ? scR.value : null;
+    const l30 = l30R.status === "fulfilled" ? l30R.value : null;
     const ehOk = eh && eh.ok && (!eh.asset || eh.asset === sym);
     if (!nx || !nx.ok) {
       el.innerHTML = `<div class="dim" style="padding:10px">Λ NEXUS unavailable (${_esc(nx?.error || "timeout/error")})</div>`;
@@ -292,6 +320,45 @@ export async function loadNexusView(symbol) {
           <div><span class="dim">ACTIVE / COIL</span><br><b>${nx.active_signals || 0} / ${nx.coiling_count || 0}</b></div>
         </div>
       </div>
+
+      ${l30 && l30.ok ? (() => {
+        const a = l30.audit || {};
+        const cM = a.champ5_core4_mkr4 || {};
+        const cT = a.champ5_core4_tkr12 || {};
+        const cS = a.champ5_core4_strs20 || {};
+        const uT = a.core4f_u14_tkr12 || {};
+        const lA = a.lowmdd6_all15_tkr12 || {};
+        return `
+      <div class="card" style="border-color:#22c55e" id="lab30-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+          <h3 style="margin:0">Lab-30 Verified Champions <span class="dim" style="font-size:8.8px">CHAMP5 · 1.0× CAP · 22 LOSERS PRUNED</span></h3>
+          <span class="pill" style="background:rgba(34,197,94,.16);color:#4ade80;font-size:8.8px">6/6 YRS TKR12</span>
+        </div>
+        <div style="overflow-x:auto;margin-top:6px"><table class="tbl" style="font-size:9.1px;width:100%">
+          <thead><tr><th>ASSET</th><th>PRICE</th><th>CHAMP5 W</th><th>LOWMDD6 W</th><th>STATE</th></tr></thead>
+          <tbody>${(l30.assets || []).map(x => {
+            const sc = x.action === "LONG" ? "#4ade80" : (x.action === "SHORT" ? "#f87171" : "#94a3b8");
+            return `<tr>
+              <td><b>${_esc(x.asset)}</b></td>
+              <td>${_num(x.price, x.price > 100 ? 1 : 2)}</td>
+              <td style="color:${sc};font-weight:700">${_sgn(x.champ5_weight * 100, 1)}%</td>
+              <td class="dim">${_sgn(x.lowmdd6_weight * 100, 1)}%</td>
+              <td style="color:${sc};font-weight:700">${_esc(x.action)}</td>
+            </tr>`;
+          }).join("")}</tbody></table></div>
+        <div class="dim" style="font-size:8.6px;margin-top:4px">${_esc(l30.symbol)} votes: ${(l30.votes || []).map(v => `<b>${_esc(v.fid)}</b>(${_sgn(v.signal, 2)})`).join(" · ")} · gross ${_num((l30.gross_exposure || 0) * 100, 0)}%</div>
+        <div style="overflow-x:auto;margin-top:6px"><table class="tbl" style="font-size:8.0px;width:100%;white-space:nowrap">
+          <thead><tr><th>PORTFOLIO</th><th>IS</th><th>V25</th><th>B26</th><th>$10→</th><th>MDD</th><th>YRS</th></tr></thead>
+          <tbody>
+            <tr><td><b>C5 MKR4</b></td><td>${_pct(cM.is_pct, 0)}</td><td>${_pct(cM.val_pct, 1)}</td><td style="color:#4ade80"><b>${_pct(cM.b26_pct, 1)}</b></td><td><b>$${_num(cM.eq10, 2)}</b></td><td>${_num(cM.mdd_pct, 1)}%</td><td><b>${_esc(cM.green)}</b></td></tr>
+            <tr><td><b>C5 TKR12</b></td><td>${_pct(cT.is_pct, 0)}</td><td>${_pct(cT.val_pct, 1)}</td><td style="color:#4ade80"><b>${_pct(cT.b26_pct, 1)}</b></td><td><b>$${_num(cT.eq10, 2)}</b></td><td>${_num(cT.mdd_pct, 1)}%</td><td><b>${_esc(cT.green)}</b></td></tr>
+            <tr><td><b>C5 STR20</b></td><td>${_pct(cS.is_pct, 0)}</td><td>${_pct(cS.val_pct, 1)}</td><td style="color:#4ade80"><b>${_pct(cS.b26_pct, 1)}</b></td><td><b>$${_num(cS.eq10, 2)}</b></td><td>${_num(cS.mdd_pct, 1)}%</td><td><b>${_esc(cS.green)}</b></td></tr>
+            <tr><td><b>4F u1.4</b></td><td>${_pct(uT.is_pct, 0)}</td><td>${_pct(uT.val_pct, 1)}</td><td style="color:#4ade80"><b>${_pct(uT.b26_pct, 1)}</b></td><td><b>$${_num(uT.eq10, 2)}</b></td><td>${_num(uT.mdd_pct, 1)}%</td><td><b>${_esc(uT.green)}</b></td></tr>
+            <tr><td class="dim">LM6 A15</td><td class="dim">${_pct(lA.is_pct, 0)}</td><td class="dim">${_pct(lA.val_pct, 1)}</td><td style="color:#4ade80">${_pct(lA.b26_pct, 1)}</td><td class="dim">$${_num(lA.eq10, 2)}</td><td class="dim">${_num(lA.mdd_pct, 1)}%</td><td class="dim">${_esc(lA.green)}</td></tr>
+          </tbody></table></div>
+        <div class="dim" style="font-size:8.5px;margin-top:4px;color:#fbbf24">6/6 discrete UTC clocks green (${_pct(a.clock_min_full_pct, 0)} to ${_pct(a.clock_max_full_pct, 0)}) · +24h lag stress ${_pct(a.lag25h_full_pct, 0)} (B26 ${_pct(a.lag25h_b26_pct, 1)}) · DSR(n=${a.n_trials_total})=${_num(a.dsr_champ5_tkr12_n45, 3)} · survivorship/TDS caveats apply.</div>
+      </div>`;
+      })() : ""}
 
       <div class="card">
         <h3>Causal Lead-Lag Contagion Graph <span class="dim" style="font-size:10px">4h lagged r · green + / rose −</span></h3>
