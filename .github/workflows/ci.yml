@@ -38,7 +38,8 @@ jobs:
             app/gold_only_alpha.py \
             app/frontier_live.py \
             app/formula_tiers.py \
-            app/etal_mode.py
+            app/etal_mode.py \
+            app/frontier_brains.py
           mypy --strict --ignore-missing-imports --follow-imports=silent \
             --disable-error-code=untyped-decorator app/routes/
       - name: JavaScript syntax checks

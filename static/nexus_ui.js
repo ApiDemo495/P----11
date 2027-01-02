@@ -170,34 +170,56 @@ export async function loadNexusView(symbol) {
       const lv = et.live || {};
       const macro = lv.macro || {};
       const tech = lv.technical || {};
-      const tfs = (et.backtest_8tf || {}).timeframes || [];
+      const bt = et.backtest_7tf || et.backtest_8tf || {};
+      const tfs = bt.timeframes || [];
+      const mkr = bt.maker_comparison || [];
       el.innerHTML = `
         <div class="card" style="border-color:#f59e0b">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
             <div>
-              <div style="font-size:10px;color:#fbbf24;letter-spacing:.4px">ETAL MODE · PAXG GOLD-ONLY SPOT (ISOLATED)</div>
+              <div style="font-size:10px;color:#fbbf24;letter-spacing:.4px">ETAL MODE · PAXG GOLD-ONLY (2 INTRA + 5 SWING · NO MONTHLY)</div>
               <div style="font-size:16px;font-weight:800;color:#fbbf24">PAXG · ${_esc(lv.action || "WAIT")}</div>
             </div>
             <span class="pill" style="background:rgba(245,158,11,.18);color:#fbbf24;font-size:9.5px">EXPERIMENTAL (PAPER-ONLY)</span>
           </div>
           <div class="grid g4" style="margin-top:8px;gap:6px;font-size:10px">
             <div><span class="dim">VENUE</span><br><b>spot_generic</b></div>
-            <div><span class="dim">FEE RT</span><br><b>22 bp · 0 funding</b></div>
+            <div><span class="dim">FEES</span><br><b>22bp Tkr / 10bp Mkr</b></div>
             <div><span class="dim">MACRO SCORE</span><br><b>${_sgn(macro.gold_macro_score, 3)}</b></div>
             <div><span class="dim">SESSION</span><br><b>${tech.session?.active_gold_session ? "LONDON/NY" : "QUIET"}</b></div>
           </div>
           <div class="dim" style="font-size:9px;margin-top:6px">${_esc(et.isolation_note || "")}</div>
         </div>
         <div class="card">
-          <h3>ETAL 8-Timeframe Causal 6Y Audit <span class="dim" style="font-size:9px">IS 2021-24 vs Blind OOS 2025-26 · 22 bp RT · long-only</span></h3>
-          <div style="overflow-x:auto"><table class="tbl" style="font-size:9.2px;width:100%">
-            <thead><tr><th>TF</th><th>GRP</th><th>IS NET</th><th>OOS N</th><th>/DAY</th><th>OOS WR</th><th>OOS NET</th><th>PF</th><th>TIER</th></tr></thead>
+          <h3>ETAL 7-TF Separate Intraday vs Swing Audit <span class="dim" style="font-size:9px">Taker 22 bp RT · long-only · IS 2021-24 vs Blind OOS 2025-26</span></h3>
+          <div style="overflow-x:auto"><table class="tbl" style="font-size:9.0px;width:100%">
+            <thead><tr><th>TF</th><th>GRP / FORMULA</th><th>IS NET</th><th>OOS N</th><th>OOS WR</th><th>OOS NET</th><th>PF</th><th>TIER</th></tr></thead>
             <tbody>${tfs.map(r => {
               const t = r.tier || {};
               const netC = r.oos.net_bp > 0 ? "#4ade80" : "#f87171";
               return `<tr>
                 <td><b>${_esc(r.id)} (${_esc(r.label)})</b></td>
-                <td class="dim">${_esc(r.group)}</td>
+                <td class="dim">${_esc(r.group)} · ${_esc(r.formula || "")}</td>
+                <td>${_sgn(r.is.net_bp, 1)}bp</td>
+                <td>${r.oos.n}</td>
+                <td>${_num(r.oos.wr_pct, 1)}%</td>
+                <td style="color:${netC};font-weight:700">${_sgn(r.oos.net_bp, 1)}bp</td>
+                <td>${_num(r.oos.pf, 2)}</td>
+                <td style="color:${_esc(t.color || "#94a3b8")};font-weight:700">${_esc(t.label || t.tier || "—")}</td>
+              </tr>`;
+            }).join("")}</tbody></table></div>
+        </div>
+        ${mkr.length ? `
+        <div class="card" style="border-color:#38bdf8">
+          <h3>ETAL Lower-Fee Maker Limit Test (6h / 12h / 1d / 3d) <span class="dim" style="font-size:9px">ETAL_INTRA_MR_SESS · 10 bp RT · -5 bp passive fill</span></h3>
+          <div style="overflow-x:auto"><table class="tbl" style="font-size:9.0px;width:100%">
+            <thead><tr><th>TF</th><th>IS N</th><th>IS NET</th><th>OOS N</th><th>/DAY</th><th>OOS WR</th><th>OOS NET</th><th>PF</th><th>TIER</th></tr></thead>
+            <tbody>${mkr.map(r => {
+              const t = r.tier || {};
+              const netC = r.oos.net_bp > 0 ? "#4ade80" : "#f87171";
+              return `<tr>
+                <td><b>${_esc(r.label)}</b></td>
+                <td>${r.is.n}</td>
                 <td>${_sgn(r.is.net_bp, 1)}bp</td>
                 <td>${r.oos.n}</td>
                 <td>${_num(r.oos.trades_per_day, 2)}</td>
@@ -207,8 +229,7 @@ export async function loadNexusView(symbol) {
                 <td style="color:${_esc(t.color || "#94a3b8")};font-weight:700">${_esc(t.label || t.tier || "—")}</td>
               </tr>`;
             }).join("")}</tbody></table></div>
-          <div class="dim" style="font-size:8.8px;margin-top:4px;color:#fbbf24">Intraday 1h/4h/12h lose strictly to the 22 bp spot taker+slippage drag. Only swing 168h–336h clear fees across both IS and blind OOS (keep paper-only while sample grows).</div>
-        </div>
+        </div>` : ""}
       `;
       return;
     }
