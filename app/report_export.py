@@ -60,7 +60,9 @@ REPORT_DIR = REPO_ROOT / "data" / "reports"
 KEEP_NEWEST = 10
 IST = timezone(timedelta(hours=5, minutes=30))
 
-TF_MINUTES = {"tf1": 40, "tf2": 60, "tf3": 130, "tf4": 247, "tf5": 360}
+from .config import TIMEFRAMES as _CANON_TIMEFRAMES
+
+TF_MINUTES: dict[str, int] = {k: int(v["minutes"]) for k, v in _CANON_TIMEFRAMES.items()}
 
 
 # --------------------------------------------------------------------------
@@ -248,14 +250,14 @@ def _ladder_levels(entry: float | None, direction: int,
         return []
     try:
         from .contracts import build_ladder
-        mins = [10, 20, 30, TF_MINUTES.get(tf, 40)]
+        mins = [15, 30, 45, TF_MINUTES.get(tf, 60)]
         return build_ladder(entry, direction, tp, mins) or []
     except Exception:
         return []
 
 
 def _tf_minutes(tf: str) -> int:
-    return TF_MINUTES.get(tf, 40)
+    return TF_MINUTES.get(tf, 60)
 
 
 # --------------------------------------------------------------------------
@@ -374,7 +376,7 @@ def _lock_block(eng: Any, sym: str, tf: str, cell: dict | None,
     lock_id = (getattr(cyc, "lock_id", None)
                or (cell or {}).get("contract_id")
                or canon.get("id") or "NO LOCK")
-    minutes = TF_MINUTES.get(tf, 40)
+    minutes = TF_MINUTES.get(tf, 60)
     ratio4 = ratio1 = None
     contract_text = interim_text = None
     if entry and sl and tp4 and direction:

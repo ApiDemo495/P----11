@@ -71,6 +71,20 @@ def uniform_prior() -> dict[int, float]:
     return w
 
 
+def phase9_pruned_prior() -> dict[int, float]:
+    """Phase 9 prior: zeros all 14 IS-losing formulas (config.PHASE9_IS_LOSER_IDS)
+    so negative-EV voters never dilute CCI; preserves surviving positive weights."""
+    from .config import PHASE9_IS_LOSER_IDS
+    w = uniform_prior()
+    for fid in PHASE9_IS_LOSER_IDS:
+        if fid in w:
+            w[fid] = 0.0
+    total = sum(w.values())
+    if total > 0:
+        return {fid: val / total for fid, val in w.items()}
+    return w
+
+
 def renorm_clamped(w: dict) -> None:
     """Public name: see _renorm_clamped."""
     _renorm_clamped(w)

@@ -5,7 +5,7 @@ WHY THIS MODULE EXISTS (user report 2026-11-28, three screenshots)
 "implement six hours properly ... everything is above the surface not in
 sync with anything."
 
-The historical screenshot that triggered this audit showed BTC tf1 as a 360-minute window. The current mapping is tf1=40m and tf5=360m; this example records the original inconsistency, not today's labels:
+The historical screenshot that triggered this audit showed BTC tf1 as a 360-minute window. The current ascending mapping is tf1=60m, tf2=130m, tf3=247m, tf4=360m, tf5=720m (40m removed); this example records the original inconsistency, not today's labels:
 
     TF1 · 360m window · sub-timeframes 90/180/270/360m      (the lane table)
     TP:SL barriers from separate scales (the lane contract now owns both)

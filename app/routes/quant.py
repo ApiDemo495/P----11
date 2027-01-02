@@ -131,4 +131,22 @@ def build_quant_router(get_engine: EngineGetter) -> APIRouter:
         except _QUANT_ERRS as exc:
             return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
+    @router.get("/api/frontier/state")
+    def frontier_state_endpoint(symbol: str = "BTC") -> JSONResponse:
+        """Live Phase 9 non-physics 4-family orthogonal confluence (excludes PAXG)."""
+        from .. import frontier_live as _fl
+        try:
+            return JSONResponse(_fl.frontier_live_state(symbol=symbol))
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+    @router.get("/api/paxg/gold-state")
+    def paxg_gold_state_endpoint() -> JSONResponse:
+        """Dedicated PAXG gold-only spot alpha (macro + technical; never used for crypto perps)."""
+        from .. import frontier_live as _fl
+        try:
+            return JSONResponse(_fl.paxg_gold_live_state())
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
     return router

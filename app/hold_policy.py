@@ -226,7 +226,7 @@ TIER_NO_EDGE = "NO MEASURED EDGE · PATTERN NOT TRADEABLE"
 # sign between confidence bands (-9.5 / -35.9 / +60.0 / -28.9), and its
 # per-cell means were -16.1 / -0.7 / -0.3 / +0.2 bps. These observations
 # motivate caution but do not support deleting the restored asset or claiming
-# an edge. Legacy durations do not certify today's 40m/60m/360m lanes.
+# an edge. Legacy durations do not certify today's 60m/130m/720m lanes.
 # Source measurement windows for CELL_GROSS_BPS; timeframe keys alone are
 # insufficient after retiming. Only exact duration matches may be displayed.
 CELL_GROSS_WINDOWS: dict[str, int] = {
@@ -515,8 +515,8 @@ def tier_reason(symbol: str, tf: str) -> str:
     if c is None:
         # Say WHY it is missing, not just that it is. The artifact is keyed by
         # LANE DURATION, so a lane whose window changed is not certified
-        # merely because its key has a historical row: tf1 is now 40m (the
-        # source walk used 22m), tf2 is now 60m (the walk used 44m), and tf5
+        # merely because its key has a historical row: tf1 is now 60m (the
+        # source walk used 22m), tf2 is now 130m (the walk used 44m), and tf5
         # has no matching six-hour row. Those durations have not been walked.
         _m = TF_MINUTES.get(tf)
         return (f"no certified hold-policy row exists for a {_m}-minute "

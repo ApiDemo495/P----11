@@ -142,8 +142,8 @@ def _tp_sl_block(ctx: dict) -> str:
     all rather than a fiction.
 
     Naming (2026-12 mandate): the line is the CONTRACT ratio of the
-    horizon rung against the stop — ``CONTRACT ratio TP4 (40m):SL = X.XX``
-    — plus the first tracked rung's interim R — ``TP1 (10m) interim R =
+    horizon rung against the stop — ``CONTRACT ratio TP4 (60m):SL = X.XX``
+    — plus the first tracked rung's interim R — ``TP1 (15m) interim R =
     Y.YY``. Both numbers come from one ``LockSnapshot`` built from
     (lock_id, side, entry, tp, sl) — same number as the card header and
     the chart. The old "ACTUAL ratio TP:SL" wording is gone.

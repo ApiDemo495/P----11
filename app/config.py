@@ -324,6 +324,13 @@ WEIGHT_IDS: list[int] = (
        TRACER_COMPONENT_ID]
 )
 N_WEIGHT_COMPONENTS = len(WEIGHT_IDS)   # 45 (39 signals +6 subsystems)
+# Phase 9 6Y causal audit (2021-2024 design vs 2025-2026 blind OOS, H=24h, Maker 4bp RT):
+# 14 formulas lost money on 2021-2024 design data (zeroed in phase9_pruned_prior()).
+# Only F05 (IRKG) and F42 (MDC) beat Maker fees in BOTH IS and blind OOS.
+PHASE9_IS_LOSER_IDS: frozenset[int] = frozenset({
+    3, 4, 8, 13, 15, 17, 22, 23, 24, 25, 26, 35, 38, 44,
+})
+PHASE9_VERIFIED_WINNER_IDS: frozenset[int] = frozenset({5, 42})
 # Section 8: "Their initial combined weight is 0.08 (8% of total CCI)."
 HEDGE_INITIAL_WEIGHT = 0.08
 # P22: physics layer's total contribution weighted by TME (P9):

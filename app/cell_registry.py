@@ -1,7 +1,7 @@
 """25 independent (asset × timeframe) parameter spaces (§2).
 
-Every one of the 25 cells — {BTC, PAXG, ETH, BNB, SOL} × {tf1 40m,
-tf2 60m, tf3 130m, tf4 247m, tf5 360m} — is a distinct instrument-horizon pair with its own
+Every one of the 25 cells — {BTC, PAXG, ETH, BNB, SOL} × {tf1 60m,
+tf2 130m, tf3 247m, tf4 360m, tf5 720m} — is a distinct instrument-horizon pair with its own
 microstructure, fee-to-volatility ratio and autocorrelation. This
 registry keeps Θ_{a,τ} fully isolated:
 

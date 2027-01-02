@@ -277,7 +277,7 @@ def read(closes, highs=None, lows=None, n: int = N, times=None) -> dict:
             if se > 1e-12:
                 slope_t = slope / se
 
-    # On longer 1m lookbacks (40m..360m), microstructure noise lowers raw ER
+    # On longer 1m lookbacks (60m..720m), microstructure noise lowers raw ER
     # roughly as 1/sqrt(n/24). Scale ER threshold smoothly per timeframe.
     er_thr = max(0.12, ER_TREND / math.sqrt(max(1.0, float(n) / 24.0)))
     net_atr_thr = max(0.8, NET_ATR_MIN * math.sqrt(max(1.0, float(n) / 24.0)) * 0.65)

@@ -34,7 +34,10 @@ jobs:
             app/settings_store.py \
             app/report_common.py \
             app/report_audit.py \
-            app/report_format.py
+            app/report_format.py \
+            app/alpha_frontier.py \
+            app/gold_only_alpha.py \
+            app/frontier_live.py
           mypy --strict --ignore-missing-imports --follow-imports=silent \
             --disable-error-code=untyped-decorator app/routes/
       - name: JavaScript syntax checks
@@ -48,6 +51,7 @@ jobs:
         run: |
           python -m pytest -q \
             tests/test_runtime_configs.py \
+            tests/test_alpha_frontier_and_gold.py \
             tests/test_p0_audit_fixes.py \
             tests/test_paxg_spot_sleeve.py \
             tests/test_advanced.py \

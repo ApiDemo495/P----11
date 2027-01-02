@@ -91,14 +91,14 @@ class LockSnapshot:
 
     # ── contract wording (labels only; numbers stay derived) ─────────
     def contract_label(self) -> str:
-        """``TP4 (40m)`` — the contract's horizon rung. Every timeframe
+        """``TP4 (60m)`` — the contract's horizon rung. Every timeframe
         carries 4 targets (TIMEFRAMES[*]["targets"]), so the sealed
         (entry, tp, sl) pair is always the TP4 trade; ``minutes`` names
-        the horizon window (40/60/130/247/360)."""
+        the horizon window (60/130/247/360/720)."""
         return f"TP4 ({int(self.minutes)}m)" if self.minutes else "TP4"
 
     def contract_ratio_text(self) -> str:
-        """``CONTRACT ratio TP4 (40m):SL = 1.61`` — the sealed pair's own
+        """``CONTRACT ratio TP4 (60m):SL = 1.61`` — the sealed pair's own
         measured ratio, named for the contract rung it belongs to."""
         return (f"CONTRACT ratio {self.contract_label()}:SL = "
                 f"{self.ratio():.2f}")
