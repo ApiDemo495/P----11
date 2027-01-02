@@ -1,8 +1,33 @@
-# P----11 — Final Handoff & 3-Year Honest Scorecard (`arena/cd3d9df2-p-11`)
+# P----11 — Final Handoff & Honest Multi-Year Scorecard (`arena/cd3d9df2-p-11`)
 
 - **Branch:** `arena/cd3d9df2-p-11` (NO PR, NO force-push)
-- **Archive safety refs (on `origin`):** branch `archive/legacy-monolith-2026-12-29`, tag `backup/pre-purge-2026-12-29`
-- **All 538+ files & all 12 UI tabs preserved** — forward byte-for-byte revert `10fd4dd` restored everything from `28e0434`, and `126dd77` (`app/profit_engines.py`) remains live alongside the new Selective Trigger Engine and pluggable VenueProfile stack.
+- **Archive safety refs (on `origin`):** branch `archive/legacy-monolith-2026-12-29`, tag `backup/pre-purge-2026-12-29`, tag `backup/pre-cleanup-2027-01-01`
+
+## Step 10 Complete (`10A → 10B → 10C → 10D`)
+- **Phase 10A (`87332b8`, `boot` + `ci` green):**
+  - Deleted `app/khot_operator.py` (+ `/api/khot/state` route + NEXUS card + script/tests) and **14 IS-losing formula files** (`F03, F04, F08, F13, F15, F17, F22, F23, F24, F25, F26, F35, F38, F44`). `CORE_SIGNAL_IDS`: `39 → 25`, `N_WEIGHT_COMPONENTS`: `45 → 31`, `FlyWire N_INPUTS`: `39 → 25`.
+  - Split `app/engine.py` (`7,248 → 292` LOC) into **4 mixins**: `app/engine_core.py`, `app/engine_cycle.py`, `app/engine_locks.py`, `app/engine_settle.py`.
+  - Split `app/main.py` (`3,823 → 77` LOC) into **`app/main_core.py`** + **`app/main_routes.py`**.
+  - Hardened `start.py` uvicorn supervisor with sliding-window crash-loop cap (`10` crashes / `15m`) + `server.log` tail reporting.
+  - Live `:8000` smoke check clean (`khot: 404`, core routes `200`, `0` tracebacks).
+- **Phase 10B (`cfc368b`, `boot` + `ci` green):**
+  - `scripts/ingest_orderbook_3src.py`: ingested **`172,796` real 1m Binance `bookDepth` snapshots** (30d Dec 2026) + **`172,800` matched Dec 2026 1m futures klines** into gitignored `data/market_store/orderbook_3src.db`.
+  - 3-source 1m & L2 verification (`Binance` + `Bybit` + `OKX` + `Coinbase` L2): **`100.0%` agreement** across all 4 assets (`1.23–8.29 bp` mean dispersion, `all_verified=True`).
+  - `scripts/reaudit_surviving_10b.py` fixed Phase 9A's harness bugs (real `HistoryStore`, `funding` list, `(ts, close)` `others` tuples): all 22 non-book formulas fired across `52,611` 1h bars × 4 coins → **7 `TIER4_WATCHLIST`** (`F05 +7.24bp`, `F02 +4.09bp`, `F37 +2.85bp`, `F42 +1.67bp`, `F06 +1.70bp`, `F27 +1.08bp`, `F31 +0.18bp`), **15 negative-EV `DELETE`**, **3 `L2 BOOK ONLY`**. On real Dec 2026 `bookDepth`, `DBI ±0.2%` (`H=240m`) scored **`IC -0.0558` (`-9.41 bp`)** (contrarian/negative).
+  - Combo experiments (`IS 2021–24` vs blind `OOS 2025–26`, exact 8h funding):
+    - **`EQWT_4FAM+EH_H24_FIXED`**: IS `n=905, +13.74 bp, PF 1.095` | **Blind OOS `n=437, WR 54.2%, Mkr +30.91 bp, Tkr +22.91 bp, PF 1.310, MDD -26.8%`** (**`TIER3_BORDERLINE`**; note: sequential trade-level compounding, not leverage-capped simultaneous equity).
+    - `EQWT_4FAM_H24_FIXED`: OOS `n=826, WR 53.9%, Mkr +10.48 bp, Tkr +2.48 bp, PF 1.095` (`TIER4_WATCHLIST`).
+    - `15COIN_FUND_REV_H24`: OOS `-0.09 bp, PF 0.998` (`DELETE`).
+- **Phase 10C (`cfc368b`, `boot` + `ci` green):**
+  - Canonical **`app/formula_tiers.py`** (4-tier badges: `TIER1_PROMOTED`, `TIER2_MIDDLE`, `TIER3_BORDERLINE`, `TIER4_WATCHLIST`, `DELETED`, `LOW_N`, `FLAT_NEEDS_BOOK`).
+  - Isolated **`app/etal_mode.py`** (`ETAL` mode, `PAXGUSDT` `spot_generic`, long-only, `22 bp` RT, zero funding, **8 dedicated TFs**: `1h/4h/12h` intraday, `24h/72h/168h/336h` swing, `720h` monthly). Intraday `1h/4h/12h` all lose (`-21.60` to `-16.16 bp`, `DELETED`); swing `168h` (`TIER2_MIDDLE`, OOS `+78.60 bp, PF 1.85`) and `336h` (`TIER1_PROMOTED`, OOS `+136.07 bp, PF 2.11, n=30`, kept `EXPERIMENTAL PAPER-ONLY`) clear spot fees.
+  - Added `/api/etal/state`, `/api/formula-tiers`, top-bar **`CRYPTO` ↔ `ETAL`** switch, and compact Step 9 Frontier/PAXG card inside `Λ NEXUS` (zero extra `setInterval`).
+- **Phase 10D:** Deleted 8 strictly-dead `physics`/`agents` test files and expanded `.github/workflows/ci.yml` from **`15` → `84`** verified fast offline test files (excluding local-DB & stale deleted-module tests).
+
+---
+*Earlier Phase 0–4 baseline scorecard preserved below for historical reference:*
+
+- **All 538+ files & all 12 UI tabs preserved** (prior to Step 3–10 pruning) — forward byte-for-byte revert `10fd4dd` restored everything from `28e0434`, and `126dd77` (`app/profit_engines.py`) remains live alongside the new Selective Trigger Engine and pluggable VenueProfile stack.
 - **Anti-overfitting split (zero 2026 peeking):**
   - Design / Optimization Set (IS): `2024-01-01 → 2025-12-31` (24 months)
   - Blind Out-of-Sample Test (OOS): `2026-01-01 → 2026-11-30` (11 months, aligned for `PAXG` too)

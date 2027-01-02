@@ -48,7 +48,7 @@ jobs:
           node --check static/quant_desk.js
           node --check static/nexus_ui.js
           test "$(rg -c 'setInterval\(' static/app.js || grep -c 'setInterval(' static/app.js)" = "1"
-      - name: Core fast pytest suite
+      - name: Expanded offline pytest suite (84 verified fast files)
         run: |
           python -m pytest -q \
             tests/test_runtime_configs.py \
@@ -65,4 +65,73 @@ jobs:
             tests/test_bgn.py \
             tests/test_v10_tsmom_gate.py \
             tests/test_flywire_brain.py \
-            tests/test_engine.py
+            tests/test_engine.py \
+            tests/test_etal_and_tiers.py \
+            tests/test_khot_and_emotion_hedge.py \
+            tests/test_analysis_recheck.py \
+            tests/test_arousal_softtanh.py \
+            tests/test_audit_phase1_fixes.py \
+            tests/test_backtest_horizon.py \
+            tests/test_barrier_scoring.py \
+            tests/test_beat_funds.py \
+            tests/test_brain_bundle_charts.py \
+            tests/test_brain_liveness.py \
+            tests/test_breadth.py \
+            tests/test_calibration.py \
+            tests/test_chart_toggle_all_tf.py \
+            tests/test_cli_downloads.py \
+            tests/test_clock_watchdog.py \
+            tests/test_dashboard_analyse_idle.py \
+            tests/test_data_lake.py \
+            tests/test_demo_sync.py \
+            tests/test_doublecheck_doc.py \
+            tests/test_edge_gate.py \
+            tests/test_emotion_v2.py \
+            tests/test_event_alpha.py \
+            tests/test_exchange_filters.py \
+            tests/test_explain_lock_source.py \
+            tests/test_feed_provenance_rebuild.py \
+            tests/test_feed_source_handover.py \
+            tests/test_five_fixes.py \
+            tests/test_flow_causality.py \
+            tests/test_fng_live.py \
+            tests/test_formula_selftest.py \
+            tests/test_geometry.py \
+            tests/test_grading_honesty.py \
+            tests/test_hold_design.py \
+            tests/test_hold_era_live.py \
+            tests/test_honest_states.py \
+            tests/test_horizon_patches.py \
+            tests/test_js_render_harness.py \
+            tests/test_ledger_skip_totals.py \
+            tests/test_longonly.py \
+            tests/test_news_docs11.py \
+            tests/test_news_sentiment_v2.py \
+            tests/test_overnight_phase2_fixes.py \
+            tests/test_part2_price_action.py \
+            tests/test_part5_regime_emotion.py \
+            tests/test_path_risk.py \
+            tests/test_phase3_card_truth.py \
+            tests/test_phase4_brain_truth.py \
+            tests/test_phase4_js_helpers.py \
+            tests/test_phase5_touch_truth.py \
+            tests/test_portfolio.py \
+            tests/test_portfolio_live.py \
+            tests/test_precision_conditioning.py \
+            tests/test_predlock.py \
+            tests/test_price_action.py \
+            tests/test_price_action_oos.py \
+            tests/test_profit_engines.py \
+            tests/test_quant_core.py \
+            tests/test_replay_seed.py \
+            tests/test_retail_10k.py \
+            tests/test_sidechain.py \
+            tests/test_silent_wrong_answers.py \
+            tests/test_target_66.py \
+            tests/test_trading_profiles.py \
+            tests/test_venues_bridge.py \
+            tests/test_warm_fanout_once.py \
+            tests/test_warm_market_slice.py \
+            tests/test_winrate_ceiling.py \
+            tests/test_winrate_math.py \
+            tests/test_ws_freshness.py
