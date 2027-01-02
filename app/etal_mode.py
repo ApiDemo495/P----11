@@ -1,18 +1,10 @@
-"""Dedicated ETAL (`etal`) mode for PAXG gold-only spot analysis (Step 11D rebuilt).
+"""Dedicated ETAL (`etal`) mode for PAXG gold-only spot analysis (pure surviving 6 TFs).
 
-User-specified strict architecture:
-  - Asset : PAXGUSDT ONLY (`market='spot'`, `venue='spot_generic'`, long-only, zero funding)
-  - 7 EXACT timeframes (NO monthly!):
-      Intraday (2) : e_i1=6h,  e_i2=12h
-      Swing    (5) : e_s1=1d (24h), e_s2=3d (72h), e_s3=5d (120h), e_s4=7d (168h), e_s5=15d (360h)
-  - COMPLETELY SEPARATE formula families:
-      * Intraday formula (`ETAL_INTRA_NY_FLOW_MOM`): NY/London session (12-17 UTC)
-        6h momentum breakout above 20d SMA (tested under BOTH Maker 10 bp RT
-        limit fills AND Taker 22 bp RT!).
-      * Swing 1d formula (`ETAL_SWING_VOL_SQUEEZE_BO`): ATR24 < 0.82 * ATR120
-        compression breakout above 12h high & 20d SMA.
-      * Swing 3d..15d formula (`ETAL_SWING_TSMOM_30_60`): Dual 30d/60d
-        trend-following long-only (used strictly on 3d / 5d / 7d / 15d).
+Step 16 purge: removed losing `e_i1 (6h)` / `ETAL_INTRA_NY_FLOW_MOM` (Tkr -17.59 bp,
+Mkr -7.31 bp OOS). Keeps strictly the 6 clean timeframes (NO monthly!):
+  - Intraday (1): e_i2 = 12h (`ETAL_INTRA_TSMOM_VOL_SQZ`: IS +0.95 bp / OOS +4.54 bp, PF 1.21 Mkr10)
+  - Swing    (5): e_s1 = 1d  (`ETAL_SWING_VOL_SQUEEZE_BO`),
+                  e_s2 = 3d, e_s3 = 5d (TIER 1), e_s4 = 7d (TIER 2), e_s5 = 15d (`ETAL_SWING_TSMOM_30_60`)
 """
 from __future__ import annotations
 
@@ -34,7 +26,6 @@ ETAL_FEE_RT_BP = TAKER_FEE_RT_BP
 SPLIT_MS = 1735689600_000  # 2025-01-01 00:00:00 UTC
 
 ETAL_INTRADAY_TFS: tuple[dict[str, Any], ...] = (
-    {"id": "e_i1", "label": "6h", "hours": 6, "group": "intraday", "minutes": 360, "formula": "ETAL_INTRA_NY_FLOW_MOM"},
     {"id": "e_i2", "label": "12h", "hours": 12, "group": "intraday", "minutes": 720, "formula": "ETAL_INTRA_TSMOM_VOL_SQZ"},
 )
 
@@ -69,23 +60,6 @@ def _eval_slice(rets_bp: list[float], days: float) -> dict[str, Any]:
     }
 
 
-def _intraday_mr_signal(cl: np.ndarray, lo: np.ndarray, hi: np.ndarray, i: int, ts_ms: int) -> bool:
-    """New Phase 12B INTRADAY gold breakout/momentum formula (`ETAL_INTRA_NY_FLOW_MOM` proxy).
-
-    Replaces the losing mean-reversion rule: fires long-only during NY/London liquid
-    session (12:00-17:00 UTC) when 6h momentum is positive (> +20 bp) and gold holds
-    above its 20d trend baseline (`sma20d`), avoiding counter-trend knives.
-    """
-    if i < 480:
-        return False
-    utc_h = (ts_ms // 3_600_000) % 24
-    if not (12 <= utc_h <= 17):
-        return False
-    sma20d = float(np.mean(cl[i - 479 : i + 1]))
-    r6 = float(cl[i] / max(cl[i - 6], 1e-12) - 1.0)
-    return cl[i] > sma20d and r6 > 0.002
-
-
 def _swing_tsmom_signal(cl: np.ndarray, i: int) -> bool:
     """Separate SWING gold formula (`ETAL_SWING_TSMOM_30_60`): NEVER used for intraday!"""
     if i < 24 * 60 + 2:
@@ -99,7 +73,7 @@ def _swing_tsmom_signal(cl: np.ndarray, i: int) -> bool:
 
 
 def _squeeze_bo_signal(hi: np.ndarray, lo: np.ndarray, cl: np.ndarray, i: int) -> bool:
-    """Phase 12B 1d swing formula (`ETAL_SWING_VOL_SQUEEZE_BO`): ATR24 compression breakout."""
+    """1d swing formula (`ETAL_SWING_VOL_SQUEEZE_BO`): ATR24 compression breakout."""
     if i < 480:
         return False
     pc = cl[i - 121 : i - 1]
@@ -115,12 +89,7 @@ def _squeeze_bo_signal(hi: np.ndarray, lo: np.ndarray, cl: np.ndarray, i: int) -
 
 
 def _tsmom_vol_squeeze_signal(hi: np.ndarray, lo: np.ndarray, cl: np.ndarray, i: int) -> bool:
-    """Step 14 12h intraday winner (`ETAL_INTRA_TSMOM_VOL_SQZ`).
-
-    Long-only strictly when dual 30d/60d trend is positive, realized ATR24 < 0.4%
-    (quiet consolidation), and price breaks above the 12h high. First 6Y gold 12h
-    strategy positive in BOTH IS (+1.4 bp) and Blind OOS (+2.8 bp, PF 1.12) at Mkr 10bp!
-    """
+    """12h intraday survivor (`ETAL_INTRA_TSMOM_VOL_SQZ`): positive IS & OOS at Maker 10bp RT."""
     if i < 24 * 60 + 2:
         return False
     c0, c30, c60 = float(cl[i]), float(cl[i - 720]), float(cl[i - 1440])
@@ -136,7 +105,7 @@ def _tsmom_vol_squeeze_signal(hi: np.ndarray, lo: np.ndarray, cl: np.ndarray, i:
 
 
 def compute_etal_split_backtest(lake_db: Path | None = None) -> dict[str, Any]:
-    """Causal 6Y PAXG spot long-only test: SEPARATE intraday (6h/12h) & swing (1d/3d/5d/7d/15d)."""
+    """Causal 6Y PAXG spot long-only test: strictly surviving 1 intra (12h) + 5 swing TFs."""
     db = lake_db or LAKE_DB
     if not db.is_file():
         return {"ok": False, "mode": "etal", "reason": "lake.db unavailable", "timeframes": [], "maker_comparison": []}
@@ -167,7 +136,6 @@ def compute_etal_split_backtest(lake_db: Path | None = None) -> dict[str, Any]:
     for tf in ETAL_TIMEFRAMES:
         h = int(tf["hours"])
         tf_id = str(tf["id"])
-        is_intra_tf = tf["group"] == "intraday"
         is_squeeze_tf = tf_id == "e_s1"
         is_tsmom_sqz_12h = tf_id == "e_i2"
         is_tkr: list[float] = []
@@ -189,12 +157,7 @@ def compute_etal_split_backtest(lake_db: Path | None = None) -> dict[str, Any]:
                     cd = i + h
         else:
             for i in range(look_slow, n - h - 2, h):
-                if is_intra_tf:
-                    fire = _intraday_mr_signal(cl, lo, hi, i, int(ts[i]))
-                elif is_squeeze_tf:
-                    fire = _squeeze_bo_signal(hi, lo, cl, i)
-                else:
-                    fire = _swing_tsmom_signal(cl, i)
+                fire = _squeeze_bo_signal(hi, lo, cl, i) if is_squeeze_tf else _swing_tsmom_signal(cl, i)
                 if not fire:
                     continue
                 en = float(op[i + 1])
@@ -224,29 +187,14 @@ def compute_etal_split_backtest(lake_db: Path | None = None) -> dict[str, Any]:
             "tier": tier_badge(tier),
         })
 
-        if h <= 72:
-            if is_tsmom_sqz_12h:
-                mi_is, mi_oos = is_mkr, oos_mkr
-                m_lbl = "ETAL_INTRA_TSMOM_VOL_SQZ (Maker 10bp RT, -5bp limit fill)"
-            else:
-                mi_is = []
-                mi_oos = []
-                for i in range(look_slow, n - h - 2, h):
-                    if not _intraday_mr_signal(cl, lo, hi, i, int(ts[i])):
-                        continue
-                    en = float(op[i + 1])
-                    ex = float(cl[i + h])
-                    lim_px = en * (1.0 - 0.0005)
-                    if en > 0 and ex > 0 and float(lo[i + 1]) < lim_px:
-                        (mi_is if int(ts[i]) < SPLIT_MS else mi_oos).append((ex / lim_px - 1.0) * 10_000.0 - MAKER_FEE_RT_BP)
-                m_lbl = "ETAL_INTRA_NY_FLOW_MOM (Maker 10bp RT, -5bp limit fill)"
-            oos_ms = _eval_slice(mi_oos, oos_days)
+        if is_tsmom_sqz_12h:
+            oos_ms = _eval_slice(oos_mkr, oos_days)
             maker_cmp.append({
                 "id": tf["id"],
                 "label": tf["label"],
                 "hours": h,
-                "formula": m_lbl,
-                "is": _eval_slice(mi_is, is_days),
+                "formula": "ETAL_INTRA_TSMOM_VOL_SQZ (Maker 10bp RT, -5bp limit fill)",
+                "is": _eval_slice(is_mkr, is_days),
                 "oos": oos_ms,
                 "tier": tier_badge(classify_formula_tier(
                     oos_net_bp=float(oos_ms["net_bp"]),
@@ -273,25 +221,26 @@ def compute_etal_split_backtest(lake_db: Path | None = None) -> dict[str, Any]:
 
 
 def compute_etal_8tf_backtest(lake_db: Path | None = None) -> dict[str, Any]:
-    """Backwards-compatible alias pointing to the Step 11D 7-TF split engine."""
+    """Backwards-compatible alias pointing to the pure 6-TF split engine."""
     return compute_etal_split_backtest(lake_db=lake_db)
 
 
 def etal_state_payload(tf: str = "e_s5") -> dict[str, Any]:
-    """Combined live ETAL payload: 2 intraday + 5 swing TFs with separate formulas."""
+    """Combined live ETAL payload: strictly surviving 1 intra (12h) + 5 swing TFs."""
     live = paxg_gold_live_state()
     bt = compute_etal_split_backtest()
     sel = next((x for x in ETAL_TIMEFRAMES if x["id"] == tf), ETAL_SWING_TFS[-1])
     return {
         "ok": True,
         "mode": "etal",
-        "mode_label": "ETAL (PAXG Gold-Only · 2 Intra + 5 Swing)",
+        "mode_label": "ETAL (PAXG Gold-Only · 1 Intra 12h + 5 Swing)",
         "active_tf": sel,
         "timeframes": list(ETAL_TIMEFRAMES),
         "intraday_timeframes": list(ETAL_INTRADAY_TFS),
         "swing_timeframes": list(ETAL_SWING_TFS),
         "live": live,
+        "backtest_6tf": bt,
         "backtest_7tf": bt,
         "backtest_8tf": bt,
-        "isolation_note": "Strictly isolated from crypto perps — intraday (6h/12h) and swing (1d/3d/5d/7d/15d) use completely separate formulas.",
+        "isolation_note": "Strictly isolated from crypto perps — losing 6h formula purged; only 12h TSMOM Vol-Squeeze & 1d-15d Swing remain.",
     }

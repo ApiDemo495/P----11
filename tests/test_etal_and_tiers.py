@@ -24,12 +24,12 @@ def test_four_tier_classification_boundaries() -> None:
 
 
 def test_etal_timeframes_and_isolation() -> None:
-    assert len(ETAL_TIMEFRAMES) == 7
+    assert len(ETAL_TIMEFRAMES) == 6
     groups = [tf["group"] for tf in ETAL_TIMEFRAMES]
-    assert groups.count("intraday") == 2
+    assert groups.count("intraday") == 1
     assert groups.count("swing") == 5
     assert groups.count("monthly") == 0
-    assert [tf["hours"] for tf in ETAL_TIMEFRAMES] == [6, 12, 24, 72, 120, 168, 360]
+    assert [tf["hours"] for tf in ETAL_TIMEFRAMES] == [12, 24, 72, 120, 168, 360]
     assert len({tf["formula"] for tf in ETAL_TIMEFRAMES if tf["group"] == "intraday"} &
                {tf["formula"] for tf in ETAL_TIMEFRAMES if tf["group"] == "swing"}) == 0
     assert ETAL_FEE_RT_BP == 22.0

@@ -178,7 +178,7 @@ export async function loadNexusView(symbol) {
         <div class="card" style="border-color:#f59e0b">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
             <div>
-              <div style="font-size:10px;color:#fbbf24;letter-spacing:.4px">ETAL MODE · PAXG GOLD-ONLY (2 INTRA + 5 SWING · NO MONTHLY)</div>
+              <div style="font-size:10px;color:#fbbf24;letter-spacing:.4px">ETAL MODE · PAXG GOLD-ONLY (1 INTRA 12H + 5 SWING · NO MONTHLY)</div>
               <div style="font-size:16px;font-weight:800;color:#fbbf24">PAXG · ${_esc(lv.action || "WAIT")}</div>
             </div>
             <span class="pill" style="background:rgba(245,158,11,.18);color:#fbbf24;font-size:9.5px">EXPERIMENTAL (PAPER-ONLY)</span>
@@ -192,7 +192,7 @@ export async function loadNexusView(symbol) {
           <div class="dim" style="font-size:9px;margin-top:6px">${_esc(et.isolation_note || "")}</div>
         </div>
         <div class="card">
-          <h3>ETAL 7-TF Separate Intraday vs Swing Audit <span class="dim" style="font-size:9px">Taker 22 bp RT · long-only · IS 2021-24 vs Blind OOS 2025-26</span></h3>
+          <h3>ETAL 6-TF Separate Intraday vs Swing Audit <span class="dim" style="font-size:9px">Taker 22 bp RT · long-only · IS 2021-24 vs Blind OOS 2025-26</span></h3>
           <div style="overflow-x:auto"><table class="tbl" style="font-size:9.0px;width:100%">
             <thead><tr><th>TF</th><th>GRP / FORMULA</th><th>IS NET</th><th>OOS N</th><th>OOS WR</th><th>OOS NET</th><th>PF</th><th>TIER</th></tr></thead>
             <tbody>${tfs.map(r => {
@@ -212,7 +212,7 @@ export async function loadNexusView(symbol) {
         </div>
         ${mkr.length ? `
         <div class="card" style="border-color:#38bdf8">
-          <h3>ETAL Lower-Fee Maker Limit Test (6h / 12h / 1d / 3d) <span class="dim" style="font-size:9px">ETAL_INTRA_NY_FLOW_MOM · 10 bp RT · -5 bp passive fill</span></h3>
+          <h3>ETAL 12h Maker Limit Survivor <span class="dim" style="font-size:9px">ETAL_INTRA_TSMOM_VOL_SQZ · 10 bp RT · -5 bp passive fill</span></h3>
           <div style="overflow-x:auto"><table class="tbl" style="font-size:9.0px;width:100%">
             <thead><tr><th>TF</th><th>IS N</th><th>IS NET</th><th>OOS N</th><th>/DAY</th><th>OOS WR</th><th>OOS NET</th><th>PF</th><th>TIER</th></tr></thead>
             <tbody>${mkr.map(r => {
@@ -384,7 +384,7 @@ export async function loadNexusView(symbol) {
             <td class="dim">${_num(p.sl, p.sl > 100 ? 1 : 4)}</td>
             <td style="color:#4ade80">${_num(p.tp, p.tp > 100 ? 1 : 4)}</td>
           </tr>`).join("")}</tbody></table></div>
-        <div class="dim" style="font-size:8.8px;margin-top:4px">Active winners: ${Object.entries(intra.active_weights || {}).map(([k, w]) => `<b>${_esc(k)}</b> (${_num(w, 2)})`).join(" · ")}. Disabled losers (0.00): ${(intra.disabled_components || []).map(_esc).join(", ")}.</div>
+        <div class="dim" style="font-size:8.8px;margin-top:4px">Active winners: ${Object.entries(intra.active_weights || {}).map(([k, w]) => `<b>${_esc(k)}</b> (${_num(w, 2)})`).join(" · ")}.</div>
         <div class="dim" style="font-size:8.8px;margin-top:2px;color:#fbbf24">${_esc(intra.execution_note || "")}</div>
       </div>` : ""}
 

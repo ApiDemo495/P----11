@@ -3,6 +3,18 @@
 - **Branch:** `arena/cd3d9df2-p-11` (NO PR, NO force-push)
 - **Archive safety refs (on `origin`):** branch `archive/legacy-monolith-2026-12-29`, tag `backup/pre-purge-2026-12-29`, tag `backup/pre-cleanup-2027-01-01`
 
+## Step 16 Complete (Pure & Clean Purge — Zero Losing Strategies Left in Active Registry/Results)
+- **Formulas purged from registry (`app/formulas/__init__.py`):** removed all **29 deleted formula names** from `FORMULA_NAMES`, `MOMENTUM_FIDS`, `REVERSION_FIDS`, and `_INTERMEDIATE_RINGS`. Registry keeps strictly surviving/active IDs (`2, 5, 6, 20, 21, 27, 28, 29, 30, 31, 32, 33, 34, 37, 42`).
+- **`ETAL` losing `6h` purged (`app/etal_mode.py`, `static/nexus_ui.js` `?v=r92`, `static/index.html`, `tests/test_etal_and_tiers.py`):** deleted `e_i1 (6h)` / `ETAL_INTRA_NY_FLOW_MOM` (`Tkr -17.59 bp / Mkr -7.31 bp OOS`). `ETAL` keeps strictly **6 clean TFs**: `12h` (`ETAL_INTRA_TSMOM_VOL_SQZ`, `MKR10` IS `+0.95 bp` / OOS `+4.54 bp, PF 1.21`) + `1d, 3d, 5d, 7d, 15d` swing.
+- **Intraday dead losers purged (`app/intraday_engine.py`, `static/nexus_ui.js`):** removed `DISABLED_COMPONENTS` (`F_MR_24H_FADE`, `F_MR_6H_FADE`, `F_OF_FADE`, `F_VOL_SHOCK_FADE`, `NX_XS_LAGGARD_MR`, `COMBO_FADE_NEXUS`) and UI clutter.
+- **10 retracted/superseded/losing scripts deleted (`git rm`):** `ablate_flywire_vs_hedgemoe_6y.py`, `audit_24phase_robustness_14.py`, `backtest_eqwt_eh_6y_mtm.py`, `backtest_step12_mtm_6y.py`, `benchmark_frontier_brains_6y.py`, `research_etal_intraday_12b.py`, `research_step13_etal_intraday_ext.py`, `research_step13_hedgemoe_matrix.py`, `research_step14_etal_6h_12h_deep.py`, `test_alts5_real_basis_14.py`.
+- **10 gitignored stale/losing backtest JSONs deleted** (`phase11b/11c/12a/12b`, `step13_*`, `step14_*`).
+- **Clean survivor-only runner (`scripts/audit_24phase_flywire_vs_hedgemoe_15.py`):** now 100% self-contained and outputs **strictly the 3 surviving positive-OOS strategies** into `data/step15_24phase_flywire_ablation.json`:
+  - `BLEND_50_HM_50_FW_MKR4`: IS **`+13.9%`** / OOS **`+7.1%`**, `MDD -9.2%`, `Sh +0.43`, `PF 1.03`, **`\$10 → \$12.21`**
+  - `HM_CONF_GATED_BY_FW`: `MKR4` IS `-13.6%` / OOS **`+12.2%`**, `MDD -2.5%`, `Sh +1.59`, `PF 1.31`, `\$10 → \$9.70` · `TKR12` OOS **`+8.5%`**, `Sh +1.15`, `PF 1.20`
+  - `HEDGE_MOE+CONF`: `MKR4` IS `-14.8%` / OOS **`+14.5%`**, `MDD -3.2%`, `Sh +1.64`, `PF 1.30`, `\$10 → \$9.76` · `TKR12` OOS **`+10.3%`**, `Sh +1.21`, `PF 1.19`
+- **Kept intentionally (required by CI/runtime):** `backtest/results/{hold_wr,mandate_configs,tier_calibration_seed,wr_rereg_5m}.json` (loaded by `app/mandate_cfg.py` and pinned by `tests/test_runtime_configs.py`).
+
 ## Step 15 Complete (Exact 12-Tranche Phase-Invariant FlyWire vs HEDGE_MOE + Scheduled Shadow Logger)
 - **Exact Batched Real FlyWire v783 12-Phase Audit (`scripts/audit_24phase_flywire_vs_hedgemoe_15.py`):**
   - `103,504` real `138,639`-neuron push-pull votes (`stride=2`, phases `00, 02, ..., 22 UTC`), verified **`max|diff| = 4.92e-07`** vs scalar `fw.vote()`, cached to gitignored `data/fw_votes_12p_cache.npz`.

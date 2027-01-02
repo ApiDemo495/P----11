@@ -17,10 +17,6 @@ max `24h`, `2/d`, `R:R 2.0:1`, `n=4,338` Maker 4 bp RT):
   - Combined `INTRADAY_NX_v1`: WR 46.6%, PF 1.06, +9.4 bp (OOS +17.3), MonWR 59.7% (+5.65%/mo) KEEP
   (*Flagged for review: stayed +11.7 bp in `reference_36h_legacy`, dipped to +1.3 bp at 24h.)
 
-DISABLED (weight 0.00 — proven negative expectancy on daily & monthly horizons):
-  - F_MR_24H_FADE, F_MR_6H_FADE, F_OF_FADE, F_VOL_SHOCK_FADE,
-    NX_XS_LAGGARD_MR, COMBO_FADE_NEXUS
-
 Honest execution note:
   - PAXG is strictly excluded from crypto-beta shorts/rankings (`spot_generic` long-only).
   - Under Taker 12 bp RT, `tf1`–`tf4` lose or barely break even; only `tf5` (24h) is
@@ -52,14 +48,6 @@ ACTIVE_WEIGHTS: dict[str, float] = {
     "F_FUND_FADE":      0.20,
     "F_OF_CONT":        0.15,
 }
-DISABLED_COMPONENTS: tuple[str, ...] = (
-    "F_MR_24H_FADE",
-    "F_MR_6H_FADE",
-    "F_OF_FADE",
-    "F_VOL_SHOCK_FADE",
-    "NX_XS_LAGGARD_MR",
-    "COMBO_FADE_NEXUS",
-)
 
 
 def compute_intraday_rankings(
@@ -210,7 +198,6 @@ def compute_intraday_rankings(
         "max_duration_min": max_min,
         "daily_quota": {"min": INTRADAY_MIN_TRADES_PER_DAY, "max": INTRADAY_MAX_TRADES_PER_DAY},
         "active_weights": ACTIVE_WEIGHTS,
-        "disabled_components": list(DISABLED_COMPONENTS),
         "execution_note": "Maker post-only limit entries (4 bp RT) required for 2-4/day intraday edge; Taker 12 bp RT breaks even or loses.",
         "picks": picks,
         "items": items,
