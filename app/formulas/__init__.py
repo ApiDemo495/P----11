@@ -26,32 +26,17 @@ from ..config import (
 )
 from ..models import FormulaContext
 from ..silence import record as _silence_rec
-from .f01_rpic import f01_rpic
 from .f02_cdif import f02_cdif
 from .f05_irkg import f05_irkg
 from .f06_ssbd import f06_ssbd
-from .f07_wrpp import f07_wrpp
-from .f09_cldf import f09_cldf
-from .f10_dvdi import f10_dvdi
-from .f11_msrc import f11_msrc
-from .f12_rmet import f12_rmet
-from .f14_tci import f14_tci
-from .f16_isa import f16_isa
-from .f18_ccmdr import f18_ccmdr
-from .f19_pmtl import f19_pmtl
 from .f20_drhe import f20_drhe
 from .f27_vcdp import f27_vcdp
 from .f31_clre import f31_clre
 from .f32_dbi import f32_dbi
 from .f33_mpd import f33_mpd
 from .f34_cwa import f34_cwa
-from .f36_tvf import f36_tvf
 from .f37_rpg import f37_rpg
-from .f39_ctx import f39_ctx
-from .f40_vlq import f40_vlq
-from .f41_fnd import f41_fnd
 from .f42_mdc import f42_mdc
-from .f43_crc import f43_crc
 
 FORMULA_NAMES: dict[int, str] = {
     1: "RPIC", 2: "CDIF", 3: "PEM", 4: "SATD", 5: "IRKG",
@@ -61,23 +46,18 @@ FORMULA_NAMES: dict[int, str] = {
     21: "CCI", 22: "BAPR", 23: "SARD", 24: "FBPS", 25: "TMDM",
     26: "IFDS", 27: "VCDP", 28: "ARC", 29: "DLP", 30: "PCV", 31: "CLRE",
     32: "DBI", 33: "MPD", 34: "CWA", 35: "LNP",
-    # F36-F44: diagnosis-driven block (see f36_f44.py) — each one answers a
-    # defect measured on 3 years of tape, not a new theoretical story.
     36: "TVF", 37: "RPG", 38: "VRP", 39: "CTX", 40: "VLQ",
     41: "FND", 42: "MDC", 43: "CRC", 44: "HDG",
 }
 
+# Step 11A surviving registry: 7 TIER4_WATCHLIST (F02, F05, F06, F27, F31, F37, F42)
+# + 3 L2-book-only (F32, F33, F34) + F20 DRHE confidence gauge = 11 total.
 FORMULA_FUNCTIONS = {
-    1: f01_rpic, 2: f02_cdif, 5: f05_irkg,
-    6: f06_ssbd, 7: f07_wrpp, 9: f09_cldf, 10: f10_dvdi,
-    11: f11_msrc, 12: f12_rmet, 14: f14_tci,     16: f16_isa, 18: f18_ccmdr, 19: f19_pmtl, 20: f20_drhe,
-        27: f27_vcdp, 31: f31_clre,
-    # order-book / liquidation layer (user-authorized extension):
-    32: f32_dbi, 33: f33_mpd, 34: f34_cwa,     # diagnosis-driven layer (added 2026-11-23 after grading F1-F35 on
-    # 3 years of real tape): trend persistence, exhaustion, cost-to-edge,
-    # liquidity vacuum, carry, cross-asset confirmation, hold duration.
-    36: f36_tvf, 37: f37_rpg, 39: f39_ctx, 40: f40_vlq,
-    41: f41_fnd, 42: f42_mdc, 43: f43_crc, }
+    2: f02_cdif, 5: f05_irkg, 6: f06_ssbd, 20: f20_drhe,
+    27: f27_vcdp, 31: f31_clre,
+    32: f32_dbi, 33: f33_mpd, 34: f34_cwa,
+    37: f37_rpg, 42: f42_mdc,
+}
 
 # Formulas bounded to [-1, +1] (DRHE is the documented exception)
 DIRECTIONAL_FORMULAS: list[int] = [f for f in list(FORMULA_FUNCTIONS) if f != 20]
@@ -174,8 +154,8 @@ def compute_all(ctx: FormulaContext, record: bool = False,
                     val = None
             if val is not None and not math.isnan(val):
                 hist.ring(hist.tf_key(ctx.symbol, ctx.tf, ring_name), maxlen).append(val)
-        # RPIC outputs feed Bgn coherence (last 50 GRC cycles per timeframe)
-        hist.ring(hist.tf_key(ctx.symbol, ctx.tf, "rpic"), HIST_GAMMA_MAX).append(out[1])
+        # Legacy rpic ring baseline (falls back to surviving F05 IRKG after F01 deletion)
+        hist.ring(hist.tf_key(ctx.symbol, ctx.tf, "rpic"), HIST_GAMMA_MAX).append(out.get(1, out.get(5, 0.0)))
         # Formula 20 regime label (drives durations + regime age)
         regime = ctx.intermediates.get("regime_label")
         if regime is not None:

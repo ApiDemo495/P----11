@@ -1,14 +1,10 @@
-"""Compatibility re-export shim — each formula now lives in its own file."""
+"""Compatibility re-export shim — surviving F02, F05, F06 formulas (11A pruned 15 OOS losers)."""
 from __future__ import annotations
 
 from ._helpers import abs_changes
-from .f01_rpic import f01_rpic
 from .f02_cdif import f02_cdif
 from .f05_irkg import f05_irkg
 from .f06_ssbd import f06_ssbd
-from .f07_wrpp import f07_wrpp
-from .f09_cldf import f09_cldf
-from .f10_dvdi import f10_dvdi
 
 EPS = 1e-12
 
@@ -16,11 +12,7 @@ __all__ = [
     "EPS",
     "abs_changes",
     "annotations",
-    "f01_rpic",
     "f02_cdif",
     "f05_irkg",
     "f06_ssbd",
-    "f07_wrpp",
-    "f09_cldf",
-    "f10_dvdi",
 ]

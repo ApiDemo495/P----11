@@ -1,4 +1,4 @@
-"""Compatibility re-export shim — each formula now lives in its own file."""
+"""Compatibility re-export shim — surviving F37 RPG and F42 MDC formulas (11A pruned 15 OOS losers)."""
 from __future__ import annotations
 
 from ._f36_44_shared import (
@@ -11,13 +11,8 @@ from ._f36_44_shared import (
     _stdev,
     _z_move,
 )
-from .f36_tvf import f36_tvf
 from .f37_rpg import f37_rpg
-from .f39_ctx import f39_ctx
-from .f40_vlq import _f40_raw, f40_vlq
-from .f41_fnd import f41_fnd
 from .f42_mdc import f42_mdc
-from .f43_crc import f43_crc
 
 EPS = 1e-12
 
@@ -25,7 +20,6 @@ __all__ = [
     "EPS",
     "_clamp",
     "_diffs",
-    "_f40_raw",
     "_minute_series",
     "_px",
     "_ret",
@@ -33,11 +27,6 @@ __all__ = [
     "_stdev",
     "_z_move",
     "annotations",
-    "f36_tvf",
     "f37_rpg",
-    "f39_ctx",
-    "f40_vlq",
-    "f41_fnd",
     "f42_mdc",
-    "f43_crc",
 ]

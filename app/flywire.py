@@ -94,10 +94,9 @@ AVOID_NT = ("glutamate",)
 DN_SUPER = "descending"
 KC_SPARSITY = 0.05            # APL feedback: keep top 5 % of Kenyon cells
 VALENCE_HOPS = 3
-# N_INPUTS: this app's signed directional formula outputs (25 surviving
-# directional formulas after Phase 10A deleted 14 IS losers, minus F20 DRHE)
-# — one odour channel per formula. Pinned by tests/test_orderbook_signals.py.
-N_INPUTS = 25
+# N_INPUTS: 10 surviving directional formulas after Step 11A pruned 15 OOS
+# losers (7 TIER4_WATCHLIST + 3 L2-book-only). Pinned by tests/test_orderbook_signals.py.
+N_INPUTS = 10
 WHOLE_PASS_PERIOD_S = 2.0     # whole-brain pass on a worker thread (B-6)
 RPE_LAMBDA = 2.25
 RPE_TONIC = 0.85

@@ -76,12 +76,12 @@ EXTREME_OVERRIDE_NEWS = 0.8
 # ---------------------------------------------------------------------------
 # Composite Confidence Index (Formula 21)
 # ---------------------------------------------------------------------------
-N_FORMULAS = 30                   # 44 original minus 14 IS-losing formulas deleted in Phase 10A
+N_FORMULAS = 15                   # 10 active directional + F20 + F21/F28/F29/F30 (Step 11A pruned 15 OOS losers)
 # Formulas entering the CCI weighted sum:
-#   25 surviving directional signal formulas (21 flat pending 10B + F05, F42, etc.).
+#   7 TIER4_WATCHLIST (F02, F05, F06, F27, F31, F37, F42) + 3 L2-book (F32, F33, F34).
 #   F20 (DRHE) is EXCLUDED from the sum: multiplier only.
 #   F21 (CCI) is the aggregator itself; F28..F30 are risk/level/validator.
-N_FORMULAS_ACTIVE = 25
+N_FORMULAS_ACTIVE = 10
 LEARNING_RATE_ETA = 0.02
 WEIGHT_MIN = 0.005
 WEIGHT_MAX = 0.15
@@ -302,11 +302,10 @@ STATE_FILE = "data/state.json"
 # F32..F35 (order-book/liquidation layer) join the weighted core on
 # explicit user authorization — total components:35 (30 signals +5 subs)
 CORE_SIGNAL_IDS: list[int] = [
-    1, 2, 5, 6, 7, 9, 10, 11, 12, 14, 16, 18, 19,
+    2, 5, 6,
     27, 31,
     32, 33, 34,
-    # F36-F43 surviving diagnosis-driven signals (F38, F44 deleted in Phase 10A)
-    36, 37, 39, 40, 41, 42, 43,
+    37, 42,
 ]
 BRAIN_COMPONENT_ID = 97        # brain_consensus weighted input to CCI
 EMOTION_COMPONENT_ID = 98      # CERC weighted input to CCI
@@ -323,7 +322,7 @@ WEIGHT_IDS: list[int] = (
        PHYSICS_COMPONENT_ID, NEWS_COMPONENT_ID, HEDGE_COMPONENT_ID,
        TRACER_COMPONENT_ID]
 )
-N_WEIGHT_COMPONENTS = len(WEIGHT_IDS)   # 31 (25 signals + 6 subsystems)
+N_WEIGHT_COMPONENTS = len(WEIGHT_IDS)   # 16 (10 signals + 6 subsystems)
 # Phase 9 6Y causal audit (2021-2024 design vs 2025-2026 blind OOS, H=24h, Maker 4bp RT):
 # 14 formulas lost money on 2021-2024 design data (zeroed in phase9_pruned_prior()).
 # Only F05 (IRKG) and F42 (MDC) beat Maker fees in BOTH IS and blind OOS.

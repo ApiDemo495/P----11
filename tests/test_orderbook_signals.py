@@ -77,15 +77,15 @@ def test_registry_and_brain_channel_budget():
     from app.config import N_WEIGHT_COMPONENTS, WEIGHT_IDS
     from app.flywire import N_INPUTS
     from app.formulas import FORMULA_FUNCTIONS, FORMULA_NAMES
-    assert len(WEIGHT_IDS) == 31 == N_WEIGHT_COMPONENTS
+    assert len(WEIGHT_IDS) == 16 == N_WEIGHT_COMPONENTS
     assert [FORMULA_NAMES[i] for i in (32, 33, 34)] == ["DBI", "MPD", "CWA"]
     # the brain's odour channels must fit every directional formula —
     # this invariant pins N_INPUTS whenever the registry changes
     directional = [f for f in FORMULA_FUNCTIONS if f != 20]
-    assert len(FORMULA_FUNCTIONS) == 26
+    assert len(FORMULA_FUNCTIONS) == 11
     assert len(directional) == N_INPUTS, (len(directional), N_INPUTS)
-    # Surviving F36-F43 (F38, F44 deleted in Phase 10A) must be directional voters
-    for fid in (36, 37, 39, 40, 41, 42, 43):
+    # Surviving F37 RPG & F42 MDC (Step 11A pruned 15 OOS losers) must be directional voters
+    for fid in (37, 42):
         assert fid in FORMULA_FUNCTIONS
         assert fid in WEIGHT_IDS
 

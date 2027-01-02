@@ -168,25 +168,3 @@ def _ctx_em(ctx, market):
                                    {"polarity": 0.0, "count": 0}, None)
 
 
-def test_f41_funding_carry_reads_the_live_ring_non_placeholder():
-    import sys
-    if "tests" not in sys.path:
-        sys.path.insert(0, "tests")
-    from test_formulas import make_ctx
-
-    from app.formulas.f36_f44 import f41_fnd
-    ctx = make_ctx(_noisy(7, 0.001, 0.002))
-    # no series attached → honest zero (the offline tape's truth)
-    assert f41_fnd(ctx) == 0.0
-    # live-ring values (feed.funding_rates → engine._funding_series):
-    # crowded longs pay → contrarian negative carry tilt, big and signed
-    ctx.funding = [0.0009, 0.0008, 0.0007, 0.0010,
-                   0.0009, 0.0008, 0.0007, 0.0009]
-    hot = f41_fnd(ctx)
-    assert hot < -0.5, hot
-    # shorts pay → the tilt flips sign (carry is two-sided)
-    ctx.funding = [-0.0010] * 8
-    assert f41_fnd(ctx) > 0.5
-    # flat carry → near zero, not a fabricated extreme
-    ctx.funding = [0.00001] * 8
-    assert abs(f41_fnd(ctx)) < 0.1
