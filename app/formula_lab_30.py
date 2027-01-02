@@ -30,7 +30,7 @@ HOURS_PER_YEAR = 8760.0
 CHAMP_CRYPTO_FIDS: tuple[str, ...] = ("S1", "S5", "I8", "I9", "G2")
 CHAMP_LOWMDD_FIDS: tuple[str, ...] = ("S1", "S5", "I8", "I9", "G5", "W5")
 CHAMP_PAXG_FIDS: tuple[str, ...] = ("G2", "W2", "S4", "I8")
-PRUNED_COUNT = 22
+PRUNED_COUNT = 21  # 9 parked (2025-dip, unwired) + 12 removed (flat/net losers)
 N_TRIALS_TOTAL = 45
 
 FORMULA_CATALOG: dict[str, dict[str, str]] = {

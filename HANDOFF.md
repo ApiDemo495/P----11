@@ -17,7 +17,7 @@
   - **Discrete Single-Clock Proof (`CHAMP5 TKR12`, unsmoothed `00/04/08/12/16/20 UTC`):** **6/6 clocks are `6/6` years green** (`+363.0%` to `+479.6%` full, `+30.1%` to `+43.8%` B26).
   - **Execution Lag Stress (`CHAMP5 TKR12`):** `+1h` `+368.4%` · `+4h` `+373.8%` · `+12h` `+324.9%` · **`+24h` late `+294.6%` (`B26 +42.5%`)** — proves zero lookahead.
   - **Isolated `PAXG` Spot (`PAXG_ENS = G2+W2+S4+I8`, long-only, `22 bp` RT taker, zero funding):** IS `+16.1%` | V25 `+23.7%` | **B26 `+2.8%`** *(vs B&H `-17.9%`)* | **FULL `+47.6%` (`\$10 → \$14.76`)**, `MDD -18.4%` *(vs B&H `-38.5%`)*.
-- **22 losing/redundant formulas pruned from live runtime.** Top survivors: `S1` (MOP 2012 TSMOM), `S5` (Keller-Keuning VAA/PAA), `S4` (Yang-Zhang Vol Mom), `I8` (Original TNTM), `I9` (Original MHGVT), `G2` (NFI Trend+RSI), `G5` (Dual Thrust), `W2` (MA Slope+Breakout), `W5` (Kaufman ER Gate).
+- **9 profitable 2025-dip candidates parked unwired in repo-root `future_use.py`** (zero imports from `app/`, `static/`, `scripts/`, or `tests/`); **12 flat/losing formulas completely removed** (`scripts/lab_30_formulas_6y.py` keeps only the 9 active champions). Top survivors: `S1` (MOP 2012 TSMOM), `S5` (Keller-Keuning VAA/PAA), `S4` (Yang-Zhang Vol Mom), `I8` (Original TNTM), `I9` (Original MHGVT), `G2` (NFI Trend+RSI), `G5` (Dual Thrust), `W2` (MA Slope+Breakout), `W5` (Kaufman ER Gate).
 - **Honest Caveats:** `n_trials_total=45`, `DSR(CHAMP5)=0.768` (`<0.95` on 6Y sample), survivorship bias (`CORE4/BASKET9/ALL15` exist in 2027), `\$10` paper ignores exchange `MIN_NOTIONAL` (`\$5–\$100`), India `1% TDS / 30% VDA tax` not modeled.
 
 ## Step 16 Complete (Pure & Clean Purge — Zero Losing Strategies Left in Active Registry/Results)

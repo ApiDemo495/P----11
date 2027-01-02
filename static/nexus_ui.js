@@ -331,7 +331,7 @@ export async function loadNexusView(symbol) {
         return `
       <div class="card" style="border-color:#22c55e" id="lab30-card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
-          <h3 style="margin:0">Lab-30 Verified Champions <span class="dim" style="font-size:8.8px">CHAMP5 · 1.0× CAP · 22 LOSERS PRUNED</span></h3>
+          <h3 style="margin:0">Lab-30 Verified Champions <span class="dim" style="font-size:8.8px">CHAMP5 · 1.0× CAP · 9 PARKED · 12 REMOVED</span></h3>
           <span class="pill" style="background:rgba(34,197,94,.16);color:#4ade80;font-size:8.8px">6/6 YRS TKR12</span>
         </div>
         <div style="overflow-x:auto;margin-top:6px"><table class="tbl" style="font-size:9.1px;width:100%">
