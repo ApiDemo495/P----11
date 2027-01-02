@@ -5,7 +5,7 @@
 
 import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r81";
 import { loadQuantDesk } from "./quant_desk.js?v=r81";
-import { loadNexusView } from "./nexus_ui.js?v=r86";
+import { loadNexusView } from "./nexus_ui.js?v=r88";
 
 const TF = ["tf1", "tf2", "tf3", "tf4", "tf5"];
 const TF_META = {
@@ -9576,14 +9576,14 @@ function _applyMarketMode(mode) {
   if (bE) bE.classList.toggle("on", m === "etal");
   if (m === "etal") {
     S.symbol = "PAXG";
-    try { loadNexusView("PAXG"); } catch {}
+    try { loadNexusView("PAXG"); } catch (e) { console.error("etal nexus", e); }
   } else if (S.symbol === "PAXG") {
     S.symbol = "BTC";
-    try { loadNexusView("BTC"); } catch {}
+    try { loadNexusView("BTC"); } catch (e) { console.error("crypto nexus", e); }
   } else {
-    try { loadNexusView(S.symbol || "BTC"); } catch {}
+    try { loadNexusView(S.symbol || "BTC"); } catch (e) { console.error("crypto nexus", e); }
   }
-  try { loadSyncHub(); } catch {}
+  try { loadSyncHub(); } catch (e) { console.error("sync hub", e); }
 }
 document.getElementById("btn-mode-crypto")?.addEventListener("click", () => _applyMarketMode("crypto"));
 document.getElementById("btn-mode-etal")?.addEventListener("click", () => _applyMarketMode("etal"));

@@ -25,10 +25,8 @@ def test_lock_created_before_levels_anchor():
 
 
 def test_branch_barriers_are_gated_tpsl_not_subframe():
-    src = _read_eng()
-    # skip the memoising wrapper (branch_stats_cached) and read the
-    # measurement itself
-    i = src.index("def branch_stats(self")
+    src = (ROOT / "app" / "engine_snapshot.py").read_text(encoding="utf-8")
+    i = src.index("def branch_stats(engine")
     seg = src[i:i + 1600]
     assert 'tp1 = float(d.get("tp") or 0.0)' in seg
 

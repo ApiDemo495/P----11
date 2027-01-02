@@ -3,6 +3,17 @@
 - **Branch:** `arena/cd3d9df2-p-11` (NO PR, NO force-push)
 - **Archive safety refs (on `origin`):** branch `archive/legacy-monolith-2026-12-29`, tag `backup/pre-purge-2026-12-29`, tag `backup/pre-cleanup-2027-01-01`
 
+## Step 12 Complete (`12A → 12B → 12C → 12D`)
+- **Phase 12A (`scripts/backtest_step12_mtm_6y.py`, true concurrent `1.0x` gross cap, `0.25x`/slot, exact `8h` funding, gap-slipped SL-first):**
+  - **`HEDGE_MOE+CONF_H24_SL2.5_MKR4`** (Maker `4 bp` RT): **IS `+54.4%` (MDD `-23.6%`, Sh `+0.78`) | Blind OOS `n=303`, WR `49.8%`, PF `1.50`, `+35.4%`, MDD `-7.3%`, Sh `+1.74`, `\$10 → \$20.91` (+109.1%!)**
+  - **`HEDGE_MOE+CONF_H24_SL2.5_TKR12`** (Taker `12 bp` RT): **IS `+42.2%` (MDD `-24.5%`, Sh `+0.65`) | Blind OOS `n=303`, WR `47.9%`, PF `1.38`, `+27.4%`, MDD `-7.8%`, Sh `+1.41`, `\$10 → \$18.13` (+81.3%!)**
+  - **`EQWT+EH_H72_TH0.25_SL3.0`** (longer-hold modified variant): stays positive in **both** IS & OOS even at full Taker `12 bp` (`+25.3%` IS / `+2.4%` OOS, `\$10 → \$12.84`; Maker `4 bp`: `+35.8%` / `+6.1%`, `\$10 → \$14.41`).
+  - Wired `OnlineHedgeMoE + AdaptiveConformalGate` live into `app/frontier_live.py` (`/api/frontier/state`), append-only shadow journal (`data/frontier_shadow_log.jsonl`), and `static/nexus_ui.js`.
+- **Phase 12B (`scripts/research_etal_intraday_12b.py`, 6 literature-grounded gold intraday strategies):**
+  - Replaced losing mean-reversion with **`ETAL_INTRA_NY_FLOW_MOM`** (`6h/12h`: OOS Maker `10 bp` flipped **`-15.40 bp → +3.3 bp (PF 1.16)`** on `6h` and **`-5.90 bp → +3.0 bp (PF 1.12)`** on `12h`; note IS still negative and Taker `22 bp` still loses, so kept strictly `PAPER-ONLY`) and **`ETAL_SWING_VOL_SQUEEZE_BO`** (`1d`: OOS `+7.6 bp` Tkr / `+8.9 bp` Mkr, `PF 1.27`). Swing `5d/7d` (`ETAL_SWING_TSMOM_30_60`) untouched.
+- **Phase 12C:** Fixed 5 more source-pin tests (`test_additions_bundle.py`, `test_hero_line_chart.py`, `test_lock_anchor.py`, `test_main_chart_fan_keys.py`, `test_probability_assets.py` → `app/engine_snapshot.py`). Expanded `.github/workflows/ci.yml` from **`98` → `103`** verified fast offline test files!
+- **Phase 12D:** Live `:8000` + real `390×844` headless Chrome walkthrough & `.webm` recording verifying `CRYPTO` ↔ `ETAL` mode switch, `Λ NEXUS` `HEDGE_MOE+CONF` card, and `ETAL` 7-TF tables.
+
 ## Step 11 Complete (`11A → 11B → 11C → 11D → 11E`)
 - **Phase 11A (`29558b4`):** Deleted the **15 newly proven OOS-losing formulas** (`F01, F07, F09, F10, F11, F12, F14, F16, F18, F19, F36, F39, F40, F41, F43`). Surviving registry: **7 `TIER4_WATCHLIST`** (`F02, F05, F06, F27, F31, F37, F42`) + **3 `L2 BOOK ONLY`** (`F32, F33, F34`) + `F20 DRHE`. `CORE_SIGNAL_IDS`: `25 → 10`, `N_WEIGHT_COMPONENTS`: `31 → 16`, `FlyWire N_INPUTS`: `25 → 10`.
 - **Phase 11B (`f563221` — `scripts/backtest_eqwt_eh_6y_mtm.py`):** True concurrent hourly MTM 6Y backtest (`hard 1.0x` gross cap, `0.25x`/slot, exact `8h` funding, gap-slipped SL-first):

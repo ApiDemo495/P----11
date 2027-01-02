@@ -655,46 +655,8 @@ def warm_history(engine, *, hours: int = 2160,
                 except Exception:
                     log.exception("warm emotion failed %s/%s", symbol, tf)
 
-                # physics P1..P22
-                try:
-                    long_closes = {s: _market_slice(
-                        tapes, s, start_i, start_ts, prep=_prep)["closes"]
-                        for s in SYMBOL_ORDER}
-                    ph = engine.physics.evaluate(
-                        symbol, tf, ctx,
-                        atr=abs(entry) * 0.001,
-                        raws=values,
-                        cci_ref=float(pack.get("cci_adjusted") or 0.0),
-                        long_closes=long_closes, news_minutes={},
-                        weights=engine.cci.get_weights(symbol, tf),
-                        recompute=lambda g, only=None: compute_all(
-                            g, record=False, only=only),
-                        hist=local_hist, record=False, move=0.0)
-                    _u = ph.get("ufp") or {}
-                    ufp = float(_u.get("value") or 0.0) if isinstance(
-                        _u, dict) else float(_u or 0.0)
-                    subs["physics"] = _sign(ufp)
-                    pvals = ph.get("values") or {}
-                    if live_tape:      # SIM QUARANTINE — no live rings
-                        if _sign(ufp):
-                            engine.hist.ring(engine.hist.tf_key(
-                                symbol, tf, "pacc22"), 50).append(
-                                1.0 if _sign(ufp) == move_sign else -1.0)
-                        for pid in range(1, 22):
-                            if _sign(float(pvals.get(pid, 0.0) or 0.0)):
-                                engine.hist.ring(engine.hist.tf_key(
-                                    symbol, tf, f"pacc{pid}"), 50).append(
-                                    1.0 if _sign(float(pvals[pid])) == move_sign
-                                    else -1.0)
-                    if live_tape:      # SIM QUARANTINE — no live teaching
-                        engine.physics.reward_update(
-                            symbol, tf, pvals, move,
-                            eta=engine.learning.rates.get("physics"),
-                            scale=max(abs(entry) * 0.0005, 1e-9))
-                except Exception:
-                    log.exception("warm physics failed %s/%s", symbol, tf)
-
-                # hedge / dark pool + news tape proxy
+                # physics module removed; keep neutral placeholder for hedgefund.smart_money_divergence
+                subs["physics"] = 0
                 ph: dict = {}
                 try:
                     from . import hedgefund

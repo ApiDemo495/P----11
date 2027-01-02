@@ -206,7 +206,7 @@ def build_unified_state(
         _silence_rec("sync_hub:202", _sexc)
     try:
         from . import news_macro as _nm
-        cal = _nm.get_macro_calendar(force=False) or {}
+        cal = _nm.fetch_macro_calendar(force=False) or {}
         evs = cal.get("events") or []
         hi_evs = [e for e in evs if str(e.get("impact", "")).lower() == "high"]
         macro_summary = {

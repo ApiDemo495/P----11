@@ -57,14 +57,8 @@ def test_regime_reports_recent_and_baseline_volatility_in_bps():
 
 
 def test_branch_stats_is_empirical_with_n():
-    src = _read_eng()
-    # must anchor on the METHOD itself: plain "def branch_stats" also
-    # matches "def branch_stats_cached" 35 lines earlier, which pushed the
-    # 26000-char window past the driftless-fallback literal
-    i = src.index("def branch_stats(self")
-    # window widened 22000 → 26000 for the Stage-1 first-passage /
-    # graded-barrier block (2026-12-09) — literals must still live
-    # inside branch_stats itself, not somewhere later in the file
+    src = (ROOT / "app" / "engine_snapshot.py").read_text(encoding="utf-8")
+    i = src.index("def branch_stats(engine")
     seg = src[i:i + 26000]
     assert "empirical-first-touch" in seg and '"n": _n' in seg
     assert "STOP first" in seg

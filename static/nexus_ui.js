@@ -161,7 +161,8 @@ export async function loadNexusView(symbol) {
   const isEtal = (typeof window !== "undefined" && window.__P11_MODE === "etal");
   try {
     if (isEtal) {
-      const re = await fetch("/api/etal/state?tf=e_tf7");
+      el.innerHTML = `<div class="dim" style="padding:10px">Loading ETAL 7-TF PAXG gold-only state…</div>`;
+      const re = await fetch("/api/etal/state?tf=e_s5");
       const et = re.ok ? await re.json() : null;
       if (!et || !et.ok) {
         el.innerHTML = `<div class="dim" style="padding:10px">ETAL mode unavailable (${_esc(et?.error || re.status)})</div>`;
@@ -211,7 +212,7 @@ export async function loadNexusView(symbol) {
         </div>
         ${mkr.length ? `
         <div class="card" style="border-color:#38bdf8">
-          <h3>ETAL Lower-Fee Maker Limit Test (6h / 12h / 1d / 3d) <span class="dim" style="font-size:9px">ETAL_INTRA_MR_SESS · 10 bp RT · -5 bp passive fill</span></h3>
+          <h3>ETAL Lower-Fee Maker Limit Test (6h / 12h / 1d / 3d) <span class="dim" style="font-size:9px">ETAL_INTRA_NY_FLOW_MOM · 10 bp RT · -5 bp passive fill</span></h3>
           <div style="overflow-x:auto"><table class="tbl" style="font-size:9.0px;width:100%">
             <thead><tr><th>TF</th><th>IS N</th><th>IS NET</th><th>OOS N</th><th>/DAY</th><th>OOS WR</th><th>OOS NET</th><th>PF</th><th>TIER</th></tr></thead>
             <tbody>${mkr.map(r => {
@@ -385,15 +386,20 @@ export async function loadNexusView(symbol) {
 
       ${fr || px ? `
       <div class="card" style="border-color:#a78bfa">
-        <h3>Frontier 4-Family &amp; PAXG Gold-Only <span class="dim" style="font-size:8.8px">STEP 9 · READ-ONLY BACKGROUND VOTERS</span></h3>
+        <h3>Frontier HEDGE_MOE + Conformal &amp; PAXG Gold-Only <span class="dim" style="font-size:8.8px">STEP 12A · 1.0× MTM WINNER</span></h3>
         <div class="grid g2" style="gap:6px;font-size:9.3px">
           <div>
-            <div class="dim" style="font-size:8.6px">EQWT_4FAM (${_esc(sym)}, 24h perps)</div>
-            ${fr && fr.ok ? `<b>${_esc(fr.action)} (${_sgn(fr.composite_score, 3)})</b><br><span class="dim">DVOL ${_sgn(fr.components_signed?.dvol_chg_24h, 2)} · Basis ${_sgn(fr.components_signed?.basis_z, 2)} · Levy ${_sgn(fr.components_signed?.sig_levy_area, 2)} · W1 ${_sgn(fr.components_signed?.w1_shift, 2)}</span>` : `<span class="dim">${_esc(fr?.reason || "excluded / unavailable")}</span>`}
+            <div class="dim" style="font-size:8.6px">HEDGE_MOE+CONF (${_esc(sym)}, 24h · SL 2.5×ATR)</div>
+            ${fr && fr.ok ? `
+              <b>${_esc(fr.hedge_moe_conformal?.action || fr.action)} (${_sgn(fr.hedge_moe_conformal?.score ?? fr.composite_score, 3)})</b>
+              <span class="dim">${fr.hedge_moe_conformal?.conformal_pass ? "· CONF ✓" : "· CONF WAIT"}</span><br>
+              <span class="dim">6Y MTM: IS +54.4% / OOS +35.4% (PF 1.50 Mkr / 1.38 Tkr · MDD -7.3%)</span><br>
+              <span class="dim">DVOL ${_sgn(fr.components_signed?.dvol_chg_24h, 2)} · Basis ${_sgn(fr.components_signed?.basis_z, 2)} · Levy ${_sgn(fr.components_signed?.sig_levy_area, 2)} · W1 ${_sgn(fr.components_signed?.w1_shift, 2)}</span>
+            ` : `<span class="dim">${_esc(fr?.reason || "excluded / unavailable")}</span>`}
           </div>
           <div>
             <div class="dim" style="font-size:8.6px">PAXG Gold-Only (spot · switch to ETAL)</div>
-            ${px && px.ok ? `<b>${_esc(px.action)} · Macro ${_sgn(px.macro?.gold_macro_score, 3)}</b><br><span class="dim">EXPERIMENTAL (PAPER-ONLY) · 22 bp RT</span>` : `<span class="dim">unavailable</span>`}
+            ${px && px.ok ? `<b>${_esc(px.action)} · Macro ${_sgn(px.macro?.gold_macro_score, 3)}</b><br><span class="dim">EXPERIMENTAL (PAPER-ONLY) · 22 bp RT · 5d/7d swing</span>` : `<span class="dim">unavailable</span>`}
           </div>
         </div>
       </div>` : ""}

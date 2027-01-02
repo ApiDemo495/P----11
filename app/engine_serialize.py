@@ -56,7 +56,7 @@ def degrade_status(self) -> dict:
     if self.phase != "live":
         level = max(level, 3)
         reasons.append(f"analysis warmup (phase={self.phase}) — "
-                       "formulas/physics/weights still warming")
+                       "formulas/weights still warming")
     feed = self.feed.stats()
     if feed.get("simulated") or feed.get("label") == "SIMULATED TAPE":
         level = max(level, 1)

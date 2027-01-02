@@ -147,20 +147,149 @@ def frontier_live_state(symbol: str = "BTC") -> dict[str, Any]:
     }
     comp_score = sum(comp_parts.values()) / len(comp_parts)
     action = "LONG" if comp_score >= 0.25 else ("SHORT" if comp_score <= -0.25 else "WAIT")
+
+    # Step 12A: Live OnlineHedgeMoE + AdaptiveConformalGate (6Y MTM winner:
+    # IS +54.4% / Blind OOS +35.4%, PF 1.50 Mkr / 1.38 Tkr, MDD -7.3%, Sh +1.74)
+    from .frontier_brains import AdaptiveConformalGate, OnlineHedgeMoE
+    moe = OnlineHedgeMoE(n_experts=5, eta=0.10, decay=0.990)
+    cg = AdaptiveConformalGate(window=120, alpha=0.25)
+    # Warm causally on trailing hourly bars inside window using real close-to-close outcomes
+    s_dv_n = float(norm_vals["dvol_chg_24h"]) * FRONTIER_EQWT_DIRS["dvol_chg_24h"]
+    s_bs_n = float(norm_vals["basis_z"]) * FRONTIER_EQWT_DIRS["basis_z"]
+    s_lv_n = float(norm_vals["sig_levy_area"]) * FRONTIER_EQWT_DIRS["sig_levy_area"]
+    s_w1_n = float(norm_vals["w1_shift"]) * FRONTIER_EQWT_DIRS["w1_shift"]
+    s_eh_n = 0.0
+    try:
+        from .emotion_hedge_edge import compute_emotion_hedge_edge
+        eh_d = compute_emotion_hedge_edge(base)
+        hf_v = ((eh_d.get("signals") or {}).get("H_FUND_FADE_7D") or {}).get("value")
+        if hf_v is not None and math.isfinite(float(hf_v)):
+            s_eh_n = float(max(-1.0, min(1.0, float(hf_v))))
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+        s_eh_n = 0.0
+    # Warm OnlineHedgeMoE + conformal gate causally on trailing 24h-resolved samples
+    rr24 = float(np.mean(np.abs(rets[-24:]))) if rets.size >= 24 else 0.0
+    rf144 = float(np.mean(np.abs(rets[-168:-24]))) + 1e-9 if rets.size >= 168 else max(rr24, 1e-9)
+    high_vol = rr24 > rf144 * 1.15
+    warm_updates = 0
+    if rets.size >= 168:
+        # Causal trailing window: compute each expert strictly using [:k], then score on [k:k+24]
+        fund_map: dict[int, float] = {}
+        try:
+            fc = sqlite3.connect(LAKE_DB)
+            try:
+                frows = fc.execute(
+                    """SELECT funding_time_ms, rate FROM funding
+                       WHERE symbol=? AND market='futures_um'
+                       ORDER BY funding_time_ms DESC LIMIT 200""",
+                    (pair,),
+                ).fetchall()
+            finally:
+                fc.close()
+            frows.reverse()
+            if frows:
+                # Forward-fill causal funding rate onto bar timestamps
+                fi = 0
+                cur_f: list[float] = []
+                for t0 in ts:
+                    ti = int(t0)
+                    while fi < len(frows) and int(frows[fi][0]) <= ti:
+                        cur_f.append(float(frows[fi][1]))
+                        fi += 1
+                    if len(cur_f) >= 21:
+                        fund_map[ti] = -math.tanh((float(np.mean(cur_f[-21:])) / 0.00025))
+                    elif cur_f:
+                        fund_map[ti] = -math.tanh((cur_f[-1] / 0.00025))
+        except (sqlite3.Error, ValueError, TypeError):
+            fund_map = {}
+
+        for k in range(100, rets.size - 24, 12):
+            b_k = compute_frontier_bundle(
+                rets=rets[: k + 1],
+                leader_rets=lead_rets[: k + 1],
+                volumes=vol[: k + 1],
+                trades=tr[: k + 1],
+                taker_buy_base=tb[: k + 1],
+                basis_bps=basis[: k + 1],
+                dvol=(dvol_arr[: k + 1] if dvol_arr is not None else None),
+                bybit_basis_bps=(bybit_basis[: k + 1] if bybit_basis is not None else None),
+            )
+            xv_k = np.array(
+                [
+                    FRONTIER_EQWT_DIRS["dvol_chg_24h"] * math.tanh(float(b_k["dvol_chg_24h"]) / 0.08),
+                    FRONTIER_EQWT_DIRS["basis_z"] * math.tanh(float(b_k["basis_z"]) / 2.0),
+                    FRONTIER_EQWT_DIRS["sig_levy_area"] * float(b_k["sig_levy_area"]),
+                    FRONTIER_EQWT_DIRS["w1_shift"] * float(b_k["w1_shift"]),
+                    float(fund_map.get(int(ts[k]), 0.0)),
+                ],
+                dtype=np.float64,
+            )
+            r24_frac = float(np.sum(rets[k + 1 : k + 25]))
+            pred_bp_k = float(moe.predict(xv_k)) * 45.0
+            cg.update(pred_bp_k, r24_frac * 10_000.0, abs(float(rets[k])) > rf144 * 1.15)
+            moe.update(xv_k, r24_frac)
+            warm_updates += 1
+
+    x_live = np.array([s_dv_n, s_bs_n, s_lv_n, s_w1_n, s_eh_n], dtype=np.float64)
+    moe_score = float(moe.predict(x_live))
+    moe_pred_bp = moe_score * 45.0
+    conf_pass = bool(abs(moe_score) >= 0.20 and cg.should_trade(moe_pred_bp, high_vol, min_edge_bp=9.0))
+    moe_action = ("LONG" if moe_score > 0 else "SHORT") if conf_pass else "WAIT"
+    exp_names = ("dvol_chg_24h", "basis_z", "sig_levy_area", "w1_shift", "funding_fade_7d")
+    moe_w = {exp_names[i]: round(float(moe.weights()[i]), 4) for i in range(5)}
+    hedge_moe_block: dict[str, Any] = {
+        "strategy": "HEDGE_MOE+CONF_H24_SL2.5",
+        "status": "PROMOTED (SHADOW + RESEARCH)",
+        "score": round(moe_score, 4),
+        "pred_bp": round(moe_pred_bp, 2),
+        "conformal_pass": conf_pass,
+        "high_vol_regime": high_vol,
+        "warm_updates": warm_updates,
+        "action": moe_action,
+        "expert_weights": moe_w,
+        "backtest_6y_mtm": "IS +54.4% / OOS +35.4% (PF 1.50 Mkr / 1.38 Tkr, MDD -7.3%, Sh +1.74, 1.0x cap)",
+    }
+
+    # Append-only shadow paper-trade journal (deduped by symbol + bar ts_ms)
+    try:
+        import json as _json
+        log_p = Path("data/frontier_shadow_log.jsonl")
+        log_p.parent.mkdir(parents=True, exist_ok=True)
+        rec_key = f"{base}:{int(ts[-1])}"
+        last_line = ""
+        if log_p.is_file():
+            with log_p.open("rb") as _fh:
+                _fh.seek(0, 2)
+                sz = _fh.tell()
+                _fh.seek(max(0, sz - 512))
+                lines = _fh.read().decode("utf-8", "replace").splitlines()
+                last_line = lines[-1] if lines else ""
+        if rec_key not in last_line:
+            with log_p.open("a", encoding="utf-8") as _fh:
+                _fh.write(_json.dumps({
+                    "key": rec_key, "symbol": base, "as_of_ms": int(ts[-1]),
+                    "eqwt_action": action, "eqwt_score": round(comp_score, 4),
+                    "moe_action": moe_action, "moe_score": round(moe_score, 4),
+                    "conformal_pass": conf_pass, "close": float(cl[-1]),
+                }) + "\n")
+    except OSError:
+        pass
+
     return {
         "ok": True,
         "symbol": base,
-        "strategy": "FRONTIER_EQWT_4FAM_24h",
+        "strategy": "HEDGE_MOE+CONF_H24_SL2.5",
         "status": "CANDIDATE (FORWARD-TEST)",
         "market": "futures_um",
         "as_of_ms": int(ts[-1]),
         "composite_score": round(comp_score, 4),
         "action": action,
         "components_signed": comp_parts,
+        "hedge_moe_conformal": hedge_moe_block,
         "features": bundle,
         "research_note": (
-            "6Y CORE4 H=24h blind 2025-26 OOS (EQWT_COMP_0.5): 2.42 trades/d, "
-            "WR 54.5%, Maker +9.41 bp, Taker +1.41 bp, PF 1.084, DSR 0.090"
+            "6Y 1.0x MTM HEDGE_MOE+CONF_H24_SL2.5: IS +54.4% / Blind OOS n=303, "
+            "WR 49.8%, PF 1.50 Mkr (+35.4%, MDD -7.3%, Sh +1.74) / PF 1.38 Tkr (+27.4%)"
         ),
     }
 

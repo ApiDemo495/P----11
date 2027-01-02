@@ -6,11 +6,13 @@ User-specified strict architecture:
       Intraday (2) : e_i1=6h,  e_i2=12h
       Swing    (5) : e_s1=1d (24h), e_s2=3d (72h), e_s3=5d (120h), e_s4=7d (168h), e_s5=15d (360h)
   - COMPLETELY SEPARATE formula families:
-      * Intraday formula (`ETAL_INTRA_MR_SESS`): London-NY LBMA session mean-reversion
-        + 12h RSI/Z-score pullback + lagged DXY impulse (tested under BOTH Maker 10-12 bp RT
+      * Intraday formula (`ETAL_INTRA_NY_FLOW_MOM`): NY/London session (12-17 UTC)
+        6h momentum breakout above 20d SMA (tested under BOTH Maker 10 bp RT
         limit fills AND Taker 22 bp RT!).
-      * Swing formula (`ETAL_SWING_TSMOM_30_60`): Dual 30d/60d trend-following long-only
-        (used on 3d / 5d / 7d / 15d; 1d tested with both intraday maker & swing!).
+      * Swing 1d formula (`ETAL_SWING_VOL_SQUEEZE_BO`): ATR24 < 0.82 * ATR120
+        compression breakout above 12h high & 20d SMA.
+      * Swing 3d..15d formula (`ETAL_SWING_TSMOM_30_60`): Dual 30d/60d
+        trend-following long-only (used strictly on 3d / 5d / 7d / 15d).
 """
 from __future__ import annotations
 
@@ -32,12 +34,12 @@ ETAL_FEE_RT_BP = TAKER_FEE_RT_BP
 SPLIT_MS = 1735689600_000  # 2025-01-01 00:00:00 UTC
 
 ETAL_INTRADAY_TFS: tuple[dict[str, Any], ...] = (
-    {"id": "e_i1", "label": "6h", "hours": 6, "group": "intraday", "minutes": 360, "formula": "ETAL_INTRA_MR_SESS"},
-    {"id": "e_i2", "label": "12h", "hours": 12, "group": "intraday", "minutes": 720, "formula": "ETAL_INTRA_MR_SESS"},
+    {"id": "e_i1", "label": "6h", "hours": 6, "group": "intraday", "minutes": 360, "formula": "ETAL_INTRA_NY_FLOW_MOM"},
+    {"id": "e_i2", "label": "12h", "hours": 12, "group": "intraday", "minutes": 720, "formula": "ETAL_INTRA_NY_FLOW_MOM"},
 )
 
 ETAL_SWING_TFS: tuple[dict[str, Any], ...] = (
-    {"id": "e_s1", "label": "1d", "hours": 24, "group": "swing", "minutes": 1440, "formula": "ETAL_SWING_DUAL_MAKER"},
+    {"id": "e_s1", "label": "1d", "hours": 24, "group": "swing", "minutes": 1440, "formula": "ETAL_SWING_VOL_SQUEEZE_BO"},
     {"id": "e_s2", "label": "3d", "hours": 72, "group": "swing", "minutes": 4320, "formula": "ETAL_SWING_TSMOM_30_60"},
     {"id": "e_s3", "label": "5d", "hours": 120, "group": "swing", "minutes": 7200, "formula": "ETAL_SWING_TSMOM_30_60"},
     {"id": "e_s4", "label": "7d", "hours": 168, "group": "swing", "minutes": 10080, "formula": "ETAL_SWING_TSMOM_30_60"},
@@ -68,28 +70,20 @@ def _eval_slice(rets_bp: list[float], days: float) -> dict[str, Any]:
 
 
 def _intraday_mr_signal(cl: np.ndarray, lo: np.ndarray, hi: np.ndarray, i: int, ts_ms: int) -> bool:
-    """Separate INTRADAY gold formula (`ETAL_INTRA_MR_SESS`): NEVER used for swing!
+    """New Phase 12B INTRADAY gold breakout/momentum formula (`ETAL_INTRA_NY_FLOW_MOM` proxy).
 
-    Triggers long-only passive maker limit pullback when:
-      - 24h dip below rolling 48h mean (z <= -1.0) OR sharp 6h flush (<= -0.35%)
-      - Short-term 7d trend not collapsing (prevents catching falling knives)
-      - Liquid UTC session (07:00-20:00 UTC)
+    Replaces the losing mean-reversion rule: fires long-only during NY/London liquid
+    session (12:00-17:00 UTC) when 6h momentum is positive (> +20 bp) and gold holds
+    above its 20d trend baseline (`sma20d`), avoiding counter-trend knives.
     """
-    if i < 168:
+    if i < 480:
         return False
     utc_h = (ts_ms // 3_600_000) % 24
-    if not (7 <= utc_h <= 20):
+    if not (12 <= utc_h <= 17):
         return False
-    win = cl[i - 47 : i + 1]
-    mu = float(np.mean(win))
-    sd = float(np.std(win))
-    if sd < 1e-9:
-        return False
-    z = (float(cl[i]) - mu) / sd
+    sma20d = float(np.mean(cl[i - 479 : i + 1]))
     r6 = float(cl[i] / max(cl[i - 6], 1e-12) - 1.0)
-    r7d = float(cl[i] / max(cl[i - 168], 1e-12) - 1.0)
-    # Require oversold pullback inside non-collapsing macro gold backdrop
-    return (z <= -1.0 or r6 <= -0.0035) and r7d > -0.015
+    return cl[i] > sma20d and r6 > 0.002
 
 
 def _swing_tsmom_signal(cl: np.ndarray, i: int) -> bool:
@@ -102,6 +96,22 @@ def _swing_tsmom_signal(cl: np.ndarray, i: int) -> bool:
     if not (c0 > 0 and c30 > 0 and c60 > 0):
         return False
     return (c0 / c30 - 1.0) > 0.0 and (c0 / c60 - 1.0) > 0.0
+
+
+def _squeeze_bo_signal(hi: np.ndarray, lo: np.ndarray, cl: np.ndarray, i: int) -> bool:
+    """Phase 12B 1d swing formula (`ETAL_SWING_VOL_SQUEEZE_BO`): ATR24 compression breakout."""
+    if i < 480:
+        return False
+    pc = cl[i - 121 : i - 1]
+    tr = np.maximum(
+        hi[i - 120 : i] - lo[i - 120 : i],
+        np.maximum(np.abs(hi[i - 120 : i] - pc), np.abs(lo[i - 120 : i] - pc)),
+    )
+    atr24 = float(np.mean(tr[-24:]))
+    atr120 = float(np.mean(tr))
+    hi12 = float(np.max(hi[i - 12 : i]))
+    sma20d = float(np.mean(cl[i - 479 : i + 1]))
+    return atr24 < 0.82 * max(atr120, 1e-9) and float(cl[i]) > hi12 and float(cl[i]) > sma20d
 
 
 def compute_etal_split_backtest(lake_db: Path | None = None) -> dict[str, Any]:
@@ -136,6 +146,7 @@ def compute_etal_split_backtest(lake_db: Path | None = None) -> dict[str, Any]:
     for tf in ETAL_TIMEFRAMES:
         h = int(tf["hours"])
         is_intra_tf = tf["group"] == "intraday"
+        is_squeeze_tf = tf["id"] == "e_s1"
         is_tkr: list[float] = []
         oos_tkr: list[float] = []
         is_mkr: list[float] = []
@@ -144,6 +155,8 @@ def compute_etal_split_backtest(lake_db: Path | None = None) -> dict[str, Any]:
         for i in range(look_slow, n - h - 2, h):
             if is_intra_tf:
                 fire = _intraday_mr_signal(cl, lo, hi, i, int(ts[i]))
+            elif is_squeeze_tf:
+                fire = _squeeze_bo_signal(hi, lo, cl, i)
             else:
                 fire = _swing_tsmom_signal(cl, i)
             if not fire:
@@ -181,7 +194,7 @@ def compute_etal_split_backtest(lake_db: Path | None = None) -> dict[str, Any]:
         })
 
         if h <= 72:
-            # Also evaluate strict Maker limit on intraday MR formula across 6h, 12h, 1d, 3d
+            # Also evaluate strict Maker limit on intraday momentum formula across 6h, 12h, 1d, 3d
             mi_is: list[float] = []
             mi_oos: list[float] = []
             for i in range(look_slow, n - h - 2, h):
@@ -197,7 +210,7 @@ def compute_etal_split_backtest(lake_db: Path | None = None) -> dict[str, Any]:
                 "id": tf["id"],
                 "label": tf["label"],
                 "hours": h,
-                "formula": "ETAL_INTRA_MR_SESS (Maker 10bp RT, -5bp limit fill)",
+                "formula": "ETAL_INTRA_NY_FLOW_MOM (Maker 10bp RT, -5bp limit fill)",
                 "is": _eval_slice(mi_is, is_days),
                 "oos": _eval_slice(mi_oos, oos_days),
                 "tier": tier_badge(classify_formula_tier(
