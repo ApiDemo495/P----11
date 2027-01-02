@@ -7,8 +7,18 @@ contract (Wilson CI, fold-WR floor, target) without needing the walk.
 from __future__ import annotations
 
 from backtest.mandate_wr_search import (
-    ALL_FILTS, FOLD_WR_FLOOR, FOLDS_POS_MIN, FOLDS_WR_MIN, MIN_N,
-    TARGET_WR, _agree_ok, _align_ok, _filt_ok2, _gated, _regime_states, _sgn_of,
+    ALL_FILTS,
+    FOLD_WR_FLOOR,
+    FOLDS_POS_MIN,
+    FOLDS_WR_MIN,
+    MIN_N,
+    TARGET_WR,
+    _agree_ok,
+    _align_ok,
+    _filt_ok2,
+    _gated,
+    _regime_states,
+    _sgn_of,
 )
 
 
@@ -114,8 +124,9 @@ def _hourly_feed(symbol: str, hourly_closes: list[float]):
     """DummyFeed whose HOURLY resample equals ``hourly_closes``
     exactly (60 constant minute bars per hour)."""
     import time as _t
-    from tests.test_engine import DummyFeed
+
     from app import mandate_cfg as mc
+    from tests.test_engine import DummyFeed
     mc._hourly_cache.update(at=0.0, key=None, val=None)  # no stale hit
     feed = DummyFeed()
     st = feed.states[symbol]

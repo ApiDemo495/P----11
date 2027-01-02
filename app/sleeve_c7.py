@@ -230,7 +230,7 @@ def c7_radar_snapshot(
         "ok": True,
         "strategy": STRATEGY_ID,
         "status_badge": STATUS_BADGE,
-        "asof_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "asof_utc": dt.datetime.now(dt.UTC).isoformat(),
         "thresholds": {
             "donchian_h": 480,
             "of_z_min": OF_Z_THRESH,

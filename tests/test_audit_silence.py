@@ -20,9 +20,9 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from app.agents import AgentManager
 
 from app import silence
-from app.agents import AgentManager
 
 ROOT = Path(__file__).resolve().parents[1]
 

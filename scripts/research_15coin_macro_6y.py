@@ -262,11 +262,7 @@ def _sim_tsmom(
                     exp_mult = 0.5
                 elif mode == "sc_flat" and sc_v is not None and sc_v < -0.5:
                     exp_mult = 0.0
-                elif mode == "dxy_half" and dxy_v is not None and dxy_v > 2.0:
-                    exp_mult = 0.5
-                elif mode == "tvl_half" and tvl_v is not None and tvl_v < 0.0:
-                    exp_mult = 0.5
-                elif mode == "vix_half" and vix_v is not None and vix_v >= 25.0:
+                elif mode == "dxy_half" and dxy_v is not None and dxy_v > 2.0 or mode == "tvl_half" and tvl_v is not None and tvl_v < 0.0 or mode == "vix_half" and vix_v is not None and vix_v >= 25.0:
                     exp_mult = 0.5
                 elif mode == "combo_sc_dxy":
                     if sc_v is not None and sc_v < 0.0:

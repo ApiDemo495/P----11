@@ -69,13 +69,13 @@ def _venue_fee_bps(asset: str = "BTC") -> float:
             asset_slip = float(_SLIP.get(sym, act.slippage_bps))
             extra_slip = max(0.0, asset_slip - float(act.slippage_bps))
             return base_rt + 2.0 * extra_slip
-        except Exception:                               # noqa: BLE001
+        except Exception:
             return base_rt
-    except Exception:                                   # noqa: BLE001
+    except Exception:
         try:
             from backtest.data import venue_rt
             return float(venue_rt(sym))
-        except Exception:                               # noqa: BLE001
+        except Exception:
             return 22.0 if sym.startswith("PAXG") else 12.0
 
 

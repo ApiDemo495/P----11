@@ -26,8 +26,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.intraday_engine import ACTIVE_WEIGHTS  # noqa: E402
-from app.khot_operator import (  # noqa: E402
+from app.intraday_engine import ACTIVE_WEIGHTS
+from app.khot_operator import (
     MACRO_DB_DEFAULT,
     _safe_z,
     compute_hamiltonian_state,
@@ -35,7 +35,7 @@ from app.khot_operator import (  # noqa: E402
     compute_te_leader_matrix,
     compute_wasserstein_shift,
 )
-from app.tsmom_engine import BASKET9, BASKET_DB_DEFAULT, CORE4, LAKE_DB_DEFAULT  # noqa: E402
+from app.tsmom_engine import BASKET9, BASKET_DB_DEFAULT, CORE4, LAKE_DB_DEFAULT
 
 OUT_PATH = ROOT / "backtest" / "out" / "hydrated" / "khot_operator_6y.json"
 

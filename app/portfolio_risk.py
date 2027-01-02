@@ -20,7 +20,8 @@ from typing import Any
 
 import numpy as np
 
-from . import sleeve_c7, tsmom_engine, venue_profiles as vp
+from . import sleeve_c7, tsmom_engine
+from . import venue_profiles as vp
 from .tsmom_engine import BASKET9, BASKET_DB_DEFAULT, CORE4, LAKE_DB_DEFAULT
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -322,7 +323,7 @@ def read_forward_scorecard(paper_db: Path = PAPER_DB_DEFAULT) -> dict[str, Any]:
             ]
         elif open_rows:
             out["status"] = "OPEN_POSITIONS_PENDING"
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         out["error"] = f"{type(exc).__name__}: {exc}"
     return out
 
@@ -363,12 +364,13 @@ def advanced_portfolio_snapshot(
     assets, rets = _load_aligned_returns(lake_db, basket_db, hours=720)
     risk = compute_corr_and_var(assets, rets, w_map, eq)
     cone = compute_bootstrap_cone(rets, w_map, assets, eq, horizon_days=90, n_paths=600)
-    from . import macro_data as _md, shield_sleeve as _sh
+    from . import macro_data as _md
+    from . import shield_sleeve as _sh
     macro_ctx = _md.latest_macro_context()
     shield_ctx = _sh.shield_snapshot(lake_db=lake_db, equity_usdt=eq)
     payload = {
         "ok": True,
-        "asof_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "asof_utc": dt.datetime.now(dt.UTC).isoformat(),
         "equity_usdt": round(eq, 2),
         "venue_profile": prof.id,
         "c7_radar": c7,

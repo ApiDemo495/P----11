@@ -14,9 +14,8 @@ from __future__ import annotations
 
 import pytest
 
+from app.contracts import build_ladder, rung_level
 from app.grading import resolve
-from app.contracts import rung_level, build_ladder
-
 
 # ══════════════ first-touch resolution (app/grading.py) ══════════════
 

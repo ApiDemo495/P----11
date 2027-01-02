@@ -37,7 +37,9 @@ import logging
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Any
 
 log = logging.getLogger("silence")
 
@@ -45,7 +47,7 @@ log = logging.getLogger("silence")
 MAX_SITES = 256
 
 _lock = threading.Lock()
-_counts: "OrderedDict[str, dict]" = OrderedDict()
+_counts: OrderedDict[str, dict[str, Any]] = OrderedDict()
 _suppressed = {"count": 0}
 
 
@@ -79,7 +81,7 @@ def record(site: str, exc: BaseException) -> None:
 
 
 @contextmanager
-def guard(site: str, *, record: bool = True):
+def guard(site: str, *, record: bool = True) -> Iterator[None]:
     """Swallow any exception from the block, counting it under `site`.
 
     `record=False` still swallows but does not count — use it only for a
@@ -93,7 +95,7 @@ def guard(site: str, *, record: bool = True):
         globals()["record"](site, exc)
 
 
-def report() -> dict:
+def report() -> dict[str, Any]:
     """Snapshot of every swallowed failure, worst first."""
     with _lock:
         items = [dict(site=k, **v) for k, v in _counts.items()]

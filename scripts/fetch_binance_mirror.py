@@ -92,7 +92,7 @@ def _norm_ts(raw: str) -> int:
         try:
             d = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
             if d.tzinfo is None:
-                d = d.replace(tzinfo=dt.timezone.utc)
+                d = d.replace(tzinfo=dt.UTC)
             return int(d.timestamp())
         except ValueError:
             pass

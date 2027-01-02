@@ -55,8 +55,9 @@ def train_gbt() -> None:
     """Original GBT artifact — best-effort (mirror may be absent)."""
     try:
         from sklearn.ensemble import HistGradientBoostingClassifier
-        from backtest.target_66_real import load, atr  # noqa: F401
+
         from backtest.edge_model import build_features, resolve
+        from backtest.target_66_real import atr, load
 
         pair = "BTCUSDT"
         hz, k = 336, 4.0
@@ -86,7 +87,7 @@ def train_gbt() -> None:
                      "stop_atr": k, "trained_on": pair, "bars": int(n)},
                     "data/models/edge_btc.joblib")
         print(f"GBT saved: {len(names)} features, {len(idx)} training rows")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         print(f"GBT section skipped ({type(exc).__name__}: {exc})")
 
 
@@ -96,7 +97,7 @@ def load_1h(pair: str) -> dict | None:
     root = os.environ.get("CRYPTO_DATA") or "/tmp/crypto"
     try:
         bars = load_bars(root, pair, "1h")
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
     if len(bars) < 2000:
         return None
@@ -258,8 +259,9 @@ def batch_slots(b: dict) -> np.ndarray:
 def build_dataset(pairs: tuple = ("BTCUSDT", "ETHUSDT", "BNBUSDT")):
     """Sequences (n,8,24), masked dir labels, rung EV fold (trainer),
     horizon label in [0,1]."""
-    from app import edge_model as em
     from numpy.lib.stride_tricks import sliding_window_view as swv
+
+    from app import edge_model as em
     Xs, yd, md, yh = [], [], [], []
     for pair in pairs:
         b = load_1h(pair)

@@ -5,15 +5,15 @@ older than HISTORY_RETENTION_DAYS are compressed into weekly summaries that
 keep only daily accuracy stats + formula-weight snapshots.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import json
 import os
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from .config import HISTORY_DIR, HISTORY_RETENTION_DAYS
+from .silence import record as _silence_rec
 
 
 class HistoryDB:
@@ -27,7 +27,7 @@ class HistoryDB:
         return os.path.join(self.root, f"history_{day}.json")
 
     def append(self, record: dict) -> None:
-        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        day = datetime.now(UTC).strftime("%Y-%m-%d")
         path = self._path(day)
         with self._lock:
             rows: list[dict] = []
@@ -55,7 +55,7 @@ class HistoryDB:
     # ----------------------------------------------------------- retention
     def compress_old(self) -> int:
         """Weekly-summary compression for files past the retention window."""
-        cutoff = (datetime.now(timezone.utc)
+        cutoff = (datetime.now(UTC)
                   - timedelta(days=HISTORY_RETENTION_DAYS)).strftime("%Y-%m-%d")
         compressed = 0
         with self._lock:
@@ -194,7 +194,7 @@ def _day_stats(day: str, rows: list[dict]) -> dict:
 def empty_record(now: float | None = None) -> dict:
     ts = now if now is not None else time.time()
     return {
-        "timestamp": datetime.fromtimestamp(ts, timezone.utc).isoformat(),
+        "timestamp": datetime.fromtimestamp(ts, UTC).isoformat(),
         "prices": {},
         "predictions": {},
         "outcomes": {},

@@ -42,8 +42,9 @@ def test_era_accountant_still_grades_single_barrier_touch(tmp_path):
 def test_hold_tick_does_not_skip_bar_that_was_forming_last_tick(monkeypatch,
                                                                tmp_path):
     import time
-    from tests.test_engine import make_engine
+
     from app import hold_era, hold_policy
+    from tests.test_engine import make_engine
 
     eng, feed, _ = make_engine()
     acct = hold_era.EraAccountant("BTC", "tf1", str(tmp_path / "era.json"))

@@ -456,7 +456,7 @@ def test_single_writer_latch_blocks_cross_family_writes_both_ways(
         async def _sim_loop_briefly():
             try:
                 await asyncio.wait_for(feed._sim_tick_loop(), timeout=2.2)
-            except (asyncio.TimeoutError, TimeoutError):
+            except TimeoutError:
                 pass
 
         run_sync(_sim_loop_briefly())

@@ -4,8 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from backtest.beat_funds import (BENCHMARKS, beaten, metrics, tsmom_book,
-                                 HOURS_PER_YEAR)
+from backtest.beat_funds import BENCHMARKS, HOURS_PER_YEAR, beaten, metrics, tsmom_book
 
 
 def test_medallion_benchmark_is_the_documented_one():

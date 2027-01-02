@@ -24,7 +24,6 @@ SOL->SOLUSDT.
 """
 
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import hashlib
 import hmac
@@ -36,6 +35,7 @@ from pathlib import Path
 
 from . import levels as _levels
 from .exchange_filters import legal_order
+from .silence import record as _silence_rec
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 CFG_PATH = DATA / "trading.json"

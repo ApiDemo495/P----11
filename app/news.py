@@ -21,7 +21,6 @@ simulated store as the always-available backup source (sandbox egress and
 Codespaces firewalls otherwise block the API).
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import math
 import random
@@ -33,7 +32,6 @@ from .config import (
     NEWS_API_KEY,
     NEWS_API_URL,
     NEWS_CATEGORIES,
-    NEWS_FRESHNESS_RATE,
     NEWS_LIVE_CYCLE_SECONDS,
     NEWS_MID_SOURCES,
     NEWS_QUERY,
@@ -43,9 +41,10 @@ from .config import (
     NEWS_RSS_FEEDS,
     NEWS_TOP_SOURCES,
     SYMBOL_ORDER,
-    TIMEFRAMES,
     TF_ORDER,
+    TIMEFRAMES,
 )
+from .silence import record as _silence_rec
 
 # --------------------------------------------------------------------------
 # Category classification: first matching keyword wins (most specific first).
@@ -166,6 +165,7 @@ def relevance(symbol: str, headline: str) -> float:
 # Data, not code: app/themes.json. Whole-word keywords, most specific first.
 import json as _json
 import os as _os
+from datetime import UTC
 from pathlib import Path
 
 _THEMES_PATH = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
@@ -724,7 +724,7 @@ class NewsSystem:
             st.pop("cooldown_until", None)
             st.pop("last_error", None)
             return got_src, 0, None
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             st["errors"] = int(st.get("errors") or 0) + 1
             msg = f"{type(exc).__name__}: {str(exc)[:80]}"
             st["last_error"] = msg
@@ -1947,10 +1947,10 @@ def _parse_ts(value: Any) -> float | None:      # pragma: no cover - external
     if not value or not isinstance(value, str):
         return None
     try:
-        from datetime import datetime, timezone
+        from datetime import datetime
         return datetime.fromisoformat(
             value.replace("Z", "+00:00")
-        ).astimezone(timezone.utc).timestamp()
+        ).astimezone(UTC).timestamp()
     except ValueError:
         return None
 

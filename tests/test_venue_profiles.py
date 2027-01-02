@@ -70,6 +70,7 @@ def test_reduce_only_exits_exempt_from_min_notional() -> None:
 
 def test_venue_profiles_api_roundtrip(monkeypatch, tmp_path) -> None:
     from fastapi.testclient import TestClient
+
     from app.main import app
 
     monkeypatch.setattr(vp, "PROFILE_STATE_PATH", tmp_path / "venue_profile.json")

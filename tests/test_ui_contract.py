@@ -89,6 +89,7 @@ def test_docs_route_renders_markdown_without_editor_extensions():
     """markdown.showPreview missing in the editor must never block docs:
     the app serves README + API_SETUP itself at /docs."""
     from fastapi.testclient import TestClient
+
     from app.main import app
     c = TestClient(app)
     r = c.get("/docs")
@@ -140,6 +141,7 @@ def test_markdown_preview_fixed_all_paths():
     assert "markdown-preview-enhanced" in start and "--install-extension" in start
     # in-app viewer still the zero-dependency path
     from fastapi.testclient import TestClient
+
     from app.main import app
     assert TestClient(app).get("/docs").status_code == 200
 
@@ -204,9 +206,9 @@ def test_measured_system_only_and_confidence_pair():
 
 
 def test_tf5_is_six_hours_and_default_geometry_is_two_to_one():
+    from app.barriers import MULTIPLES
     from app.config import TIMEFRAMES
     from app.moves_risk import RR_TARGET, risk_block
-    from app.barriers import MULTIPLES
 
     assert TIMEFRAMES["tf5"]["minutes"] == 720
     from app.config import (

@@ -7,13 +7,12 @@ import os
 import time
 
 import pytest
+from app.agents import AgentManager, _mask, build_prompt, parse_agent_reply
 
 from app import config
-from app.agents import AgentManager, build_prompt, parse_agent_reply, _mask
 from app.cci import CCIEngine, uniform_prior
-from app.historydb import HistoryDB, empty_record, _day_stats
-from app.learning import HMM2, LearningSystem, _pearson, _clamp
-
+from app.historydb import HistoryDB, _day_stats, empty_record
+from app.learning import HMM2, LearningSystem, _clamp, _pearson
 
 # ══════════════════════ Section 10 — learning core ══════════════════════
 
@@ -203,7 +202,8 @@ def test_deep_cycle_subsystem_share_update(monkeypatch, tmp_path):
 
 def test_hmm_baum_welch_and_posterior():
     h = HMM2()
-    import math, random
+    import math
+    import random
     random.seed(495)
     xs = [0.01 * math.sin(i / 3) + random.gauss(0, 0.002) for i in range(120)]
     ll = h.fit(xs, iters=4)
@@ -417,8 +417,8 @@ def test_brain_influence_and_inhibition_api():
 
 
 def test_bgn_deep_anchor():
-    from app.history import HistoryStore
     from app.bgn import BgnSynchronizer
+    from app.history import HistoryStore
     hist = HistoryStore()
     bgn = BgnSynchronizer(hist)
     anchor = {"tf1": {"tf2": 0.55}, "tf2": {"tf1": 0.55}}
@@ -430,9 +430,11 @@ def test_bgn_deep_anchor():
 def test_emotion_and_physics_eta_clamps():
     """Accuracy-driven recalibration: floor eta kept, cold-start rates
     added, clamps widened so informative channels can dominate."""
-    from app.emotion import ETA as E_ETA, W_CLAMP_LO, W_CLAMP_HI, ETA_COLD
-    from app.physics import ETA_PHYSICS, ETA_COLD_PHYS
-    from app.config import PHYSICS_W_MIN, PHYSICS_W_MAX
+    from app.physics import ETA_COLD_PHYS, ETA_PHYSICS
+
+    from app.config import PHYSICS_W_MAX, PHYSICS_W_MIN
+    from app.emotion import ETA as E_ETA
+    from app.emotion import ETA_COLD, W_CLAMP_HI, W_CLAMP_LO
     assert E_ETA == 0.015
     assert ETA_COLD == 0.08
     assert W_CLAMP_LO == 0.005 and W_CLAMP_HI == 0.30
@@ -507,8 +509,9 @@ def test_agent_mode_keyless_runs_drosophila(monkeypatch, tmp_path):
 # ── Transparency + feed regimes (user-facing correctness) ─────────────
 def test_breakdown_and_reason_in_display(tmp_path, monkeypatch):
     """systems[..] carries the WHY payload: contributors, chain, votes, reason."""
-    from tests.test_engine import make_engine, _boot, run
     import time as _t
+
+    from tests.test_engine import _boot, make_engine, run
     monkeypatch.delenv("PREDICT_SKIP_AUTO_START", raising=False)
     engine, _feed, _em = make_engine()
     run(_boot(engine))
@@ -576,6 +579,7 @@ def test_candle_history_revision_detects_same_shape_feed_replacement():
 def test_candles_endpoint_aggregates_timeframes():
     """Non-tf1 candle views return configured W-minute buckets."""
     from fastapi.testclient import TestClient
+
     from app.main import app
     c = TestClient(app)
     response = c.get("/api/candles?symbol=BTC&tf=tf1")
@@ -609,7 +613,9 @@ def test_candles_tf1_live_bar_is_current_bucket_not_future():
     last_bar+60 (a future candle). It must merge into the CURRENT
     bucket with close == live_price, and never emit a future bar."""
     import time as _t
+
     from fastapi.testclient import TestClient
+
     from app.main import app, engine
     st = engine.feed.state("BTC")
     bkt = int(_t.time() // 60) * 60

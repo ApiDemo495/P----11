@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict, deque
+
 from .config import HIST_REGIME, HIST_REGIME_DURATIONS
 
 

@@ -3,8 +3,7 @@ emotions. Safety doctrine under test: a random (sub-floor, unarmed,
 disabled, wrong-side) prediction can NEVER become an order."""
 import time
 
-from app import levels
-from app import trading
+from app import levels, trading
 from app.config import asset_profile
 from app.emotion import _crowd
 from tests.contract_fixtures import locked_contract_signal

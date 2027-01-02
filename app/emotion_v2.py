@@ -12,7 +12,8 @@ legacy V1, while directional return IC remains weak (~0.01-0.03).
 from __future__ import annotations
 
 import math
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 LOSS_LAMBDA = 2.25
 from .config import TIMEFRAMES as _CANON_TF
@@ -216,8 +217,6 @@ def compute_emotion_v2(
     # EF07 Volume climax z-score
     vol_z = _zscore_last(vols_u[-w_long:]) if sum(vols_u[-w_long:]) > 0 else 0.0
     # EF08 Body-close thrust momentum (6y audit: old counter-trend wick fade had IC -0.0406)
-    up_wick = max(0.0, hs_w[-1] - max(os_w[-1], cs_w[-1])) / rng_last
-    dn_wick = max(0.0, min(os_w[-1], cs_w[-1]) - ls_w[-1]) / rng_last
     wick_asym = _clamp((cs_w[-1] - os_w[-1]) / rng_last, -1.0, 1.0)
     # EF09 Cross-asset CSAD herding compression
     usable_peers = [pr for pr in (peer_returns or {}).values() if len(pr) >= 16]

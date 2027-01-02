@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import pathlib
 import sqlite3
 import time
@@ -17,7 +16,8 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from app import agents, emotion_v2, main as app_main, news
+from app import agents, emotion_v2, news
+from app import main as app_main
 
 
 def test_news_near_duplicate_dedupe_counts_dupes():

@@ -18,16 +18,17 @@ run produces exactly one era record (or a documented invalid-scale
 skip, mirroring the benchmark).
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import json
 import os
 import time
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 import numpy as np
 
 from .hold_policy import era_geometry, friction_bps, managed
+from .silence import record as _silence_rec
 
 
 def track_eras(sides, starts, i_entry, i_exit, entry, scale,

@@ -86,6 +86,7 @@ def test_ledger_first_touch_is_resolved_only_and_seed_retry_is_idempotent(tmp_pa
 
 def test_lock_checkpoint_is_atomic_json(tmp_path, monkeypatch):
     import json
+
     from app.engine import PredictionEngine
     from app.feed import MarketFeed
 
@@ -104,6 +105,7 @@ def test_lock_checkpoint_is_atomic_json(tmp_path, monkeypatch):
 
 def test_engine_first_touch_requires_a_valid_contract_and_grades_probability(tmp_path):
     import time
+
     from app.engine import PredictionEngine
     from app.feed import MarketFeed
     from app.models import TFCycle

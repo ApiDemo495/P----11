@@ -29,6 +29,7 @@ is applied on top of Phi_sl.
 """
 from __future__ import annotations
 
+import math
 
 from .config import CONFIDENCE_FLOOR
 
@@ -185,7 +186,7 @@ def edge_size_scale(p_long: float | None = None, *, z: float | None = None,
             return 1.0
     except (TypeError, ValueError):
         return 1.0
-    if p != p:                       # NaN → neutral
+    if math.isnan(p):                       # NaN → neutral
         return 1.0
     edge = abs(p - 0.5)
     if edge < sleeve_band:

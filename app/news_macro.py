@@ -6,7 +6,6 @@ guards cleanly against non-JSON HTML "Request Denied" rate-limit pages.
 Never fabricates calendar events when offline or rate-limited.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import datetime as dt
 import json
@@ -17,6 +16,8 @@ import time
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+from .silence import record as _silence_rec
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE_PATH = ROOT / "data" / "ff_calendar_cache.json"
@@ -69,7 +70,7 @@ def _load_cache() -> dict[str, Any] | None:
         data = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
         if isinstance(data, dict) and isinstance(data.get("raw_events"), list):
             return data
-    except Exception as _sexc:  # noqa: BLE001
+    except Exception as _sexc:
         _silence_rec("news_macro:71", _sexc)
     return None
 
@@ -80,7 +81,7 @@ def _save_cache(payload: dict[str, Any]) -> None:
         tmp = CACHE_PATH.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         os.replace(tmp, CACHE_PATH)
-    except Exception as _sexc:  # noqa: BLE001
+    except Exception as _sexc:
         _silence_rec("news_macro:82", _sexc)
 
 
@@ -109,7 +110,7 @@ def fetch_macro_calendar(*, force: bool = False, timeout_s: float = 8.0) -> dict
                 source_status = "live"
                 _save_cache({"fetched_at": now, "raw_events": raw_events})
                 cache_age = 0.0
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
                 if cached and cache_age <= MAX_CACHE_AGE_S:
                     raw_events = cached["raw_events"]
@@ -121,7 +122,7 @@ def fetch_macro_calendar(*, force: bool = False, timeout_s: float = 8.0) -> dict
             raw_events = cached["raw_events"] if cached else []
 
         events: list[dict[str, Any]] = []
-        now_dt = dt.datetime.fromtimestamp(now, tz=dt.timezone.utc)
+        now_dt = dt.datetime.fromtimestamp(now, tz=dt.UTC)
         next_high_min: float | None = None
         next_high_title: str | None = None
         for ev in raw_events:
@@ -134,7 +135,7 @@ def fetch_macro_calendar(*, force: bool = False, timeout_s: float = 8.0) -> dict
                 continue
             date_s = str(ev.get("date") or "")
             try:
-                ev_dt = dt.datetime.fromisoformat(date_s).astimezone(dt.timezone.utc)
+                ev_dt = dt.datetime.fromisoformat(date_s).astimezone(dt.UTC)
                 mins_until = round((ev_dt - now_dt).total_seconds() / 60.0, 1)
                 ev_utc = ev_dt.strftime("%Y-%m-%d %H:%M UTC")
             except ValueError:

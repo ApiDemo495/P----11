@@ -85,6 +85,6 @@ def f40_vlq(ctx) -> float:
                     if abs(beta) > 1e-4:
                         return _clamp(raw - beta * f13_diq(ctx))
         return raw
-    except Exception:  # noqa: BLE001 — orthogonalisation is optional
+    except Exception:
         return raw
 

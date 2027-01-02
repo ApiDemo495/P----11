@@ -12,7 +12,8 @@ import types
 import numpy as np
 import pytest
 
-from app import derivs, event_alpha as ea
+from app import derivs
+from app import event_alpha as ea
 
 
 def _bars(c, t=None, v=None):

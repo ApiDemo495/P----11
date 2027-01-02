@@ -25,9 +25,10 @@ realised σ and the measured friction and decides:
     "untradable"    σ < 2 × friction          → do not present as a trade
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import math
+
+from .silence import record as _silence_rec
 
 GATE_MULT = 3.0        # σ must clear 3× the round trip
 MARGINAL_MULT = 2.0
@@ -223,7 +224,7 @@ def _t95_factor(n: int) -> float:
     try:
         from scipy import stats as _st  # type: ignore
         t = float(_st.t.ppf(0.95, df))
-    except Exception:  # noqa: BLE001 — table fallback, never fatal
+    except Exception:
         t = float(_T95_TABLE[df - 1])
     return round(min(max(t / _T95_Z, 1.0), T95_FACTOR_CAP), 4)
 
@@ -264,7 +265,7 @@ def _weibull_quantiles(vals: list[float]
                                                      scale=scale)), 2),
                     round(float(_st.weibull_min.ppf(0.95, c, loc=0,
                                                      scale=scale)), 2))
-    except Exception as _sexc:  # noqa: BLE001, S110 — scipy guard
+    except Exception as _sexc:
         _silence_rec("horizon:266", _sexc)
     try:
         n = len(vals)
@@ -621,7 +622,7 @@ def next_trade_forecast(*, now: float, wait: dict, tf_minutes: float,
     if catalyst is None:
         try:
             catalyst = next_catalyst(now)
-        except Exception:  # noqa: BLE001 — a catalyst outage must not
+        except Exception:
             catalyst = None   # block the forecaster (hazard still speaks)
     cat_min = None
     if isinstance(catalyst, dict):

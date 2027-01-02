@@ -23,7 +23,6 @@ Design rules (the report must never be the thing that lies):
     honest "withheld" notes instead of silent stalls).
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import collections
 import json
@@ -37,6 +36,8 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from .silence import record as _silence_rec
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 REPORT_DIR = REPO_ROOT / "data" / "reports"
 KEEP_NEWEST = 10
@@ -47,7 +48,7 @@ TF_MINUTES = {"tf1": 40, "tf2": 60, "tf3": 130, "tf4": 247, "tf5": 360}
 try:  # config is a leaf module; fall back to the spec's canonical order
     from .config import SYMBOL_ORDER as _SYMBOLS
     from .config import TF_ORDER as _TFS
-except Exception:  # noqa: BLE001
+except Exception:
     _SYMBOLS = ["BTC", "PAXG", "ETH", "BNB", "SOL"]
     _TFS = ["tf1", "tf2", "tf3", "tf4", "tf5"]
 
@@ -79,7 +80,7 @@ def count_secrets(obj: Any) -> dict[str, int]:
     try:
         text = obj if isinstance(obj, str) else json.dumps(
             obj, ensure_ascii=False, default=str)
-    except Exception:  # noqa: BLE001
+    except Exception:
         text = str(obj)
     return {name: len(pat.findall(text))
             for name, pat in _SECRET_PATTERNS if pat.search(text)}
@@ -131,7 +132,7 @@ class _RingHandler(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         try:
             self.records.append(self.format(record))
-        except Exception as _sexc:  # noqa: BLE001, S110 — a log hook must never raise
+        except Exception as _sexc:
             _silence_rec("report_export:133", _sexc)
 
 
@@ -170,7 +171,7 @@ def _git(*args: str) -> str | None:
             text=True, timeout=5, check=False)
         txt = (out.stdout or "").strip()
         return txt or None
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
@@ -209,7 +210,7 @@ def _feed_stats(eng: Any) -> dict:
         st = feed.stats() if feed is not None and callable(
             getattr(feed, "stats", None)) else {}
         return st if isinstance(st, dict) else {}
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {}
 
 
@@ -223,7 +224,7 @@ def _data_mode(eng: Any, stats: dict) -> tuple[str | None, str | None]:
                 dm = fn() or {}
                 mode = mode or dm.get("mode")
                 reason = reason or dm.get("reason")
-            except Exception as _sexc:  # noqa: BLE001, S110
+            except Exception as _sexc:
                 _silence_rec("report_export:225", _sexc)
     return (str(mode) if mode else None,
             str(reason) if reason else None)
@@ -251,7 +252,7 @@ def _lazy_main() -> Any | None:
     try:
         from . import main as _m
         return _m
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
@@ -285,7 +286,7 @@ def _why(eng: Any, view: str, sym: str, tf: str) -> dict:
         return out
     try:
         ctx = ctx_fn(view, sym, tf) or {}
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         out["error"] = f"explain_ctx failed: {exc!r}"
         return out
     out["ctx"] = {k: ctx.get(k) for k in
@@ -296,7 +297,7 @@ def _why(eng: Any, view: str, sym: str, tf: str) -> dict:
         text = explainer.fallback(view, sym, tf, ctx)
         out["text"] = str(text) if text else None
         out["available"] = bool(text)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         out["error"] = f"explainer.fallback failed: {exc!r}"
     return out
 
@@ -310,7 +311,7 @@ def _ladder_levels(entry: float | None, direction: int,
         from .contracts import build_ladder
         mins = [10, 20, 30, TF_MINUTES.get(tf, 40)]
         return build_ladder(entry, direction, tp, mins) or []
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
 
 
@@ -487,7 +488,7 @@ def _sizing_block(eng: Any, lock: dict) -> dict:
         risk_pct = _num(cfg.get("risk_pct"))
         if equity is not None or risk_pct is not None:
             source = "app.trading config (load_cfg)"
-    except Exception as _sexc:  # noqa: BLE001, S110
+    except Exception as _sexc:
         _silence_rec("report_export:489", _sexc)
     if equity is None:
         equity = _num(getattr(eng, "equity_usdt", None))
@@ -540,7 +541,7 @@ def _section_1(eng: Any, sym: str, tf: str, scope: str,
         st = (getattr(eng.agents, "settings", None) or {})
         if st.get("abstention_enabled"):
             abstention = "ON"
-    except Exception as _sexc:  # noqa: BLE001, S110
+    except Exception as _sexc:
         _silence_rec("report_export:542", _sexc)
     bd = res.get("breakdown") or {}
     chain = [] if no_data else (res.get("confidence_chain") or [])
@@ -553,7 +554,7 @@ def _section_1(eng: Any, sym: str, tf: str, scope: str,
         if price is None:
             try:
                 price = _num((eng.feed.prices() or {}).get(s))
-            except Exception:  # noqa: BLE001
+            except Exception:
                 price = None
         ticker[s] = {"price": price, "mode": a.get("mode")}
     tf_rows = []
@@ -572,7 +573,7 @@ def _section_1(eng: Any, sym: str, tf: str, scope: str,
         if _dl:
             try:
                 import datetime as _dt
-                _exp_utc = _dt.datetime.fromtimestamp(float(_dl), _dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+                _exp_utc = _dt.datetime.fromtimestamp(float(_dl), _dt.UTC).strftime("%Y-%m-%d %H:%M UTC")
             except Exception:
                 _exp_utc = None
         _status = ("NO DATA" if _nd2 else
@@ -677,14 +678,14 @@ def _section_3(eng: Any, sym: str, tf: str, res: dict,
     from .formulas import FORMULA_FUNCTIONS, FORMULA_NAMES
     try:
         from .formulas.trace import DOUBLE_CHECK
-    except Exception:  # noqa: BLE001
+    except Exception:
         DOUBLE_CHECK = {}
     traces: dict[str, Any] = {}
     fn = getattr(eng, "formula_traces_payload", None)
     if callable(fn):
         try:
             traces = {str(k): v for k, v in (fn(sym, tf) or {}).items()}
-        except Exception:  # noqa: BLE001
+        except Exception:
             traces = {}
     if not traces:
         lt = getattr(eng, "last_traces", None) or {}
@@ -705,14 +706,14 @@ def _section_3(eng: Any, sym: str, tf: str, res: dict,
     if callable(cw):
         try:
             weights = {str(k): v for k, v in (cw(sym, tf) or {}).items()}
-        except Exception:  # noqa: BLE001
+        except Exception:
             weights = {}
     acc_rings: dict[str, Any] = {}
     fh = getattr(eng, "formula_history", None)
     if callable(fh):
         try:
             acc_rings = (fh(sym, tf) or {}).get("core_accuracy") or {}
-        except Exception:  # noqa: BLE001
+        except Exception:
             acc_rings = {}
     # per-TF raw readings (the per-formula P(up) these engines publish;
     # forward probabilities live at cell level and ship in the F21 block)
@@ -851,7 +852,7 @@ def _section_4(eng: Any, sym: str, tf: str, res: dict,
     try:
         from .emotion import CHANNELS, EmotionEngine  # noqa: F401
         channels_meta = dict(CHANNELS)
-    except Exception:  # noqa: BLE001
+    except Exception:
         channels_meta = {}
     # Prefer the channel metadata shipped with this exact analysis
     # payload (name, citation, declared neutral) over importing a
@@ -869,13 +870,13 @@ def _section_4(eng: Any, sym: str, tf: str, res: dict,
         if callable(wfn):
             try:
                 weights = list(wfn(sym, tf) or [])
-            except Exception:  # noqa: BLE001
+            except Exception:
                 weights = []
         afn = getattr(emo_eng, "_accuracy", None)
         if callable(afn):
             try:
                 accuracy = list(afn(sym, tf) or [])
-            except Exception:  # noqa: BLE001
+            except Exception:
                 accuracy = []
     unmeasured_set = {str(x) for x in (emo.get("unmeasured") or [])}
     rows = []
@@ -1010,7 +1011,7 @@ def _section_5(eng: Any, sym: str, tf: str, res: dict, snapshot: Any,
     if callable(afn):
         try:
             accuracy = {str(k): v for k, v in (afn(sym, tf) or {}).items()}
-        except Exception:  # noqa: BLE001
+        except Exception:
             accuracy = {}
     if not accuracy:
         accuracy = {str(k): v for k, v in
@@ -1023,7 +1024,7 @@ def _section_5(eng: Any, sym: str, tf: str, res: dict, snapshot: Any,
     try:
         from .config import PHYSICS_NAMES
         names = {int(k): v for k, v in dict(PHYSICS_NAMES).items()}
-    except Exception:  # noqa: BLE001
+    except Exception:
         names = {}
     rows = []
     for pid in range(1, 23):
@@ -1086,13 +1087,13 @@ def _section_6(eng: Any, sym: str, tf: str, why_news: dict) -> dict:
     if callable(getattr(news, "status", None)):
         try:
             status = news.status() or {}
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             status = {"error": repr(exc)}
     tiles = status.get("sources")
     if not tiles and callable(getattr(news, "source_lines", None)):
         try:
             tiles = news.source_lines()
-        except Exception:  # noqa: BLE001
+        except Exception:
             tiles = []
     keys_raw = status.get("keys")
     keys_count = keys_raw if isinstance(keys_raw, int) else (
@@ -1103,7 +1104,7 @@ def _section_6(eng: Any, sym: str, tf: str, why_news: dict) -> dict:
     try:
         from .news import source_tier as _st
         tier_of = _st
-    except Exception:  # noqa: BLE001
+    except Exception:
         tier_of = None
     headline_rows = []
     n_live = n_sim = n_seed = 0
@@ -1159,7 +1160,7 @@ def _section_6(eng: Any, sym: str, tf: str, why_news: dict) -> dict:
     if callable(getattr(news, "aggregate", None)):
         try:
             agg = news.aggregate(sym)
-        except Exception:  # noqa: BLE001
+        except Exception:
             agg = None
     emergencies = []
     for r in status.get("emergency_history") or []:
@@ -1205,7 +1206,7 @@ def _section_7(eng: Any, sym: str, tf: str, res: dict) -> dict:
                 pa = builder(sym, tf)
                 source = "app.main._price_action_build (same payload as " \
                          "/api/price-action)"
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pa = None
     if not pa:
         cand = res.get("price_action")
@@ -1217,7 +1218,7 @@ def _section_7(eng: Any, sym: str, tf: str, res: dict) -> dict:
         if callable(fn):
             try:
                 pa, source = fn(sym, tf), "engine.price_action()"
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pa = None
     if not pa:
         return {"available": False,
@@ -1273,7 +1274,7 @@ def _section_8(eng: Any, snapshot: Any) -> dict:
     if brains is not None and callable(getattr(brains, "status", None)):
         try:
             status = brains.status() or {}
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             status = {"error": repr(exc)}
     mutation = None
     try:
@@ -1281,12 +1282,12 @@ def _section_8(eng: Any, snapshot: Any) -> dict:
         from .brain import mutator as _mut
         try:
             on_tier = bool(eng._tier_ctx(_SYMBOLS[0], _TFS[0])[0])
-        except Exception:  # noqa: BLE001
+        except Exception:
             on_tier = True
         store = _mut() if on_tier else continuous_brain()
         mutation = store.status()
         mutation["store"] = "on" if on_tier else "continuous"
-    except Exception:  # noqa: BLE001
+    except Exception:
         mutation = None
     channel_map = None
     try:
@@ -1295,7 +1296,7 @@ def _section_8(eng: Any, snapshot: Any) -> dict:
         channel_map = [{"ch": i, "fid": fid,
                         "name": FORMULA_NAMES.get(fid, f"F{fid}")}
                        for i, fid in enumerate(fids)]
-    except Exception:  # noqa: BLE001
+    except Exception:
         channel_map = None
     snap_brain = (snapshot or {}).get("brain") if isinstance(
         snapshot, dict) else None
@@ -1319,7 +1320,7 @@ def _section_9(eng: Any, sym: str, tf: str, snapshot: Any) -> dict:
     if ag is not None and callable(getattr(ag, "status", None)):
         try:
             agents_status = _bounded_call(ag.status, 3.5, None)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             agents_err = f"agents.status withheld: {exc!r} (3.5s budget)"
     out["agents_status"] = agents_status
     out["agents_status_note"] = agents_err
@@ -1328,7 +1329,7 @@ def _section_9(eng: Any, sym: str, tf: str, snapshot: Any) -> dict:
     if aud is not None and callable(getattr(aud, "status", None)):
         try:
             auditor_status = _bounded_call(aud.status, 1.5, None)
-        except Exception:  # noqa: BLE001
+        except Exception:
             auditor_status = None
     out["auditor_status"] = auditor_status
     out["agent_signal"] = getattr(eng, "last_agent_signal", None)
@@ -1338,7 +1339,7 @@ def _section_9(eng: Any, sym: str, tf: str, snapshot: Any) -> dict:
     if committee is None and callable(getattr(eng, "_committee_block", None)):
         try:
             committee = eng._committee_block()
-        except Exception:  # noqa: BLE001
+        except Exception:
             committee = None
     out["committee"] = committee
     metacog = None
@@ -1347,7 +1348,7 @@ def _section_9(eng: Any, sym: str, tf: str, snapshot: Any) -> dict:
     if metacog is None and callable(getattr(eng, "_metacog_block", None)):
         try:
             metacog = eng._metacog_block()
-        except Exception:  # noqa: BLE001
+        except Exception:
             metacog = None
     out["metacog"] = metacog
     cognition = None
@@ -1357,7 +1358,7 @@ def _section_9(eng: Any, sym: str, tf: str, snapshot: Any) -> dict:
         try:
             cognition = _bounded_call(
                 lambda: cog_fn(sym, tf), 2.5, None)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             cog_note = f"cognition trace withheld: {exc!r} (2.5s budget)"
     else:
         cog_note = "engine has no cognitive() trace"
@@ -1395,7 +1396,7 @@ def _matrices_via_main(eng: Any) -> tuple[Any, Any]:
             continue
         try:
             got = _aio.run(fn())
-        except Exception:  # noqa: BLE001
+        except Exception:
             got = None
         if slot == "cm":
             cm = got
@@ -1426,7 +1427,7 @@ def _section_10(eng: Any, sym: str, tf: str, snapshot: Any,
                 lb = live_fn() or {}
                 live_cells = lb.get("cells") if isinstance(lb, dict) \
                     else None
-            except Exception:  # noqa: BLE001
+            except Exception:
                 live_cells = None
     out["continuous_wr_matrix_1h"] = cont or {
         "available": False,
@@ -1446,7 +1447,7 @@ def _section_10(eng: Any, sym: str, tf: str, snapshot: Any,
     if led is not None and callable(getattr(led, "api_payload", None)):
         try:
             ledger_payload = led.api_payload(_SYMBOLS, _TFS) or {}
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             ledger_payload = {"error": repr(exc)}
     totals = ledger_payload.get("totals") or {}
     recent = []
@@ -1502,7 +1503,7 @@ def _section_10(eng: Any, sym: str, tf: str, snapshot: Any,
         if callable(mf):
             try:
                 micro = mf(sym)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 micro = None
     branches = None
     if isinstance(snapshot, dict):
@@ -1525,7 +1526,7 @@ def _section_10(eng: Any, sym: str, tf: str, snapshot: Any,
                 resp = fn()
                 body = getattr(resp, "body", b"") or b""
                 sys_rows = (json.loads(body) or {}).get("rows")
-            except Exception:  # noqa: BLE001
+            except Exception:
                 sys_rows = None
     out["system_rows"] = sys_rows or [
         {"label": "unavailable",
@@ -1535,7 +1536,7 @@ def _section_10(eng: Any, sym: str, tf: str, snapshot: Any,
     try:
         from . import data_lake
         ds = data_lake.status_payload()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         ds = {"available": False, "error": repr(exc)}
     out["data_store"] = ds
     # SETTINGS flags (allowlist only — key fields never copied)
@@ -1548,7 +1549,7 @@ def _section_10(eng: Any, sym: str, tf: str, snapshot: Any,
                   "gemini_model", "openai_model", "anthropic_model"):
             if k in raw_settings:
                 settings[k] = raw_settings[k]
-    except Exception as _sexc:  # noqa: BLE001, S110
+    except Exception as _sexc:
         _silence_rec("report_export:1550", _sexc)
     try:
         from .trading import load_cfg
@@ -1557,7 +1558,7 @@ def _section_10(eng: Any, sym: str, tf: str, snapshot: Any,
                   "testnet", "max_order_usdt", "max_orders_day"):
             if k in cfg:
                 settings[f"trading_{k}"] = cfg[k]
-    except Exception as _sexc:  # noqa: BLE001, S110
+    except Exception as _sexc:
         _silence_rec("report_export:1559", _sexc)
     # Phase 2: the simulator was removed — P11_ALLOW_SIM is read by
     # NOTHING any more (kept as an inert env echo for provenance) and
@@ -1583,7 +1584,7 @@ def _section_10(eng: Any, sym: str, tf: str, snapshot: Any,
     if callable(vfn):
         try:
             venues = vfn()
-        except Exception:  # noqa: BLE001
+        except Exception:
             venues = None
     out["venues"] = venues or {"available": False,
                                "note": "venue snapshot unavailable"}
@@ -2137,7 +2138,7 @@ def build_report(eng: Any, asset: str, tf: str, scope: str = "asset",
     def _guard(key: str, fn) -> None:
         try:
             sections[key] = fn()
-        except Exception as exc:  # noqa: BLE001 — a section must never 500
+        except Exception as exc:
             sections[key] = {"available": False,
                              "error": f"collector failed: {exc!r}"}
 
@@ -2181,7 +2182,7 @@ def build_report(eng: Any, asset: str, tf: str, scope: str = "asset",
             sections["local_paper_book"] = _pb.status()
         finally:
             _pb.close()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         sections["local_paper_book"] = {"available": False, "error": repr(exc)}
     sections["formula_layout"] = {
         "individual_modules": len(list((REPO_ROOT / "app" / "formulas").glob("f[0-9][0-9]_*.py"))),
@@ -2249,7 +2250,7 @@ def _json_block(obj: Any, cap: int = 6000) -> str:
     try:
         s = json.dumps(finite(obj), ensure_ascii=False, indent=1,
                        default=str)
-    except Exception:  # noqa: BLE001
+    except Exception:
         s = str(obj)
     if len(s) > cap:
         s = s[:cap] + "\n… (truncated for readability; structured JSON "
@@ -3140,7 +3141,7 @@ def latest_report() -> dict | None:
                 summary = {"PASS": int(m.group(1)),
                            "WARN": int(m.group(2)),
                            "FAIL": int(m.group(3))}
-    except Exception:  # noqa: BLE001
+    except Exception:
         summary = None
     return {
         "filename": newest.name,

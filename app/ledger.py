@@ -6,7 +6,6 @@ unavailable and neither-touch windows stay visible but are not denominator
 cases. Seed rows use stable IDs so replay can be retried safely.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import json
 import math
@@ -14,6 +13,8 @@ import os
 import tempfile
 import threading
 import time
+
+from .silence import record as _silence_rec
 
 LEDGER_FILE = os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "data", "ledger.json")

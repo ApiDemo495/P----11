@@ -21,8 +21,19 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
-      - name: Ruff E9/F821 (zero ignores)
-        run: ruff check --select E9,F821 app/ scripts/ tests/
+      - name: Ruff tightened rules (zero F821 ignores)
+        run: |
+          ruff check app/ scripts/ tests/
+          ruff check --select SIM115 app/
+      - name: Mypy strict (6 core modules)
+        run: |
+          mypy --strict --ignore-missing-imports \
+            app/config_schema.py \
+            app/khot_operator.py \
+            app/emotion_hedge_edge.py \
+            app/intraday_engine.py \
+            app/venue_profiles.py \
+            app/settings_store.py
       - name: JavaScript syntax checks
         run: |
           node --check static/app.js
@@ -33,6 +44,7 @@ jobs:
       - name: Core fast pytest suite
         run: |
           python -m pytest -q \
+            tests/test_runtime_configs.py \
             tests/test_p0_audit_fixes.py \
             tests/test_paxg_spot_sleeve.py \
             tests/test_advanced.py \

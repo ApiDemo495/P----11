@@ -29,9 +29,9 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import exchange_filters as ef  # noqa: E402
-from app import trading  # noqa: E402
-from tests.contract_fixtures import locked_contract_signal  # noqa: E402
+from app import exchange_filters as ef
+from app import trading
+from tests.contract_fixtures import locked_contract_signal
 
 
 @pytest.fixture(autouse=True)

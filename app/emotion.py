@@ -33,7 +33,6 @@ machine-readable cause instead of a middle-of-the-road number:
 
 ======================  ============================================="""
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import math
 import os
@@ -41,6 +40,7 @@ import time
 
 from .formulas._helpers import sign, std_pop
 from .models import FormulaContext
+from .silence import record as _silence_rec
 
 # ── learning rule constants (Section 10) ────────────────────────────────
 ETA = 0.015               # η_emotion floor
@@ -172,7 +172,7 @@ def _fg_http_get(url: str, timeout: float = 4.0) -> dict:
 def _fg_cache_read() -> dict | None:
     try:
         import json as _json
-        with open(FG_CACHE_PATH, "r", encoding="utf-8") as fh:
+        with open(FG_CACHE_PATH, encoding="utf-8") as fh:
             data = _json.load(fh)
         return data if isinstance(data, dict) and data.get("index") is not None \
             else None

@@ -6,6 +6,7 @@ errors with "markdown.showPreview not found" and no extension can fix it.
 docs.html opens with a double-click in any browser — zero extensions.
 """
 from __future__ import annotations
+
 import html as _h
 import os
 import re as _re

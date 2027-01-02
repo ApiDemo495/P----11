@@ -2,21 +2,22 @@
 from __future__ import annotations
 
 import time
+
 import numpy as np
 
-from app.alpha_lab import Bars, triple_barrier, evaluate_symbol
+from app.advanced import jumps_vote, kalman_vote, pairs_vote
+from app.alpha_lab import Bars, evaluate_symbol, triple_barrier
+from app.auditor import FormulaAuditor
 from app.barriers import breakeven_ratchet
 from app.book import DepthBook
 from app.cci import CCIEngine
-from app.data_lake import parse_funding_csv
-from app.news import sentiment_score
-from app.advanced import kalman_vote, jumps_vote, pairs_vote
-from app.cognition import _working_memory, _assumptions
-from app.chartlink import link_report
 from app.cell_registry import cell_params
-from app.auditor import FormulaAuditor
+from app.chartlink import link_report
+from app.cognition import _assumptions, _working_memory
+from app.data_lake import parse_funding_csv
 from app.emotion_v2 import compute_emotion_v2
 from app.hedgefund import compute_hedgefund_suite
+from app.news import sentiment_score
 
 
 def test_alpha_lab_short_barrier_direction_and_ambiguous_sl_first():

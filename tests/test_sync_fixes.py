@@ -4,7 +4,8 @@ import app.main as main
 
 
 def test_agents_status_fills_auditor():
-    import asyncio, json
+    import asyncio
+    import json
     r = asyncio.run(main.agents_status())
     d = json.loads(r.body)
     assert d["agents"]["auditor"] is not None

@@ -101,6 +101,7 @@ def test_zero_input_abstains_instead_of_inventing_a_side(rb):
 def test_consensus_ignores_abstaining_brains():
     """`_evaluate_real` must not average in a brain that did not vote."""
     import types
+
     from app.brain import BrainSystem
     bs = BrainSystem.__new__(BrainSystem)          # no connectome build
 

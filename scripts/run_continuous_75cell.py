@@ -20,11 +20,10 @@ import argparse
 import csv
 import json
 import math
-import os
 import sqlite3
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app import data_lake, emotion_v2
+from app import data_lake
 
 try:
     from backtest.data import venue_rt
@@ -50,7 +49,7 @@ CKPT_DIR = OUT_DIR / "checkpoints"
 
 
 def _iso_utc(ms: int) -> str:
-    return datetime.fromtimestamp(ms / 1000.0, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
+    return datetime.fromtimestamp(ms / 1000.0, tz=UTC).strftime("%Y-%m-%d %H:%M")
 
 
 def _load_1m_bars(conn: sqlite3.Connection, asset: str) -> dict[str, np.ndarray]:
@@ -526,7 +525,7 @@ def _write_markdown(rows: list[dict[str, Any]], ablation: dict[str, Any], out_pa
     lines = [
         "# Continuous 75-Cell OOS Walk-Forward Backtest (`abstention=False`)",
         "",
-        f"- Generated UTC: `{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%SZ')}`",
+        f"- Generated UTC: `{datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%SZ')}`",
         f"- Cells: **{len(rows)}** (`5 assets × 5 TFs × 3 R:R`)",
         "- Source: real verified `1m` spot bars from `data/market_store/lake.db` (zero synthetic data)",
         "- Execution: `t` close decision → `t+1` open fill, sequential single-position book, symmetric pessimistic SL-first dual-barrier, real `venue_rt` round-trip costs, 5 purged folds + embargo",
@@ -599,7 +598,7 @@ def main() -> int:
         conn.close()
 
     summary = {
-        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "generated_at_utc": datetime.now(UTC).isoformat(),
         "elapsed_s": round(time.time() - t0, 2),
         "n_cells": len(all_rows),
         "abstention": False,

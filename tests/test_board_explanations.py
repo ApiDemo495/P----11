@@ -214,7 +214,7 @@ def test_resampler_rejects_mixed_provenance_and_bad_ohlc():
 
 
 def test_next_bar_open_is_the_open_after_the_signal_never_the_close():
-    from app.exec_live import next_bar_open, BAR_SECONDS
+    from app.exec_live import BAR_SECONDS, next_bar_open
     bars = [{"t": 0, "o": 1.0, "c": 2.0}, {"t": BAR_SECONDS, "o": 3.0, "c": 4.0}]
     bar, why = next_bar_open(bars, 0, now=BAR_SECONDS * 2 + 1)
     assert bar is not None and bar["o"] == 3.0
@@ -222,7 +222,7 @@ def test_next_bar_open_is_the_open_after_the_signal_never_the_close():
 
 
 def test_next_bar_open_waits_while_the_fill_bar_is_still_forming():
-    from app.exec_live import next_bar_open, BAR_SECONDS
+    from app.exec_live import BAR_SECONDS, next_bar_open
     bars = [{"t": 0, "o": 1.0, "c": 2.0}, {"t": BAR_SECONDS, "o": 3.0, "c": 4.0}]
     bar, why = next_bar_open(bars, 0, now=BAR_SECONDS + 10)
     assert bar is None and "still forming" in why

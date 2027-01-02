@@ -27,7 +27,6 @@ Artefact adaptations (documented, not silent):
     in /api/brain/status instead.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import json
 import math
@@ -40,6 +39,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from .silence import record as _silence_rec
 
 BUILD_VERSION = 1
 
@@ -358,7 +359,7 @@ def start_build() -> mp.Process:
 _GLOBAL: FlyWireBrain | None = None
 
 
-def get_flywire() -> "FlyWireBrain":
+def get_flywire() -> FlyWireBrain:
     """One connectome per process (load happens once)."""
     global _GLOBAL
     if _GLOBAL is None:
@@ -871,7 +872,7 @@ class FlyWireBrain:
         # base KC->MBON slice for RPE updates
         self._base_kc_mbon = self._extract_kc_mbon()
         try:
-            import pyarrow.csv    # noqa: F401
+            import pyarrow.csv
             import pyarrow.parquet  # noqa: F401
         except Exception as _sexc:
             _silence_rec("flywire:875", _sexc)
@@ -1731,7 +1732,7 @@ class FlyWireBrain:
                         nt[v] = nt.get(v, 0) + 1
                     nt_census = dict(sorted(nt.items(),
                                             key=lambda kv: -kv[1]))
-            except Exception as _sexc:  # noqa: BLE001
+            except Exception as _sexc:
                 _silence_rec("flywire:1734", _sexc)  # optional enrichment only
 
             # ── derived stats

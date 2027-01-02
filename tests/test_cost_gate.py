@@ -10,9 +10,16 @@ from __future__ import annotations
 import pytest
 
 from app import cost_gate
-from app.cost_gate import (MIN_MARGIN_BP, MEASURED, breakeven_cost_bps,
-                           bucket, gate, measured, required_accuracy,
-                           required_gross_bp)
+from app.cost_gate import (
+    MEASURED,
+    MIN_MARGIN_BP,
+    breakeven_cost_bps,
+    bucket,
+    gate,
+    measured,
+    required_accuracy,
+    required_gross_bp,
+)
 
 
 def test_horizon_buckets_are_contiguous_and_ordered():

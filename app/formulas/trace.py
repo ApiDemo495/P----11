@@ -272,7 +272,7 @@ def traced_compute(ctx, record: bool = False,
                 zero_reason(fid, value, w_eff, hit_exc)),
             "double_check": run_double_check(
                 fid, value,
-                replay.get(fid, replay_one) if replay_one == replay_one else float("nan")),
+                replay.get(fid, replay_one) if not math.isnan(replay_one) else float("nan")),
         }
     traces["_pass_us"] = round(first_pass_us, 1)   # type: ignore[assignment]
     return out, traces

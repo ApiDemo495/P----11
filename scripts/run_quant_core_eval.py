@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.quant_core import (  # noqa: E402
+from app.quant_core import (
     ALL_ASSETS,
     CRYPTO_FUTURES_ASSETS,
     EVAL_JSON_DEFAULT,
@@ -32,7 +32,7 @@ HORIZONS = (4, 8, 12, 24)
 def _iso(ms: int | None) -> str | None:
     if not ms:
         return None
-    return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    return dt.datetime.fromtimestamp(ms / 1000, dt.UTC).strftime("%Y-%m-%d %H:%M UTC")
 
 
 def main() -> int:
@@ -145,7 +145,7 @@ def main() -> int:
         }
 
     payload = {
-        "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "generated_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
         "data_source": "data/market_store/lake.db (100% real Binance Vision)",
         "n_trials": n_grid_trials,
         "p_threshold": 0.53,

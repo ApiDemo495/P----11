@@ -18,8 +18,8 @@ Core Malaysian SNR rules (strictly causal — no future lookahead):
 """
 from __future__ import annotations
 
-import math
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 
 def _atr(highs: Sequence[float], lows: Sequence[float], closes: Sequence[float], period: int = 24) -> float:

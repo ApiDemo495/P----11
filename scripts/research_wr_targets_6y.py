@@ -39,7 +39,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backtest.data import ROUND_TRIP_BPS  # noqa: E402
+from backtest.data import ROUND_TRIP_BPS
 
 LAKE_DB = ROOT / "data" / "market_store" / "lake.db"
 BASKET_DB = ROOT / "data" / "market_store" / "research_basket.db"

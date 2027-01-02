@@ -36,10 +36,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.config_schema import route_market  # noqa: E402
-from app.intraday_engine import ACTIVE_WEIGHTS  # noqa: E402
-from app.meta_brain import FEATURE_NAMES  # noqa: E402
-from app.tsmom_engine import BASKET9, BASKET_DB_DEFAULT, CORE4, LAKE_DB_DEFAULT  # noqa: E402
+from app.config_schema import route_market
+from app.intraday_engine import ACTIVE_WEIGHTS
+from app.meta_brain import FEATURE_NAMES
+from app.tsmom_engine import BASKET9, BASKET_DB_DEFAULT, CORE4, LAKE_DB_DEFAULT
 
 try:
     import lightgbm as lgb
@@ -49,8 +49,8 @@ except ImportError:
 OUT_JSON = ROOT / "backtest" / "out" / "hydrated" / "meta_brain_6y.json"
 WEIGHTS_OUT = ROOT / "app" / "meta_brain_weights.json"
 
-TS_2024 = int(dt.datetime(2024, 1, 1, tzinfo=dt.timezone.utc).timestamp() * 1000)
-TS_2025 = int(dt.datetime(2025, 1, 1, tzinfo=dt.timezone.utc).timestamp() * 1000)
+TS_2024 = int(dt.datetime(2024, 1, 1, tzinfo=dt.UTC).timestamp() * 1000)
+TS_2025 = int(dt.datetime(2025, 1, 1, tzinfo=dt.UTC).timestamp() * 1000)
 
 
 def _roll_mean(x: np.ndarray, w: int) -> np.ndarray:
@@ -436,7 +436,7 @@ def _run_paxg_spot() -> dict[str, Any]:
     finally:
         con.close()
     a = np.array([[float(x) if x is not None else 0.0 for x in r] for r in rows], dtype=np.float64)
-    t, o, h, l, c, v, tb = a[:, 0].astype(np.int64), a[:, 1], a[:, 2], a[:, 3], a[:, 4], a[:, 5], a[:, 6]
+    t, o, _h, _l, c, v, tb = a[:, 0].astype(np.int64), a[:, 1], a[:, 2], a[:, 3], a[:, 4], a[:, 5], a[:, 6]
     lr = np.zeros_like(c)
     lr[1:] = np.log(np.maximum(c[1:], 1e-12) / np.maximum(c[:-1], 1e-12))
 

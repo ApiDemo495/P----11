@@ -8,11 +8,13 @@ Emotion V2, Physics 6y, Hedge Fund 6y, News v2 + Forex Factory macro calendar,
 Mind/Ledger settlement stats, Stage-8 AI Review, and Paper Book.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import datetime as dt
+import math
 import time
 from typing import Any
+
+from .silence import record as _silence_rec
 
 
 def _sign(val: Any, eps: float = 1e-6) -> int:
@@ -20,7 +22,7 @@ def _sign(val: Any, eps: float = 1e-6) -> int:
         f = float(val)
     except (TypeError, ValueError):
         return 0
-    if f != f or abs(f) <= eps:
+    if math.isnan(f) or abs(f) <= eps:
         return 0
     return 1 if f > 0 else -1
 
@@ -28,7 +30,7 @@ def _sign(val: Any, eps: float = 1e-6) -> int:
 def _num(val: Any) -> float | None:
     try:
         f = float(val)
-        return f if f == f else None
+        return f if not math.isnan(f) else None
     except (TypeError, ValueError):
         return None
 
@@ -54,7 +56,7 @@ def build_unified_state(
     """Assemble the deeply synced canonical state for ``(symbol, tf)``."""
     sym = (symbol or "BTC").upper().replace("USDT", "")
     tf_k = (tf or "tf1").strip().lower()
-    now_utc = dt.datetime.now(dt.timezone.utc).isoformat()
+    now_utc = dt.datetime.now(dt.UTC).isoformat()
     t0 = time.perf_counter()
 
     # 1. Feed & Provenance

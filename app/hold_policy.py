@@ -29,7 +29,6 @@ history falls back to ``up`` exactly like the benchmark's documented
 warmup rule, reported through ``meta["warmup"]`` so the UI can say so.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import json
 import math
@@ -42,6 +41,7 @@ from typing import Any
 import numpy as np
 
 from .config import TIMEFRAMES
+from .silence import record as _silence_rec
 
 DEFAULT_HOLD_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -1140,8 +1140,8 @@ def _series_for(side_name: str, bars: tuple, w_min: int) -> np.ndarray:
         # shares the BENCHMARK's lr_sides_oof/composite_sides (they ARE
         # the spec; build_sides itself never contains these keys — the
         # composite is applied AFTER build in grade_cell)
-        from backtest.hold import (lr_sides_oof as _lr_oof,
-                                   composite_sides as _comp)
+        from backtest.hold import composite_sides as _comp
+        from backtest.hold import lr_sides_oof as _lr_oof
         i_exit = np.searchsorted(t, starts + W - step_s, side="right") - 1
         try:
             moves = cl[i_exit] - cl[i_entry]

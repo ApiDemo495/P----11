@@ -20,8 +20,8 @@ import pytest
 from app.portfolio_live import (
     CATASTROPHIC_STOP_FRACTION,
     DEFAULT_COOLDOWN_BARS,
-    LivePortfolio,
     ClosedTrade,
+    LivePortfolio,
     pearson,
     t_stat,
     vol_target_scale,

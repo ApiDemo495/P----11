@@ -10,8 +10,13 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from backtest.path_risk import (_curve_stats, bootstrap_paths, kelly,
-                                risk_of, safe_leverage)
+from backtest.path_risk import (
+    _curve_stats,
+    bootstrap_paths,
+    kelly,
+    risk_of,
+    safe_leverage,
+)
 
 
 def test_kelly_is_a_maximum_of_log_growth():

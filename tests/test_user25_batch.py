@@ -13,7 +13,8 @@ import pathlib
 import numpy as np
 from fastapi.testclient import TestClient
 
-from app import agents, emotion_v2, hedgefund, main as app_main, rlsys
+from app import agents, emotion_v2, hedgefund, rlsys
+from app import main as app_main
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 

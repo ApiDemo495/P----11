@@ -34,11 +34,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.intraday_engine import ACTIVE_WEIGHTS  # noqa: E402
-from app.tsmom_engine import CORE4, LAKE_DB_DEFAULT  # noqa: E402
+from app.intraday_engine import ACTIVE_WEIGHTS
+from app.tsmom_engine import CORE4, LAKE_DB_DEFAULT
 
 OUT_PATH = ROOT / "backtest" / "out" / "hydrated" / "emotion_hedge_6y.json"
-TS_2025 = int(dt.datetime(2025, 1, 1, tzinfo=dt.timezone.utc).timestamp() * 1000)
+TS_2025 = int(dt.datetime(2025, 1, 1, tzinfo=dt.UTC).timestamp() * 1000)
 
 
 def _roll_mean(x: np.ndarray, w: int) -> np.ndarray:

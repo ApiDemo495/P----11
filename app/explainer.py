@@ -14,7 +14,6 @@ Requests are temperature=0.1, capped ~260 tokens, cached per
 hammers the CPU.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import asyncio
 import hashlib
@@ -27,6 +26,7 @@ from typing import Any
 import httpx
 
 from .auditor import OLLAMA_MODEL, OLLAMA_URL
+from .silence import record as _silence_rec
 
 PULL_COOLDOWN_S = 1800
 CACHE_TTL_S = 600

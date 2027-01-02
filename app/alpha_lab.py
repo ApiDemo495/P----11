@@ -755,7 +755,8 @@ MICRO_PRIOR = {
 
 def _micro_row(bars, i: int) -> np.ndarray:
     """One microstructure feature row (see app/micro_alpha.py)."""
-    from .micro_alpha import MICRO_NAMES as _MN, features as _mf
+    from .micro_alpha import MICRO_NAMES as _MN
+    from .micro_alpha import features as _mf
     f = _mf(bars, i)
     return np.asarray([f[k] for k in _MN], dtype=float)
 
@@ -767,7 +768,8 @@ def build_matrix(bars, horizon: int, market=None, need: int = 240,
     Returns arrays: X (n×k), names, idx, fwd, sigma (realised vol scaled to
     the horizon), hurdle_bps (adaptive friction per row).
     """
-    from .micro_alpha import MICRO_NAMES as _MN, friction_bps as _fric
+    from .micro_alpha import MICRO_NAMES as _MN
+    from .micro_alpha import friction_bps as _fric
     base_X, idx, _ = build_features(bars, need=need, market=market,
                                     stride=max(1, stride))
     names = list(FEATURE_NAMES)
@@ -812,7 +814,6 @@ def evaluate_deep(bars, horizon: int, tf: str = "TF1",
     """
     from .ensemble import (
         apply_platt,
-        cost_labels,
         fit_platt,
         ic_weights,
         zscore_train,

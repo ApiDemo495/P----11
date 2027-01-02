@@ -9,7 +9,6 @@ replace the graded fusion.
 import time
 from pathlib import Path
 
-
 from app.micro import MicroPhysics
 
 ROOT = Path(__file__).resolve().parent.parent

@@ -2,6 +2,15 @@
 from __future__ import annotations
 
 import os
+from typing import TypedDict
+
+
+class TimeframeSpec(TypedDict):
+    minutes: int
+    targets: list[int]
+    hard_expiry: bool
+    max_duration_mult: float
+    max_duration_min: int
 
 # ---------------------------------------------------------------------------
 # Master clock — World Clock Alignment System
@@ -37,7 +46,7 @@ SYMBOL_ORDER: list[str] = ["BTC", "PAXG", "ETH", "BNB", "SOL"]
 #   tf4 (360m /  6h) : max 2.0x =  720m (12h)
 #   tf5 (720m / 12h) : max 2.0x = 1440m (24h)
 # Unresolved trades are closed at max_duration_min (`TF_EXPIRY`). 40m lane removed.
-TIMEFRAMES: dict[str, dict] = {
+TIMEFRAMES: dict[str, TimeframeSpec] = {
     "tf1": {"minutes": 60,  "targets": [15, 30, 45, 60],     "hard_expiry": True, "max_duration_mult": 3.0, "max_duration_min": 180},
     "tf2": {"minutes": 130, "targets": [30, 60, 90, 130],    "hard_expiry": True, "max_duration_mult": 3.0, "max_duration_min": 390},
     "tf3": {"minutes": 247, "targets": [60, 120, 180, 247],  "hard_expiry": True, "max_duration_mult": 2.5, "max_duration_min": 618},
@@ -120,7 +129,7 @@ ASSET_PROFILES = {
 }
 
 
-def asset_profile(symbol: str) -> dict:
+def asset_profile(symbol: str) -> dict[str, str]:
     return ASSET_PROFILES.get(symbol, ASSET_PROFILES["BTC"])
 
 
@@ -418,7 +427,7 @@ C_MARKET_LEAD_WINDOW = 200         # P15 speed of light: / 200 min across assets
 #
 # Each lane receives only categories whose persistence window reaches that
 # horizon; short-lived signals are not stretched to justify long-duration calls.
-NEWS_CATEGORIES: dict[str, dict] = {
+NEWS_CATEGORIES: dict[str, dict[str, float]] = {
     "regulatory":    {"weight": 0.25, "duration": 1440, "half_life_min": 720},  # policy persists 12-24h
     "institutional": {"weight": 0.20, "duration": 720,  "half_life_min": 360},  # ETF/treasury flows 6-12h
     "protocol":      {"weight": 0.18, "duration": 720,  "half_life_min": 360},  # exploits/upgrades 6-12h

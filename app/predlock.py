@@ -36,16 +36,17 @@ record and a crash never leaves half a lock.  Tests override the path with
 ``PRED_JOURNAL_PATH``.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import hashlib
 import json
 import math
 import os
 import time
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 from .config import SYMBOL_ORDER, TF_ORDER, TIMEFRAMES
+from .silence import record as _silence_rec
 
 JOURNAL_FILE = os.environ.get("PRED_JOURNAL_PATH",
                               os.path.join("data", "prediction_locks.json"))

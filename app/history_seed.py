@@ -5,7 +5,6 @@ ordering is admitted. Incomplete coverage is reported to callers instead of
 being presented as a complete 24-hour backtest.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import logging
 import math
@@ -18,6 +17,7 @@ from .feed import _family, _valid_ohlcv
 from .formulas import compute_all
 from .history import HistoryStore
 from .models import FormulaContext
+from .silence import record as _silence_rec
 
 log = logging.getLogger("history_seed")
 MIN_PRIOR_BARS = 60
@@ -417,7 +417,7 @@ def seed_history(engine, hours: int = 2160, *, now: float | None = None) -> dict
                     _on = True
                     try:
                         _on = bool(engine._tier_ctx(_s, _tf)[0])
-                    except Exception:  # noqa: BLE001 - default to ON store
+                    except Exception:
                         _on = True
                     _mos(symbol=_s, tf=_tf, won=bool(_won),
                          p_hat=float(_conf or 0.0),
@@ -499,6 +499,7 @@ def seed_replay_buckets(engine, symbols: tuple[str, ...] | None = None,
         os_, hs_, ls_ = ([b["o"] for b in bars], [b["h"] for b in bars],
                          [b["l"] for b in bars])
         from bisect import bisect_right as _br
+
         from .history import HistoryStore as _HS
         local_hist = _HS()
         for tf in tfs:

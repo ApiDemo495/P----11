@@ -11,8 +11,7 @@ import tempfile
 
 import pytest
 
-from app.rlsys import (BOOST_CAP, MIX_ACTIONS, RLSystem, context_key,
-                       window_state)
+from app.rlsys import BOOST_CAP, MIX_ACTIONS, RLSystem, context_key, window_state
 
 
 def _rl() -> RLSystem:

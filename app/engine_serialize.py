@@ -6,14 +6,15 @@ globals from app.engine are injected there too (late binding — no
 import cycle).
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
+import math
 import time
 
 from .config import CONFIDENCE_FLOOR, WEIGHT_IDS
 from .engine_shared import _calibration_delta
 from .formulas import FORMULA_FUNCTIONS, FORMULA_NAMES
 from .rlsys import damp_all
+from .silence import record as _silence_rec
 
 
 def ops_status(self) -> dict:
@@ -118,7 +119,6 @@ def _flat_payload(self, cap: int = 8) -> dict:
 def formula_history(self, symbol: str, tf: str) -> dict:
     """Sparklines (100 GRCs) + rolling accuracy (50 GRCs) for every
     core formula, emotion and physics formula of one (asset, timeframe)."""
-    from .config import PHYSICS_NAMES as _P_NAMES
 
     def r(name: str, n: int) -> list[float]:
         return [round(x, 5) for x in
@@ -355,7 +355,7 @@ def canonical_cell_metrics(self, symbol: str, tf: str) -> dict:
                 return None
         try:
             f = float(v)
-            return f if f == f else None
+            return f if not math.isnan(f) else None
         except (TypeError, ValueError):
             return None
 

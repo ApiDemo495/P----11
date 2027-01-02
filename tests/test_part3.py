@@ -10,6 +10,28 @@ import time
 
 import numpy as np
 import pytest
+from app.physics import (
+    PhysicsSystem,
+    Scene,
+    betti_numbers,
+    p01_pssa,
+    p02_wfcp,
+    p04_qtpb,
+    p05_mee,
+    p06_drpt,
+    p09_tme,
+    p10_pipp,
+    p13_glplo,
+    p14_celg,
+    p15_dsms,
+    p16_rtdmp,
+    p17_bbir,
+    p18_tpti,
+    p19_gspi,
+    p21_qdpc,
+    qdpc,
+    simplified_cci,
+)
 
 from app.cci import CCIEngine, finalize_confidence
 from app.config import (
@@ -36,28 +58,6 @@ from app.news import (
     impact_score,
     source_reliability,
     tf_impact,
-)
-from app.physics import (
-    PhysicsSystem,
-    Scene,
-    betti_numbers,
-    p01_pssa,
-    p02_wfcp,
-    p04_qtpb,
-    p05_mee,
-    p06_drpt,
-    p09_tme,
-    p10_pipp,
-    p13_glplo,
-    p14_celg,
-    p15_dsms,
-    p16_rtdmp,
-    p17_bbir,
-    p18_tpti,
-    p19_gspi,
-    p21_qdpc,
-    qdpc,
-    simplified_cci,
 )
 
 
@@ -126,7 +126,7 @@ def test_impact_score_and_freshness_exact():
 
 def test_timeframe_impact_distribution_exact():
     """A category contributes only to lanes it covers, scaled by W/duration."""
-    from app.config import TIMEFRAMES, TF_ORDER
+    from app.config import TF_ORDER, TIMEFRAMES
     W = {tf: TIMEFRAMES[tf]["minutes"] for tf in TIMEFRAMES}
     assert W == {"tf1": 40, "tf2": 60, "tf3": 130, "tf4": 247, "tf5": 360}
 

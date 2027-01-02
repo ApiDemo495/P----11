@@ -22,7 +22,9 @@ def _engine_src() -> str:
 
 
 def test_ledger_strict_sign_and_streaks():
-    import tempfile, os
+    import os
+    import tempfile
+
     from app.ledger import SettlementLedger
     with tempfile.TemporaryDirectory() as td:
         led = SettlementLedger(path=os.path.join(td, "l.json"))
@@ -46,7 +48,7 @@ def test_ledger_strict_sign_and_streaks():
 
 # ── grid-aligned windows + lock protocol (0.1/0.3) ──
 def test_grid_windows_and_lock_hold():
-    from tests.test_engine import make_engine, _boot, run
+    from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine(); run(_boot(eng))
     # _boot() creates real initial locks at wall-clock now. Clear this pair
     # so the test's synthetic grid-aligned timestamps drive the full cycle.
@@ -81,7 +83,7 @@ def test_grid_windows_and_lock_hold():
 
 
 def test_snapshot_carries_lock_feed_ledger_watchdog():
-    from tests.test_engine import make_engine, _boot, run
+    from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine(); run(_boot(eng))
     now = time.time()
     res = eng._event_result("BTC", "tf1")
@@ -117,6 +119,7 @@ def test_snapshot_carries_lock_feed_ledger_watchdog():
 def test_adverse_tape_adds_risk_note_without_resizing():
     """Adverse tape is disclosed; the side and full-size tier remain intact."""
     from types import SimpleNamespace
+
     from app.engine import PredictionEngine
 
     class Ring(list):
@@ -184,7 +187,7 @@ def test_news_dedupe_and_niv_resting_evidence():
 
 # ── brain 5-step verification (3.4) ──
 def test_brain_status_has_verification_steps():
-    from tests.test_engine import make_engine, _boot, run
+    from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine(); run(_boot(eng))
     st = eng.brains.status()
     steps = st.get("verify") or []
@@ -197,6 +200,7 @@ def test_brain_status_has_verification_steps():
 # ── endpoints + UI guards ──
 def test_ledger_and_health_endpoints():
     from fastapi.testclient import TestClient
+
     from app.main import app
     c = TestClient(app)
     r = c.get("/api/ledger")
@@ -246,8 +250,8 @@ def test_history_seed_replays_real_windows():
     """24h warm-history: seeded windows must be real graded history
     (ledger rows flagged seeded, accuracy rings fed) — and never
     from a partial window."""
-    from tests.test_engine import make_engine, _boot, run
     from app.history_seed import seed_history
+    from tests.test_engine import _boot, make_engine, run
     eng, feed, _e = make_engine(); run(_boot(eng))
     # A simulator tape is explicitly refused; the replay path accepts only
     # closed Binance-family candles with minute-aligned timestamps.

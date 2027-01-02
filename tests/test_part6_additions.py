@@ -186,7 +186,7 @@ def test_brain_needs_full_window(tmp_path):
 # ── EdgeNet v2: temporal slots + 3-expert regime-gated MoE (item 3) ──
 def test_edgenet_v2_contract():
     assert em.NET_VERSION == "edgenet-v2"
-    assert em.FEAT_DIM == len(em.PRICE_SLOTS) + 8     # 21 tape + 8 attn
+    assert len(em.PRICE_SLOTS) + 8 == em.FEAT_DIM     # 21 tape + 8 attn
     assert em.N_EXPERTS == 3
     net = em.EdgeNet(seed=7)
     # MoE parameters exist alongside the v1 trunk

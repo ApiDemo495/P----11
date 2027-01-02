@@ -82,7 +82,7 @@ def test_replay_scripted_logs_to_sqlite(tmp_path):
 
 
 def test_backtest_endpoint_empty_state_is_honest(tmp_path, monkeypatch):
-    from app.main import backtest_report   # import BEFORE chdir
+    from app.main import backtest_report  # import BEFORE chdir
     monkeypatch.chdir(tmp_path)            # no backtest/out here
     import conftest
     d = conftest.run_sync(backtest_report())

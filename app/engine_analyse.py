@@ -6,7 +6,6 @@ globals from app.engine are injected there too (late binding — no
 import cycle).
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import asyncio
 import json
@@ -34,6 +33,7 @@ from .engine_shared import (
 )
 from .formulas import FORMULA_FUNCTIONS, compute_all
 from .rlsys import damp_all
+from .silence import record as _silence_rec
 
 
 def _fnames_short(fid) -> str:
@@ -765,7 +765,7 @@ async def _analyse_body(self, job: dict) -> None:
             try:
                 from .price_action import pa_sidechain_evidence as _pa_ev2
                 _pa_fold2 = _pa_ev2(symbol, tf)
-            except Exception:  # noqa: BLE001 — PA fold optional
+            except Exception:
                 _pa_fold2 = {}
             _side2, _src2, _tr2x = _chain_r2({
                 "score": float(res.get("cci_adjusted") or 0.0),
@@ -1649,7 +1649,7 @@ async def _analyse_body(self, job: dict) -> None:
                         True if _tgate2.get("enabled")
                         else (_pa.get("fee_floor") or {}).get(
                             "ok", True))
-            except Exception as _sexc:  # noqa: BLE001, S110 — advisory stamp
+            except Exception as _sexc:
                 _silence_rec("engine_analyse:1651", _sexc)
             _w2 = final.get("worth") or {}
             if _tgate2.get("enabled"):

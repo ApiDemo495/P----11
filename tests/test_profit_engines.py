@@ -32,6 +32,7 @@ def test_loss_blocker_catches_every_losing_setup() -> None:
 
 def test_profit_engine_snapshot_and_endpoints() -> None:
     from fastapi.testclient import TestClient
+
     from app.main import app
 
     snap = pe.profit_engine_snapshot(equity_usdt=10.0)

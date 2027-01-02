@@ -31,8 +31,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.tsmom_engine import BASKET9, BASKET_DB_DEFAULT, CORE4, LAKE_DB_DEFAULT  # noqa: E402
-from app import macro_data  # noqa: E402
+from app import macro_data
+from app.tsmom_engine import BASKET9, BASKET_DB_DEFAULT, CORE4, LAKE_DB_DEFAULT
 
 OUT_PATH = ROOT / "backtest" / "out" / "hydrated" / "research_nexus_6y.json"
 
@@ -223,7 +223,7 @@ def _compute_features(t_grid: np.ndarray, data: dict[str, dict[str, np.ndarray]]
 
 
 def _metrics(eq: np.ndarray, t_grid: np.ndarray, trades: list[dict], name: str) -> dict[str, Any]:
-    ts_2025 = int(dt.datetime(2025, 1, 1, tzinfo=dt.timezone.utc).timestamp() * 1000)
+    ts_2025 = int(dt.datetime(2025, 1, 1, tzinfo=dt.UTC).timestamp() * 1000)
     idx_oos = int(np.searchsorted(t_grid, ts_2025))
     eq_full = eq / max(eq[0], 1e-12)
     eq_oos = eq[idx_oos:] / max(eq[idx_oos], 1e-12) if idx_oos < len(eq) - 10 else eq_full
@@ -249,8 +249,8 @@ def _metrics(eq: np.ndarray, t_grid: np.ndarray, trades: list[dict], name: str) 
     green = 0
     yrs = {}
     for yr in range(2021, 2027):
-        s_ms = int(dt.datetime(yr, 1, 1, tzinfo=dt.timezone.utc).timestamp() * 1000)
-        e_ms = int(dt.datetime(yr + 1, 1, 1, tzinfo=dt.timezone.utc).timestamp() * 1000)
+        s_ms = int(dt.datetime(yr, 1, 1, tzinfo=dt.UTC).timestamp() * 1000)
+        e_ms = int(dt.datetime(yr + 1, 1, 1, tzinfo=dt.UTC).timestamp() * 1000)
         i0 = int(np.searchsorted(t_grid, s_ms))
         i1 = int(np.searchsorted(t_grid, e_ms)) - 1
         if i1 > i0 + 24 and i0 < len(eq):

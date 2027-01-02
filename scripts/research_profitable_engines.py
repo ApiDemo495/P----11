@@ -62,7 +62,7 @@ def load_fut_and_funding(con: sqlite3.Connection, asset: str) -> dict[str, np.nd
             # Only attribute if within 1h of that bar open
             f_on_bar[p] += r
     years = np.array(
-        [dt.datetime.fromtimestamp(int(t) / 1000.0, dt.timezone.utc).year for t in ts],
+        [dt.datetime.fromtimestamp(int(t) / 1000.0, dt.UTC).year for t in ts],
         dtype=int,
     )
     return {
@@ -388,7 +388,7 @@ def run_all() -> dict:
     top_sharpe = sorted(real_strats, key=lambda x: (-x["sharpe"], -x["total_ret_pct"]))[:20]
 
     payload = {
-        "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "generated_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
         "period": "2024-01-01 -> 2026-11-30 (35 full months, real Binance Vision)",
         "n_trials": len(real_strats),
         "all_3_years_positive_count": len(all_pos),

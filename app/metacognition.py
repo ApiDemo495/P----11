@@ -31,17 +31,17 @@ already settled, and the holdout slice is never read during fitting.
 """
 
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import json
 import math
 import threading
 import time
-from dataclasses import dataclass, field, asdict
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Callable, Sequence
 
 from .config import SYMBOL_ORDER, TF_ORDER
+from .silence import record as _silence_rec
 
 # ── the 16 Θ(a,τ) cells (mirrors app.cell_registry ids) ──────────────
 CELL_IDS: list[tuple[str, str]] = [

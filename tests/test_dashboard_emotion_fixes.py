@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_emotion_dominant_ranks_by_deviation_not_raw_max():
-    from tests.test_engine import make_engine, run, _boot
+    from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine()
     run(_boot(eng))
     try:

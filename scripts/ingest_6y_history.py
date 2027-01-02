@@ -14,7 +14,6 @@ from __future__ import annotations
 import concurrent.futures as cf
 import io
 import json
-import os
 import sqlite3
 import sys
 import time
@@ -121,7 +120,7 @@ def _top_up_basket_dec2026(conn: sqlite3.Connection) -> None:
     """Fetch Dec 2026 1h klines + funding for extra basket peers via Binance fapi REST."""
     start_ms = 1764547200000  # 2025-12-01 fallback check? Compute exact 2026-12-01 UTC
     import datetime as dt
-    start_ms = int(dt.datetime(2026, 12, 1, 0, 0, tzinfo=dt.timezone.utc).timestamp() * 1000)
+    start_ms = int(dt.datetime(2026, 12, 1, 0, 0, tzinfo=dt.UTC).timestamp() * 1000)
     for sym in EXTRA_BASKET:
         # 1h klines (max 1000 bars covers full Dec 2026 = ~700 bars)
         url = f"https://fapi.binance.com/fapi/v1/klines?symbol={sym}&interval=1h&startTime={start_ms}&limit=1000"

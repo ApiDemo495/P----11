@@ -33,14 +33,16 @@ The language model, when loaded, only NARRATES this trace. It never supplies
 a step, a number or a conclusion.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import hashlib
 import json
 import math
 import re
 import time
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
+
+from .silence import record as _silence_rec
 
 # -- thresholds, in one place so the UI can cite them --------------------
 MIN_GRADED_CONFIDENT = 30   # graded outcomes before a confident claim

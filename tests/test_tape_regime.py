@@ -129,6 +129,7 @@ def test_fade_still_works_when_tape_evidence_is_absent():
 @pytest.fixture()
 def plain_engine():
     from test_engine import DummyFeed
+
     from app.engine import PredictionEngine
 
     async def emit(msg):
@@ -211,8 +212,9 @@ def test_mandate_fade_prev_still_applies_on_fluctuating_tape():
     """The measured fade survives where it was measured to win: a
     whipsaw long enough to CLASSIFY as fluctuating still gets the
     fade_prev rule's side (here: BUY after a falling hour)."""
-    from app import mandate_cfg as mc
     from test_engine import DummyFeed
+
+    from app import mandate_cfg as mc
     now = int(time.time())
     w0 = now // 3600 * 3600            # current hour boundary
     feed = DummyFeed()

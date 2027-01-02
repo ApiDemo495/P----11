@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 
-
 from app.predlock import PredictionJournal
 
 

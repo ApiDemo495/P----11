@@ -16,8 +16,6 @@ Every one of those is pinned below.
 """
 from __future__ import annotations
 
-
-
 from app import agents as ag
 
 

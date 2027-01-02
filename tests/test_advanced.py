@@ -6,9 +6,19 @@ from types import SimpleNamespace
 
 from app.advanced import (
     advanced_block,
-    bocpd_vote, conformal_update, entropy_block, evt_tail,
-    fracdiff_vote, har_rv, jumps_vote, kalman_vote, ou_hurst_block,
-    pairs_vote, rqa_multiplier, signature_vote, wavelet_vote,
+    bocpd_vote,
+    conformal_update,
+    entropy_block,
+    evt_tail,
+    fracdiff_vote,
+    har_rv,
+    jumps_vote,
+    kalman_vote,
+    ou_hurst_block,
+    pairs_vote,
+    rqa_multiplier,
+    signature_vote,
+    wavelet_vote,
 )
 
 
@@ -346,6 +356,7 @@ def test_rqa_multiplier_is_calibrated_against_its_own_null():
     The gate now measures its own null and only counts determinism above
     it."""
     import random as _rnd
+
     from app.advanced import _DET_NULL
     # the published null must be a plausible chance level for this estimator
     assert 0.30 < _DET_NULL < 0.60
@@ -390,8 +401,9 @@ def test_soft_gate_is_a_bounded_scale_not_a_triple_product_veto():
     already cleared its floor. (Same defect class as the RQA 0.75 fixed the
     same day.) The gate is now one mean-based uncertainty penalty in
     [0.85, 1.0], and the raw product is still published for audit."""
-    from app.advanced import advanced_block
     import random as _rnd
+
+    from app.advanced import advanced_block
     out = None
     for seed in (3, 17, 91):
         rng = _rnd.Random(seed)
@@ -421,8 +433,9 @@ def test_advanced_confidence_multiplier_varies_across_tape():
     """A multiplier that is the same constant on every cell carries no
     information and is applied to every confidence in the app. Both factors
     must be able to move."""
-    from app.advanced import advanced_block
     import random as _rnd
+
+    from app.advanced import advanced_block
     vals = []
     for seed in (1, 2, 3, 4, 5):
         rng = _rnd.Random(seed)
@@ -447,6 +460,7 @@ def test_confidence_chain_telemetry_reaches_the_api_payload():
     the number it audits shipped fine. The producer's chain must reach
     /api/systems."""
     import inspect
+
     from app import engine as _eng
     src = inspect.getsource(_eng)
     for field in ("confidence_base_snr", "confidence_modulator",

@@ -10,10 +10,11 @@ or copied from a label.
 Pure arithmetic only: no I/O, no network, no randomness.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import math
 from dataclasses import dataclass
+
+from .silence import record as _silence_rec
 
 #: BTC lot used by the 0.01-BTC P&L preview (user order, Phase 3).
 PREVIEW_QTY_BTC = 0.01
@@ -121,7 +122,7 @@ class LockSnapshot:
                     if rungs:
                         level = float(rungs[0]["level"])
                         m1 = m1 or int(rungs[0].get("minutes") or 0)
-            except Exception:                # noqa: BLE001 — label fallback
+            except Exception:
                 level = None
         if level is None:
             return ""
@@ -129,7 +130,7 @@ class LockSnapshot:
             try:
                 targets = self._targets()
                 m1 = int(targets[0]) if targets else None
-            except Exception:                # noqa: BLE001 — label fallback
+            except Exception:
                 m1 = None
         tag = f"TP1 ({int(m1)}m)" if m1 else "TP1"
         return f"{tag} interim R = {self.r_of(level):.2f}"
@@ -144,7 +145,7 @@ class LockSnapshot:
                 tg = list(spec.get("targets") or [])
                 if tg and int(tg[-1]) == int(self.minutes):
                     return [int(x) for x in tg]
-        except Exception as _sexc:  # noqa: BLE001, S110 — label lookup
+        except Exception as _sexc:
             _silence_rec("lock_snapshot:146", _sexc)
         return []
 

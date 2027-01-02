@@ -110,8 +110,8 @@ def abs_changes(prices: list[float]) -> list[float]:
 
 
 def safe_tanh(x: float) -> float:
-    if x != x or x in (float("inf"), float("-inf")):
-        return 1.0 if (x == x and x > 0) else (-1.0 if x == x else 0.0)
+    if math.isnan(x) or x in (float("inf"), float("-inf")):
+        return 1.0 if (not math.isnan(x) and x > 0) else (-1.0 if not math.isnan(x) else 0.0)
     return math.tanh(x)
 
 

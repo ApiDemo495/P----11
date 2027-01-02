@@ -9,8 +9,14 @@ from pathlib import Path
 
 import pytest
 
-from app.config import (ASSET_PROFILES, SYMBOL_ORDER, SYMBOLS, TF_ORDER,
-                        TIMEFRAMES, TWO_TO_ONE_LANE)
+from app.config import (
+    ASSET_PROFILES,
+    SYMBOL_ORDER,
+    SYMBOLS,
+    TF_ORDER,
+    TIMEFRAMES,
+    TWO_TO_ONE_LANE,
+)
 
 
 def test_asset_set_restores_paxg_without_removing_sol():
@@ -82,7 +88,7 @@ def test_warmup_gate_clears_the_longest_lane_not_tf4():
     """Hardcoding the gate to tf4 was correct only while tf4 was longest."""
     from app.config import BACKFILL_BARS, MIN_BARS_FULL_WINDOW
     longest = max(m["minutes"] for m in TIMEFRAMES.values())
-    assert MIN_BARS_FULL_WINDOW == longest + 1
+    assert longest + 1 == MIN_BARS_FULL_WINDOW
     # production must actually backfill enough tape to satisfy it
     assert BACKFILL_BARS >= MIN_BARS_FULL_WINDOW
 
@@ -108,8 +114,7 @@ def test_the_new_system_has_no_switch_left_to_flip():
 
 
 def test_the_measured_2to1_race_and_the_lane_that_hosts_it():
-    from app.rr_geometry import (MEASURED, P_TP_FIRST_FAIR, TWO_TO_ONE_SIDE,
-                                 race_summary)
+    from app.rr_geometry import MEASURED, P_TP_FIRST_FAIR, TWO_TO_ONE_SIDE, race_summary
 
     r = race_summary()
     assert r["fair_rate"] == pytest.approx(P_TP_FIRST_FAIR, abs=1e-4)
@@ -139,12 +144,16 @@ def test_the_conditional_two_to_one_rate_never_exceeds_one_third():
     was an error (a mis-scaled touch curve plus a single-regime `edge`), and
     this test pins the bound that rules it out.
     """
-    from app.rr_geometry import (P_TP_FIRST_FAIR, SIMULATION, best_lane,
-                                 lane_geometry)
     from app.config import TIMEFRAMES
 
     # every lane, measured vol, no edge — none may cross 1/3
-    from app.rr_geometry import VOL_BPS_PER_SQRT_HOUR
+    from app.rr_geometry import (
+        P_TP_FIRST_FAIR,
+        SIMULATION,
+        VOL_BPS_PER_SQRT_HOUR,
+        best_lane,
+        lane_geometry,
+    )
     lanes = {tf: float(m["minutes"]) for tf, m in TIMEFRAMES.items()}
     for sym, v in VOL_BPS_PER_SQRT_HOUR.items():
         if v is None:
@@ -177,8 +186,12 @@ def test_the_conditional_two_to_one_rate_never_exceeds_one_third():
 
 def test_the_zero_edge_theorem_holds_across_the_whole_grid():
     """achieved - needed = (P(resolve) - 1 - c/b)/(1+R) < 0, always."""
-    from app.rr_geometry import (ZERO_EDGE_THEOREM, breakeven_win_rate,
-                                 horizon_sigma, resolution_probability)
+    from app.rr_geometry import (
+        ZERO_EDGE_THEOREM,
+        breakeven_win_rate,
+        horizon_sigma,
+        resolution_probability,
+    )
 
     rt = 12.0
     worst = -1e9
@@ -197,8 +210,7 @@ def test_the_zero_edge_theorem_holds_across_the_whole_grid():
 
 def test_an_unmeasured_asset_gets_no_rate_rather_than_a_prior():
     """SOL has no price history here, so it must get `None`, not a guess."""
-    from app.rr_geometry import (VOL_OBSERVATIONS,
-                                 vol_scale)
+    from app.rr_geometry import VOL_OBSERVATIONS, vol_scale
 
     v, prov = vol_scale("SOL")
     assert v is None

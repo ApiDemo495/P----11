@@ -17,7 +17,6 @@ from app.barriers import FRICTION_MULT, friction_floor_bps, levels, vol_scaled
 from app.calib import Calibrator, isotonic_apply, isotonic_fit
 from app.spillover import score as spill_score
 
-
 # ───────────────────────── alpha lab ─────────────────────────
 
 
@@ -278,6 +277,7 @@ def test_friction_is_adaptive_but_bounded():
 
 def test_ensemble_prunes_noise_and_keeps_prior_sign():
     import numpy as np
+
     from app.ensemble import ic_weights
     rng = np.random.default_rng(5)
     n = 2000
@@ -298,6 +298,7 @@ def test_ensemble_prunes_noise_and_keeps_prior_sign():
 
 def test_cost_labels_use_the_hurdle():
     import numpy as np
+
     from app.ensemble import cost_labels
     fwd = np.array([0.01, 0.01, 0.001, 0.001])
     side = np.array([1, -1, 1, -1])

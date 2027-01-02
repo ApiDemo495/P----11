@@ -11,7 +11,7 @@ def _px(ctx) -> list[float]:
 
 
 def _clamp(x: float, lo: float = -1.0, hi: float = 1.0) -> float:
-    if x != x:
+    if math.isnan(x):
         return 0.0
     return lo if x < lo else (min(x, hi))
 

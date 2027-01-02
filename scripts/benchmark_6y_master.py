@@ -44,9 +44,9 @@ OUT_JSON = ROOT / "backtest" / "out" / "hydrated" / "benchmark_6y_master.json"
 CORE = ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT")
 BASKET = ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT")
 
-IS_START_MS = int(dt.datetime(2021, 1, 1, tzinfo=dt.timezone.utc).timestamp() * 1000)
-IS_END_MS = int(dt.datetime(2024, 12, 31, 23, 59, 59, tzinfo=dt.timezone.utc).timestamp() * 1000)
-OOS_START_MS = int(dt.datetime(2025, 1, 1, tzinfo=dt.timezone.utc).timestamp() * 1000)
+IS_START_MS = int(dt.datetime(2021, 1, 1, tzinfo=dt.UTC).timestamp() * 1000)
+IS_END_MS = int(dt.datetime(2024, 12, 31, 23, 59, 59, tzinfo=dt.UTC).timestamp() * 1000)
+OOS_START_MS = int(dt.datetime(2025, 1, 1, tzinfo=dt.UTC).timestamp() * 1000)
 
 TAKER_RT_BPS = 12.0   # Binance VIP0 USD-M taker 10 bp RT + 2 bp slippage
 MAKER_RT_BPS = 4.0    # Post-only strict-penetration maker 4 bp RT
@@ -168,7 +168,7 @@ def _simulate_trades(
             eq = eq_new
             peak = max(peak, eq)
             mdd = min(mdd, (eq - peak) / peak)
-            yr = dt.datetime.fromtimestamp(r["entry_ts"] / 1000, tz=dt.timezone.utc).year
+            yr = dt.datetime.fromtimestamp(r["entry_ts"] / 1000, tz=dt.UTC).year
             by_year[yr] = (1.0 + by_year.get(yr, 0.0)) * (1.0 + ret) - 1.0
             if net_bp > 0:
                 n_win += 1
@@ -319,7 +319,7 @@ def run_strategy_suite(data: dict[str, dict], basket_data: dict[str, dict]) -> t
     # Precompute common arrays on core 4
     feats: dict[str, dict] = {}
     for sym, d in data.items():
-        c, h, l, o, v, delta = d["c"], d["h"], d["l"], d["o"], d["v"], d["delta"]
+        c, h, l, _o, v, delta = d["c"], d["h"], d["l"], d["o"], d["v"], d["delta"]
         n = len(c)
         a24 = atr_arr(h, l, c, 24)
         a72 = atr_arr(h, l, c, 72)
@@ -380,7 +380,7 @@ def run_strategy_suite(data: dict[str, dict], basket_data: dict[str, dict]) -> t
 
     # 1. Baseline locked BO_stp_d20_s2.0_k0.18_LS
     def s_bo_locked(sym, d, f):
-        c, h, l, v, ts = d["c"], d["h"], d["l"], d["v"], d["ts"]
+        c, _h, _l, v, ts = d["c"], d["h"], d["l"], d["v"], d["ts"]
         out, i, n = [], 520, len(c)
         while i < n - 360:
             a = f["a72"][i]
@@ -408,7 +408,7 @@ def run_strategy_suite(data: dict[str, dict], basket_data: dict[str, dict]) -> t
 
     # 2. q99 S-tier: 4-hour fake breakouts (Swing Failure Pattern / reclaim)
     def s_4h_fakeout(sym, d, f):
-        c, h, l, o, v, ts = d["c"], d["h"], d["l"], d["o"], d["v"], d["ts"]
+        c, h, l, o, _v, ts = d["c"], d["h"], d["l"], d["o"], d["v"], d["ts"]
         out, i, n = [], 200, len(c)
         while i < n - 120:
             hh, ll, a = f["hh4h"][i], f["ll4h"][i], f["a24"][i]
@@ -438,7 +438,7 @@ def run_strategy_suite(data: dict[str, dict], basket_data: dict[str, dict]) -> t
 
     # 3. q99 S-tier: Turtle Rules (1983) System 1 (20d breakout, 10d exit)
     def s_turtle_20_10(sym, d, f):
-        c, h, l, ts = d["c"], d["h"], d["l"], d["ts"]
+        c, _h, _l, ts = d["c"], d["h"], d["l"], d["ts"]
         out, i, n = [], 500, len(c)
         while i < n - 720:
             hh, ll, a = f["hh20d"][i], f["ll20d"][i], f["a72"][i]
@@ -460,7 +460,7 @@ def run_strategy_suite(data: dict[str, dict], basket_data: dict[str, dict]) -> t
 
     # 4. Turtle System 2 (55d breakout, 20d exit)
     def s_turtle_55_20(sym, d, f):
-        c, h, l, ts = d["c"], d["h"], d["l"], d["ts"]
+        c, _h, _l, ts = d["c"], d["h"], d["l"], d["ts"]
         out, i, n = [], 1340, len(c)
         while i < n - 960:
             hh, ll, a = f["hh55d"][i], f["ll55d"][i], f["a72"][i]
@@ -539,7 +539,7 @@ def run_strategy_suite(data: dict[str, dict], basket_data: dict[str, dict]) -> t
 
     # 7. q99 B-tier: Gann swings (break of prior 7d swing high/low)
     def s_gann_swings(sym, d, f):
-        c, h, l, ts = d["c"], d["h"], d["l"], d["ts"]
+        c, _h, _l, ts = d["c"], d["h"], d["l"], d["ts"]
         out, i, n = [], 200, len(c)
         while i < n - 240:
             hh, ll, a = f["hh7d"][i], f["ll7d"][i], f["a72"][i]
@@ -734,7 +734,7 @@ def run_strategy_suite(data: dict[str, dict], basket_data: dict[str, dict]) -> t
 
     # 15. q99 F-tier: Triangle breakouts (tightening 48h range vs 168h range)
     def s_triangle(sym, d, f):
-        c, h, l, ts = d["c"], d["h"], d["l"], d["ts"]
+        c, _h, _l, ts = d["c"], d["h"], d["l"], d["ts"]
         out, i, n = [], 200, len(c)
         hh48, ll48 = f["hh4h"], f["ll4h"]
         while i < n - 120:
@@ -1004,8 +1004,8 @@ def run_formula_ic_audit(data: dict[str, dict]) -> dict[str, Any]:
                 for fid, val in (res_f.values or {}).items():
                     if isinstance(fid, int) and 1 <= fid <= 44:
                         _push(target, f"F{fid:02d}", val, fwd)
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[warn] compute_all {sym} i={i}: {exc}", flush=True)
 
             # Emotion V2 EF01-EF30
             try:
@@ -1016,16 +1016,16 @@ def run_formula_ic_audit(data: dict[str, dict]) -> dict[str, Any]:
                 )
                 for frec in em.get("formulas", []):
                     _push(target, frec["id"], frec.get("value"), fwd)
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[warn] compute_emotion_v2 {sym} i={i}: {exc}", flush=True)
 
             # Physics 8 blocks
             try:
                 pb = pb_blocks(cw, hw, lw, vw, W=60)
                 for bk, bv in pb.items():
                     _push(target, f"PB_{bk}", float(bv.get("side", 0)) * float(bv.get("strength", 0.0)), fwd)
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[warn] pb_blocks {sym} i={i}: {exc}", flush=True)
 
             # Hedge Fund 15 formulas
             try:
@@ -1035,8 +1035,8 @@ def run_formula_ic_audit(data: dict[str, dict]) -> dict[str, Any]:
                 )
                 for hr in hf.get("formulas", []):
                     _push(target, hr["id"], hr.get("value"), fwd)
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[warn] compute_hedgefund_suite {sym} i={i}: {exc}", flush=True)
 
             # Candidate replacement signals (real taker_buy_base delta + trend + breakout + SFP + carry)
             dw = delta[i - 72 + 1:i + 1]
@@ -1083,7 +1083,7 @@ def main() -> int:
     data = {s: _load_asset(conn, s) for s in CORE}
     conn.close()
     for s, d in data.items():
-        print(f"  {s}: {len(d['ts'])} bars  {dt.datetime.fromtimestamp(d['ts'][0]/1000, tz=dt.timezone.utc).date()} -> {dt.datetime.fromtimestamp(d['ts'][-1]/1000, tz=dt.timezone.utc).date()}  fund_nonzero={(d['fund_h']!=0).sum()}", flush=True)
+        print(f"  {s}: {len(d['ts'])} bars  {dt.datetime.fromtimestamp(d['ts'][0]/1000, tz=dt.UTC).date()} -> {dt.datetime.fromtimestamp(d['ts'][-1]/1000, tz=dt.UTC).date()}  fund_nonzero={(d['fund_h']!=0).sum()}", flush=True)
 
     basket_data = dict(data)
     if BASKET_DB.exists():
@@ -1138,7 +1138,7 @@ def main() -> int:
 
     OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
     payload = {
-        "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "generated_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
         "split": {"is": "2021-01-01..2024-12-31", "oos": "2025-01-01..2026-12-29"},
         "costs": {"taker_rt_bps": TAKER_RT_BPS, "maker_rt_bps": MAKER_RT_BPS, "funding": "exact_8h_historical"},
         "winners_is": winners_is,

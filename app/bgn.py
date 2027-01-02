@@ -10,9 +10,15 @@ from __future__ import annotations
 
 import math
 
-from .config import BGN_BETA, BGN_MIN_COHERENCE_POINTS, BGN_RPIC_HISTORY, TF_ORDER, TIMEFRAMES
-from .history import HistoryStore
 from ._helpers_pearson import pearson_or_default
+from .config import (
+    BGN_BETA,
+    BGN_MIN_COHERENCE_POINTS,
+    BGN_RPIC_HISTORY,
+    TF_ORDER,
+    TIMEFRAMES,
+)
+from .history import HistoryStore
 
 
 def base_coupling(tau_i: int, tau_j: int, beta: float = BGN_BETA) -> float:

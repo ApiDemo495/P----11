@@ -1,11 +1,12 @@
 """Local Ollama formula auditor + Groq committee synthesis (user prompts)."""
 import asyncio
 import json
+import math
 
 
 # ───────────────────────── auditor ─────────────────────────
 def test_auditor_trigger_accuracy_below_45():
-    from app.auditor import FormulaAuditor, ACCURACY_WINDOW
+    from app.auditor import ACCURACY_WINDOW, FormulaAuditor
     a = FormulaAuditor()
     # full window of wrong predictions: reward -1 → accuracy 0%
     ring = [-1.0] * ACCURACY_WINDOW
@@ -36,8 +37,7 @@ def test_auditor_anomaly_collector_and_offline_graceful():
 
 
 def test_compute_all_collects_anomalies():
-    from app.formulas import FORMULA_FUNCTIONS
-    from app.formulas import compute_all
+    from app.formulas import FORMULA_FUNCTIONS, compute_all
     # monkeypatch one formula to raise, another to return NaN
     orig = dict(FORMULA_FUNCTIONS)
     try:
@@ -47,7 +47,7 @@ def test_compute_all_collects_anomalies():
         FORMULA_FUNCTIONS[ids[0]] = boom
         FORMULA_FUNCTIONS[ids[1]] = nan
         anoms = []
-        from tests.test_engine import make_engine, _boot, run
+        from tests.test_engine import _boot, make_engine, run
         eng, _f, _e = make_engine(); run(_boot(eng))
         ctx = eng.build_ctx("BTC", "tf1")
         compute_all(ctx, record=False, anomalies=anoms)
@@ -55,7 +55,7 @@ def test_compute_all_collects_anomalies():
         assert "exception" in kinds and "nan" in kinds
         # collector optional → old behavior preserved
         out = compute_all(ctx, record=False)
-        assert all(v == v for v in out.values())
+        assert all(not math.isnan(v) for v in out.values())
     finally:
         FORMULA_FUNCTIONS.clear(); FORMULA_FUNCTIONS.update(orig)
 
@@ -71,7 +71,9 @@ def test_setup_local_llm_script_exists_and_is_safe():
 
 # ───────────────────────── groq ─────────────────────────
 def test_groq_catalog_packs_and_key_handling():
-    import tempfile, os
+    import os
+    import tempfile
+
     from app import agents as ag
     old = ag.SETTINGS_FILE
     with tempfile.TemporaryDirectory() as td:
@@ -92,7 +94,9 @@ def test_groq_catalog_packs_and_key_handling():
 
 
 def test_groq_synthesize_parses_and_bounds():
-    import tempfile, os
+    import os
+    import tempfile
+
     from app import agents as ag
     old = ag.SETTINGS_FILE
     with tempfile.TemporaryDirectory() as td:
@@ -135,7 +139,7 @@ def test_groq_backoff_returns_failure_without_key():
 
 
 def test_engine_synthesis_endpoint_and_status_payload():
-    from tests.test_engine import make_engine, _boot, run
+    from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine(); run(_boot(eng))
     # no key → synthesis silently skipped
     run(eng._apply_groq_synthesis("BTC", {}))
@@ -143,6 +147,7 @@ def test_engine_synthesis_endpoint_and_status_payload():
     st = eng.agents.status()
     assert "groq" in st
     from fastapi.testclient import TestClient
+
     from app.main import app
     c = TestClient(app)
     r = c.get("/api/auditor/status")

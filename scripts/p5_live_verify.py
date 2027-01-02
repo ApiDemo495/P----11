@@ -79,7 +79,7 @@ try:
     pa = get("/api/price-action/BTC")
     ev = pa.get("events") or []
     check("PA report ok", pa.get("ok") is not False, f"events={len(ev)}")
-except Exception as e:  # noqa: BLE001
+except Exception as e:
     check("PA report ok", False, repr(e))
 
 # 4) seed status (backfill + learner fan-out receipt)
@@ -95,7 +95,7 @@ try:
     check("learner fan-out from boot",
           (fan.get("nn_updates") or 0) > 0 and (fan.get("mutated") or 0) > 0,
           f"{fan}")
-except Exception as e:  # noqa: BLE001
+except Exception as e:
     check("seed status", False, repr(e))
 
 # 5) brain mutator store the boot fan-out routes into
@@ -111,7 +111,7 @@ try:
     check("MUT>0 (mutator applied)", mut_n > 0,
           f"continuous mutator gen={mut_cont.get('generation')} "
           f"mutations={mut_n}")
-except Exception as e:  # noqa: BLE001
+except Exception as e:
     check("brain counters", False, repr(e))
 
 # 7) nn online updates + loss EMA from boot
@@ -123,7 +123,7 @@ try:
           and body.get("loss_ema") is not None,
           f"updates={upd} loss_ema={body.get('loss_ema')} "
           f"rolling_wr={body.get('rolling_nn_wr')}")
-except Exception as e:  # noqa: BLE001
+except Exception as e:
     check("nn status", False, repr(e))
 
 fails = [n for n, ok in results if not ok]

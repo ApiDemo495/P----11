@@ -27,7 +27,8 @@ was touched FIRST, and did it end the trade in profit or loss.
 """
 from __future__ import annotations
 
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 #: event types that terminate a position
 SL_TYPES = ("sl_hit", "sl_crossed")

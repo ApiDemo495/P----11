@@ -17,6 +17,7 @@ import sys
 os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "8")
 os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "8")
 import logging as _logging
+
 _logging.getLogger("huggingface_hub").setLevel(_logging.ERROR)
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -37,8 +38,8 @@ def ram_gb() -> float:
         for line in out.splitlines():
             if line.lower().startswith("mem:"):
                 return float(line.split()[1]) / 1024.0
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"warn: could not probe RAM via `free -m`: {exc}", flush=True)
     return 4.0
 
 

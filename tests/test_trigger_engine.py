@@ -79,6 +79,7 @@ def test_pending_trigger_lifecycle_stop_vs_limit_and_cancel(tmp_path) -> None:
 
 def test_trigger_snapshot_default_wait_and_api_endpoints() -> None:
     from fastapi.testclient import TestClient
+
     from app.main import app
 
     snap = te.trigger_snapshot(equity_usdt=10.0)

@@ -13,7 +13,7 @@ import json
 import math
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -107,6 +107,7 @@ def _flywire_null_ablation(conn) -> dict:
         return {"available": False, "reason": f"missing {npz_path}"}
     try:
         import gzip
+
         from scipy import sparse
     except Exception as exc:
         return {"available": False, "reason": f"scipy unavailable: {exc}"}
@@ -118,7 +119,7 @@ def _flywire_null_ablation(conn) -> dict:
     if len(rows) < 300:
         return {"available": False, "reason": "insufficient BTC 1h bars"}
     arr = np.asarray(rows, dtype=np.float64)
-    c, v = arr[:, 0], arr[:, 1]
+    c, _v = arr[:, 0], arr[:, 1]
     rets = np.diff(np.log(np.maximum(c, 1e-12)))
 
     t0 = time.time()
@@ -207,7 +208,7 @@ def main() -> int:
     finally:
         conn.close()
     res = {
-        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "generated_at_utc": datetime.now(UTC).isoformat(),
         "emotion_v1_vs_v2": emo,
         "flywire_vs_rewired_null": brain,
     }

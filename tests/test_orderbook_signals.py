@@ -60,7 +60,7 @@ def test_depthbook_rings_feed_formulas():
     cold = SimpleNamespace(book=bk.view("BTC"), liq_flow=None)
     assert f32_dbi(cold) == 0.0 and f33_mpd(cold) == 0.0
     assert f34_cwa(cold) == 0.0 and f35_lnp(cold) == 0.0
-    from app.formulas.trace import zero_reason, EVENT_REASON
+    from app.formulas.trace import EVENT_REASON, zero_reason
     for fid in (32, 33, 34, 35):
         r = zero_reason(fid, 0.0, w_eff=50)
         assert r and "flat this pass" in r, (fid, r)
@@ -75,9 +75,9 @@ def test_depthbook_rings_feed_formulas():
 
 
 def test_registry_and_brain_channel_budget():
-    from app.formulas import FORMULA_FUNCTIONS, FORMULA_NAMES
-    from app.config import WEIGHT_IDS, N_WEIGHT_COMPONENTS
+    from app.config import N_WEIGHT_COMPONENTS, WEIGHT_IDS
     from app.flywire import N_INPUTS
+    from app.formulas import FORMULA_FUNCTIONS, FORMULA_NAMES
     assert len(WEIGHT_IDS) == 45 == N_WEIGHT_COMPONENTS
     assert [FORMULA_NAMES[i] for i in (32, 33, 34, 35)] == \
         ["DBI", "MPD", "CWA", "LNP"]
@@ -93,7 +93,7 @@ def test_registry_and_brain_channel_budget():
 
 
 def test_cci_weight_migration_for_old_state():
-    from app.cci import CCIEngine, WEIGHT_IDS
+    from app.cci import WEIGHT_IDS, CCIEngine
     eng = CCIEngine()
     w = eng.get_weights("BTC", "tf1")
     assert set(w) == set(WEIGHT_IDS)

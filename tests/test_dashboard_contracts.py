@@ -15,9 +15,9 @@ from __future__ import annotations
 
 import json
 import shutil
-import time
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -64,7 +64,7 @@ def _emotion_payload() -> dict:
     Driving the real engine is the whole point: a stub would just repeat
     whatever shape this test already believes the API has.
     """
-    from test_engine import make_engine, run, _boot
+    from test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine()
     run(_boot(eng))
     eng.compute_asset("BTC", record=False, display=True)

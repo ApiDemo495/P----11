@@ -17,12 +17,12 @@ from the anchor, so a delayed pass shows a negative remainder instead
 of silently drifting the schedule.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import time
 from typing import Any
 
 from .config import GRC_INTERVAL_SECONDS, NEWS_POLL_SECONDS, TIMEFRAMES
+from .silence import record as _silence_rec
 
 TICK_PERIOD_S = 1.0
 METACOG_PERIOD_S = GRC_INTERVAL_SECONDS          # reweight at every GRC
@@ -168,7 +168,7 @@ def lock_watchdog(now: float | None = None) -> dict[str, Any]:
         from . import hold_policy as _hp
         removed = _hp.cell_locks().sweep(now)
         out["expired_locks"] = removed
-    except Exception as _sexc:  # noqa: BLE001
+    except Exception as _sexc:
         _silence_rec("sync_clock:170", _sexc)
     try:
         bar_s = float(TIMEFRAMES.get("tf1", {}).get("minutes", 40)) * 60.0
@@ -176,7 +176,7 @@ def lock_watchdog(now: float | None = None) -> dict[str, Any]:
             if last and now - float(last) > bar_s:
                 CLOCK._last_pass.pop(comp, None)
                 out["stale_anchors"].append(comp)
-    except Exception as _sexc:  # noqa: BLE001
+    except Exception as _sexc:
         _silence_rec("sync_clock:178", _sexc)
     out["fresh_cycle_due"] = bool(out["expired_locks"]
                                   or out["stale_anchors"])

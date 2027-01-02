@@ -135,6 +135,7 @@ def test_certified_trigger_rejects_simulated_and_mixed_source_tape():
 def test_meta_evidence_constant_channels_stay_finite(tmp_path):
     import json
     import warnings
+
     from app.meta import CALIB_MIN, SOURCES, MetaCombiner
 
     meta = MetaCombiner(path=str(tmp_path / "meta.json"))

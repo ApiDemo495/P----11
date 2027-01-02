@@ -41,9 +41,9 @@ BASKET9 = (
     "XRPUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT",
 )
 
-IS_END_MS = int(dt.datetime(2024, 12, 31, 23, 59, 59, tzinfo=dt.timezone.utc).timestamp() * 1000)
-OOS_START_MS = int(dt.datetime(2025, 1, 1, tzinfo=dt.timezone.utc).timestamp() * 1000)
-EX2021_START_MS = int(dt.datetime(2022, 1, 1, tzinfo=dt.timezone.utc).timestamp() * 1000)
+IS_END_MS = int(dt.datetime(2024, 12, 31, 23, 59, 59, tzinfo=dt.UTC).timestamp() * 1000)
+OOS_START_MS = int(dt.datetime(2025, 1, 1, tzinfo=dt.UTC).timestamp() * 1000)
+EX2021_START_MS = int(dt.datetime(2022, 1, 1, tzinfo=dt.UTC).timestamp() * 1000)
 
 TAKER_SIDE_BPS = 6.0   # 5 bp fee + 1 bp slip per side => 12 bp RT
 MAKER_SIDE_BPS = 2.0   # 2 bp maker per side => 4 bp RT (strict penetration only)
@@ -270,9 +270,9 @@ def _metrics(eq_curve: np.ndarray, ts: np.ndarray, trades: list[dict], start_ms:
         wr, pf, avg_r = 0.0, 0.0, 0.0
     # Year-by-year returns
     by_year: dict[str, float] = {}
-    years = sorted({dt.datetime.fromtimestamp(int(x) / 1000, tz=dt.timezone.utc).year for x in sub_ts})
+    years = sorted({dt.datetime.fromtimestamp(int(x) / 1000, tz=dt.UTC).year for x in sub_ts})
     for yr in years:
-        ym = np.array([dt.datetime.fromtimestamp(int(x) / 1000, tz=dt.timezone.utc).year == yr for x in sub_ts])
+        ym = np.array([dt.datetime.fromtimestamp(int(x) / 1000, tz=dt.UTC).year == yr for x in sub_ts])
         ye = norm[ym]
         if len(ye) >= 2:
             by_year[str(yr)] = round((float(ye[-1]) / max(float(ye[0]), 1e-9) - 1.0) * 100.0, 1)
@@ -296,7 +296,7 @@ def _hit_100_date(eq_curve: np.ndarray, ts: np.ndarray, start_eq: float = 10.0) 
     hit = np.where(scaled >= 100.0)[0]
     if hit.size == 0:
         return None
-    return dt.datetime.fromtimestamp(int(ts[hit[0]]) / 1000, tz=dt.timezone.utc).strftime("%Y-%m-%d")
+    return dt.datetime.fromtimestamp(int(ts[hit[0]]) / 1000, tz=dt.UTC).strftime("%Y-%m-%d")
 
 
 def sim_sleeve_portfolio(
@@ -329,8 +329,6 @@ def sim_sleeve_portfolio(
     T = len(common)
     eq = 10.0
     eq_curve = np.full(T, eq, dtype=float)
-    pos: dict[str, dict | None] = {s: None for s in syms}
-    pending_lim: dict[str, dict | None] = {s: None for s in syms}
     trades: list[dict] = []
 
     # Precompute basket breadth causally (fraction of syms above e20d at bar t)
@@ -429,9 +427,7 @@ def sim_sleeve_portfolio(
             else:
                 tv = ps[tl_lo_k][t] if side == 1 else ps[tl_hi_k][t]
             if np.isfinite(tv):
-                if side == 1 and tv > p["sl"]:
-                    p["sl"] = float(tv)
-                elif side == -1 and tv < p["sl"]:
+                if side == 1 and tv > p["sl"] or side == -1 and tv < p["sl"]:
                     p["sl"] = float(tv)
 
             gross_notional_open += p["qty"] * c
@@ -910,7 +906,7 @@ def main() -> None:
     for fn in tests:
         r = fn()
         results.append(r)
-        is_m, oo_m, ex_m, f_m = r["is_2021_2024"], r["oos_2025_2026"], r["ex2021_2022_2026"], r["full_6y"]
+        is_m, oo_m, _ex_m, f_m = r["is_2021_2024"], r["oos_2025_2026"], r["ex2021_2022_2026"], r["full_6y"]
         print(
             f"{r['name']:34s} {r['max_lev']:3.1f} | "
             f"${is_m['final_eq']:6.2f} {is_m['wr']:4.1f}% {is_m['pf']:5.2f} {is_m['mdd_pct']:5.1f}% | "
@@ -920,7 +916,7 @@ def main() -> None:
 
     OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
     payload = {
-        "generated_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "generated_utc": dt.datetime.now(dt.UTC).isoformat(),
         "elapsed_s": round(time.time() - t0, 1),
         "assumptions": {
             "entry": "next-bar open (causal close[t-1] signal)",

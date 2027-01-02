@@ -13,7 +13,6 @@ The feed maintains, per asset:
     flowing between GRCs for the UI and hit/SL detection
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import asyncio
 import itertools
@@ -38,6 +37,7 @@ from .config import (
     SYMBOL_ORDER,
     SYMBOLS,
 )
+from .silence import record as _silence_rec
 
 log = logging.getLogger("feed")
 
@@ -1041,7 +1041,7 @@ class MarketFeed:
                 self._anchor_at = now
                 try:
                     await self._refresh_sim_anchors()
-                except Exception as _sexc:  # noqa: BLE001, S110 — fail-open
+                except Exception as _sexc:
                     _silence_rec("feed:1043", _sexc)
             if FEED_MODE == "sim":
                 return          # explicit FEED_MODE=sim: no revive ever
@@ -1150,7 +1150,7 @@ class MarketFeed:
                     r = await c.get(_relay_url(url))
                     if r.status_code < 500:
                         return True
-                except Exception:  # noqa: BLE001, S112 — next rung
+                except Exception:
                     continue
         return False
 
@@ -1229,7 +1229,7 @@ class MarketFeed:
                         self.last_rest_delivery = now
                         self.note(source)
                     self._circuit_note(provider, True)
-                except Exception as exc:  # noqa: BLE001 — next tick retries
+                except Exception as exc:
                     self._circuit_note(provider, False, str(exc))
                     self._record_real_attempt(
                         False, venue=provider, url=_provider_ticker_url(
@@ -1282,7 +1282,7 @@ class MarketFeed:
                         out_hot.sort()
                         bars = out_hot[-BACKFILL_BARS:]
                         gran_used.add("1m")
-            except Exception as exc:       # noqa: BLE001 — lake is optional
+            except Exception as exc:
                 log.debug("lake hot-window unavailable for %s: %s", sym, exc)
             lake = os.path.join(store, f"{sym}_1m.csv")
             cand = [(lake, "1m", "market-store")]
@@ -1598,7 +1598,7 @@ class MarketFeed:
                 self._record_real_attempt(True, venue=name,
                                           detail=f"backfill {pushed} bars")
                 return pushed
-            except Exception as exc:  # noqa: BLE001 — next rung
+            except Exception as exc:
                 last_exc = exc
                 self._circuit_note(target, False, str(exc))
                 self._record_failover(name, "next-rung", f"{type(exc).__name__}: {str(exc)[:80]}")
@@ -1632,7 +1632,7 @@ class MarketFeed:
                         client, base, ex_symbol, end_ms=end_ms,
                         count=BOOT_BACKFILL_BARS)
                     self._asset_fail.pop(sym, None)
-                except Exception as exc:  # noqa: BLE001 — asset-level
+                except Exception as exc:
                     fails[sym] = f"{type(exc).__name__}: {str(exc)[:90]}"
                     self._asset_fail[sym] = fails[sym]
                     candidate[sym] = []
@@ -1745,7 +1745,7 @@ class MarketFeed:
                         rows = await asyncio.to_thread(parser, data)
                         last = None
                         break
-                    except Exception as exc:  # noqa: BLE001 — venue/429
+                    except Exception as exc:
                         last = exc
                         await asyncio.sleep(0.5 * (attempt + 1))
                 if last is not None:
@@ -1813,7 +1813,7 @@ class MarketFeed:
                     if lp and math.isfinite(lp) and lp > 0:
                         self.states[sym].live_price = lp
                         self.states[sym].last_tick = time.time()
-            except Exception as _sexc:  # noqa: BLE001, S110 — fail-open
+            except Exception as _sexc:
                 _silence_rec("feed:1815", _sexc)
         return pushed
 
@@ -1876,9 +1876,9 @@ class MarketFeed:
                     if self._circuit_open(base, now):
                         continue
                     try:
-                        async def _poll_one(sym: str, ex: str) -> bool:
+                        async def _poll_one(sym: str, ex: str, _base: str = base, _want_klines: bool = want_klines) -> bool:
                             r = await client.get(
-                                _relay_url(f"{base}/api/v3/ticker/24hr"),
+                                _relay_url(f"{_base}/api/v3/ticker/24hr"),
                                 params={"symbol": ex})
                             r.raise_for_status()
                             doc = r.json()
@@ -1892,9 +1892,9 @@ class MarketFeed:
                             st.last_tick = tnow
                             if op > 0 and math.isfinite(op):
                                 st.day_open = op
-                            if want_klines:
+                            if _want_klines:
                                 kr = await client.get(
-                                    _relay_url(f"{base}/api/v3/klines"),
+                                    _relay_url(f"{_base}/api/v3/klines"),
                                     params={"symbol": ex, "interval": "1m", "limit": 5})
                                 kr.raise_for_status()
                                 krows = kr.json()
@@ -1933,7 +1933,7 @@ class MarketFeed:
                                 last_kline_at = tnow
                             streak = 0
                             break
-                    except Exception as exc:  # noqa: BLE001 — try next mirror
+                    except Exception as exc:
                         self._circuit_note(base, False, str(exc))
                         self._record_real_attempt(
                             False, venue="binance-rest", url=base,
@@ -2212,7 +2212,7 @@ class MarketFeed:
                 await self._fapi_once()
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # noqa: BLE001 - fail open by design
+            except Exception as exc:
                 log.debug("fapi poll failed (fail open): %s", exc)
             try:
                 await asyncio.wait_for(self._stop.wait(),
@@ -2317,7 +2317,7 @@ class MarketFeed:
                         quotes_meta[sym] = (
                             f"{res.get('venue') or 'venue'} REST snapshot "
                             f"{age:.0f}s ago")
-        except Exception as _sexc:  # noqa: BLE001, S110 — fail-open, base/previous stands
+        except Exception as _sexc:
             _silence_rec("feed:2319", _sexc)
         for sym in SYMBOL_ORDER:
             st = self.states[sym]
@@ -2686,7 +2686,7 @@ def secondary_klines(symbol: str, *, opener=None, ttl: float = SECONDARY_TTL_S,
                    "fetched_at": now}
             _SECONDARY_CACHE[sym] = out
             return out
-        except Exception:  # noqa: BLE001 — every venue fails open
+        except Exception:
             continue
     _SECONDARY_CACHE.pop(sym, None)
     return None

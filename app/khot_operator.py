@@ -78,7 +78,7 @@ def compute_koopman_metrics(
     """
     T, d = state_mat.shape
     min_t = lags + 24
-    if T < min_t or d < 1:
+    if min_t > T or d < 1:
         return {
             "rho": 0.0,
             "growth": 0.0,
@@ -232,7 +232,7 @@ def compute_te_leader_matrix(
     Returns `(leader_scores, te_impulse_by_sym, top_edges)`.
     """
     T, m = ret_mat.shape
-    if T < window + lag + 10 or m < 2:
+    if window + lag + 10 > T or m < 2:
         zeros = {s: 0.0 for s in syms}
         return zeros, zeros, []
     R = np.nan_to_num(ret_mat[-window - lag :], nan=0.0, posinf=0.0, neginf=0.0)

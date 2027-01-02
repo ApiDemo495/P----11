@@ -6,7 +6,6 @@ globals from app.engine are injected there too (late binding — no
 import cycle).
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import os
 import time
@@ -16,6 +15,7 @@ from .cci import _sign
 from .config import SYMBOL_ORDER, TF_ORDER, TIMEFRAMES, WEIGHT_IDS
 from .engine_shared import calib_should_record, log
 from .historydb import empty_record
+from .silence import record as _silence_rec
 
 
 def _record_learning(self, symbol: str, res_pack: dict[str, dict],
@@ -326,7 +326,7 @@ def note_settlement(self, *, symbol: str, tf: str, won: bool | None,
         _on = True
         try:
             _on = bool(self._tier_ctx(symbol, tf)[0])
-        except Exception:  # noqa: BLE001
+        except Exception:
             _on = True
         out["brain"] = mutate_on_settle(
             symbol=symbol, tf=tf, won=bool(won),
@@ -371,7 +371,7 @@ def _reentry_after_settle(self, rows: list[dict],
             try:
                 from . import hold_policy as _hp_re
                 _hp_re.cell_locks().clear(symbol, tf)
-            except Exception as _sexc:  # noqa: BLE001
+            except Exception as _sexc:
                 _silence_rec("engine_continuous:373", _sexc)
             res = self.start_analyse(
                 symbol, tf, source="reentry",
@@ -695,7 +695,7 @@ def live_matrix_block(self, now: float | None = None) -> dict:
     now = float(now if now is not None else _time.time())
     try:
         rows = list(getattr(self.predlocks, "rows", []) or [])
-    except Exception:                    # noqa: BLE001 — a broken journal
+    except Exception:
         rows = []                        # must not take the endpoint down
 
     cells: list[dict] = []

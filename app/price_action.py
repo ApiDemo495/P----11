@@ -36,11 +36,12 @@ own (confidence rises only through realised accuracy elsewhere).
 """
 
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import math
 from collections.abc import Iterable
 from datetime import datetime
+
+from .silence import record as _silence_rec
 
 # context-gated scoring weights (documented above)
 _W_STRUCTURE = 0.35
@@ -1810,7 +1811,7 @@ def refresh_vision_cache(symbols: list[str],
                 _os.replace(tmp, path)
                 _CSV_MEMO.pop(path, None)   # mtime memo invalidates anyway
                 fetched += 1
-            except Exception:  # noqa: BLE001 - offline fail-open by design
+            except Exception:
                 failed += 1
     return {"fetched": fetched, "failed": failed, "skipped": skipped}
 
@@ -2021,7 +2022,7 @@ def _k_pivots(hs: list[float], ls: list[float], left: int = 5,
         from p11_fast_core import pa_pivots
         hi, lo = pa_pivots(hs, ls, left, right)
         return [int(i) for i in hi], [int(i) for i in lo]
-    except Exception:  # noqa: BLE001 — kernels optional
+    except Exception:
         return _pivots(hs, ls, left, right)
 
 
@@ -2031,7 +2032,7 @@ def _k_atr(hs: list[float], ls: list[float], cs: list[float],
         from p11_fast_core import pa_atr
         series = pa_atr(hs, ls, cs, period)
         return float(series[-1]) if len(series) else 0.0
-    except Exception:  # noqa: BLE001 — kernels optional
+    except Exception:
         return _atr(hs, ls, cs, period)
 
 
@@ -3942,7 +3943,7 @@ def _d_nr4(ctx: _PaRegCtx) -> list[dict]:
     try:
         from p11_fast_core import pa_nr_flags
         flags = pa_nr_flags(ctx.highs, ctx.lows, 4)
-    except Exception:  # noqa: BLE001 — kernels optional
+    except Exception:
         flags = None
     for i in range(max(3, ctx.n - 30), ctx.n):
         if flags is not None:
@@ -3965,7 +3966,7 @@ def _d_nr7(ctx: _PaRegCtx) -> list[dict]:
     try:
         from p11_fast_core import pa_nr_flags
         flags = pa_nr_flags(ctx.highs, ctx.lows, 7)
-    except Exception:  # noqa: BLE001 — kernels optional
+    except Exception:
         flags = None
     for i in range(max(6, ctx.n - 30), ctx.n):
         if flags is not None:
@@ -4166,7 +4167,7 @@ def _d_engulf_bull(ctx: _PaRegCtx) -> list[dict]:
     try:
         from p11_fast_core import pa_engulfing
         flags = pa_engulfing(ctx.opens, ctx.closes)
-    except Exception:  # noqa: BLE001 — kernels optional
+    except Exception:
         flags = None
     for i in range(max(1, ctx.n - 40), ctx.n):
         if flags is not None:
@@ -4189,7 +4190,7 @@ def _d_engulf_bear(ctx: _PaRegCtx) -> list[dict]:
     try:
         from p11_fast_core import pa_engulfing
         flags = pa_engulfing(ctx.opens, ctx.closes)
-    except Exception:  # noqa: BLE001 — kernels optional
+    except Exception:
         flags = None
     for i in range(max(1, ctx.n - 40), ctx.n):
         if flags is not None:
@@ -4543,7 +4544,7 @@ def _d_fvg_bull(ctx: _PaRegCtx) -> list[dict]:
     try:
         from p11_fast_core import pa_fvg_scan
         zone_lo, zone_hi, flag = pa_fvg_scan(ctx.highs, ctx.lows)
-    except Exception:  # noqa: BLE001 — kernels optional
+    except Exception:
         zone_lo = zone_hi = None
         flag = None
     for i in range(max(2, ctx.n - 40), ctx.n):
@@ -4570,7 +4571,7 @@ def _d_fvg_bear(ctx: _PaRegCtx) -> list[dict]:
     try:
         from p11_fast_core import pa_fvg_scan
         zone_lo, zone_hi, flag = pa_fvg_scan(ctx.highs, ctx.lows)
-    except Exception:  # noqa: BLE001 — kernels optional
+    except Exception:
         zone_lo = zone_hi = None
         flag = None
     for i in range(max(2, ctx.n - 40), ctx.n):
@@ -4619,7 +4620,7 @@ def _d_ifvg(ctx: _PaRegCtx) -> list[dict]:
         zone_lo, zone_hi, flag = pa_fvg_scan(ctx.highs, ctx.lows)
         flags = [int(flag[i]) for i in range(ctx.n)]
         zones = [(float(zone_lo[i]), float(zone_hi[i])) for i in range(ctx.n)]
-    except Exception:  # noqa: BLE001 — kernels optional
+    except Exception:
         flags, zones = [], []
         for i in range(2, ctx.n):
             if ctx.highs[i - 2] < ctx.lows[i]:
@@ -5332,8 +5333,8 @@ def run_pa_detectors(bars: list[dict], daily: list[dict], price: float,
     for entry in registered_pa_detectors:
         try:
             res = entry["fn"](ctx)
-        except Exception:  # noqa: BLE001 — one bad detector never kills PA
-            continue  # noqa: S112
+        except Exception:
+            continue
         for ev in res or []:
             ev["_pillar"] = entry["pillar"]
             ev["_detector"] = entry["name"]

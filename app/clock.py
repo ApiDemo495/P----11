@@ -12,15 +12,15 @@ exceptions defined by the spec — sub-target hit locks, SL protocol, cycle
 rollover, manual override — are handled by the engine, not the clock).
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import asyncio
 import contextlib
 import logging
 import time
-from typing import Awaitable, Callable
+from collections.abc import Awaitable, Callable
 
 from .config import GRC_INTERVAL_SECONDS
+from .silence import record as _silence_rec
 
 log = logging.getLogger("clock")
 
@@ -158,7 +158,7 @@ class MasterClock:
                 try:
                     await asyncio.wait_for(self._stop.wait(), timeout=delay)
                     break
-                except asyncio.TimeoutError as _sexc:
+                except TimeoutError as _sexc:
                     _silence_rec("clock:160", _sexc)
             # small settle so we are never early
             while time.time() < nxt:
@@ -169,7 +169,7 @@ class MasterClock:
             try:
                 await asyncio.wait_for(self.on_grc(nxt),
                                        timeout=self.HANDLER_TIMEOUT_S)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 self.last_error = (f"GRC handler exceeded "
                                    f"{self.HANDLER_TIMEOUT_S:.0f}s — abandoned")
                 log.error(self.last_error)

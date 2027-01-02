@@ -13,10 +13,19 @@ import json
 
 import pytest
 
-from app.cognition import (MIN_GRADED_CONFIDENT, STEPS,
-                           brier_decompose, competence, deterministic_narration,
-                           guard_narration, narration_prompt, self_check,
-                           should_abstain, think, thought_signature)
+from app.cognition import (
+    MIN_GRADED_CONFIDENT,
+    STEPS,
+    brier_decompose,
+    competence,
+    deterministic_narration,
+    guard_narration,
+    narration_prompt,
+    self_check,
+    should_abstain,
+    think,
+    thought_signature,
+)
 
 
 def _res(**kw):
@@ -295,8 +304,9 @@ def test_a_bare_payload_produces_an_honest_trace_not_a_pretty_one():
 # ── 9. the engine actually records and grades its thinking ─────────────
 def test_analysis_records_a_thought_and_its_signature():
     """The trace must be produced BY the pipeline, not only on request."""
-    from tests.test_engine import make_engine, run, _boot
     from conftest import run_sync
+
+    from tests.test_engine import _boot, make_engine, run
 
     eng, _f, _e = make_engine()
     run(_boot(eng))
@@ -329,7 +339,7 @@ def test_analysis_records_a_thought_and_its_signature():
 
 def test_a_settled_window_grades_the_thought_that_made_it():
     """Without this the app could reason beautifully and never learn."""
-    from tests.test_engine import make_engine, run, _boot
+    from tests.test_engine import _boot, make_engine, run
 
     eng, _f, _e = make_engine()
     run(_boot(eng))
@@ -347,7 +357,7 @@ def test_a_settled_window_grades_the_thought_that_made_it():
 
 
 def test_thought_stats_measures_reasoning_not_bookkeeping():
-    from tests.test_engine import make_engine, run, _boot
+    from tests.test_engine import _boot, make_engine, run
 
     eng, _f, _e = make_engine()
     run(_boot(eng))

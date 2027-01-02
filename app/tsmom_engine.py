@@ -188,7 +188,7 @@ def tsmom_portfolio_snapshot(
     return {
         "ok": True,
         "strategy": "TSMOM_B9_TOP4_1X",
-        "asof_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "asof_utc": dt.datetime.now(dt.UTC).isoformat(),
         "venue_profile": prof.id,
         "max_lev": max_lev,
         "top_k": top_k,

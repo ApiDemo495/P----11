@@ -362,8 +362,16 @@ def test_certified_definitions_match_the_committed_registry():
 def test_every_certified_definition_is_reproducible_from_the_cache():
     """Re-derive each open sleeve's holdout from the frozen spec."""
     from backtest.edge_scan import (
-        FRICTION_BPS, align, catchup_signals, fold_edges_for, fold_of_bar_times,
-        holdout_start_for, load_series, log_returns, make_trades, rolling_std,
+        FRICTION_BPS,
+        align,
+        catchup_signals,
+        fold_edges_for,
+        fold_of_bar_times,
+        holdout_start_for,
+        load_series,
+        log_returns,
+        make_trades,
+        rolling_std,
     )
     from backtest.paper_replay import CERTIFIED_DEFS
 

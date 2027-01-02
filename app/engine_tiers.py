@@ -6,13 +6,13 @@ globals from app.engine are injected there too (late binding — no
 import cycle).
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import math
 import time
 from collections import deque
 
 from .engine_shared import NON_VOTING_IDS, _forward_pick, log
+from .silence import record as _silence_rec
 
 
 def _tier_for(self, symbol: str, tf: str, score: float,
@@ -271,7 +271,7 @@ def _direction_ladder(self, symbol: str, tf: str, score: float,
         _emo_agg2 = float(
             (((self.display_systems or {}).get((symbol, tf))
               or {}).get("emotion") or {}).get("aggregate") or 0.0)
-    except Exception:  # noqa: BLE001 — display absent → 0.0
+    except Exception:
         _emo_agg2 = 0.0
     # Part 6: regime arming — Hurst over this cell's closes
     # (memoised per cell+bar) feeds sidechain.trap_armed together
@@ -295,7 +295,7 @@ def _direction_ladder(self, symbol: str, tf: str, score: float,
             _hm[(symbol, tf)] = (len(_cl2), _cl_last, _hurst2)
         else:
             _hurst2 = float(_prev_h[2])
-    except Exception:  # noqa: BLE001 — Hurst optional → tape-only
+    except Exception:
         _hurst2 = None
     from . import sidechain as _sc2
     _armed2 = bool(_sc2.trap_armed(hurst=_hurst2, tape=_tape))
@@ -345,7 +345,7 @@ def _direction_ladder(self, symbol: str, tf: str, score: float,
                     _memo.clear()
                 _memo[_memo_k] = _ev_side
             _pa_rejection = int(_memo.get(_memo_k) or 0)
-        except Exception:  # noqa: BLE001 — PA read optional
+        except Exception:
             _pa_rejection = 0
     if (not _pa_rejection and _armed2
             and abs(_emo_agg2) >= 0.60):
@@ -368,14 +368,14 @@ def _direction_ladder(self, symbol: str, tf: str, score: float,
                 len(_cl2) - 1))
             if math.isnan(_vpin2):    # NaN → no evidence
                 _vpin2 = None
-        except Exception:  # noqa: BLE001 — VPIN optional
+        except Exception:
             _vpin2 = None
     # Part 2: verified PA signals (pa_score / confluence / walls) —
     # {} until an analyse cycle stashes them; backtests stay no-fold.
     try:
         from .price_action import pa_sidechain_evidence as _pa_ev_fn
         _pa_fold_ev = _pa_ev_fn(symbol, tf)
-    except Exception:  # noqa: BLE001 — PA fold optional
+    except Exception:
         _pa_fold_ev = {}
     _side, _src, _trace = _chain_resolve({
         "cell": (symbol, tf),
@@ -498,7 +498,7 @@ def _tier_win_record(self, symbol: str, tf: str, won: bool) -> None:
                       "tier_win", None)
         if ctl is not None:
             ctl.record(tier, bool(won))
-    except Exception as _sexc:  # noqa: BLE001, S110 — advisory telemetry
+    except Exception as _sexc:
         _silence_rec("engine_tiers:500", _sexc)
 
 def _tier_gate(self, symbol: str, tf: str, conf, *,
@@ -544,7 +544,7 @@ def _tier_gate(self, symbol: str, tf: str, conf, *,
     fam: str | None = None
     try:
         fam = regime_family(self.feed.state(symbol).closes[-60:])
-    except Exception:  # noqa: BLE001 — advisory, never gating
+    except Exception:
         fam = None
     base = calibrated_win_prob(symbol, tf, 2.0, conf,
                                target=target, regime=fam)
@@ -576,7 +576,7 @@ def _tier_gate(self, symbol: str, tf: str, conf, *,
         try:
             cutoff = tc.cutoff_for(target, rungs,
                                    sym=symbol, tf=tf)
-        except Exception:  # noqa: BLE001 — solver outage → legacy
+        except Exception:
             cutoff = None
         if cutoff:
             ctl = getattr(getattr(self, "learning", None),
@@ -794,14 +794,14 @@ def _tier_gate(self, symbol: str, tf: str, conf, *,
                         vp_rel_note = (
                             f"rolling vpin n={len(_dq)} < 20 — "
                             "p60 leg unavailable")
-                except Exception:  # noqa: BLE001 — advisory leg
+                except Exception:
                     vp_rel_ok = True
             flow = {"ok": None, "regime": "unknown",
                     "why": "no closes on this engine"}
             try:
                 flow = reynolds_regime(
                     self.feed.state(symbol).closes[-40:])
-            except Exception as _sexc:  # noqa: BLE001, S110 — advisory leg
+            except Exception as _sexc:
                 _silence_rec("engine_tiers:803", _sexc)
             lam_ok = (True if flow.get("ok") is None
                       else bool(flow.get("ok")))
@@ -892,7 +892,7 @@ def _tier_gate(self, symbol: str, tf: str, conf, *,
             _last = _ring[-1] if len(_ring) else None
             if _last is None or _now - float(_last) > 60.0:
                 _ring.append(_now)
-        except Exception as _sexc:  # noqa: BLE001, S110 — history advisory
+        except Exception as _sexc:
             _silence_rec("engine_tiers:894", _sexc)
     else:
         self._tier_rr[(symbol, tf)] = 2.0
@@ -1015,7 +1015,7 @@ def _tier_forecast(self, symbol: str, tf: str, *, gate: dict,
     try:
         ts = [float(x) for x in self.hist.ring(
             self.hist.tf_key(symbol, tf, "tier_arrival"), 500)]
-    except Exception:  # noqa: BLE001
+    except Exception:
         ts = []
     from itertools import pairwise
     # The ring stores wall-clock epochs (seconds); the hazard needs
@@ -1046,7 +1046,7 @@ def _tier_forecast(self, symbol: str, tf: str, *, gate: dict,
                 try:
                     p2 = _cwp_r(s2, tf2, 2.0, conf2,
                                 target=_tgt_r).get("p")
-                except Exception:  # noqa: BLE001
+                except Exception:
                     p2 = None
                 ready = p2 is not None and p2 >= _tgt_r
                 tfm2 = float((TIMEFRAMES.get(tf2)
@@ -1057,7 +1057,7 @@ def _tier_forecast(self, symbol: str, tf: str, *, gate: dict,
                         ts2 = [float(x) for x in self.hist.ring(
                             self.hist.tf_key(s2, tf2,
                                              "tier_arrival"), 500)]
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         ts2 = []
                     g2 = [round((b - a) / (tfm2 * 60.0), 3)
                           for a, b in pairwise(ts2) if b >= a]
@@ -1068,7 +1068,7 @@ def _tier_forecast(self, symbol: str, tf: str, *, gate: dict,
                               "ready": bool(ready),
                               "p": p2, "target": _tgt_r,
                               "eta_minutes": eta})
-    except Exception:  # noqa: BLE001
+    except Exception:
         cells = []
     px = None
     try:
@@ -1093,7 +1093,7 @@ def _tier_forecast(self, symbol: str, tf: str, *, gate: dict,
     try:
         tape = str((getattr(self, "_tape_regime_last", None)
                     or {}).get("state") or "") or None
-    except Exception:  # noqa: BLE001
+    except Exception:
         tape = None
     return next_trade_forecast(
         now=time.time(), wait=wait, tf_minutes=tfm,

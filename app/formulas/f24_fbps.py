@@ -52,7 +52,7 @@ def fractal_boundary_levels(ctx) -> tuple[list[float], list[float]]:
                 hs.append(mean(acc))
         h_values.append(mean(hs) if hs else float("nan"))
 
-    valid = [(lv, hv) for lv, hv in zip(levels, h_values) if hv == hv]
+    valid = [(lv, hv) for lv, hv in zip(levels, h_values) if not math.isnan(hv)]
     if len(valid) < 10:
         return [], []
     hs_sorted = sorted(hv for _, hv in valid)

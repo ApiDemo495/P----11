@@ -46,7 +46,6 @@ balanced mix — exactly the legacy behaviour, so pinned confidence tests
 stay green until real settlements move the learners.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import json
 import os
@@ -54,6 +53,8 @@ import random
 import tempfile
 import time
 from typing import Any
+
+from .silence import record as _silence_rec
 
 BUILD_VERSION = 2
 RL_FILE = os.path.join(os.path.dirname(os.path.dirname(

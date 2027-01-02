@@ -28,13 +28,14 @@ oscillating.
 """
 
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import json
 import math
 import os
 import threading
 from collections import deque
+
+from .silence import record as _silence_rec
 
 #: settled raw outcomes required before a cell may flip
 N_MIN = 100
@@ -160,12 +161,12 @@ class SourceCellRouter:
             if after == before + len(line.encode()):
                 self._off = after
                 self._rows += 1
-        except Exception as _sexc:  # noqa: BLE001, S110
+        except Exception as _sexc:
             _silence_rec("meta_label:162", _sexc)
 
     def _ingest_at(self, off: int) -> None:
         """Read tail rows from `off` into the rings (no lock assumed)."""
-        with open(self.path, "r") as fh:
+        with open(self.path) as fh:
             fh.seek(off)
             for raw in fh:
                 raw = raw.strip()
@@ -199,12 +200,12 @@ class SourceCellRouter:
         try:
             self._ingest_at(self._off)
             self._rows = max(self._rows, self._count_rows())
-        except Exception:  # noqa: BLE001 — torn line mid-append
+        except Exception:
             return
 
     def _count_rows(self) -> int:
         try:
-            with open(self.path, "r") as fh:
+            with open(self.path) as fh:
                 return sum(1 for ln in fh if ln.strip())
         except OSError:
             return 0
@@ -224,7 +225,7 @@ class SourceCellRouter:
                         self._append(json.dumps(
                             [s, tf, 1 if w else 0]) + "\n")
                 os.replace(legacy, legacy + ".migrated")
-        except Exception:  # noqa: BLE001
+        except Exception:
             return
 
     def save(self) -> bool:
@@ -238,10 +239,13 @@ class SourceCellRouter:
                     for (feed, mode, s, tf), ring in self._rings.items()
                     for w in ring)
             self._off = os.path.getsize(self.path)
-            self._rows = sum(1 for _ in open(self.path)) \
-                if os.path.exists(self.path) else 0
+            if os.path.exists(self.path):
+                with open(self.path) as _mfh:
+                    self._rows = sum(1 for _ in _mfh)
+            else:
+                self._rows = 0
             return True
-        except Exception:  # noqa: BLE001
+        except Exception:
             return False
 
     def load(self) -> None:

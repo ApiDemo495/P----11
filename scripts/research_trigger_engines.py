@@ -43,10 +43,10 @@ OUT_JSON = ROOT / "backtest" / "out" / "hydrated" / "trigger_engine_eval.json"
 OUT_MD = ROOT / "backtest" / "out" / "hydrated" / "trigger_engine_eval.md"
 
 ASSETS = ("BTC", "ETH", "BNB", "SOL")
-IS_START_MS = int(dt.datetime(2024, 1, 1, 0, 0, tzinfo=dt.timezone.utc).timestamp() * 1000)
-IS_END_MS = int(dt.datetime(2025, 12, 31, 23, 59, 59, tzinfo=dt.timezone.utc).timestamp() * 1000)
-OOS_START_MS = int(dt.datetime(2026, 1, 1, 0, 0, tzinfo=dt.timezone.utc).timestamp() * 1000)
-OOS_END_MS = int(dt.datetime(2026, 11, 30, 23, 59, 59, tzinfo=dt.timezone.utc).timestamp() * 1000)
+IS_START_MS = int(dt.datetime(2024, 1, 1, 0, 0, tzinfo=dt.UTC).timestamp() * 1000)
+IS_END_MS = int(dt.datetime(2025, 12, 31, 23, 59, 59, tzinfo=dt.UTC).timestamp() * 1000)
+OOS_START_MS = int(dt.datetime(2026, 1, 1, 0, 0, tzinfo=dt.UTC).timestamp() * 1000)
+OOS_END_MS = int(dt.datetime(2026, 11, 30, 23, 59, 59, tzinfo=dt.UTC).timestamp() * 1000)
 
 
 @dataclass(frozen=True)
@@ -116,7 +116,7 @@ def load_asset(con: sqlite3.Connection, asset: str, *, market: str = "futures_um
     )
     ts = b[:, 0].astype(np.int64)
     bar_close = ts + 3_599_999
-    years = np.array([dt.datetime.fromtimestamp(int(t) / 1000.0, dt.timezone.utc).year for t in ts], dtype=int)
+    years = np.array([dt.datetime.fromtimestamp(int(t) / 1000.0, dt.UTC).year for t in ts], dtype=int)
 
     # Funding aligned strictly to bar open_time_ms
     f_arr = np.array(
@@ -724,7 +724,7 @@ def main() -> int:
     paxg_all_pos = all((paxg_full["by_year"].get(y) or {}).get("ret_pct", -1.0) > 0.0 for y in ("2024", "2025", "2026"))
 
     payload = {
-        "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "generated_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
         "split": {"is": "2024-01-01 -> 2025-12-31", "blind_oos": "2026-01-01 -> 2026-11-30"},
         "n_trials_2024_2025": n_trials,
         "locked_winner": {"name": winner["name"], "cfg": wcfg},

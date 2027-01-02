@@ -58,7 +58,7 @@ def test_sixteen_cells_are_isolated():
 
 
 def test_regime_five_states_no_dead_band():
-    from app.regime import classify_tape, RISK_THROTTLE_STATES
+    from app.regime import RISK_THROTTLE_STATES, classify_tape
     rng = random.Random(11)
     # strong trend must classify as an impulse, not "sideways"
     px, trend = 50000.0, []
@@ -114,7 +114,7 @@ def _tape(n=600, seed=7):
 
 
 def test_all_21_channels_move_and_contract_holds():
-    from app.emotion import EmotionSystem, EMO_IDS, CHANNELS, MODEL
+    from app.emotion import CHANNELS, EMO_IDS, MODEL, EmotionSystem
     from app.models import FormulaContext
     closes, vols, times = _tape()
     highs = [c * 1.003 for c in closes]
@@ -187,10 +187,16 @@ def test_emotion_abstention_text_contract():
 
 # ── §4 metacognition ──────────────────────────────────────────────────
 def test_metacognition_audit_and_gates():
-    from app.metacognition import (audit_pillars, PillarReading,
-                                   CalibrationBook, Exp3Ix,
-                                   deflated_sharpe, Metacognition,
-                                   DSR_CONFIRM, CALIB_STEP_MAX)
+    from app.metacognition import (
+        CALIB_STEP_MAX,
+        DSR_CONFIRM,
+        CalibrationBook,
+        Exp3Ix,
+        Metacognition,
+        PillarReading,
+        audit_pillars,
+        deflated_sharpe,
+    )
     # agreeing board: no abstain, no floor bump
     ok = audit_pillars([PillarReading("a", 0.8, 0.65),
                         PillarReading("b", 0.7, 0.6),
@@ -230,8 +236,13 @@ def test_metacognition_audit_and_gates():
 
 # ── §5 committee ──────────────────────────────────────────────────────
 def test_committee_four_agents_and_vetoes():
-    from app.agent_committee import (COMMITTEE, flow_vote, lead_lag_vote,
-                                     contrarian_vote, governor_vote)
+    from app.agent_committee import (
+        COMMITTEE,
+        contrarian_vote,
+        flow_vote,
+        governor_vote,
+        lead_lag_vote,
+    )
     market = {"closes": [50000 * (1 + 0.001 * i) for i in range(50)],
               "volumes": [10.0] * 50, "ofti": 0.4, "cmp_divergence": 0.2,
               "spread_bps": 1.5,
@@ -290,7 +301,7 @@ def test_snapshot_stamps_and_per_asset_regime():
     import asyncio
     import sys
     sys.path.insert(0, "tests")
-    from tests.test_engine import make_engine, _boot
+    from tests.test_engine import _boot, make_engine
     eng, _feed, _e = make_engine()
     asyncio.run(_boot(eng))
     s1 = eng.build_snapshot()

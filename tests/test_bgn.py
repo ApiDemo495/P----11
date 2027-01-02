@@ -1,10 +1,9 @@
 """Bgn synchronization follows the configured timeframe durations."""
 import math
 
-from app.bgn import BASE_COUPLING, base_coupling
-from app.bgn import BgnSynchronizer
-from app.history import HistoryStore
+from app.bgn import BASE_COUPLING, BgnSynchronizer, base_coupling
 from app.config import TF_ORDER, TIMEFRAMES
+from app.history import HistoryStore
 
 
 def test_base_coupling_matches_configured_duration_formula():

@@ -93,7 +93,7 @@ def _load_asset_1h(con: sqlite3.Connection, asset: str, *, tail: int | None = No
         for p, r in zip(pos[ok], fr[ok, 1], strict=True):
             f_bar[p] += r
     yrs = np.array(
-        [dt.datetime.fromtimestamp(int(t) / 1000.0, dt.timezone.utc).year for t in ts],
+        [dt.datetime.fromtimestamp(int(t) / 1000.0, dt.UTC).year for t in ts],
         dtype=int,
     )
     return {
@@ -287,8 +287,8 @@ def run_verified_backtest(db_path: Path = LAKE_DB_DEFAULT,
     if min_n < 1000:
         return {"ok": False, "reason": "insufficient history in lake.db"}
     yrs = data["BTC"]["yrs"][-min_n:]
-    t0 = dt.datetime.fromtimestamp(int(data["BTC"]["ts"][-min_n]) / 1000.0, dt.timezone.utc).strftime("%Y-%m-%d")
-    t1 = dt.datetime.fromtimestamp(int(data["BTC"]["ts"][-1]) / 1000.0, dt.timezone.utc).strftime("%Y-%m-%d")
+    t0 = dt.datetime.fromtimestamp(int(data["BTC"]["ts"][-min_n]) / 1000.0, dt.UTC).strftime("%Y-%m-%d")
+    t1 = dt.datetime.fromtimestamp(int(data["BTC"]["ts"][-1]) / 1000.0, dt.UTC).strftime("%Y-%m-%d")
 
     carry_list, tsmom_list, donc_list = [], [], []
     carry_tr = tsmom_tr = donc_tr = 0
@@ -323,7 +323,7 @@ def run_verified_backtest(db_path: Path = LAKE_DB_DEFAULT,
     ]
     payload = {
         "ok": True,
-        "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "generated_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
         "period": f"{t0} -> {t1}",
         "bars_per_asset": int(min_n),
         "portfolios": portfolios,
@@ -428,12 +428,12 @@ def profit_engine_snapshot(db_path: Path = LAKE_DB_DEFAULT,
     if VERIFIED_JSON_DEFAULT.exists():
         try:
             verified = json.loads(VERIFIED_JSON_DEFAULT.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
+        except Exception:
             verified = None
 
     return {
         "ok": True,
-        "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "generated_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
         "signals": signals,
         "paxg_status": "BLOCKED_BELOW_7D_HOLD (20 bp spot RT fee, no USD-M perp)",
         "allocation_plan": plan,

@@ -26,7 +26,7 @@ def _weibull_k_mle(durations: list[float]) -> float:
     for _ in range(40):
         pow_d = [d ** k for d in durations]
         s_pow = sum(pow_d)
-        if s_pow <= 0 or s_pow != s_pow:
+        if s_pow <= 0 or math.isnan(s_pow):
             break
         weighted = sum(p * lg for p, lg in zip(pow_d, logs))
         g = weighted / s_pow - 1.0 / k - mean_log

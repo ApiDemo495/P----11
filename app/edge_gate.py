@@ -42,8 +42,8 @@ trade records produced by ``backtest/edge_scan.py``.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Iterable, Sequence
 
 # ---------------------------------------------------------------------------
 # thresholds — one place, so a claim can never quietly soften

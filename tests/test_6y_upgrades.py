@@ -5,7 +5,16 @@ from __future__ import annotations
 
 import time
 
-from app import config, emotion_v2, hedgefund, malaysian_snr, orderflow_engine, paper_book, physics_blocks, trigger_engine
+from app import (
+    config,
+    emotion_v2,
+    hedgefund,
+    malaysian_snr,
+    orderflow_engine,
+    paper_book,
+    physics_blocks,
+    trigger_engine,
+)
 from app.formulas.f24_fbps import fractal_boundary_levels
 from app.models import FormulaContext
 

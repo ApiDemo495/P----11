@@ -16,8 +16,14 @@ import pathlib
 import pytest
 
 from app.cci import NOISE_FLOOR, calibrate_confidence
-from app.contracts import (build_contract, build_ladder, divergences,
-                           ladder_valid, rung_fractions, validate)
+from app.contracts import (
+    build_contract,
+    build_ladder,
+    divergences,
+    ladder_valid,
+    rung_fractions,
+    validate,
+)
 
 
 # ── §1.2 the ladder ────────────────────────────────────────────────────

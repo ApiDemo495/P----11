@@ -3,13 +3,10 @@ asset relevance tightening, and real RSS pubDate preservation."""
 from __future__ import annotations
 
 import time
+from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
-from datetime import datetime, timezone, timedelta
-
-import pytest
 
 from app import news
-
 
 # 44 realistic crypto/macro/regulatory/reversal/noise headlines
 # (headline, expected_sign: -1 bear, +1 bull, 0 neutral/ambiguous)
@@ -71,11 +68,7 @@ def test_sentiment_score_44_labeled_headlines():
     for hl, sign in LABELED_HEADLINES:
         s = news.sentiment_score(hl)
         assert -1.0 <= s <= 1.0, f"out of range: {s} for {hl}"
-        if sign > 0 and s <= 0.0:
-            errors.append((hl, sign, s))
-        elif sign < 0 and s >= 0.0:
-            errors.append((hl, sign, s))
-        elif sign == 0 and abs(s) > 0.25:
+        if sign > 0 and s <= 0.0 or sign < 0 and s >= 0.0 or sign == 0 and abs(s) > 0.25:
             errors.append((hl, sign, s))
     # Require >= 95% exact polarity agreement (allows <=2 edge phrasings if any)
     acc = 1.0 - len(errors) / len(LABELED_HEADLINES)
@@ -96,7 +89,7 @@ def test_bnb_relevance_no_generic_chain_token_noise():
 
 
 def test_rss_preserves_real_pubdate_and_flags_missing():
-    old_dt = datetime.now(timezone.utc) - timedelta(hours=5)
+    old_dt = datetime.now(UTC) - timedelta(hours=5)
     old_rfc = format_datetime(old_dt)
     rss_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
     <rss version="2.0"><channel><title>Test</title>
@@ -107,7 +100,7 @@ def test_rss_preserves_real_pubdate_and_flags_missing():
       <item>
         <title>Ether ETF sees record inflow today</title>
       </item>
-    </channel></rss>""".encode("utf-8")
+    </channel></rss>""".encode()
 
     full = news.NewsSystem()
     before = time.time()

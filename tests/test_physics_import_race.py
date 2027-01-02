@@ -2,10 +2,8 @@
 import importlib
 
 import numpy as np
-
-from scipy.spatial.distance import pdist
-
 from app.physics import P18_RIPS_QUANTILE, betti_numbers
+from scipy.spatial.distance import pdist
 
 
 def test_betti_uses_equivalent_distances_without_sklearn_pairwise(monkeypatch):

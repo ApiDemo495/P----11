@@ -27,6 +27,7 @@ def test_history_console_serves_json():
     # shuts the shared engine's loop down and blows up in feed.stop().
     # /api/history serves fine from the plain ASGI app (no boot needed).
     from fastapi.testclient import TestClient
+
     from app.main import app
     c = TestClient(app)
     r = c.get("/api/history")

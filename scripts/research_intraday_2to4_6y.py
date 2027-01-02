@@ -30,15 +30,15 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.config import (  # noqa: E402
+from app.config import (
     INTRADAY_MAX_TRADES_PER_DAY,
     INTRADAY_MIN_TRADES_PER_DAY,
     TF_MAX_DURATION_MIN,
     TF_ORDER,
     TIMEFRAMES,
 )
-from app.intraday_engine import ACTIVE_WEIGHTS  # noqa: E402
-from app.tsmom_engine import BASKET9, BASKET_DB_DEFAULT, CORE4, LAKE_DB_DEFAULT  # noqa: E402
+from app.intraday_engine import ACTIVE_WEIGHTS
+from app.tsmom_engine import BASKET9, BASKET_DB_DEFAULT, CORE4, LAKE_DB_DEFAULT
 
 SCHEMA_VERSION = 2
 OUT_PATH = ROOT / "backtest" / "out" / "hydrated" / "research_intraday_2to4_6y.json"
@@ -227,7 +227,7 @@ def _eval_intraday(
     oos_bps: list[float] = []
 
     start_i = 400
-    ts_2025 = int(dt.datetime(2025, 1, 1, tzinfo=dt.timezone.utc).timestamp() * 1000)
+    ts_2025 = int(dt.datetime(2025, 1, 1, tzinfo=dt.UTC).timestamp() * 1000)
 
     for i in range(start_i, n - max_hold_h - 1, step_h):
         # Strictly causal signal at close[i-1] -> pick single highest-|score| asset in universe!
@@ -266,7 +266,7 @@ def _eval_intraday(
         if t_grid[i] >= ts_2025:
             oos_bps.append(bps)
 
-        d_obj = dt.datetime.fromtimestamp(int(t_grid[i]) / 1000.0, tz=dt.timezone.utc)
+        d_obj = dt.datetime.fromtimestamp(int(t_grid[i]) / 1000.0, tz=dt.UTC)
         dk = d_obj.strftime("%Y-%m-%d")
         mk = d_obj.strftime("%Y-%m")
         daily_pnl_bps[dk] = daily_pnl_bps.get(dk, 0.0) + bps

@@ -39,9 +39,13 @@ Same-day follow-up brief (items 6-10 of this file):
 import pytest
 
 from app.asset_behavior import nature, temper
-from app.config import (ASSET_PROFILES, IMPULSE_RESCUE_CONF,
-                        IMPULSE_RESCUE_MIN_CONF, SYMBOL_ORDER,
-                        TRIGGER_PANEL_ASSETS)
+from app.config import (
+    ASSET_PROFILES,
+    IMPULSE_RESCUE_CONF,
+    IMPULSE_RESCUE_MIN_CONF,
+    SYMBOL_ORDER,
+    TRIGGER_PANEL_ASSETS,
+)
 from app.engine import _reside_published_geometry
 from app.verdict import reconcile_card
 
@@ -151,6 +155,7 @@ def test_reconcile_never_flips_an_impulse_rescue_side():
 @pytest.fixture()
 def plain_engine():
     from test_engine import DummyFeed
+
     from app.engine import PredictionEngine
 
     async def emit(msg):
@@ -362,9 +367,10 @@ def test_panel_members_are_real_assets():
 
 
 def test_sleeve_universe_is_filtered_to_the_panel():
-    from test_engine import DummyFeed
-    from app.sleeves import evaluate_sleeves
     from conftest import run_sync
+    from test_engine import DummyFeed
+
+    from app.sleeves import evaluate_sleeves
 
     feed = DummyFeed()
     run_sync(feed.start())
@@ -498,6 +504,7 @@ def test_worth_it_box_calls_the_trade_and_justifies_it():
 def test_worth_it_box_never_withholds_the_call():
     """The verdict is an ACTING decision — the signal still ships."""
     from pathlib import Path
+
     from app.verdict import worth_the_trade
     w = worth_the_trade(direction=0)
     assert w["worth"] is False

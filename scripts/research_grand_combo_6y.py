@@ -21,7 +21,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from scripts.research_high_wr_6y import (  # noqa: E402
+from scripts.research_high_wr_6y import (
     BASKET9,
     CORE4,
     EX2021_START_MS,
@@ -32,8 +32,6 @@ from scripts.research_high_wr_6y import (  # noqa: E402
     _metrics,
     align_panel,
     load_all,
-    sim_sleeve_portfolio,
-    sim_tsmom_portfolio,
 )
 
 OUT_JSON = ROOT / "backtest" / "out" / "hydrated" / "research_grand_combo_6y.json"
@@ -209,9 +207,7 @@ def sim_turtle_eq(common, panel, syms, **kw) -> tuple[np.ndarray, list[dict]]:
                             p["sl"] = be_px
             tv = ps["ll20"][t] if side == 1 else ps["hh20"][t]
             if np.isfinite(tv):
-                if side == 1 and tv > p["sl"]:
-                    p["sl"] = float(tv)
-                elif side == -1 and tv < p["sl"]:
+                if side == 1 and tv > p["sl"] or side == -1 and tv < p["sl"]:
                     p["sl"] = float(tv)
             gross_open += p["qty"] * c
             unreal += side * p["qty"] * (c - p["entry"])
@@ -329,7 +325,7 @@ def main() -> None:
             f"${x['final_eq']:6.2f} | ${f['final_eq']:6.2f} {f['wr']:4.1f}% {f['pf']:4.2f} {f['sharpe']:4.2f} {f['mdd_pct']:5.1f}% {str(r['hit_100_utc'] or '-'):>10s}"
         )
         print(f"    by_year: {f['by_year']}")
-    OUT_JSON.write_text(json.dumps({"generated_utc": dt.datetime.now(dt.timezone.utc).isoformat(), "elapsed_s": round(time.time() - t0, 1), "results": runs}, indent=2), encoding="utf-8")
+    OUT_JSON.write_text(json.dumps({"generated_utc": dt.datetime.now(dt.UTC).isoformat(), "elapsed_s": round(time.time() - t0, 1), "results": runs}, indent=2), encoding="utf-8")
     print(f"\nSaved to {OUT_JSON} in {time.time()-t0:.1f}s")
 
 

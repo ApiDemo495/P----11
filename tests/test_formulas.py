@@ -4,9 +4,10 @@ We pin behavioral expectations implied by each formula's interpretation in the
 specification (directional formulas point the right way on clean synthetic
 patterns; bounded formulas stay in [-1, +1]).
 """
+import math
 import random
 
-from app.formulas import FORMULA_FUNCTIONS, DIRECTIONAL_FORMULAS
+from app.formulas import DIRECTIONAL_FORMULAS, FORMULA_FUNCTIONS
 from app.history import HistoryStore
 from app.models import FormulaContext
 
@@ -66,7 +67,7 @@ def test_all_formulas_run_and_bounded_on_trending_series():
     ctx = make_ctx(trend_up())
     results = {fid: fn(ctx) for fid, fn in FORMULA_FUNCTIONS.items()}
     all_bounded(results)
-    assert all(v == v for v in results.values()), "NaN produced"
+    assert all(not math.isnan(v) for v in results.values()), "NaN produced"
 
 
 def test_all_formulas_run_on_flat_series_without_crashing():

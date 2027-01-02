@@ -69,8 +69,9 @@ def test_demoting_to_sim_discards_binance_history():
 
 def test_backfill_replaces_newer_sim_timestamps_with_sorted_binance_history(monkeypatch):
     """REST klines must be inserted/replaced, not ignored behind sim time."""
-    from app import feed as feed_module
     from conftest import run_sync
+
+    from app import feed as feed_module
 
     feed = MarketFeed()
     now = int(time.time() // 60) * 60
@@ -130,6 +131,7 @@ def test_backfill_replaces_newer_sim_timestamps_with_sorted_binance_history(monk
 def test_candles_endpoint_excludes_non_active_source_history(monkeypatch):
     """API candles are filtered to the active feed, even during a bad handover."""
     from fastapi.testclient import TestClient
+
     import app.main as main
 
     feed = MarketFeed()
@@ -159,6 +161,7 @@ def test_candles_endpoint_excludes_non_active_source_history(monkeypatch):
 def test_candles_endpoint_refuses_single_source_tape_with_screenshot_sized_gap(monkeypatch):
     """A matching live partial candle cannot bless a stale 75.9k history."""
     from fastapi.testclient import TestClient
+
     import app.main as main
 
     feed = MarketFeed()
@@ -187,8 +190,9 @@ def test_candles_endpoint_refuses_single_source_tape_with_screenshot_sized_gap(m
 
 def test_backfill_paginates_beyond_binance_klines_limit():
     """A 1,500-bar request must be split into <=1,000-bar pages."""
-    from app.feed import MarketFeed
     from conftest import run_sync
+
+    from app.feed import MarketFeed
 
     feed = MarketFeed()
     start_ms = 1_700_000_000_000 // 60_000 * 60_000

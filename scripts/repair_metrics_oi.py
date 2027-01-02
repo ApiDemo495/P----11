@@ -6,12 +6,11 @@ from __future__ import annotations
 
 import csv
 import io
-import sqlite3
 import sys
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -39,7 +38,7 @@ def _fetch_one(sym: str, day_str: str) -> tuple[str, str, list[tuple]]:
             txt = zf.read(nm).decode("utf-8", errors="ignore")
             for rec in csv.DictReader(io.StringIO(txt)):
                 try:
-                    dt = datetime.strptime(rec["create_time"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                    dt = datetime.strptime(rec["create_time"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
                     ms = int(dt.timestamp() * 1000)
                     oi_usd = float(rec["sum_open_interest_value"])
                     ls = float(rec["count_long_short_ratio"])
@@ -61,8 +60,8 @@ def main() -> int:
         if not span or not span[0]:
             print("No metrics_daily rows found.")
             return 1
-        d0 = datetime.fromtimestamp(span[0] / 1000.0, tz=timezone.utc).date()
-        d1 = datetime.fromtimestamp(span[1] / 1000.0, tz=timezone.utc).date()
+        d0 = datetime.fromtimestamp(span[0] / 1000.0, tz=UTC).date()
+        d1 = datetime.fromtimestamp(span[1] / 1000.0, tz=UTC).date()
         days = []
         cur = d0
         while cur <= d1:

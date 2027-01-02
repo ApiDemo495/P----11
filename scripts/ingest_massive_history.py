@@ -123,7 +123,7 @@ def ingest_spot(conn, args, months, log) -> dict:
                     continue
                 try:
                     rows = dl.parse_klines_zip(blob)
-                except Exception as exc:       # noqa: BLE001 — status text
+                except Exception as exc:
                     log(f"[reject] {sym} {iv} {month}: unreadable zip "
                         f"({type(exc).__name__})")
                     stats["failed"] += 1
@@ -200,7 +200,7 @@ def ingest_futures(conn, args, months, days, log) -> dict:
                     continue
                 try:
                     rows = dl.parse_klines_zip(blob)
-                except Exception as exc:       # noqa: BLE001
+                except Exception as exc:
                     log(f"[reject] fut-klines {sym} {iv} {month}: "
                         f"{type(exc).__name__}")
                     stats["failed"] += 1
@@ -212,7 +212,8 @@ def ingest_futures(conn, args, months, days, log) -> dict:
                 stats["rows_new"] += res["rows_new"]
                 stats["ok"] += 1
         # fundingRate (monthly, no interval dimension)
-        import io as _io, zipfile as _zf
+        import io as _io
+        import zipfile as _zf
         def _zip_text(blob: bytes) -> str:
             with _zf.ZipFile(_io.BytesIO(blob)) as z:
                 for n in z.namelist():
@@ -238,7 +239,7 @@ def ingest_futures(conn, args, months, days, log) -> dict:
                 continue
             try:
                 rows = dl.parse_funding_csv(_zip_text(blob))
-            except Exception as exc:           # noqa: BLE001
+            except Exception as exc:
                 log(f"[reject] funding {sym} {month}: {type(exc).__name__}")
                 stats["failed"] += 1
                 continue
@@ -267,7 +268,7 @@ def ingest_futures(conn, args, months, days, log) -> dict:
                 continue
             try:
                 rows = dl.parse_metrics_csv(_zip_text(blob))
-            except Exception as exc:           # noqa: BLE001
+            except Exception as exc:
                 log(f"[reject] metrics {sym} {day}: {type(exc).__name__}")
                 stats["failed"] += 1
                 continue
@@ -352,7 +353,7 @@ def ingest_spot_daily(conn, args, daily_keys: list[str], log) -> dict:
                     continue
                 try:
                     rows = dl.parse_klines_zip(blob)
-                except Exception as exc:       # noqa: BLE001
+                except Exception as exc:
                     log(f"[reject] spot-daily {sym} {iv} {day}: {type(exc).__name__}")
                     stats["failed"] += 1
                     continue

@@ -27,12 +27,13 @@ The engine only ever *displays* `p_correct` and, when the map is real,
 uses it to gate issuance.  Confidence itself is left to the fusion layer.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import json
 import math
 import os
 import threading
+
+from .silence import record as _silence_rec
 
 MIN_SAMPLES = 40
 MAX_SAMPLES = 4000
@@ -1250,7 +1251,7 @@ def calibrated_win_prob(symbol: str, tf: str, r, conf, *,
     tc = tier_calib if tier_calib is not None else tier_calibrator()
     try:
         fit, src = tc.fit_for(symbol, tf, r, regime=regime)
-    except Exception:  # noqa: BLE001 — calibration outage → conservative
+    except Exception:
         fit, src = None, "tier-error"
     if fit:
         s = min(max(c, 0.0), 1.0)
@@ -1274,7 +1275,7 @@ def calibrated_win_prob(symbol: str, tf: str, r, conf, *,
     try:
         base = (calib if calib is not None else calibrator()
                 ).apply(symbol, tf, c)
-    except Exception:  # noqa: BLE001
+    except Exception:
         base = {"p": None, "source": "error", "n": 0}
     if base.get("p") is not None and int(base.get("n") or 0) >= 30:
         n = int(base["n"])

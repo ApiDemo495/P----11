@@ -18,11 +18,9 @@ Primary live decision engine upgraded from 6-year causal benchmark
     recalibration, PAXG kept honestly as WAIT / telemetry-only.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import datetime as dt
 import json
-import math
 import os
 import sqlite3
 import threading
@@ -33,6 +31,7 @@ from typing import Any
 import numpy as np
 
 from . import venue_profiles as vp
+from .silence import record as _silence_rec
 
 ROOT = Path(__file__).resolve().parents[1]
 LAKE_DB_DEFAULT = ROOT / "data" / "market_store" / "lake.db"
@@ -140,7 +139,7 @@ def load_recalibration_state() -> dict[str, Any]:
     if RECAL_STATE_PATH.exists():
         try:
             return json.loads(RECAL_STATE_PATH.read_text(encoding="utf-8"))
-        except Exception as _sexc:  # noqa: BLE001
+        except Exception as _sexc:
             _silence_rec("trigger_engine:142", _sexc)
     return {
         "last_recal_utc": "2025-12-31T23:59:59Z",
@@ -158,8 +157,8 @@ def maybe_monthly_recalibrate(db_path: Path = LAKE_DB_DEFAULT, force: bool = Fal
         try:
             last_dt = dt.datetime.fromisoformat(last_s.replace("Z", "+00:00"))
         except ValueError:
-            last_dt = dt.datetime(2025, 12, 31, tzinfo=dt.timezone.utc)
-        now = dt.datetime.now(dt.timezone.utc)
+            last_dt = dt.datetime(2025, 12, 31, tzinfo=dt.UTC)
+        now = dt.datetime.now(dt.UTC)
         age_days = (now - last_dt).days
         if not force and age_days < 30:
             st["age_days"] = age_days
@@ -200,7 +199,7 @@ def maybe_monthly_recalibrate(db_path: Path = LAKE_DB_DEFAULT, force: bool = Fal
             tmp = RECAL_STATE_PATH.with_suffix(".tmp")
             tmp.write_text(json.dumps(out, indent=2), encoding="utf-8")
             os.replace(tmp, RECAL_STATE_PATH)
-        except Exception as _sexc:  # noqa: BLE001
+        except Exception as _sexc:
             _silence_rec("trigger_engine:202", _sexc)
         return out
 
@@ -473,7 +472,7 @@ def _load_paxg_stats() -> dict[str, Any]:
                         "not statistically conclusive; PAPER-ONLY experimental sleeve"
                     ),
                 }
-        except Exception as _sexc:  # noqa: BLE001
+        except Exception as _sexc:
             _silence_rec("trigger_engine:475", _sexc)
     return dict(_PAXG_VERIFIED_FALLBACK)
 
@@ -724,14 +723,14 @@ def trigger_snapshot(
     if EVAL_JSON_DEFAULT.exists():
         try:
             eval_data = json.loads(EVAL_JSON_DEFAULT.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
+        except Exception:
             eval_data = None
 
     armed_cnt = sum(1 for x in items if x["state"] == "ARMED")
     active_cnt = sum(1 for x in items if x["state"] == "ACTIVE")
     return {
         "ok": True,
-        "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "generated_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
         "strategy": cfg.get("name", LOCKED_CFG["name"]),
         "venue": prof.to_dict(),
         "equity_usdt": round(float(equity_usdt), 2),

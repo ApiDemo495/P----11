@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # ---------------------------------------------------------------- explainer
 def test_explainer_fallback_is_deterministic_and_grounded():
-    from app.explainer import fallback, _tp_sl_block
+    from app.explainer import _tp_sl_block, fallback
 
     ctx = {
         "phase": "live", "price": 75000.0, "atr": 100.0,
@@ -243,7 +243,7 @@ def test_brain_display_refresh_and_provisional_sl():
     """Dashboard must not LIE about the brain between GRC passes (user
     saw absent+weight0 while the brain tab was ready), and below the
     confidence floor the calls table must still show a SEEDED SL/ratio."""
-    from tests.test_engine import make_engine, run, _boot
+    from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine()
     run(_boot(eng))
     # force the component ready with raws available, stale display says absent
@@ -299,7 +299,7 @@ def test_old_app_inspiration_bundle():
                   "pathways", "hop_counts", "top_mbons"):
         assert token in fw, token
     # branch math is sane: closer target → higher P(target), probs sum to1
-    from tests.test_engine import make_engine, run, _boot
+    from tests.test_engine import _boot, make_engine, run
     e2, _ff, _ee = make_engine()
     run(_boot(e2))
     try:

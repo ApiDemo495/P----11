@@ -9,10 +9,17 @@ import numpy as np
 
 from app.advanced import MODULE_WEIGHTS, advanced_block, pairs_vote
 from app.agent_committee import AgentCommittee, contrarian_vote, lead_lag_vote
+from app.alpha_lab import (
+    Bars,
+    _cascade_trades,
+    build_features,
+    evaluate_deep,
+    evaluate_symbol,
+    load_csv,
+)
 from app.asset_behavior import nature
 from app.bgn import BgnSynchronizer
 from app.book import DepthBook
-from app.alpha_lab import Bars, _cascade_trades, build_features, evaluate_deep, evaluate_symbol, load_csv
 
 
 def _make_bars(n: int = 900, seed: int = 7, ms_ts: bool = False) -> Bars:
@@ -158,6 +165,7 @@ def test_advanced_block_skips_zero_weighted_and_rqa_by_default():
 
 def test_phase2_single_source_of_truth_and_atomic_save(tmp_path, monkeypatch):
     from pathlib import Path
+
     from app import cci, contracts, cost_gate, flywire, trigger_engine
     from app.paper_book import LocalPaperBook
 
@@ -221,6 +229,7 @@ def test_phase2_single_source_of_truth_and_atomic_save(tmp_path, monkeypatch):
 
 def test_phase3_runtime_hygiene_and_safety(tmp_path, monkeypatch):
     import datetime as dt
+
     import start as boot_start
     from app import auditor, barriers, cell_registry, chartlink, clock, cognition
 
@@ -298,6 +307,7 @@ def test_phase3_runtime_hygiene_and_safety(tmp_path, monkeypatch):
 def test_boot_data_and_brain_download_fixes(tmp_path, monkeypatch):
     import json
     import os
+
     import start as boot_start
     from app import data_lake
     from app.settings_store import SettingsStore
@@ -352,6 +362,7 @@ def test_boot_data_and_brain_download_fixes(tmp_path, monkeypatch):
 
 def test_phase5_tsmom_honesty_metadata_and_capital_table(tmp_path):
     import sqlite3
+
     from app import tsmom_engine
 
     db = tmp_path / "lake.db"
@@ -395,6 +406,7 @@ def test_phase5_tsmom_honesty_metadata_and_capital_table(tmp_path):
 
 def test_math_log_guards_and_paxg_venue_parity():
     import math
+
     from app import cost_gate, emotion_v2, hedgefund
     from backtest.data import ROUND_TRIP_BPS
 
@@ -420,7 +432,9 @@ def test_math_log_guards_and_paxg_venue_parity():
 def test_brain_fixes_quant_desk_and_antigambling(tmp_path, monkeypatch):
     import sqlite3
     from pathlib import Path
-    from app import brain as brain_mod, flywire, portfolio_risk, sleeve_c7
+
+    from app import brain as brain_mod
+    from app import flywire, portfolio_risk, sleeve_c7
 
     # 1. Brain fixes: last_pass_at initialized, chip prints 'pass —' when None, disabled reason honest
     monkeypatch.delenv("P11_ENABLE_FLYWIRE", raising=False)
@@ -484,6 +498,7 @@ def test_brain_fixes_quant_desk_and_antigambling(tmp_path, monkeypatch):
 def test_macro_data_causal_lag_and_desk_tab(tmp_path):
     import sqlite3
     from pathlib import Path
+
     from app import macro_data
 
     db = tmp_path / "macro.db"
@@ -518,6 +533,7 @@ def test_macro_data_causal_lag_and_desk_tab(tmp_path):
 def test_shield_low_mdd_sleeve(tmp_path):
     import sqlite3
     import time
+
     from app import shield_sleeve
 
     db = tmp_path / "lake.db"
@@ -543,8 +559,10 @@ def test_shield_low_mdd_sleeve(tmp_path):
 
 
 def test_nexus_deepsync_footprint_news_and_flywire_policy(monkeypatch):
-    import numpy as np
     from pathlib import Path
+
+    import numpy as np
+
     from app import deep_sync, flywire, nexus_engine, orderflow_engine
     from app.config import NEWS_LIVE_CYCLE_SECONDS, NEWS_RSS_FEEDS
     from app.news import NewsSystem

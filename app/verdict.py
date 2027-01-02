@@ -29,9 +29,10 @@ filters and unmeasured certification are explanatory risk notes only. The
 trend interaction may flip a chasing side, but never withholds it.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 from typing import Any
+
+from .silence import record as _silence_rec
 
 _ORDER = {"NO CALL": 0, "WATCH": 1, "ISSUE": 2}
 
@@ -98,7 +99,7 @@ def pa_structure_side(symbol: str, tf: str, want: int) -> tuple[int, str]:
     try:
         from .price_action import get_guard
         guard = get_guard(symbol, tf) or {}
-    except Exception:  # noqa: BLE001 - never break a card on PA
+    except Exception:
         return int(want), ""
     if int(want) not in (-1, 1):
         return int(want), ""
@@ -196,7 +197,7 @@ def resolve(symbol: str, tf: str, direction: int, confidence: float,
                 side_out = -1
                 _pa_fold_note = (f"PA score fold {(_ps_v):+.3f} "
                                  f"(confluence {_pc_v}) flipped this side")
-    except Exception as _sexc:  # noqa: BLE001, S110 — never break a card on PA
+    except Exception as _sexc:
         _silence_rec("verdict:198", _sexc)
 
     verdict = "ISSUE" if gate_ok else "NO CALL"
@@ -534,7 +535,7 @@ def worth_the_trade(*, direction: int, confidence: float = 0.0,
             from .calib import lcb_z_for_target as _lcz
             try:
                 _z = _lcz(tier_target(tier))
-            except Exception:  # noqa: BLE001 — text only, never gating
+            except Exception:
                 _z = None
             _add("info",
                  f"tier-gate calibrated win probability {100 * _p_ev:.1%} "

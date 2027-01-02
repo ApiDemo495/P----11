@@ -244,7 +244,7 @@ def test_failover_cloud_to_local_to_deterministic():
 # ──────────────────────────────────────────────────────────────────────
 def test_setup_instructions_match_behavior():
     exact = "Keys -> paste FREE LLM key -> TEST CONNECTION -> Save"
-    assert SETUP_FLOW == exact
+    assert exact == SETUP_FLOW
     js = (ROOT / "static" / "app.js").read_text()
     assert exact in js, "the panel documents the exact SETUP flow"
     main_src = (ROOT / "app" / "main.py").read_text()

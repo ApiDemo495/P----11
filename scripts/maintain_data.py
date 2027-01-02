@@ -109,8 +109,8 @@ def main() -> int:
     args = ap.parse_args()
 
     if args.refresh:
-        from app.macro_data import refresh_macro_db
         from app.data_lake import top_up_recent_lake
+        from app.macro_data import refresh_macro_db
         m_res = refresh_macro_db(MACRO_DB)
         print(f"macro refresh ok={m_res.get('ok')} errs={len(m_res.get('errors') or [])}")
         try:

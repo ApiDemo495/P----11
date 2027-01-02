@@ -30,7 +30,6 @@ Sources (binance public data, keyless):
                          transport errors.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import csv
 import gzip
@@ -44,6 +43,8 @@ import threading
 import time
 import zipfile
 from collections.abc import Iterable
+
+from .silence import record as _silence_rec
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LAKE_DIR = os.path.join(ROOT, "data", "market_store")
@@ -331,7 +332,7 @@ def resumable_download(url: str, dest: str, *, opener=None,
                         break
             os.replace(tmp, dest)
             return True, ("HTTP 206 resumed" if have else "HTTP 200")
-        except Exception as exc:                   # noqa: BLE001 — status text
+        except Exception as exc:
             code = getattr(exc, "code", None)
             if code in (429, 500, 502, 503, 504) and attempt < retries:
                 last_status = f"HTTP {code}"
@@ -740,7 +741,7 @@ def _rest_fetch(symbol: str, interval: str, start_ms: int,
             if last_status in (451, 403, 404):
                 continue        # try the next venue rung
             return last_status, []
-        except Exception:                      # noqa: BLE001 — next rung
+        except Exception:
             last_status = 599
             continue
     return last_status or 599, []
@@ -839,7 +840,7 @@ def status_payload(conn: sqlite3.Connection | None = None) -> dict:
             return dict(cached[2])
         try:
             conn = connect()
-        except Exception as exc:               # noqa: BLE001
+        except Exception as exc:
             return {"ok": False, "error": f"lake unavailable: {exc}"}
     try:
         cov = coverage(conn)
@@ -1128,7 +1129,7 @@ def top_up_recent_lake(
                             int(k[6]), float(k[7]), int(k[8]), float(k[9]), float(k[10]),
                         ))
                     report["spot_1h"][sym] = len(fetched)
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     report["errors"].append(f"spot_1h {sym}: {type(exc).__name__}: {exc}")
 
         # 2) Futures UM 1h, fundingRate, OI & L/S ratio from fapi.binance.com
@@ -1143,7 +1144,7 @@ def top_up_recent_lake(
                             int(k[6]), float(k[7]), int(k[8]), float(k[9]), float(k[10]),
                         ))
                     report["futures_1h"][sym] = len(data)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 report["errors"].append(f"futures_1h {sym}: {type(exc).__name__}: {exc}")
 
             try:
@@ -1157,7 +1158,7 @@ def top_up_recent_lake(
                             None,
                         ))
                     report["funding"][sym] = len(fdata)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 report["errors"].append(f"funding {sym}: {type(exc).__name__}: {exc}")
 
             try:
@@ -1171,7 +1172,7 @@ def top_up_recent_lake(
                     metric_rows.append((sym, "futures_um", ts_ms, oi_val, ls_map.get(ts_ms), "fapi_rest"))
                     mcnt += 1
                 report["metrics"][sym] = mcnt
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 report["errors"].append(f"metrics {sym}: {type(exc).__name__}: {exc}")
 
         with _WRITE_LOCK:

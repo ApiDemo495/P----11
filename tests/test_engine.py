@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from app.clock import next_grc_ts, seconds_to_next_grc, grc_id
+from app.clock import grc_id, next_grc_ts, seconds_to_next_grc
 from app.config import (
     GRC_INTERVAL_SECONDS,
     LOCK_SHIFT_ADJUST,
@@ -21,7 +21,7 @@ from app.feed import MarketFeed
 def test_grc_boundaries_on_the_four_minute_grid():
     import datetime as dt
     for minute in range(60):
-        t = dt.datetime(2026, 10, 29, 12, minute, 17, tzinfo=dt.timezone.utc).timestamp()
+        t = dt.datetime(2026, 10, 29, 12, minute, 17, tzinfo=dt.UTC).timestamp()
         nxt = next_grc_ts(t)
         assert nxt > t
         assert (int(nxt) % GRC_INTERVAL_SECONDS) == 0
@@ -236,6 +236,7 @@ def test_every_asset_timeframe_uses_the_same_valid_frozen_contract(live_engine):
 
 def test_cycle_sealer_floors_only_sub_one_to_one_and_preserves_above():
     from types import SimpleNamespace
+
     from app.engine import PredictionEngine
     from app.models import TFCycle
 

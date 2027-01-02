@@ -1,7 +1,10 @@
 """Advice §2.5/§2.6/§2.2: self-test tapes, zero reasons, double checks."""
 from app.formulas.selftest import TAPES, run_selftest
 from app.formulas.trace import (
-    DOUBLE_CHECK, PRIMARY_GUARD, run_double_check, zero_reason,
+    DOUBLE_CHECK,
+    PRIMARY_GUARD,
+    run_double_check,
+    zero_reason,
 )
 
 

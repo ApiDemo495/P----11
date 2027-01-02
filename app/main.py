@@ -6,7 +6,6 @@ prediction engine are in-process singletons.  Between GRCs clients receive
 boundaries and on the spec's event-driven exceptions.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import asyncio
 import contextlib
@@ -30,6 +29,7 @@ from .engine import PredictionEngine
 from .feed import MarketFeed, _family
 from .formulas import FORMULA_NAMES
 from .ledger import is_sim_row as ledger_is_sim
+from .silence import record as _silence_rec
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -1168,10 +1168,9 @@ async def think_trace(symbol: str = "BTC", tf: str = "tf1",
 
 async def _narrate(payload: dict) -> dict:
     """Ask the local model to re-tell the trace; verify it did not invent."""
-    from .cognition import deterministic_narration, guard_narration, narration_prompt
+    from .cognition import deterministic_narration, guard_narration
     fallback = deterministic_narration(payload)
     try:
-        prompt = narration_prompt(payload)
         res = {"ok": False, "reason": "app/agents.py removed in Step 3"}
         text = (res.get("text") or "").strip() if res.get("ok") else ""
         if not text:
@@ -1250,12 +1249,12 @@ def brain_status() -> JSONResponse:
         try:
             _on_tier = bool(
                 engine._tier_ctx(SYMBOL_ORDER[0], TF_ORDER[0])[0])
-        except Exception:  # noqa: BLE001 — default = ON store
+        except Exception:
             _on_tier = True
         _mut_store = _brain_mutator() if _on_tier else continuous_brain()
         out["mutation"] = _mut_store.status()
         out["mutation"]["store"] = "on" if _on_tier else "continuous"
-    except Exception as _sexc:  # noqa: BLE001
+    except Exception as _sexc:
         _silence_rec("main:1257", _sexc)
     return JSONResponse({"ok": True, **out})
 
@@ -1316,9 +1315,6 @@ def system_status() -> JSONResponse:
             f"{em.get('aggregate', '—')} · "
             f"{len(em.get('emotions') or {})} channels",
             "ok" if eng.emotions.ready else "warn")
-        ph = disp.get("physics") or {}
-        mechs = ph.get("mechanisms") or []
-        act = sum(1 for m in mechs if m.get("active"))
         row("physics", False, "removed (Step 3 cleanup)", "ok")
     except Exception as exc:
         row("emotions/physics", False, f"error: {exc}", "err")
@@ -1518,7 +1514,7 @@ async def data_bars(symbol: str = "BTC", interval: str = "1h",
         return JSONResponse({"ok": True, "symbol": sym, "interval": interval,
                              "count": len(bars), "bars": bars,
                              "source": "lake.db" if bars else "empty"})
-    except Exception as exc:                   # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "symbol": sym, "interval": interval,
                              "count": 0, "bars": [], "error": str(exc)[:160]})
 
@@ -1634,7 +1630,7 @@ async def data_ingest(profile: str = "standard") -> JSONResponse:
                 "rc": out.returncode,
                 "tail": (out.stdout or "")[-2000:],
                 "at": time.time()}
-        except Exception as exc:               # noqa: BLE001 — status
+        except Exception as exc:
             _ingest_job["last"] = {"rc": -1, "error": repr(exc)[:200],
                                    "at": time.time()}
         finally:
@@ -1977,7 +1973,7 @@ async def continuous_matrix() -> dict:
     # missing (the board can still show this process's settlements).
     try:
         live = await asyncio.to_thread(engine.live_matrix_block)
-    except Exception as e:                              # noqa: BLE001
+    except Exception as e:
         # a broken journal must not take the endpoint down
         live = {"ok": False, "reason": f"live matrix unavailable: {e}",
                 "cells": [], "abstention": False, "settled_total": 0}
@@ -2150,7 +2146,7 @@ async def nn_status() -> JSONResponse:
     from .learning import live_nn
     try:
         metrics = live_nn().metrics()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)},
                             status_code=500)
     return JSONResponse({
@@ -2189,7 +2185,7 @@ def _pa_kick(symbol: str, tf: str, qp_tf: str) -> None:
             with _PA_LOCK:
                 _PA_CACHE[key] = (time.time(), rep)
             _PA_ERR.pop(key, None)
-        except Exception as exc:  # noqa: BLE001 — keep the last good report
+        except Exception as exc:
             _PA_ERR[key] = repr(exc)[:200]
         finally:
             with _PA_LOCK:
@@ -2245,7 +2241,7 @@ def _price_action_build(symbol: str, tf: str) -> dict:
         try:
             from . import feed as _feed_mod
             basis = _feed_mod.secondary_basis(symbol)
-        except Exception:  # noqa: BLE001 — offline box stays honest
+        except Exception:
             basis = None
     rep = pa_mod.analyze(
         symbol, tf, bars_1m=bars_1m, price=price,
@@ -2257,8 +2253,8 @@ def _price_action_build(symbol: str, tf: str) -> dict:
                    "family": family,
                    "minute_bars": len(bars_1m)}
     try:
-        from . import orderflow_engine as _ofe_pa
         from . import malaysian_snr as _msnr
+        from . import orderflow_engine as _ofe_pa
         _dbars = _ofe_pa._load_lake_delta_bars(symbol, limit=240)
         if len(_dbars) >= 24:
             _l24 = _dbars[-24:]
@@ -2313,7 +2309,7 @@ async def price_action_report(symbol: str, request: Request) -> JSONResponse:
         out = dict(rep)
         out["cache"] = {"age_s": 0.0, "stale": False}
         return JSONResponse(out)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)},
                             status_code=500)
 
@@ -2835,7 +2831,7 @@ def backtest_hydrated() -> JSONResponse:
                 "generated_at_utc": c75.get("generated_at_utc"),
             }
         return JSONResponse(data)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -2855,7 +2851,7 @@ def backtest_continuous75() -> JSONResponse:
     try:
         with open(p, encoding="utf-8") as fh:
             return JSONResponse({"ok": True, **_json.load(fh)})
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -2875,7 +2871,7 @@ def backtest_net_ev() -> JSONResponse:
     try:
         with open(p, encoding="utf-8") as fh:
             return JSONResponse({"ok": True, **_json.load(fh)})
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -2898,7 +2894,7 @@ def quant_core_status(asset: str = "BTC") -> JSONResponse:
             "eval_available": ev is not None,
             "eval": ev,
         })
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -2908,7 +2904,7 @@ def profit_engines_endpoint(equity: float = 10.0) -> JSONResponse:
     from . import profit_engines as _pe
     try:
         return JSONResponse(_pe.profit_engine_snapshot(equity_usdt=equity))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -2941,7 +2937,7 @@ def venue_profiles_list(equity: float = 10.0) -> JSONResponse:
             st = engine.feed.state(sym)
             if st and getattr(st, "price", 0):
                 prices[sym] = float(st.price)
-    except Exception:  # noqa: BLE001
+    except Exception:
         prices = {}
     return JSONResponse(_vp.list_profiles(equity_usdt=equity, prices=prices))
 
@@ -2958,7 +2954,7 @@ async def venue_profiles_set_active(request: Request) -> JSONResponse:
         return JSONResponse({"ok": True, "active": prof.to_dict()})
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -2987,7 +2983,7 @@ def triggers_endpoint(equity: float = 10.0, risk_pct: float = 1.0) -> JSONRespon
         )
         snap["pending_triggers"] = pst.get("pending", [])
         return JSONResponse(snap)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -3023,7 +3019,7 @@ async def paper_arm_trigger(request: Request) -> JSONResponse:
             risk_pct=float(body.get("risk_pct") or 1.0),
         )
         return JSONResponse(res, status_code=200 if res.get("ok") else 400)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
 
@@ -3035,7 +3031,7 @@ async def paper_cancel_trigger(request: Request) -> JSONResponse:
         body = await request.json()
         res = _pb.get_paper_book().cancel_trigger(str(body["id"]), reason=str(body.get("reason") or "manual"))
         return JSONResponse(res, status_code=200 if res.get("ok") else 400)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
 
@@ -3051,7 +3047,7 @@ def orderflow_endpoint(symbol: str, limit: int = 96, tf: str = "1m") -> JSONResp
         return JSONResponse(_ofe.orderflow_snapshot(
             sym, book_obj=bk, bar_limit=max(24, min(240, int(limit))), fp_tf=tf
         ))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -3064,7 +3060,7 @@ def unified_sync_state(symbol: str, tf: str = "tf1", equity: float = 10.0) -> JS
     from . import sync_hub as _sh
     try:
         return JSONResponse(_sh.build_unified_state(engine, sym, tf, equity_usdt=max(1.0, float(equity))))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -3081,7 +3077,7 @@ def tsmom_portfolio_endpoint(equity: float = 10.0, top_k: int = 4, max_lev: floa
             max_lev=max(0.25, min(3.0, float(max_lev))),
             live_prices=prices,
         ))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -3096,7 +3092,7 @@ def sleeve_c7_endpoint(equity: float = 10.0) -> JSONResponse:
             equity_usdt=max(1.0, float(equity)),
             live_prices=prices,
         ))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -3112,7 +3108,7 @@ def portfolio_advanced_endpoint(equity: float = 10.0, force: bool = False) -> JS
             live_prices=prices,
             force=bool(force),
         ))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -3122,7 +3118,7 @@ def sleeve_shield_endpoint(equity: float = 10.0) -> JSONResponse:
     from . import shield_sleeve as _sh
     try:
         return JSONResponse(_sh.shield_snapshot(equity_usdt=max(1.0, float(equity))))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -3133,7 +3129,7 @@ def nexus_state_endpoint(symbol: str = "BTC") -> JSONResponse:
     from . import nexus_engine as _nx
     try:
         return JSONResponse(_nx.nexus_snapshot(symbol=symbol))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -3144,7 +3140,7 @@ def deep_sync_endpoint(symbol: str = "BTC") -> JSONResponse:
     try:
         bk = getattr(engine.feed, "book", None)
         return JSONResponse(_ds.compute_deep_sync(symbol=symbol, engine=engine, book_obj=bk))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -3154,7 +3150,7 @@ def meta_config_endpoint(equity: float = 10.0) -> JSONResponse:
     from .config_schema import build_runtime_config
     try:
         return JSONResponse(build_runtime_config(equity_usdt=max(1.0, float(equity))))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -3164,7 +3160,7 @@ def intraday_state_endpoint(tf: str = "tf5") -> JSONResponse:
     from . import intraday_engine as _ie
     try:
         return JSONResponse(_ie.compute_intraday_rankings(tf=tf))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -3194,7 +3190,7 @@ def macro_status_endpoint() -> JSONResponse:
     from . import macro_data as _md
     try:
         return JSONResponse(_md.latest_macro_context())
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -3205,7 +3201,7 @@ def macro_refresh_endpoint() -> JSONResponse:
     try:
         res = _md.refresh_macro_db()
         return JSONResponse({**res, "context": _md.latest_macro_context()})
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -3215,7 +3211,7 @@ def data_health_endpoint() -> JSONResponse:
     try:
         from scripts.maintain_data import audit_all
         return JSONResponse(audit_all())
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -3233,7 +3229,7 @@ async def hedge_sources_config_put(request: Request) -> JSONResponse:
     try:
         body = await request.json()
         return JSONResponse({"ok": True, "config": _hs.save_cfg(body if isinstance(body, dict) else {})})
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
 
@@ -3253,7 +3249,7 @@ def ablation_v1_v2_brain() -> JSONResponse:
     try:
         with open(p, encoding="utf-8") as fh:
             return JSONResponse({"ok": True, **_json.load(fh)})
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -3315,7 +3311,7 @@ def hedgefund_suite_endpoint(symbol: str) -> JSONResponse:
             closes=closes, volumes=volumes, taker_buy_vols=_tb_vols,
             futures_metrics=fut, book_state=book_st,
         ))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -3426,7 +3422,7 @@ def emotion_v2_endpoint(symbol: str, tf: str = "tf1") -> JSONResponse:
                 "regime_label": s_t["regime_label"],
             }
         return JSONResponse({"ok": True, **main_snap, "mtf": mtf})
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
@@ -3501,7 +3497,7 @@ async def report_run_and_export(asset: str = "BTC", tf: str = "tf1",
     before_version = getattr(engine, "_state_version", None)
     try:
         trigger = engine.start_analyse(asset, tf) or {}
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         trigger = {"ok": False, "error": repr(exc)}
     deadline = t0 + max(0.0, min(float(wait_s or 0.0), 300.0))
     timed_out = True
@@ -3812,7 +3808,8 @@ async def secrets_status() -> JSONResponse:
                   bool(engine.agents.settings.get(k)) for k in KEY_FIELDS}
     on_disk = False
     try:
-        txt = open(SETTINGS_FILE, encoding="utf-8").read()
+        with open(SETTINGS_FILE, encoding="utf-8") as _sfh:
+            txt = _sfh.read()
         on_disk = any(f'"{k}"' in txt for k in KEY_FIELDS)
     except OSError as _sexc:
         _silence_rec("main:3796", _sexc)
@@ -4011,14 +4008,14 @@ async def agents_local_retry() -> JSONResponse:
                                 "backend": local.backend}}
         try:
             return {"install": inst.status()}
-        except Exception:  # noqa: BLE001 — status is advisory here
+        except Exception:
             return {"install": {}}
 
     try:
         import asyncio as _a
         loop = _a.get_event_loop()
         extra = await loop.run_in_executor(None, _probe)
-    except Exception:          # noqa: BLE001 — never fail the endpoint
+    except Exception:
         extra = {"install": {}}
     return JSONResponse({"ok": local.available,
                          "backend": local.backend,

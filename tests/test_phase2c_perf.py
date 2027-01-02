@@ -6,11 +6,12 @@ import math
 import random
 from types import SimpleNamespace
 
+from app.physics import Scene, gauge_transform, p19_gspi
+
 from app.formulas import FORMULA_FUNCTIONS, compute_all
 from app.formulas.f11_f20 import f19_pmtl, pct_returns
 from app.history import HistoryStore
 from app.models import FormulaContext
-from app.physics import Scene, gauge_transform, p19_gspi
 from app.tape_regime import _structure_side, read
 
 

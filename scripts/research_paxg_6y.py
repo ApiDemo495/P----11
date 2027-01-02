@@ -21,8 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.khot_operator import MACRO_DB_DEFAULT  # noqa: E402
-from app.tsmom_engine import LAKE_DB_DEFAULT  # noqa: E402
+from app.khot_operator import MACRO_DB_DEFAULT
+from app.tsmom_engine import LAKE_DB_DEFAULT
 
 OUT_PATH = ROOT / "backtest" / "out" / "hydrated" / "paxg_upgrade_6y.json"
 FEE_RT = 0.0022  # 20 bp VIP0 spot taker RT + 2 bp slippage
@@ -114,7 +114,7 @@ def main() -> None:
     finally:
         con.close()
     a = np.array([[float(x) if x is not None else 0.0 for x in r] for r in rows], dtype=np.float64)
-    t, o, h, l, c, v = a[:, 0].astype(np.int64), a[:, 1], a[:, 2], a[:, 3], a[:, 4], a[:, 5]
+    t, o, h, _l, c, _v = a[:, 0].astype(np.int64), a[:, 1], a[:, 2], a[:, 3], a[:, 4], a[:, 5]
 
     def _ret(lag: int) -> np.ndarray:
         r = np.zeros_like(c)
@@ -133,7 +133,7 @@ def main() -> None:
         out[w - 1 :] = np.max(sliding_window_view(x, w), axis=1)
         return out
 
-    r24, r168, r336, r720, r1440 = _ret(24), _ret(168), _ret(336), _ret(720), _ret(1440)
+    _r24, r168, r336, r720, r1440 = _ret(24), _ret(168), _ret(336), _ret(720), _ret(1440)
     sma200d = _sma(c, 200 * 24)
     sma50d = _sma(c, 50 * 24)
     sma20d = _sma(c, 20 * 24)

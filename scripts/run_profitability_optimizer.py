@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import math
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -119,7 +119,7 @@ def main() -> int:
         conn.close()
     best = sorted([r for r in rows_out if r["n"] >= 15], key=lambda x: x["net_ev_bps"], reverse=True)
     res = {
-        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "generated_at_utc": datetime.now(UTC).isoformat(),
         "total_configs": len(rows_out),
         "positive_net_ev_configs": sum(1 for r in rows_out if r["n"] >= 15 and r["net_ev_bps"] > 0),
         "top_10": best[:10],

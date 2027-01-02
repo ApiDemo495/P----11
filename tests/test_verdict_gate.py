@@ -13,9 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from app import config
+from app import config, models
 from app import engine as eng_mod
-from app import models
 from app import trend_gate as tg
 
 
@@ -346,8 +345,9 @@ def test_ui_reads_the_gate_evidence_not_a_bare_blocked_flag():
 
 def test_audit_reproduces_the_numbers_the_gate_ships():
     """The constants in app/trend_gate.py must match the real record."""
-    from backtest import trend_gate_audit as aud
     import os
+
+    from backtest import trend_gate_audit as aud
     if not os.path.exists(aud.CSV_PATH):        # pragma: no cover - offline
         pytest.skip("real per-cell record not checked out")
     rep = aud.build()
@@ -377,6 +377,7 @@ def test_note_names_flip_and_weak_confidence_without_withholding():
 def test_rejected_confidence_filter_is_documented_not_shipped():
     """Record the negative result so the failing variant is not re-invented."""
     import os
+
     from backtest import trend_gate_audit as aud
     if not os.path.exists(aud.CSV_PATH):        # pragma: no cover - offline
         pytest.skip("real per-cell record not checked out")
@@ -501,8 +502,9 @@ def test_deployed_stack_is_reproducible_and_keeps_every_window():
     the FLIP, not the retired withhold-only policy: 100 % coverage, no
     window silenced. (This test used to assert coverage < 0.40, i.e. it
     pinned the abstention the user explicitly forbade.)"""
-    from backtest import trend_gate_audit as aud
     import os
+
+    from backtest import trend_gate_audit as aud
     if not os.path.exists(aud.CSV_PATH):        # pragma: no cover - offline
         pytest.skip("real per-cell record not checked out")
     rep = aud.build()

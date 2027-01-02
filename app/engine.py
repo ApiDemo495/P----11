@@ -14,7 +14,6 @@ Responsibilities
   * TP/SL placement through Formula 28/29 call sites
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import asyncio
 import json
@@ -85,6 +84,7 @@ from .portfolio_live import LivePortfolio
 from .predlock import PredictionJournal
 from .rlsys import damp_all, damp_shares
 from .silence import guard  # counted best-effort
+from .silence import record as _silence_rec
 from .silence import report as _silence_report
 from .sleeves import evaluate_sleeves
 from .sleeves import load_registry as load_sleeve_registry
@@ -126,7 +126,6 @@ def np_var(xs):
 AGENT_DEADLINE_S = 20.0        # agent budget is independent of lane expiry
 from . import hedgefund, orderflow  # noqa: F401 (mirror-injected into engine_* satellites)
 from . import levels as _levels
-from .settings_store import SettingsStore
 from .formulas._helpers import mean as _mean
 from .formulas._helpers import pearson as _pearson
 from .formulas._helpers import sign as _sign
@@ -139,6 +138,7 @@ from .learning import LearningSystem
 from .models import FormulaContext, TargetState, TFCycle
 from .news import NewsSystem
 from .risk import arc_ratio, dynamic_level_placement
+from .settings_store import SettingsStore
 
 log = logging.getLogger("engine")
 
@@ -1091,11 +1091,6 @@ class PredictionEngine:
         self._news_snap = {**(getattr(self, "_news_snap", None) or {}), symbol: news_agg}
         market["news_value"] = news_agg["value"]
         market["news_impacts"] = news_agg["impacts"]
-        # minute-epoch news arrival map (P9 hot flags / P21 events) + the
-        # long close series every physics formula needs for c_market/leader
-        news_minutes = self.news.arrival_minutes_last(600)
-        long_closes = {sym: list(self.feed.state(sym).closes)
-                       for sym in SYMBOL_ORDER}
 
         price = self.feed.prices().get(symbol) or (
             ctxs["tf1"].P[-1] if ctxs["tf1"].P else 0.0
@@ -1411,7 +1406,7 @@ class PredictionEngine:
                                 / len(xs)) ** 0.5
                     if _nsd(_nr) > 1e-12 and _nsd(_nr[-12:]) < 0.7 * _nsd(_nr):
                         _news_comp_mult = 1.35
-        except Exception:  # noqa: BLE001 — news scaling optional
+        except Exception:
             _news_comp_mult = 1.0
 
         # STAGE-2.6 SYNAPTIC GAINS (metacognition): each subsystem's
@@ -1456,7 +1451,7 @@ class PredictionEngine:
                     ctxs[tf].P,
                     float((TIMEFRAMES.get(tf) or {}).get("minutes")
                           or 60) or 60)
-            except Exception:  # noqa: BLE001 — regime tilt is optional
+            except Exception:
                 _reg_blk = {}
             _reg = str(_reg_blk.get("regime") or "")
             if _reg == "trending":
@@ -2398,7 +2393,7 @@ class PredictionEngine:
                                             f"advanced ×{_post_f:.4f} →"
                                             f" clip [0.02, 0.98]"),
                                 })
-                        except Exception as _sexc:  # noqa: BLE001, S110 — the
+                        except Exception as _sexc:
                             # chain must never take the publish down
                             _silence_rec("engine:2400", _sexc)
                         try:
@@ -2409,7 +2404,7 @@ class PredictionEngine:
                                 float(fin["confidence"]) > _thr_f
                                 and float(fin["confidence"])
                                 > float(fin.get("asset_floor") or 0.0))
-                        except Exception:  # noqa: BLE001 — fall back to
+                        except Exception:
                             # the published floor rather than crash the
                             # chain (the try is a guard, not a swallow)
                             fin["issued"] = (
@@ -2422,7 +2417,7 @@ class PredictionEngine:
                                 symbol, tf, fin["confidence"])
                             fin["p_correct"] = _cv_f.get("p")
                             fin["calib_iso"] = _cv_f
-                        except Exception as _sexc:  # noqa: BLE001, S110 — the
+                        except Exception as _sexc:
                             # published number stands without an isotonic
                             # reading; a calibration outage must not
                             # take the trade down with it
@@ -3308,7 +3303,7 @@ class PredictionEngine:
                         continue
                     try:
                         _on = bool(self._tier_ctx(symbol, _tf)[0])
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         _on = True
                     if _on:
                         continue
@@ -4129,25 +4124,6 @@ class PredictionEngine:
         self._groq_n = getattr(self, "_groq_n", 0) + 1
         if not mixed and self._groq_n % 3 != 0:
             return
-        tf1 = res_pack.get("tf1") or {}
-        bd = tf1.get("breakdown") or {}
-        top = sorted((bd.get("components") or []),
-                     key=lambda c: -abs(c.get("contribution", 0)))[:10]
-        compact = {
-            "symbol": symbol,
-            "direction": tf1.get("direction"),
-            "confidence": round(float(tf1.get("confidence") or 0), 3),
-            "cci": round(float(tf1.get("cci_adjusted") or 0), 4),
-            "top_components": [{"id": c.get("id"), "contrib": round(c.get("contribution", 0), 5)}
-                               for c in top],
-            "multipliers": bd.get("multipliers"),
-            "cerc": (tf1.get("emotion") or {}).get("cerc"),
-            "ufp": (tf1.get("physics") or {}).get("ufp"),
-            "brain_polarity": (tf1.get("brain") or {}).get("polarity"),
-            "news": tf1.get("news_value"),
-            "double_check": [(tf, (res_pack.get(tf) or {}).get("double_check", {}).get("label"))
-                             for tf in TF_ORDER],
-        }
         syn = {}
         for tf in TF_ORDER:
             res = res_pack.get(tf)
@@ -4481,7 +4457,7 @@ class PredictionEngine:
                 _cost_ok2 = _cgk2(cyc.symbol, _cbk2(_mc2),
                                   _vfc2(cyc.symbol)).get(
                                       "state") != "blocked"
-            except Exception:  # noqa: BLE001 — fail-open display only
+            except Exception:
                 _cost_ok2 = True
             cyc.execution_eligible = bool(
                 cyc.issued and cyc.tier != "watch-only"
@@ -4595,7 +4571,7 @@ class PredictionEngine:
             _cost_ok1 = _cgk1(cyc.symbol, _cbk1(_mc1),
                               _vfc1(cyc.symbol)).get(
                                   "state") != "blocked"
-        except Exception:  # noqa: BLE001 — fail-open display only
+        except Exception:
             _cost_ok1 = True
         cyc.execution_eligible = bool(
             contract and cyc.issued and cyc.tier != "watch-only"
@@ -4717,7 +4693,7 @@ class PredictionEngine:
         """
         try:
             on = bool(self._tier_ctx(symbol, tf)[0])
-        except Exception:  # noqa: BLE001 — fixtures without the gate
+        except Exception:
             on = True
         if on:
             return self.calib
@@ -4747,7 +4723,7 @@ class PredictionEngine:
         try:
             live = (self.feed.funding_rates(symbol)
                     if hasattr(self.feed, "funding_rates") else None)
-        except Exception:  # noqa: BLE001 - feed without fapi
+        except Exception:
             live = None
         if live:
             cache[symbol] = list(live)
@@ -4762,7 +4738,7 @@ class PredictionEngine:
             vals = fund.get("funding_rate")
             if vals is not None and len(vals):
                 arr = [float(v) for v in list(vals)[-8:]
-                       if v == v]                      # drop NaN
+                       if not math.isnan(v)]                      # drop NaN
                 series = arr or None
         except Exception:                              # optional module
             series = None
@@ -5109,7 +5085,7 @@ class PredictionEngine:
             from .edge_model import RUNGS
             return min(range(len(RUNGS)),
                        key=lambda i: abs(RUNGS[i] - r))
-        except Exception:  # noqa: BLE001
+        except Exception:
             return None
 
     def _save_cycles_state(self) -> None:
@@ -6163,7 +6139,7 @@ class PredictionEngine:
                     _on = True
                     try:
                         _on = bool(self._tier_ctx(symbol, tf)[0])
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         _on = True
                     _ms = getattr(self, "_mode_seen", None)
                     if _ms is not None:
@@ -6189,7 +6165,7 @@ class PredictionEngine:
                         else:
                             self.continuous_calib.observe_tier(
                                 symbol, tf, _rr, _row.get("conf"), _won)
-                    except Exception as _sexc:  # noqa: BLE001, S110
+                    except Exception as _sexc:
                         _silence_rec("engine:6191", _sexc)
                     _clk = getattr(self, "_calib_saved_at", 0.0)
                     if time.time() - _clk > 120:
@@ -7582,7 +7558,7 @@ class PredictionEngine:
                     out.extend(bl[i] for i in lo_p)
                     out.extend(bh[i] for i in hi_p)
                 out = out[-40:]
-        except Exception:  # noqa: BLE001 — swings are advisory
+        except Exception:
             out = []
         cache[symbol] = (now, out)
         return out
@@ -7689,7 +7665,7 @@ class PredictionEngine:
                                          "progress": _rat.get("progress"),
                                          "note": _rat.get("note")})
                                     self._save_cycle_lock_state(cyc)
-                            except Exception as _sexc:  # noqa: BLE001 — ratchet opt.
+                            except Exception as _sexc:
                                 _silence_rec("engine:7691", _sexc)
                         # PART-6 TRAILING STOPS — after the break-even
                         # ratchet, a 2:1–4:1 runner trails behind the
@@ -7724,7 +7700,7 @@ class PredictionEngine:
                                          "progress": _trl.get("progress"),
                                          "note": _trl.get("note")})
                                     self._save_cycle_lock_state(cyc)
-                            except Exception as _sexc:  # noqa: BLE001, S110 — trail opt.
+                            except Exception as _sexc:
                                 _silence_rec("engine:7726", _sexc)
                         t = cyc.target(cyc.active_k)
                         if t.status == "locked" and t.level is not None:
@@ -8013,7 +7989,7 @@ class PredictionEngine:
                         ("ratio", "relstrength", "basket", "spillover"))
                     else "hedged")
                 ev["sleeve_id"] = _best.get("sleeve_id")
-        except Exception as _sexc:  # noqa: BLE001, S110 — routing evidence is optional
+        except Exception as _sexc:
             _silence_rec("engine:8015", _sexc)
         try:
             from .spillover import score as _spill
@@ -8026,7 +8002,7 @@ class PredictionEngine:
             if _so.get("available"):
                 ev["spillover_dir"] = int(_so.get("direction") or 0)
                 ev["spillover_score"] = float(_so.get("score") or 0.0)
-        except Exception as _sexc:  # noqa: BLE001, S110 — routing evidence is optional
+        except Exception as _sexc:
             _silence_rec("engine:8028", _sexc)
         try:
             from .hedgefund import combined_signal as _hf_comb
@@ -8036,7 +8012,7 @@ class PredictionEngine:
             _ifr = float((_hf_if(_hf_ctx) or {}).get("value") or 0.0)
             _dpad = float((_hf_dp(_hf_ctx) or {}).get("value") or 0.0)
             ev["hedge_signal"] = float(_hf_comb(_ifr, _dpad, 0.0))
-        except Exception as _sexc:  # noqa: BLE001, S110 — routing evidence is optional
+        except Exception as _sexc:
             _silence_rec("engine:8038", _sexc)
         return ev
 
@@ -8963,11 +8939,11 @@ class PredictionEngine:
 # cycle); after the class and every module-level helper exist, mirror
 # this module's globals into each extracted module (late binding) and
 # attach its methods onto PredictionEngine.
-from . import engine_analyse as _ea  # noqa: E402
-from . import engine_continuous as _ec  # noqa: E402
-from . import engine_features as _ef  # noqa: E402
-from . import engine_serialize as _es  # noqa: E402
-from . import engine_tiers as _et  # noqa: E402
+from . import engine_analyse as _ea
+from . import engine_continuous as _ec
+from . import engine_features as _ef
+from . import engine_serialize as _es
+from . import engine_tiers as _et
 
 _ENGINE_MIRROR = {k: v for k, v in globals().items()
                   if not k.startswith("__")}

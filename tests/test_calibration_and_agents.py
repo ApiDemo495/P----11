@@ -1,6 +1,7 @@
 """Accuracy-driven weightage (emotion/physics) + agent auto-best."""
+from app.physics import UFP_ALPHA_IDS, PhysicsSystem
+
 from app.emotion import EmotionSystem
-from app.physics import PhysicsSystem, UFP_ALPHA_IDS
 
 
 def test_emotion_cold_start_learns_fast():
@@ -51,7 +52,9 @@ def test_physics_alpha_calibrates_to_informative_term():
 
 
 def test_agents_catalog_import_auto_best():
-    import tempfile, os
+    import os
+    import tempfile
+
     from app import agents as ag
     old = ag.SETTINGS_FILE
     with tempfile.TemporaryDirectory() as td:
@@ -83,7 +86,7 @@ def test_agents_catalog_import_auto_best():
 
 
 def test_engine_exposes_accuracy_in_snapshot():
-    from tests.test_engine import make_engine, _boot, run
+    from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine()
     run(_boot(eng))
     for _ in range(3):

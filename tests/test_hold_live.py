@@ -29,8 +29,8 @@ import time
 import numpy as np
 import pytest
 
-from app import hold_policy as hp
 from app import hold_era as he
+from app import hold_policy as hp
 from backtest import hold as bh
 from backtest.continuous import _scale_at
 
@@ -291,8 +291,8 @@ def test_cell_timer_is_per_asset_tf_only(tmp_path, monkeypatch):
 
 def test_engine_start_analyse_refuses_while_cell_locked(tmp_path,
                                                         monkeypatch):
-    from tests.test_engine import make_engine
     from app.hold_policy import CellLockBook
+    from tests.test_engine import make_engine
     monkeypatch.setenv("HOLD_CELL_LOCKS", "1")
     book = CellLockBook(str(tmp_path / "locks.json"))
     monkeypatch.setattr(hp, "CELL_LOCKS", book)
@@ -331,8 +331,9 @@ def test_cell_timer_defaults_off_everywhere(monkeypatch):
     still forces it on for the lock tests above."""
     monkeypatch.delenv("HOLD_CELL_LOCKS", raising=False)
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
-    from app.hold_policy import CellLockBook
     import tempfile
+
+    from app.hold_policy import CellLockBook
     with tempfile.TemporaryDirectory() as d:
         book = CellLockBook(os.path.join(d, "l.json"))
         book.start("BTC", "tf1")
@@ -366,8 +367,8 @@ def test_start_analyse_never_stalls_behind_expired_lock(tmp_path,
                                                         monkeypatch):
     """An uncleared expired lock in the file must not refuse analyse:
     start_analyse sweeps BEFORE it checks (409 cell_locked freeze fix)."""
-    from tests.test_engine import make_engine
     from app.hold_policy import CellLockBook
+    from tests.test_engine import make_engine
     monkeypatch.setenv("HOLD_CELL_LOCKS", "1")
     book = CellLockBook(str(tmp_path / "locks.json"))
     book._locks["BTC|tf1"] = time.time() - 120.0   # stale, uncleared
@@ -390,9 +391,10 @@ def test_start_analyse_never_stalls_behind_expired_lock(tmp_path,
 def test_lock_watchdog_expires_and_flags_fresh_cycle():
     """sync_clock.lock_watchdog sweeps locks, drops stale component
     anchors older than one bar, and reports fresh_cycle_due."""
-    from app import sync_clock as sc
-    from app import hold_policy as _hp
     import tempfile
+
+    from app import hold_policy as _hp
+    from app import sync_clock as sc
     with tempfile.TemporaryDirectory() as d:
         book = _hp.CellLockBook(os.path.join(d, "l.json"))
         book._locks["SOL|tf1"] = time.time() - 10.0
@@ -435,9 +437,8 @@ def test_auto_predict_is_manual_by_default_everywhere(monkeypatch):
 
 # ─────────────────────────── 7) committee ────────────────────────────
 def test_committee_contribution_is_bounded_and_holds_side():
+    from app.agent_committee import COMMITTEE, AgentVote, CommitteeResult
     from tests.test_engine import make_engine
-    from app.agent_committee import (COMMITTEE, CommitteeResult,
-                                     AgentVote)
     eng, _, _ = make_engine()
     final = {"direction": 1, "confidence": 0.80}
     # no vote yet → neutral record
@@ -473,8 +474,8 @@ def test_committee_contribution_is_bounded_and_holds_side():
 
 # ─────────────────────── live blocks + endpoints ─────────────────────
 def test_hold_cells_block_covers_five_by_five_cells():
-    from tests.test_engine import make_engine
     from app.config import SYMBOL_ORDER, TF_ORDER, TIMEFRAMES
+    from tests.test_engine import make_engine
     eng, _feed, _ = make_engine()
     block = eng.hold_cells_block()
     assert len(block) == len(SYMBOL_ORDER) * len(TF_ORDER) == 25
@@ -535,8 +536,8 @@ def test_legacy_sub_1_to_1_geometry_is_separated_from_live_contract(monkeypatch)
 
 
 def test_cells_endpoint_serves_policy():
-    from app.main import app  # noqa: F401 — module-level engine
     import app.main as m
+    from app.main import app  # noqa: F401 — module-level engine
 
     async def go():
         return await m.hold_cells()

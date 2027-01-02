@@ -27,8 +27,7 @@ def test_pdobv_units_and_sign_are_causal_and_stable():
     Both bands are now power DENSITY per mode (same units, bin-count
     neutral) and the sign comes from the balance itself.
     """
-    from app.physics import p20_pdobv
-    from app.physics import Scene
+    from app.physics import Scene, p20_pdobv
 
     def values(kind: str, seed: int = 3, n: int = 300) -> float:
         rng = random.Random(seed)
@@ -131,6 +130,7 @@ def test_mirror_preserves_ratio_across_a_flip():
 
 def test_engine_verifies_the_pair_before_freezing_a_contract():
     import inspect
+
     from app import engine as _eng
     src = inspect.getsource(_eng.PredictionEngine.fresh_cycle)
     assert "_pair_ok" in src
@@ -145,6 +145,7 @@ def test_engine_verifies_the_pair_before_freezing_a_contract():
 def test_weak_confidence_keeps_full_size_at_publish_time():
     """A below-floor confidence is shown as risk, never as a size cut."""
     import inspect
+
     from app import engine as _eng
     src = inspect.getsource(_eng.PredictionEngine._sync_display)
     assert "_dfloor" in src
@@ -177,6 +178,7 @@ def test_hedge_flow_has_no_lookahead():
     that price does not exist, so the signal the app could actually compute
     was a different quantity from the one being graded."""
     import inspect
+
     from app import hedgefund
     src = inspect.getsource(hedgefund.dark_pool_flow)
     # strip comments/docstrings: the BUG is a future-price INDEX, and the
@@ -193,6 +195,7 @@ def test_an_abstention_is_not_scored_as_a_miss():
     right on them graded below 50 % — live hf accuracy was 0.036, which is
     arithmetic, not predictor quality."""
     import inspect
+
     from app import warmup
     src = inspect.getsource(warmup)
     assert 'st["abstained"] += 1' in src
@@ -220,6 +223,7 @@ def test_window_is_minutes_not_bars():
     inflate it by roughly sqrt(22) ≈ 4.7x.
     """
     import random
+
     from app.moves_risk import moves_stats
 
     rng = random.Random(4)
@@ -254,6 +258,7 @@ def test_a_window_shorter_than_the_bar_is_declared_provisional():
     hour-wide stop as a 22-minute one.
     """
     import random
+
     from app.moves_risk import risk_block
 
     rng = random.Random(9)
@@ -282,6 +287,7 @@ def test_atr_fallback_scales_volatility_by_sqrt_of_time():
     the provisional stop by sqrt(60) ≈ 7.7x.
     """
     import random
+
     from app.moves_risk import risk_block
 
     rng = random.Random(3)
@@ -324,6 +330,7 @@ def test_the_initial_lock_survives_the_restore_guard():
     entirely silent: the app boots, serves, and looks merely "wrong".
     """
     import inspect
+
     from app import engine as _eng
     fn = _eng.PredictionEngine._install_cycle_contract
     src = inspect.getsource(fn)
@@ -338,6 +345,7 @@ def test_the_initial_lock_survives_the_restore_guard():
 def test_risk_block_honours_the_two_to_one_contract():
     """A measured block must come out at exactly RR_TARGET, not near it."""
     import random
+
     from app.moves_risk import RR_TARGET, risk_block
 
     rng = random.Random(12)
@@ -370,9 +378,9 @@ def test_edge_model_is_optional_and_never_abstains():
     withheld window, because the standing rule is that every window carries
     a tradeable side.
     """
-    from app import edge_model
-
     import numpy as np
+
+    from app import edge_model
     if not edge_model.available():
         assert edge_model.predict([1.0] * 500, [1.0] * 500, [1.0] * 500,
                                   [1.0] * 500, list(range(500))) is None
@@ -403,6 +411,7 @@ def test_live_and_training_feature_transforms_are_identical():
     looking perfectly healthy.
     """
     import numpy as np
+
     from app import edge_model as live
     from backtest.edge_model import build_features as train_build
 
@@ -435,6 +444,7 @@ def test_the_edge_model_is_reported_but_does_not_decide():
     weight stays inside the fused z (edge_beta in _score_z) — but the
     side chain decides the side, not the raw veto."""
     import inspect
+
     from app import engine as _eng
     src = inspect.getsource(_eng.PredictionEngine._direction_ladder)
     assert "edge_model as _em" in src
@@ -456,8 +466,9 @@ def test_dynamic_level_placement_never_returns_below_1_to_1():
     0.80, ETH tf3 0.545, PAXG tf2 0.543). The user's rule is that 1:1 is the
     floor, so this must hold across the whole input space.
     """
-    from app.risk import dynamic_level_placement
     import itertools
+
+    from app.risk import dynamic_level_placement
 
     for ratio, drhe, ofti, tighten, side in itertools.product(
             (1.0, 1.5, 3.0), (0.0, 0.5, 1.0), (0.0, 0.5, 1.0),
@@ -519,6 +530,7 @@ def test_levels_floor_rr_is_the_last_line_of_defence():
 def test_cycle_contract_floors_only_sub_one_to_one_geometry():
     """The stop stays measured; targets >= 1:1 are not normalized."""
     import inspect
+
     from app import engine as _eng
     src = inspect.getsource(_eng.PredictionEngine._install_cycle_contract)
     assert 'if old_ratio < 1.0:' in src

@@ -2,17 +2,13 @@
 from __future__ import annotations
 
 import math
-import sqlite3
-import time
 
 import numpy as np
-import pytest
 
 from app import (
     agent_committee,
     alpha_lab,
     barriers,
-    bgn,
     cci,
     cognition,
     contracts,

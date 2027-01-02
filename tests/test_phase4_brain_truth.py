@@ -10,8 +10,12 @@ import numpy as np
 import pytest
 from scipy import sparse
 
-from app.flywire import (SYNAPSE_NOT_STORED, UNLABELED, _alpn_reach,
-                         _canonical_class_names)
+from app.flywire import (
+    SYNAPSE_NOT_STORED,
+    UNLABELED,
+    _alpn_reach,
+    _canonical_class_names,
+)
 
 REAL = Path(__file__).resolve().parents[1] / "assets/connectome/flywire_783.npz.gz"
 

@@ -54,7 +54,7 @@ def _gh(path: str) -> tuple[str, str]:
             raw = urllib.request.urlopen(req, timeout=40).read()
             sha = hashlib.sha256(raw).hexdigest()
             return raw.decode("utf-8", "replace"), sha
-        except Exception as e:                      # noqa: BLE001
+        except Exception as e:
             last = e
             if attempt == 1:
                 time.sleep(1.0)

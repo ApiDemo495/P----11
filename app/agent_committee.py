@@ -26,8 +26,9 @@ from __future__ import annotations
 
 import math
 import threading
-from dataclasses import dataclass, field, asdict
-from typing import Any, Callable, Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass, field
+from typing import Any
 
 
 def _clamp(x: float, lo: float, hi: float) -> float:

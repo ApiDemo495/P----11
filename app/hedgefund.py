@@ -7,7 +7,8 @@ tf1=720m(12h), tf2=60m, tf3=130m, tf4=247m, tf5=360m) for the dedicated HEDGE ta
 from __future__ import annotations
 
 import math
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from .models import FormulaContext
 

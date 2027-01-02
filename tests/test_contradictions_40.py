@@ -162,7 +162,7 @@ def test_an_uncertified_40m_lane_says_why_instead_of_inventing_a_rate():
 
 def test_every_graded_cell_gets_an_answer_not_just_an_alarm():
     """No cell may show a cost verdict without the number that would pay."""
-    from app.hold_policy import summary, known_cells
+    from app.hold_policy import known_cells, summary
     checked = 0
     for symbol, tf in known_cells():
         s = summary(symbol, tf)

@@ -15,7 +15,6 @@ asset and side, and is labeled heuristic unless a client order identity is
 available (the prediction-lock system currently supplies none).
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import hashlib
 import hmac
@@ -24,8 +23,11 @@ import os
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+
+from .silence import record as _silence_rec
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 CONFIG_PATH = DATA_DIR / "trading.json"

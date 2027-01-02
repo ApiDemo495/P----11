@@ -10,13 +10,14 @@ Rows settle from the lock's frozen formula values (fv) against the window's
 strict-sign outcome. Persisted to data/forward.json (atomic).
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import json
 import os
 import tempfile
 import threading
 from typing import Any
+
+from .silence import record as _silence_rec
 
 BUCKETS = (-1.0, -0.5, 0.0, 0.5, 1.0)
 MIN_N_USE = 30          # advice: n ≥ 30 per bucket before it speaks exactly

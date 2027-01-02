@@ -15,6 +15,7 @@ report dict; the pytest wrapper in tests/test_formula_selftest.py enforces it.
 """
 from __future__ import annotations
 
+import math
 import random
 
 from ..history import HistoryStore
@@ -95,7 +96,7 @@ def run_selftest() -> dict:
         tape_fail: list[str] = []
         for fid, fn in FORMULA_FUNCTIONS.items():
             v = vals.get(fid, 0.0)
-            if v != v or v in (float("inf"), float("-inf")):
+            if math.isnan(v) or v in (float("inf"), float("-inf")):
                 tape_fail.append(f"F{fid} NaN/inf")
             if fid not in NON_DIRECTIONAL and not (-1.0001 <= v <= 1.0001):
                 tape_fail.append(f"F{fid}={v} outside [-1,1]")

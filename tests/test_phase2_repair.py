@@ -115,8 +115,8 @@ def test_abstain_never_claims_measured_competence_on_zero_sample():
 
 
 def test_working_memory_brain_flag_follows_the_flywire_dict():
-    from tests.test_cognition import _res, _store
     from app.cognition import think
+    from tests.test_cognition import _res, _store
 
     out = think(symbol="BTC", tf="tf1",
                 res=_res(brain={"flywire": {"ready": True, "vote": 0.2}}),
@@ -129,8 +129,8 @@ def test_working_memory_brain_flag_follows_the_flywire_dict():
 
 
 def test_self_check_flips_on_a_thin_sample_competence_claim():
-    from tests.test_cognition import _res, _store
     from app.cognition import self_check, think
+    from tests.test_cognition import _res, _store
 
     out = think(symbol="BTC", tf="tf1",
                 res=_res(confidence=0.5), store=_store())
@@ -146,8 +146,8 @@ def test_self_check_flips_on_a_thin_sample_competence_claim():
 
 
 def test_self_check_counts_warning_steps():
-    from tests.test_cognition import _res, _store
     from app.cognition import think
+    from tests.test_cognition import _res, _store
 
     # below-floor confidence abstains → the check step carries warn
     out = think(symbol="BTC", tf="tf1", res=_res(confidence=0.10),

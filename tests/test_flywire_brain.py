@@ -15,7 +15,7 @@ import pyarrow.parquet as pq
 import pytest
 
 import app.flywire as fw
-from app.flywire import (BUILD_VERSION, FlyWireBrain, build_sync)
+from app.flywire import BUILD_VERSION, FlyWireBrain, build_sync
 
 
 # ---------------------------------------------------------------- fixtures
@@ -238,7 +238,7 @@ def test_rpe_learning_and_rollback(brain):
     snap_E = brain.E
     brain.E = 0.0
     assert brain.rollback() is True
-    assert brain.E == snap_E
+    assert snap_E == brain.E
 
 
 def test_pass_timing_and_threads(brain):

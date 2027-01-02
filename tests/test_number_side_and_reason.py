@@ -19,7 +19,6 @@ describing different objects.
 """
 from __future__ import annotations
 
-
 import pytest
 
 
@@ -92,7 +91,7 @@ def test_the_floor_is_the_honest_explanation_for_a_no_edge_window():
     having no edge this window. The chain must produce the floor value, and
     the card must SAY that is what happened.
     """
-    from app.cci import calibrate_confidence, CONF_MIN
+    from app.cci import calibrate_confidence
 
     # a fused score of exactly zero has no signal at all
     out = calibrate_confidence({"cci_adjusted": 0.0, "drhe": 1.0})
@@ -143,8 +142,8 @@ def test_an_ungradeable_cell_prints_the_reason_it_has_no_rate():
 
 # ──────── 3. the side and the note describe the same trade ───────────
 def test_resolve_reports_the_flipped_side_and_the_engine_adopts_it():
-    from app import verdict as vd
     from app import trend_gate as tg
+    from app import verdict as vd
 
     tg.reset()
     try:
@@ -194,7 +193,7 @@ def test_the_side_is_resolved_before_any_level_is_built():
 # ───── 4. a published pair always points the right way ───────────────
 @pytest.mark.parametrize("side", [1, -1])
 def test_a_published_pair_puts_tp_ahead_of_entry_and_sl_behind(side):
-    from app.moves_risk import risk_block, reanchor
+    from app.moves_risk import reanchor, risk_block
 
     closes = [61600 + i for i in range(200)]
     highs = [61700 + i for i in range(200)]

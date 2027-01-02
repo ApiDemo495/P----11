@@ -20,7 +20,7 @@ from the directive; cells start at those defaults and learn in place
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from .config import SYMBOL_ORDER, TF_ORDER, TIMEFRAMES

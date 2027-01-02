@@ -10,7 +10,6 @@ Combines verified keyless public sources:
   - Optional CoinGlass API key (configured via Settings / `COINGLASS_API_KEY`)
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import json
 import os
@@ -21,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from . import data_lake
+from .silence import record as _silence_rec
 
 ROOT = Path(__file__).resolve().parents[1]
 CFG_PATH = ROOT / "data" / "hedge_sources.json"
@@ -35,7 +35,7 @@ def _load_cfg() -> dict[str, Any]:
             d = json.loads(CFG_PATH.read_text(encoding="utf-8"))
             if isinstance(d, dict):
                 return d
-        except Exception as _sexc:  # noqa: BLE001
+        except Exception as _sexc:
             _silence_rec("hedge_sources:37", _sexc)
     return {}
 
@@ -113,7 +113,7 @@ def fetch_hedge_sources(symbol: str = "BTC", *, force: bool = False) -> dict[str
                 "label": frows[0].get("value_classification") if frows else None,
                 "delta_1d": (cur_fng - prev_fng) if (cur_fng is not None and prev_fng is not None) else None,
             }
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             sources["fear_greed_index"] = {"ok": False, "display_only": True, "vote_weight": 0.0, "error": f"{type(exc).__name__}: {exc}"}
 
         # 2b) Deribit public historical volatility (DVOL endpoint disabled: error 13025)
@@ -131,7 +131,7 @@ def fetch_hedge_sources(symbol: str = "BTC", *, force: bool = False) -> dict[str
                     "hv_24h_delta": round(latest_hv - prev_hv, 2) if (latest_hv is not None and prev_hv is not None) else None,
                     "note": "DVOL unavailable (Deribit code 13025); using public/get_historical_volatility",
                 }
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 sources["deribit_hv"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
         # 3) Bybit v5 linear perp ticker (funding, OI, mark/index basis)
@@ -150,7 +150,7 @@ def fetch_hedge_sources(symbol: str = "BTC", *, force: bool = False) -> dict[str
                     "oi_usd": float(row["openInterestValue"]) if row.get("openInterestValue") not in (None, "") else None,
                     "basis_bp": basis_bp,
                 }
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 sources["bybit_perp"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
         # 4) OKX v5 SWAP open interest
@@ -165,7 +165,7 @@ def fetch_hedge_sources(symbol: str = "BTC", *, force: bool = False) -> dict[str
                     "oi_ccy": float(row["oiCcy"]) if row.get("oiCcy") not in (None, "") else None,
                     "oi_usd": float(row["oiUsd"]) if row.get("oiUsd") not in (None, "") else None,
                 }
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 sources["okx_perp"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
         # 5) DefiLlama stablecoins supply (macro crypto dry powder)
@@ -183,7 +183,7 @@ def fetch_hedge_sources(symbol: str = "BTC", *, force: bool = False) -> dict[str
                 "total_supply_usd_b": round(total_b, 2),
                 "assets_counted": len(pegged),
             }
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             sources["defillama_stablecoins"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
         # 6) Optional CoinGlass API key (never fails when absent)

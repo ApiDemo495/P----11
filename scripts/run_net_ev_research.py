@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import sqlite3
 import sys
 import time
@@ -23,7 +22,7 @@ import numpy as np
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-from app import data_lake as dl  # noqa: E402
+from app import data_lake as dl
 
 OUT_DIR = REPO / "backtest" / "out" / "hydrated"
 OUT_DIR.mkdir(parents=True, exist_ok=True)

@@ -759,7 +759,7 @@ def rqa_multiplier(P: list[float]) -> dict:
         return {"mult": 1.0, "why": "thin"}
     det = _det_on(P)
     null = _get_det_null()
-    excess = (det - null) / (1.0 - null) if 1.0 > null else 0.0
+    excess = (det - null) / (1.0 - null) if null < 1.0 else 0.0
     excess = max(0.0, min(1.0, excess))
     mult = 1.0 + 0.15 * excess
     return {"mult": round(mult, 3), "determinism": round(det, 3),

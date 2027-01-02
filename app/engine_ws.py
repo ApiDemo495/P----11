@@ -414,7 +414,7 @@ class BarSink:
             n = data_lake.write_bar_batch(self._conn, batch)
             self.written += n
             return n
-        except Exception as exc:               # noqa: BLE001 — fail-open
+        except Exception as exc:
             self.dropped += len(batch)
             self.last_error = f"{type(exc).__name__}: {str(exc)[:80]}"
             log.warning("lake bar sink batch dropped: %s", self.last_error)
@@ -436,7 +436,7 @@ class BarSink:
                         bucket_ms=bucket, n_trades=int(tot["n"]),
                         sum_size=float(tot["sum"]),
                         max_size=float(tot["max"]))
-        except Exception as exc:               # noqa: BLE001 — fail-open
+        except Exception as exc:
             self.last_error = f"buckets {type(exc).__name__}"
 
     def stats(self) -> dict:

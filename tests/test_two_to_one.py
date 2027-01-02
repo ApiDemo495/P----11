@@ -2,8 +2,8 @@
 1:1 minimum: sub-floor targets move to 1:1 and compliant geometry survives.
 The provisional ATR path uses the default 2:1. Analysis must use locked
 cycle levels, never a confidence-projected TP = entry."""
-from app.moves_risk import risk_block
 from app.levels import freeze, valid
+from app.moves_risk import risk_block
 
 
 def _tape(n=400, vol=0.001):

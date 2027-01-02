@@ -105,6 +105,7 @@ def test_evaluate_asset_horizon_smoke_and_dsr_bounds() -> None:
 
 def test_api_quant_status_endpoint() -> None:
     from fastapi.testclient import TestClient
+
     from app.main import app
 
     client = TestClient(app)

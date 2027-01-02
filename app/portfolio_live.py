@@ -33,13 +33,14 @@ The engine is pure-Python and synchronous; the async loop in
 ``app/engine.py`` drives it.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import json
 import math
 import os
 import time
 from dataclasses import dataclass, field
+
+from .silence import record as _silence_rec
 
 REGISTRY_PATH = os.path.join(os.path.dirname(__file__), "sleeve_registry.json")
 LEDGER_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "paper_ledger.json")
@@ -248,7 +249,7 @@ def vol_target_scale(realised_vol: float, target_vol: float = 0.01,
     sleeve's own bar grid. Clipped so a quiet patch cannot lever the book
     20x and a violent one cannot zero it.
     """
-    if not (realised_vol == realised_vol) or realised_vol <= 0:
+    if math.isnan(realised_vol) or realised_vol <= 0:
         return 1.0
     return min(hi, max(lo, target_vol / realised_vol))
 
@@ -474,9 +475,7 @@ class LivePortfolio:
         # Part 6: frozen target for the break-even ratchet. An explicit
         # target_price (dynamic rung) wins; otherwise the canonical 2:1
         # on this position's own stop distance is the progress yardstick.
-        if target_price is None:
-            target_price = fill + direction * 2.0 * abs(fill - stop)
-        elif (float(target_price) - fill) * direction <= 0:
+        if target_price is None or (float(target_price) - fill) * direction <= 0:
             target_price = fill + direction * 2.0 * abs(fill - stop)
         self.positions[sleeve_id] = Position(
             sleeve_id=sleeve_id, asset=sleeve.asset, direction=direction,
@@ -535,7 +534,7 @@ class LivePortfolio:
                     if _rat.get("ratchet") and _rat.get("stop") is not None:
                         pos.stop = float(_rat["stop"])
                         pos.be_ratcheted = True
-                except Exception as _sexc:  # noqa: BLE001 — ratchet optional
+                except Exception as _sexc:
                     _silence_rec("portfolio_live:537", _sexc)
             hit_stop = (pos.direction > 0 and px["l"] <= pos.stop) or \
                        (pos.direction < 0 and px["h"] >= pos.stop)
@@ -784,14 +783,14 @@ class LivePortfolio:
             },
         }
 
-    def _unrealised_bps(self, pos: "Position") -> float:
+    def _unrealised_bps(self, pos: Position) -> float:
         """Open P&L in bps of the position, marked at the last real price."""
         px = self._last_px.get(pos.asset)
         if not px or pos.entry_price <= 0:
             return 0.0
         return pos.direction * (px / pos.entry_price - 1.0) * 1e4
 
-    def _position_row(self, pos: "Position") -> dict:
+    def _position_row(self, pos: Position) -> dict:
         """One snapshot row for an open position (JSON-safe, UI-ready)."""
         held = max(0, self._bar_now.get(pos.asset, pos.entry_bar) - pos.entry_bar)
         return {

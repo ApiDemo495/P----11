@@ -33,7 +33,6 @@ F30 validates the CCI after it exists; F21 is this aggregator.
     issued only when Confidence_final > 0.35
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import json
 import math
@@ -48,16 +47,17 @@ from .config import (
     EMOTION_COMPONENT_ID,
     ETA_MICRO,
     HEDGE_COMPONENT_ID,
-    TRACER_COMPONENT_ID,
     HEDGE_INITIAL_WEIGHT,
     NEWS_COMPONENT_ID,
     PHYSICS_COMPONENT_ID,
     STATE_FILE,
     TF_ORDER,
+    TRACER_COMPONENT_ID,
     WEIGHT_IDS,
     WEIGHT_MAX,
     WEIGHT_MIN,
 )
+from .silence import record as _silence_rec
 
 
 def uniform_prior() -> dict[int, float]:

@@ -343,8 +343,15 @@ def micro_features(candles: dict, index: int | None = None) -> dict:
     every asset on every window. One absent optional field turned three
     panels off.
     """
-    from .micro_alpha import (MICRO_NAMES, amihud, hawkes_branching,
-                              kyle_lambda, ofi, size_skew, vpin)
+    from .micro_alpha import (
+        MICRO_NAMES,
+        amihud,
+        hawkes_branching,
+        kyle_lambda,
+        ofi,
+        size_skew,
+        vpin,
+    )
 
     def arr(name: str):
         v = (candles or {}).get(name)
@@ -382,7 +389,7 @@ def micro_features(candles: dict, index: int | None = None) -> dict:
     if fields["v"] is not None and fields["quote_v"] is None:
         px = fields["c"] if fields["c"].size == fields["v"].size else None
         if px is not None:
-            setattr(bars, "quote_v", px * fields["v"])
+            bars.quote_v = px * fields["v"]
 
     def try_one(name: str, fn):
         try:

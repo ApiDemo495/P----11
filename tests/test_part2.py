@@ -6,16 +6,17 @@ import asyncio
 import math
 
 import pytest
+from test_formulas import flat, make_ctx, trend_down, trend_up
 
+from app.brain import BrainSystem, Connectome
+from app.cci import CCIEngine, finalize_confidence
 from app.config import (
     BRAIN_TOTAL_UNITS,
     CONFIDENCE_FLOOR,
     POP_SIZES,
     WEIGHT_IDS,
 )
-from app.brain import BrainSystem, Connectome
-from app.cci import CCIEngine, finalize_confidence
-from app.emotion import EMO_IDS, EmotionSystem, W_CLAMP_HI, W_CLAMP_LO
+from app.emotion import EMO_IDS, W_CLAMP_HI, W_CLAMP_LO, EmotionSystem
 from app.formulas import DIRECTIONAL_FORMULAS, FORMULA_FUNCTIONS
 from app.formulas.f22_f31 import (
     analyze_vol_clusters,
@@ -32,8 +33,6 @@ from app.formulas.f22_f31 import (
 )
 from app.history import HistoryStore
 from app.risk import arc_ratio, dynamic_level_placement
-
-from test_formulas import flat, make_ctx, trend_down, trend_up
 
 
 def _run_sync(coro):
@@ -237,7 +236,7 @@ def test_connectome_layout_matches_spec():
     # 5,000 individual + 2,700 cluster layout
     assert len(conn.pop["CLU"]) == 2700
     # reduced-compute unit budget
-    assert 5000 + 2700 == BRAIN_TOTAL_UNITS
+    assert BRAIN_TOTAL_UNITS == 5000 + 2700
     assert conn.edge_count > 10000
 
 
@@ -419,7 +418,7 @@ def test_cerc_weight_reward_rule():
     sysD.reward_update("BTC", "tf1", emos, {eid: 1 for eid in EMO_IDS}, 0.0, +1.0)
     w1 = sysD._weights("BTC", "tf1")
     assert max(w1) - min(w1) < 1e-12
-    assert W_CLAMP_LO - 1e-12 <= min(w1) and max(w1) <= W_CLAMP_HI + 1e-12
+    assert min(w1) >= W_CLAMP_LO - 1e-12 and max(w1) <= W_CLAMP_HI + 1e-12
 
 
 # ------------------------------------------------------- confidence pipeline
@@ -466,7 +465,7 @@ def test_cci_weighted_component_count_matches_registry():
     # a literal 36 here would silently fail to notice a missing formula
     assert len(w) == N_WEIGHT_COMPONENTS
     assert sum(w.values()) == pytest.approx(1.0, abs=1e-9)
-    assert all(W_CLAMP_LO <= v for v in w.values())
+    assert all(v >= W_CLAMP_LO for v in w.values())
     # Section 8: hedge/dark-pool combined starts at exactly 0.08
     assert w[HEDGE_COMPONENT_ID] == pytest.approx(HEDGE_INITIAL_WEIGHT)
     others = [v for f, v in w.items() if f != HEDGE_COMPONENT_ID]
@@ -503,7 +502,7 @@ def test_brain4_secondary_weight_adjustment():
 
 # ------------------------------------------------------- engine integration
 def test_engine_pipeline_carries_part2_state():
-    from test_engine import make_engine, run, _boot
+    from test_engine import _boot, make_engine, run
 
     engine, feed, emitted = make_engine()
     run(_boot(engine))

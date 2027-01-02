@@ -17,16 +17,29 @@ import math
 import random
 
 import pytest
-
-from app.emotion import (complacency_drift, discipline_overlay, fomo_pressure,
-                         panic_urgency, revenge_bias)
-from app.formulas.f36_f44 import (f36_tvf, f37_rpg, f38_vrp, f39_ctx, f40_vlq,
-                                  f41_fnd, f42_mdc, f43_crc, f44_hdg)
-from app.hold_policy import (MIN_REWARD_RISK, MIN_TP_OVER_RT,
-                             barrier_payability)
-from app.history import HistoryStore
-from app.models import FormulaContext
 from app.physics import p26_barrier_friction, p27_travel_time
+
+from app.emotion import (
+    complacency_drift,
+    discipline_overlay,
+    fomo_pressure,
+    panic_urgency,
+    revenge_bias,
+)
+from app.formulas.f36_f44 import (
+    f36_tvf,
+    f37_rpg,
+    f38_vrp,
+    f39_ctx,
+    f40_vlq,
+    f41_fnd,
+    f42_mdc,
+    f43_crc,
+    f44_hdg,
+)
+from app.history import HistoryStore
+from app.hold_policy import MIN_REWARD_RISK, MIN_TP_OVER_RT, barrier_payability
+from app.models import FormulaContext
 
 FNS = [("TVF", f36_tvf), ("RPG", f37_rpg), ("VRP", f38_vrp),
        ("CTX", f39_ctx), ("VLQ", f40_vlq), ("FND", f41_fnd),

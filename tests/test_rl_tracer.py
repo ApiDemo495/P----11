@@ -131,7 +131,7 @@ def test_target_tracker_never_fakes_90():
 
 
 def test_hedge_flow_tracer_sign_and_thin_tape():
-    from app.tracer import hedge_flow_tracer, MIN_BARS
+    from app.tracer import MIN_BARS, hedge_flow_tracer
     from tests.test_engine import make_engine
     eng, feed, _e = make_engine()
     # thin tape -> honest zero with a reason
@@ -158,11 +158,15 @@ def test_hedge_flow_tracer_sign_and_thin_tape():
 
 
 def test_tracer_enters_the_weighted_36():
-    from app.config import (WEIGHT_IDS, TRACER_COMPONENT_ID,
-                            N_WEIGHT_COMPONENTS, SUBSYSTEM_SHARES_INIT)
+    from app.config import (
+        N_WEIGHT_COMPONENTS,
+        SUBSYSTEM_SHARES_INIT,
+        TRACER_COMPONENT_ID,
+        WEIGHT_IDS,
+    )
     from app.formulas import FORMULA_FUNCTIONS
     assert TRACER_COMPONENT_ID in WEIGHT_IDS
-    assert N_WEIGHT_COMPONENTS == len(WEIGHT_IDS)
+    assert len(WEIGHT_IDS) == N_WEIGHT_COMPONENTS
     assert SUBSYSTEM_SHARES_INIT["tracer"] == pytest.approx(0.0)
     assert sum(SUBSYSTEM_SHARES_INIT.values()) == pytest.approx(1.0)
     # tracer is a SUBSYSTEM component — not a formula (registry stays 31)
@@ -170,7 +174,7 @@ def test_tracer_enters_the_weighted_36():
 
 
 def test_engine_rl_wiring_and_contracts():
-    from tests.test_engine import make_engine, run, _boot
+    from tests.test_engine import _boot, make_engine, run
     eng, _f, _e = make_engine()
     # the global RL file is shared across tests in this process — pin the
     # bucket so the contract is deterministic (fresh default =0.35)

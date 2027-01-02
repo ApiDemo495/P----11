@@ -28,7 +28,6 @@ and forward tables are written once, the meta combiner fits once, and the
 whole pass runs in a background thread (never on the event loop).
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import json
 import logging
@@ -43,6 +42,7 @@ from .config import SYMBOL_ORDER, TF_ORDER, TIMEFRAMES
 from .formulas import FORMULA_FUNCTIONS, compute_all
 from .history import HistoryStore
 from .models import FormulaContext
+from .silence import record as _silence_rec
 
 log = logging.getLogger("warmup")
 
@@ -900,7 +900,7 @@ def warm_history(engine, *, hours: int = 2160,
                     _on = True
                     try:
                         _on = bool(engine._tier_ctx(_s, _tf)[0])
-                    except Exception:  # noqa: BLE001 - default to ON store
+                    except Exception:
                         _on = True
                     _mos(symbol=_s, tf=_tf, won=bool(_won),
                          p_hat=float(_conf or 0.0),

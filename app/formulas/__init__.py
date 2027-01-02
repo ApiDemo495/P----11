@@ -10,7 +10,8 @@
   F21 (CCI)              : the aggregator itself (app.cci)
 """
 from __future__ import annotations
-from ..silence import record as _silence_rec
+
+import math
 
 from ..config import (
     HIST_CWP,
@@ -24,6 +25,7 @@ from ..config import (
     HIST_TAU,
 )
 from ..models import FormulaContext
+from ..silence import record as _silence_rec
 from .f01_rpic import f01_rpic
 from .f02_cdif import f02_cdif
 from .f03_pem import f03_pem
@@ -172,7 +174,7 @@ def compute_all(ctx: FormulaContext, record: bool = False,
                 anomalies.append((fid, "exception",
                                   _tb.format_exc()[-800:] or repr(e)))
             val = 0.0
-        if val != val or val in (float("inf"), float("-inf")):   # NaN/inf
+        if math.isnan(val) or val in (float("inf"), float("-inf")):   # NaN/inf
             if anomalies is not None:
                 anomalies.append((fid, "nan", None))
             val = 0.0
@@ -188,7 +190,7 @@ def compute_all(ctx: FormulaContext, record: bool = False,
                     val = clre_anomaly(ctx)
                 except Exception:
                     val = None
-            if val is not None and val == val:
+            if val is not None and not math.isnan(val):
                 hist.ring(hist.tf_key(ctx.symbol, ctx.tf, ring_name), maxlen).append(val)
         # RPIC outputs feed Bgn coherence (last 50 GRC cycles per timeframe)
         hist.ring(hist.tf_key(ctx.symbol, ctx.tf, "rpic"), HIST_GAMMA_MAX).append(out[1])

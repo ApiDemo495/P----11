@@ -106,8 +106,9 @@ def test_full_sample_runs_to_tape_end(book):
 # ── endpoint honesty ────────────────────────────────────────────────────
 
 def test_profit_book_endpoint_serves_artifact():
-    from app.main import profit_book
     import conftest
+
+    from app.main import profit_book
     d = conftest.run_sync(profit_book())
     if not os.path.exists(ART):
         assert d["ok"] is False and "no profit_book run artifact" in d["reason"]
@@ -120,7 +121,7 @@ def test_profit_book_endpoint_serves_artifact():
 
 
 def test_profit_book_endpoint_empty_state_is_honest(tmp_path, monkeypatch):
-    from app.main import profit_book          # import BEFORE chdir
+    from app.main import profit_book  # import BEFORE chdir
     monkeypatch.chdir(tmp_path)               # no backtest/ here
     import conftest
     d = conftest.run_sync(profit_book())
@@ -183,8 +184,9 @@ def test_universe_grid_reaches_max_end_and_paxg_delists():
 # ── live "hold now" signal (wired into /api/profit-book) ───────────────
 
 def test_live_position_signal_from_endpoint():
-    from app.main import profit_book
     import conftest
+
+    from app.main import profit_book
     if not os.path.exists(ART):
         pytest.skip("profit_book.json not generated in this checkout")
     missing = _missing_daily_tapes()

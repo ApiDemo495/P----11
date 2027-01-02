@@ -411,7 +411,7 @@ def trap_armed(*, hurst: Any = None, tape: dict | None = None) -> bool:
     trend = regime in ("trend_up", "trend_down")
     try:
         er = float(tr.get("er"))
-        if er != er:            # NaN → no efficiency evidence
+        if math.isnan(er):            # NaN → no efficiency evidence
             er = None
     except (TypeError, ValueError):
         er = None
@@ -419,7 +419,7 @@ def trap_armed(*, hurst: Any = None, tape: dict | None = None) -> bool:
                  and er <= TRAP_ER_EXHAUST)
     try:
         h = float(hurst)
-        if h != h:
+        if math.isnan(h):
             h = None
     except (TypeError, ValueError):
         h = None
@@ -664,7 +664,7 @@ def resolve(e: dict) -> tuple[int, str, list]:
             _vp = float(e.get("vpin"))
         except (TypeError, ValueError):
             _vp = float("nan")
-        if (_vp == _vp and _vp >= TRAP_VPIN_THR
+        if (not math.isnan(_vp) and _vp >= TRAP_VPIN_THR
                 and source != "tape-coherence"):
             _chase = int(e.get("last_side") or 0)
             if _chase in (1, -1):

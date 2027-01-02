@@ -25,8 +25,7 @@ def test_the_shipped_cost_stack_is_the_executed_venue():
     bills the SAME stack, and that stack is real" — is preserved; the
     stale spot literal is what changed.
     """
-    from backtest.data import (FRICTION_BPS, ROUND_TRIP_BPS,
-                               SLIPPAGE_BPS, VENUE_RT_BPS)
+    from backtest.data import FRICTION_BPS, ROUND_TRIP_BPS, SLIPPAGE_BPS, VENUE_RT_BPS
     fee = VENUE_RT_BPS["binance_fut"]
     assert fee == 10.0
     for sym, rt in ROUND_TRIP_BPS.items():
@@ -46,7 +45,7 @@ def test_the_shipped_cost_stack_is_the_executed_venue():
 
 
 def test_era_grid_is_guarded_and_rows_reach_deep_stops():
-    from backtest.hold import K_ROW, M_ROW, K_ERA, M_ERA
+    from backtest.hold import K_ERA, K_ROW, M_ERA, M_ROW
     # §18.2: no unbounded rides in selection; rows may use deep stops
     # so the REAL win rate P(gross > RT) is reachable (probe5)
     assert 999.0 not in M_ERA
@@ -161,8 +160,12 @@ def test_window_locks_are_losses_at_their_configured_deadline(tmp_path):
 
 # ───────────────────── 3) confidence + gates ────────────────────────
 def test_issue_bar_raises_every_asset_floor():
-    from app.config import (CONFIDENCE_FLOOR, ISSUE_BAR, ASSET_PROFILES,
-                            asset_issue_floor)
+    from app.config import (
+        ASSET_PROFILES,
+        CONFIDENCE_FLOOR,
+        ISSUE_BAR,
+        asset_issue_floor,
+    )
     assert CONFIDENCE_FLOOR == 0.35 and ISSUE_BAR == 1.10
     floors = {sym: asset_issue_floor(sym) for sym in ASSET_PROFILES}
     # No unmeasured profile priors may raise or lower an asset's gate.
@@ -170,9 +173,9 @@ def test_issue_bar_raises_every_asset_floor():
 
 
 def test_horizon_gate_charges_the_real_round_trip():
-    from app.horizon import classify, asset_rt, DEFAULT_FRICTION_BPS
+    from app.horizon import DEFAULT_FRICTION_BPS, asset_rt, classify
     from backtest.data import ROUND_TRIP_BPS
-    assert DEFAULT_FRICTION_BPS == pytest.approx(ROUND_TRIP_BPS["BTC"])
+    assert pytest.approx(ROUND_TRIP_BPS["BTC"]) == DEFAULT_FRICTION_BPS
     # σ must clear 3× the REAL round trip to be tradable
     btc_rt = asset_rt("BTC")
     assert classify(3 * btc_rt, btc_rt)["state"] == "tradable"

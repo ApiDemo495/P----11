@@ -64,8 +64,8 @@ def test_round_trip_equals_fee_plus_measured_slippage():
 
 def test_the_three_cost_models_agree():
     """horizon / hold_policy / data must never drift apart again."""
-    from app.horizon import asset_rt
     from app.hold_policy import friction_bps, round_trip_bps
+    from app.horizon import asset_rt
     from backtest.data import ROUND_TRIP_BPS
     for sym in ("BTC", "ETH", "BNB", "SOL"):
         assert asset_rt(sym) == pytest.approx(ROUND_TRIP_BPS[sym])
@@ -76,7 +76,7 @@ def test_the_three_cost_models_agree():
 def test_cost_gate_reads_the_same_venue():
     import app.cost_gate as cg
     from backtest.data import ROUND_TRIP_BPS
-    assert cg.DEFAULT_FEE_BP == pytest.approx(ROUND_TRIP_BPS["BTC"])
+    assert pytest.approx(ROUND_TRIP_BPS["BTC"]) == cg.DEFAULT_FEE_BP
     for name, sleeve in cg.SLEEVES.items():
         g = cg.sleeve_gate(name)
         sym = sleeve["asset"]
@@ -151,6 +151,7 @@ def test_tf1_flips_to_tradable_under_the_real_venue():
 def test_cost_model_endpoint_serves_one_truth():
     import asyncio
     import json
+
     import app.main as m
     r = asyncio.run(m.cost_model())
     d = json.loads(r.body)

@@ -236,7 +236,7 @@ def risk_block(entry: float, direction: int, minutes: int, edge: float,
                         f" (local σ {1e4 * _s_loc:.1f} vs tape "
                         f"{1e4 * _s_base:.1f} bps/bar — noise room, "
                         f"never tighter than measured)")
-    except Exception:  # noqa: BLE001 — stop room is a best-effort guard
+    except Exception:
         _micro_mult = 1.0
     return {"entry": round(entry, 6), "direction": s, "minutes": int(minutes),
             "tp": round(tp, 6), "sl": round(sl, 6),

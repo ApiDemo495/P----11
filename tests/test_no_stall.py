@@ -21,7 +21,6 @@ import threading
 import time
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -295,6 +294,7 @@ def test_run_pass_executes_off_loop_on_its_own_pool():
     """run_pass is the one gateway for heavy passes — it must actually run."""
     import asyncio
     import threading
+
     from app.engine import run_pass
 
     async def main():

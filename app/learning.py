@@ -13,7 +13,6 @@ Everything is persisted to LEARN_STATE_FILE so learning resumes exactly
 where it left off between sessions.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import json
 import math
@@ -52,6 +51,7 @@ from .config import (
     WEIGHT_MAX,
     WEIGHT_MIN,
 )
+from .silence import record as _silence_rec
 
 _EPOCH = deque
 
@@ -977,7 +977,7 @@ def _nn_version(pretrained: bool) -> str:
     try:
         from . import edge_model as _em
         ver = getattr(_em, "NET_VERSION", "edgenet")
-    except Exception:  # noqa: BLE001
+    except Exception:
         ver = "edgenet"
     return f"{ver}{'+pretrained' if pretrained else '+online-only'}"
 

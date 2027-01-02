@@ -27,13 +27,14 @@ Thing 2: B1 Market Pattern Analyzer, B2 User Experience Predictor,
 B3 Market State Observer, B4 Auto-Learning Controller.
 """
 from __future__ import annotations
-from .silence import record as _silence_rec
 
 import logging
 import math
 import os
 import random
 import time
+
+from .silence import record as _silence_rec
 
 log = logging.getLogger("brain")
 
@@ -413,8 +414,8 @@ class BrainSystem:
     def _evaluate_real(self, real, symbol: str, tf: str,
                        thing2: dict, advance: bool,
                        raws: dict | None) -> dict:
-        from .config import BRAIN_MARKET_STATES
         from . import loadgov as _gov
+        from .config import BRAIN_MARKET_STATES
         results = []
         for b in self.instances:
             _gov.cooperate()   # one instance = a long quantum for the loop
@@ -1491,7 +1492,7 @@ class TradeMutator:
             inst = getattr(_fw, "_GLOBAL", None)
             if inst is not None:
                 inst.drg = float(self.bias)
-        except Exception as _sexc:  # noqa: BLE001
+        except Exception as _sexc:
             _silence_rec("brain:1493", _sexc)
 
     def status(self) -> dict:
@@ -1566,7 +1567,7 @@ def mutate_on_settle(*, symbol: str, tf: str, won: bool,
                       p_hat=p_hat, confidence=confidence)
     try:
         m.maybe_rollback()
-    except Exception as _sexc:  # noqa: BLE001
+    except Exception as _sexc:
         _silence_rec("brain:1568", _sexc)
     return out
 
@@ -1720,11 +1721,11 @@ class ConnectomeStore:
         try:
             disk = (self._free_disk() if self._free_disk else
                     __import__("shutil").disk_usage(self.dest.parent).free)
-        except Exception:  # noqa: BLE001
+        except Exception:
             disk = self.min_free_disk_bytes      # unknown → assume room
         try:
             ram = (self._free_ram() if self._free_ram else _free_ram_bytes())
-        except Exception:  # noqa: BLE001
+        except Exception:
             ram = self.min_free_ram_bytes
         if disk < self.min_free_disk_bytes:
             return (f"hard guard: free disk {disk // (1 << 20)} MB < "
@@ -1755,7 +1756,7 @@ class ConnectomeStore:
         import json
         try:
             return json.loads(self._meta_path.read_text())
-        except Exception:  # noqa: BLE001
+        except Exception:
             return {}
 
     def _write_meta(self, *, etag: str, last_modified: str,
@@ -1831,7 +1832,7 @@ class ConnectomeStore:
                 if local_ok:
                     local_ok = (self._sha256_of(self.dest)
                                 == meta.get("sha256"))
-            except Exception:  # noqa: BLE001
+            except Exception:
                 local_ok = False
         if local_ok:
             self._enter("ready", 100.0, "cached artefact verified")
@@ -1860,12 +1861,12 @@ class ConnectomeStore:
                 self._verify()
                 verified = True
                 break
-            except _CorruptError as exc:      # noqa: PERF203
+            except _CorruptError as exc:
                 self._purge()                 # never resume over bad bytes
                 last_exc = str(exc)
                 if backoff > 0 and i + 1 < len(attempts_list):
                     self._sleep(backoff)      # retries/backoff
-            except Exception as exc:          # noqa: BLE001
+            except Exception as exc:
                 last_exc = f"{type(exc).__name__}: {exc}"
                 if backoff > 0 and i + 1 < len(attempts_list):
                     self._sleep(backoff)      # retries/backoff (.part kept)
@@ -1883,7 +1884,7 @@ class ConnectomeStore:
         if self.is_zip:
             try:
                 self._unzip_atomic()
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 self._purge()
                 self._state = "error"
                 self._error = f"corrupted archive: unzip failed — {exc}"
@@ -1968,7 +1969,7 @@ def _free_ram_bytes() -> int:
             for line in fh:
                 if line.startswith("MemAvailable:"):
                     return int(line.split()[1]) * 1024
-    except Exception as _sexc:  # noqa: BLE001
+    except Exception as _sexc:
         _silence_rec("brain:1970", _sexc)
     return 1 << 62
 

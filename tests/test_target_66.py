@@ -6,19 +6,17 @@ Binance mirror, so it is not part of the unit suite.
 """
 from __future__ import annotations
 
-
 import pytest
 
-from backtest.target_66 import (p_hit_first, required_drift, up_probability,
-                               SIGNALS)
+from backtest.target_66 import SIGNALS, p_hit_first, required_drift, up_probability
 
 
 def test_two_to_one_geometric_win_rate_is_one_third():
-    assert 1 / (1 + 2.0) == pytest.approx(1 / 3)
+    assert pytest.approx(1 / 3) == 1 / (1 + 2.0)
 
 
 def test_66_at_two_to_one_is_double_the_geometric_rate():
-    assert 0.66 / (1 / 3) == pytest.approx(1.98, abs=0.01)
+    assert pytest.approx(1.98, abs=0.01) == 0.66 / (1 / 3)
 
 
 def test_66_at_two_to_one_needs_near_unit_drift():
