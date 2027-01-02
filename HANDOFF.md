@@ -3,7 +3,21 @@
 - **Branch:** `arena/cd3d9df2-p-11` (NO PR, NO force-push)
 - **Archive safety refs (on `origin`):** branch `archive/legacy-monolith-2026-12-29`, tag `backup/pre-purge-2026-12-29`, tag `backup/pre-cleanup-2027-01-01`
 
-## Step 13 Complete (Ablation · Stress Suite · External Gold · Shadow Scorecard · Boot Guard)
+## Step 14 Critical Honesty Audit (24-Phase Retraction · ALTS5 Real Basis · ETAL 12h · Shadow CLI)
+- **RETRACTED single-phase `HEDGE_MOE+CONF` headline (`phase=0` IS `+54.4%` / OOS `+35.4%`, `\$10→\$20.91`):**
+  - When `scripts/ingest_alts5_spot_6y.py` fetched `51,826` real 6Y spot `1h` bars/coin (`XRP, ADA, DOGE, AVAX, LINK`) into `research_basket.db`, aligning `51,706` bars shifted `% 24` phase and exposed massive clock-hour sensitivity!
+  - **Full 24-Phase Robustness Audit (`scripts/audit_24phase_robustness_14.py`, offsets `0..23` UTC):**
+    - **`CORE4_HM+CONF_MKR4`**: IS med **`-19.4%`** `[-42.7..+59.2]` | OOS med **`+6.2%`** `[-10.4..+35.4]`, PF med **`1.23`**, `n` med `173`, `\$10` med **`\$8.69`**, pos BOTH: **`5/24 (21%)`** *(still dominates `EQWT` `-32.9%/+1.6%, PF 1.01, \$6.83, 2/24`, AND `phase=0` was the single luckiest outlier!)*.
+    - **`CORE4_HM+CONF_TKR10`**: IS med `-23.6%` | OOS med `+3.5%`, PF med `1.15`, `\$10` med `\$8.03`, pos BOTH: `2/24 (8%)`.
+    - **`ALTS5_REALBASIS_HM+CONF_MKR4`**: IS med `-1.7%` | OOS med `+0.3%`, PF med `0.98`, `n` med `16`, pos BOTH: `4/24 (17%)` (`EQWT`: **`0/24`**!).
+  - **Status updated to `EXPERIMENTAL (PAPER-ONLY · PHASE-SENSITIVE)`** in `app/frontier_live.py` and `static/nexus_ui.js` (`?v=r91`). Step 13 FlyWire ablation (`phase=0`) carries the same single-phase caveat until a 24-phase ablation is run!
+- **`ETAL` `6h/12h` Deep Research (`scripts/research_step14_etal_6h_12h_deep.py`, 6Y `PAXG` + 2Y real 1h `GC=F/SI=F/DXY/GLD`):**
+  - **`ETAL_INTRA_TSMOM_VOL_SQZ` (`12h`, wired into `app/etal_mode.py` `e_i2`)**: **first 6Y gold `12h` strategy positive in BOTH IS (`+1.4 bp`) and Blind OOS (`n=183, +2.8 bp, PF 1.12`) at Maker `10 bp` RT** (`+5.0 bp, PF 1.23` BNB Mkr `7.5 bp`; **`+8.9 bp, PF 1.44` ECN `5 bp`**; Tkr `22 bp` still `-8.1 bp`).
+  - **`GLD_1H_VOL_SPIKE_MOM` (`12h`, 2Y real 1h `GLD`, `5,086` bars)**: IS `+1.6 bp (n=53)` | OOS **`+13.4 bp (n=32, PF 1.42)`** at Mkr `10 bp` (`+16.6 bp, PF 1.56` ECN `5 bp`; Tkr `22 bp` `-0.4 bp`).
+  - **`DXY_1H_DROP_GOLD_UP` (`6h` / `12h`, 2Y real 1h `DX-Y.NYB`)**: OOS **`+20.1 bp (PF 1.96)`** / `+11.3 bp (PF 1.42)` Mkr `10 bp`, IS negative `-8.2/-8.4 bp` (EXPERIMENTAL).
+- **Standalone Shadow Logger CLI (`scripts/log_frontier_shadow.py`):** logs deduped hourly `BTC/ETH/SOL/BNB` `HEDGE_MOE+CONF` readings to `data/frontier_shadow_log.jsonl` without browser tab open and prints resolved `+24h` scorecard.
+
+## Step 13 Complete (Ablation · Stress Suite · External Gold · Shadow Scorecard · Boot Guard — NOTE: `phase=0` caveat above!)
 - **Matched 6Y `1.0x` MTM Real FlyWire v783 Ablation (`scripts/ablate_flywire_vs_hedgemoe_6y.py`, `8,628` real `138,639`-neuron push-pull votes, `1.94s` load, `9.1 ms/vote`):**
   - Raw `24h` IC (`n=2,156`/coin): `BTC` FW **`+0.0499`** vs EQWT `+0.0491` · `ETH` `+0.0187` vs `+0.0384` · `SOL` **`+0.0135`** vs `+0.0042` · `BNB` **`+0.0045`** vs `-0.0083`.
   - **`HEDGE_MOE+CONF_MKR4`**: IS `+54.4%` (`Sh +0.78`) | **OOS `n=303, WR 49.8%, PF 1.50, +35.4%, MDD -7.3%, Sh +1.74`, `\$10 → \$20.91`** *(risk-adjusted & Taker winner: TKR12 `+27.4%, PF 1.38, Sh +1.41`, `\$10 → \$18.13`)*.

@@ -239,7 +239,7 @@ def frontier_live_state(symbol: str = "BTC") -> dict[str, Any]:
     moe_w = {exp_names[i]: round(float(moe.weights()[i]), 4) for i in range(5)}
     hedge_moe_block: dict[str, Any] = {
         "strategy": "HEDGE_MOE+CONF_H24_SL2.5",
-        "status": "PROMOTED (SHADOW + RESEARCH)",
+        "status": "EXPERIMENTAL (PAPER-ONLY · PHASE-SENSITIVE)",
         "score": round(moe_score, 4),
         "pred_bp": round(moe_pred_bp, 2),
         "conformal_pass": conf_pass,
@@ -247,7 +247,7 @@ def frontier_live_state(symbol: str = "BTC") -> dict[str, Any]:
         "warm_updates": warm_updates,
         "action": moe_action,
         "expert_weights": moe_w,
-        "backtest_6y_mtm": "IS +54.4% / OOS +35.4% (PF 1.50 Mkr / 1.38 Tkr, MDD -7.3%, Sh +1.74, 1.0x cap)",
+        "backtest_6y_mtm": "24-phase med: IS -19.4% / OOS +6.2% (PF 1.23 Mkr4) | +3.5% (PF 1.15 Tkr10) — phase=0 was outlier (+54.4%/+35.4%)",
     }
 
     # Append-only shadow paper-trade journal (deduped across entire file by symbol:ts_ms)
@@ -287,8 +287,9 @@ def frontier_live_state(symbol: str = "BTC") -> dict[str, Any]:
         "hedge_moe_conformal": hedge_moe_block,
         "features": bundle,
         "research_note": (
-            "6Y 1.0x MTM HEDGE_MOE+CONF_H24_SL2.5: IS +54.4% / Blind OOS n=303, "
-            "WR 49.8%, PF 1.50 Mkr (+35.4%, MDD -7.3%, Sh +1.74) / PF 1.41 Tkr10 (+29.4%)"
+            "6Y 1.0x MTM 24-phase audit (HEDGE_MOE+CONF_H24_SL2.5): IS med -19.4% / OOS med +6.2% "
+            "(PF 1.23 Mkr4, 5/24 pos both) | +3.5% (PF 1.15 Tkr10, 2/24 pos both). "
+            "Earlier phase=0 (+54.4%/+35.4%, PF 1.50) was top outlier — kept PAPER-ONLY."
         ),
     }
 

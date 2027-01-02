@@ -401,14 +401,14 @@ export async function loadNexusView(symbol) {
 
       ${fr || px ? `
       <div class="card" style="border-color:#a78bfa">
-        <h3>Frontier HEDGE_MOE + Conformal &amp; PAXG Gold-Only <span class="dim" style="font-size:8.8px">STEP 12A · 1.0× MTM WINNER</span></h3>
+        <h3>Frontier HEDGE_MOE + Conformal &amp; PAXG Gold-Only <span class="dim" style="font-size:8.8px">24-PHASE AUDIT · PAPER-ONLY</span></h3>
         <div class="grid g2" style="gap:6px;font-size:9.3px">
           <div>
             <div class="dim" style="font-size:8.6px">HEDGE_MOE+CONF (${_esc(sym)}, 24h · SL 2.5×ATR)</div>
             ${fr && fr.ok ? `
               <b>${_esc(fr.hedge_moe_conformal?.action || fr.action)} (${_sgn(fr.hedge_moe_conformal?.score ?? fr.composite_score, 3)})</b>
               <span class="dim">${fr.hedge_moe_conformal?.conformal_pass ? "· CONF ✓" : "· CONF WAIT"}</span><br>
-              <span class="dim">6Y MTM: IS +54.4% / OOS +35.4% (PF 1.50 Mkr / 1.38 Tkr · MDD -7.3%)</span><br>
+              <span class="dim" style="color:#fbbf24">24-phase med: IS -19.4% / OOS +6.2% (PF 1.23 Mkr4 · 5/24 both+)</span><br>
               <span class="dim">DVOL ${_sgn(fr.components_signed?.dvol_chg_24h, 2)} · Basis ${_sgn(fr.components_signed?.basis_z, 2)} · Levy ${_sgn(fr.components_signed?.sig_levy_area, 2)} · W1 ${_sgn(fr.components_signed?.w1_shift, 2)}</span>
             ` : `<span class="dim">${_esc(fr?.reason || "excluded / unavailable")}</span>`}
           </div>

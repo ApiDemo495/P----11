@@ -5,7 +5,7 @@
 
 import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r81";
 import { loadQuantDesk } from "./quant_desk.js?v=r81";
-import { loadNexusView } from "./nexus_ui.js?v=r90";
+import { loadNexusView } from "./nexus_ui.js?v=r91";
 
 const TF = ["tf1", "tf2", "tf3", "tf4", "tf5"];
 const TF_META = {
