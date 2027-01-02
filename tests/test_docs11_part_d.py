@@ -1,10 +1,12 @@
 """docs11-charts (7) Part D — desync defence + honest references."""
 import pathlib
 
+from tests._src import read_engine as _read_eng
+
 ROOT = pathlib.Path(__file__).parent.parent
 JS = (ROOT / "static" / "app.js").read_text()
 FEED = (ROOT / "app" / "feed.py").read_text()
-ENG = (ROOT / "app" / "engine.py").read_text()
+ENG = _read_eng()
 
 
 def test_desync_watchdog_on_chart():

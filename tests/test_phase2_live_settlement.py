@@ -15,6 +15,9 @@ from pathlib import Path
 
 import pytest
 
+from tests._src import read_engine as _read_eng
+from tests._src import read_main as _read_main
+
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -27,7 +30,7 @@ def _read(rel: str) -> str:
 # ── 1. per-tick auto-settler wiring ────────────────────────────────────
 
 def test_every_feed_tick_settles_before_the_1hz_broadcast() -> None:
-    src = _read("app/main.py")
+    src = _read_main()
     i = src.index("async def _on_feed_tick")
     body = src[i:i + 1600]
     settle = body.index("await engine.tick_settle(now)")
@@ -39,7 +42,7 @@ def test_every_feed_tick_settles_before_the_1hz_broadcast() -> None:
 
 
 def test_tick_settle_is_reentrancy_guarded_and_feeds_the_learners() -> None:
-    eng = _read("app/engine.py")
+    eng = _read_eng()
     i = eng.index("async def tick_settle")
     body = eng[i:i + 6000]
     assert "_tick_settle_lock" in body, "no re-entrancy guard"
@@ -52,7 +55,7 @@ def test_tick_settle_is_reentrancy_guarded_and_feeds_the_learners() -> None:
 
 
 def test_tick_settle_rejects_non_live_phases() -> None:
-    eng = _read("app/engine.py")
+    eng = _read_eng()
     i = eng.index("async def tick_settle")
     body = eng[i:i + 900]
     assert 'self.phase != "live"' in body or "self.phase != 'live'" in body

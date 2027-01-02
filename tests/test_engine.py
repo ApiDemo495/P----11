@@ -177,9 +177,9 @@ def test_forward_bucket_probability_is_used_and_raw_cci_is_exposed(live_engine):
     # A mature bucket must replace only the fused component value with the
     # empirical P(up)-0.5 estimate; its raw CCI remains separately exposed.
     for bucket in BUCKETS:
-        engine.forward.rows[(1, "BTC", "tf1", bucket)] = {"up": 27, "n": 30}
+        engine.forward.rows[(5, "BTC", "tf1", bucket)] = {"up": 27, "n": 30}
     result = engine.compute_asset("BTC", record=False)["tf1"]
-    forward = result["forward_probabilities"]["1"]
+    forward = result["forward_probabilities"]["5"]
     assert forward == {"p_up": 0.9, "n": 30, "used": True}
     assert result["cci_raw"] == result["cci"]
     assert "cci_adjusted_raw" in result

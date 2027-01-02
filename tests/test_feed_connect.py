@@ -17,6 +17,8 @@ import asyncio
 
 import pytest
 
+from tests._src import read_main as _read_main
+
 
 def _mkfeed(monkeypatch, tmp_path, *, works: bool):
     """A MarketFeed whose exchange either answers or is unreachable."""
@@ -95,8 +97,7 @@ def test_connect_real_is_idempotent_and_reports_already_connected():
 
 def test_settings_has_no_model_selector_and_names_unapplied_keys():
     """There is one measured system; unknown settings stay visibly ignored."""
-    with open("app/main.py") as _fh:
-        src = _fh.read()
+    src = _read_main()
     i = src.index('@app.put("/api/settings")')
     j = src.index("@app.get(", i)
     block = src[i:j]
@@ -113,8 +114,7 @@ def test_settings_has_no_model_selector_and_names_unapplied_keys():
 
 
 def test_connect_route_exists():
-    with open("app/main.py") as _fh:
-        src = _fh.read()
+    src = _read_main()
     assert '@app.post("/api/feeds/connect")' in src
     with open("static/app.js") as _fh:
         js = _fh.read()

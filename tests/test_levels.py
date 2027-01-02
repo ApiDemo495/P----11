@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from app import levels
+from tests._src import read_engine as _read_eng
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -44,13 +45,13 @@ def test_guard_withholds_what_it_cannot_repair():
 
 
 def test_snapshot_never_seeds_from_current_price():
-    src = (ROOT / "app" / "engine.py").read_text()
+    src = _read_eng()
     assert "price - dirn * atr" not in src
     assert "LEVELS GATE" in src and "_levels.from_cycle" in src
 
 
 def test_no_trade_grc_keeps_frozen_levels():
-    src = (ROOT / "app" / "engine.py").read_text()
+    src = _read_eng()
     i = src.index("# NO TRADE")
     seg = src[i:i + 900]
     assert "cyc.tp = cyc.sl = None" not in seg        # never nulled
@@ -58,7 +59,7 @@ def test_no_trade_grc_keeps_frozen_levels():
 
 
 def test_apply_risk_never_overwrites_a_locked_contract():
-    src = (ROOT / "app" / "engine.py").read_text()
+    src = _read_eng()
     i = src.index("def _apply_risk")
     seg = src[i:src.index("# ---------------- Signal Lock", i)]
     assert "frozen = cyc.risk or {}" in seg

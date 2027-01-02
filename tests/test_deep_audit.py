@@ -6,13 +6,14 @@ from pathlib import Path
 
 from app import trading
 from app.ledger import SettlementLedger
+from tests._src import read_engine as _read_eng
 from tests.contract_fixtures import locked_contract_signal
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_wilson_and_ev_in_branch_payload():
-    src = (ROOT / "app" / "engine.py").read_text()
+    src = _read_eng()
     i = src.index("def branch_stats(self")
     # Skip branch_stats_cached: the Wilson/EV payload belongs to the actual
     # branch_stats method, which is longer than the memoized wrapper.

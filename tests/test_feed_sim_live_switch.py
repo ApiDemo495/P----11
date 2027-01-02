@@ -43,6 +43,7 @@ from app.feed import (
     MarketFeed,
     recovery_backoff_s,
 )
+from tests._src import read_main as _read_main
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -382,7 +383,7 @@ def test_manual_retry_button_backfills_streams_and_resets_backoff(
     # connect_real (real backfill + stream), never a silent state change.
     js = (ROOT / "static" / "app.js").read_text()
     html = (ROOT / "static" / "index.html").read_text()
-    main_src = (ROOT / "app" / "main.py").read_text()
+    main_src = _read_main()
     assert 'id="btn-binance"' in html, "the header keeps the LIVE FEED button"
     assert 'api("/api/feeds/connect"' in js, "the button must hit the route"
     assert '@app.post("/api/feeds/connect")' in main_src

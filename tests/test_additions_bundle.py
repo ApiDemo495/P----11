@@ -3,6 +3,7 @@ calculator, issued alerts, trade close-out bookkeeping."""
 from pathlib import Path
 
 from app import trading
+from tests._src import read_engine as _read_eng
 from tests.contract_fixtures import locked_contract_signal
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -13,7 +14,7 @@ def test_branch_payload_carries_empirical_fan():
     the payload used to publish quantiles with no statement of which
     subset produced them, so a bullish window could show a median path
     sloping into the SL with nothing to explain it."""
-    src = (ROOT / "app" / "engine.py").read_text()
+    src = _read_eng()
     assert '"fan": _fan' in src
     assert "_q(_vals, 0.05)" in src           # quantiles of the chosen subset
     assert '"fan_drift": _fan_drift' in src   # with / against / flat
@@ -28,8 +29,7 @@ def test_charts_use_fan_crosshair_riskcalc_alerts():
     # 10th–90th spread) — keys must exist in BOTH engine payload and JS
     # (the blank-chart bug was JS reading keys the payload lacked).
     assert "p2.q90" in js and "p2.q10" in js
-    from pathlib import Path as _P
-    eng = (_P(__file__).parent.parent / "app" / "engine.py").read_text()
+    eng = _read_eng()
     assert '"q10"' in eng and '"q90"' in eng
     lc = (ROOT / "static" / "LineChart.js").read_text()
     assert "this.cross" in lc  # PriceChart magnet crosshair lives in LineChart.js

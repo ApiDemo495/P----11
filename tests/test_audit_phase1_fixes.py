@@ -76,16 +76,16 @@ def test_depthbook_does_not_double_count_consumed_aggtrade():
 
 def test_cci_prev_price_keyed_per_tf():
     c = CCIEngine()
-    c.store_signals("BTC", "tf1", {1: 1.0})
-    c.store_signals("BTC", "tf2", {1: 1.0})
+    c.store_signals("BTC", "tf1", {5: 1.0})
+    c.store_signals("BTC", "tf2", {5: 1.0})
     c.store_price("BTC", 100.0, tf="tf1")
     c.store_price("BTC", 100.0, tf="tf2")
-    w2_before = c.get_weights("BTC", "tf2")[1]
+    w2_before = c.get_weights("BTC", "tf2")[5]
     # tf1 updates price to 105; tf2 MUST still see its own prev_price=100.0
     c.update_weights("BTC", "tf1", 105.0, eta=0.05)
     c.store_price("BTC", 105.0, tf="tf1")
     c.update_weights("BTC", "tf2", 105.0, eta=0.05)
-    assert c.get_weights("BTC", "tf2")[1] > w2_before
+    assert c.get_weights("BTC", "tf2")[5] > w2_before
 
 
 def test_parse_funding_csv_handles_3col_binance_vision_header():

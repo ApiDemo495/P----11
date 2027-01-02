@@ -7,6 +7,7 @@
    the raw chain (~0.001) could never cross the 0.35 floor, so no
    prediction could ever issue."""
 from app.flywire import FlyWireBrain
+from tests._src import read_engine as _read_eng
 
 
 def test_purge_only_on_corrupt_errors(tmp_path, monkeypatch):
@@ -31,8 +32,7 @@ def test_header_reconnect_button():
 
 
 def test_confidence_calibration_wired():
-    with open("app/engine.py") as _fh:
-        src = _fh.read()
+    src = _read_eng()
     assert "_conf_hist" in src and "conf_percentile" in src
     assert "len(_pool) >= 8" in src           # measured rank once 8 scores exist
     assert "score_abs" in src                 # pool persisted in a ring (survives restart)

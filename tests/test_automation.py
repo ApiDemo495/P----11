@@ -12,6 +12,8 @@ new contract so it cannot regress:
 import json
 import pathlib
 
+from tests._src import read_main as _read_main
+
 ROOT = pathlib.Path(__file__).parent.parent
 
 
@@ -131,7 +133,7 @@ def test_no_folderopen_task_popup():
 
 
 def test_health_reports_commit_and_client_reloads():
-    assert '"commit": _COMMIT' in (ROOT / "app" / "main.py").read_text()
+    assert '"commit": _COMMIT' in _read_main()
     js = (ROOT / "static" / "app.js").read_text()
     assert "S._commit" in js and "location.reload()" in js
 

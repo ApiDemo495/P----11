@@ -16,6 +16,7 @@ import pytest
 from app import config, models
 from app import engine as eng_mod
 from app import trend_gate as tg
+from tests._src import read_main as _read_main
 
 
 @pytest.fixture(autouse=True)
@@ -38,7 +39,7 @@ def _engine_src() -> str:
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent / "app"
     return "".join((root / p).read_text() for p in (
-        "engine.py", "engine_features.py", "engine_tiers.py",
+        "engine.py", "engine_core.py", "engine_cycle.py", "engine_locks.py", "engine_settle.py", "engine_features.py", "engine_tiers.py",
         "engine_analyse.py", "engine_serialize.py",
         "engine_continuous.py"))
 
@@ -493,8 +494,7 @@ def test_printed_p_is_labelled_as_a_proxy_with_the_measured_p_beside_it():
 
 def test_calibration_panel_is_honest_about_the_flat_hit_rate():
     """/api/history/calibration must be able to say 'this is a coin flip'."""
-    with open("app/main.py", encoding="utf-8") as _fh:
-        src = _fh.read()
+    src = _read_main()
     seg = src[src.index('@app.get("/api/history/calibration")'):]
     seg = seg[:seg.index("@app.get", 10)]
     assert "brier" in seg and "hit_rate" in seg

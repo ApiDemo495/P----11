@@ -12,6 +12,7 @@ import pytest
 
 from app.barriers import breakeven_ratchet
 from app.cost_gate import FEE_FLOOR_MULT, MEASURED, best_net_ev_cell, fee_floor
+from tests._src import read_engine as _read_eng
 
 # ── (1) the floor + router ────────────────────────────────────────────
 
@@ -48,7 +49,7 @@ def _read(path: str) -> str:
 def test_cost_gate_block_is_never_overridable_into_an_order():
     # execution_eligible reads the cost gate and the fee-floor stamp
     # in BOTH derivation sites (restore + lock)
-    src = _read("app/engine.py")
+    src = _read_eng()
     assert src.count("_cost_ok") >= 2
     assert src.count('getattr(cyc, "fee_floor_ok", True)') == 2
     assert src.count('"state") != "blocked"') == 2

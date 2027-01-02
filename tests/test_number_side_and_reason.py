@@ -33,7 +33,7 @@ def _engine_src() -> str:
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent / "app"
     return "".join((root / p).read_text() for p in (
-        "engine.py", "engine_features.py", "engine_tiers.py",
+        "engine.py", "engine_core.py", "engine_cycle.py", "engine_locks.py", "engine_settle.py", "engine_features.py", "engine_tiers.py",
         "engine_analyse.py", "engine_serialize.py",
         "engine_continuous.py"))
 

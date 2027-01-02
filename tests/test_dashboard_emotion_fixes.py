@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests._src import read_engine as _read_eng
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -107,7 +109,7 @@ def test_dashboard_rewrite_contracts():
     assert "emotionCurrent" in js
     assert "STALE · last measured" in js
     assert "No stale emotion is presented as current" in js
-    assert '"measured_at": em.get("measured_at")' in (ROOT / "app" / "engine.py").read_text()
+    assert '"measured_at": em.get("measured_at")' in _read_eng()
     assert 'marketRegime?.state === "MEAN_REVERTING_RANGE"' in js
     assert "FLAT / RANGE MARKET" in js and "Avoid trading this" in js
     assert "flat-market-notice" in css

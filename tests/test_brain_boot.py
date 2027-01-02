@@ -22,6 +22,7 @@ import zipfile
 from pathlib import Path
 
 from app.brain import ConnectomeStore, LoadBand
+from tests._src import read_main as _read_main
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -300,5 +301,5 @@ def test_brain_ready_clears_pill():
     assert "loading connectome (est.)" in fw_src
     assert "band.finish()" in fw_src
     # the authoritative chip flows through the snapshot (single source)
-    main_src = (ROOT / "app" / "main.py").read_text()
+    main_src = _read_main()
     assert '"chip": (fw.chip()' in main_src

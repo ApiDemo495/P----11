@@ -3,6 +3,22 @@
 - **Branch:** `arena/cd3d9df2-p-11` (NO PR, NO force-push)
 - **Archive safety refs (on `origin`):** branch `archive/legacy-monolith-2026-12-29`, tag `backup/pre-purge-2026-12-29`, tag `backup/pre-cleanup-2027-01-01`
 
+## Step 11 Complete (`11A → 11B → 11C → 11D → 11E`)
+- **Phase 11A (`29558b4`):** Deleted the **15 newly proven OOS-losing formulas** (`F01, F07, F09, F10, F11, F12, F14, F16, F18, F19, F36, F39, F40, F41, F43`). Surviving registry: **7 `TIER4_WATCHLIST`** (`F02, F05, F06, F27, F31, F37, F42`) + **3 `L2 BOOK ONLY`** (`F32, F33, F34`) + `F20 DRHE`. `CORE_SIGNAL_IDS`: `25 → 10`, `N_WEIGHT_COMPONENTS`: `31 → 16`, `FlyWire N_INPUTS`: `25 → 10`.
+- **Phase 11B (`f563221` — `scripts/backtest_eqwt_eh_6y_mtm.py`):** True concurrent hourly MTM 6Y backtest (`hard 1.0x` gross cap, `0.25x`/slot, exact `8h` funding, gap-slipped SL-first):
+  - **`EQWT+EH_SL2.5_MKR4`** (winner): IS `+15.9%, MDD -39.7%, Sh +0.27` | **Blind OOS `n=841, WR 46.0%, PF 1.16, +35.5%, MDD -17.2%, Sh +0.92`, `\$10 → \$15.71`**.
+  - Fee sensitivity: requires Maker `4 bp` RT (`Taker 12 bp` drops 6Y to `\$7.40`; `Stressed 19 bp` drops to `\$4.69`).
+- **Phase 11C (`f563221` — `app/frontier_brains.py`, `scripts/benchmark_frontier_brains_6y.py`):** Benchmarked 4 frontier CPU/NumPy causal meta-brains vs `EQWT_5EXPERT` (`2021–24` IS → blind `2025–26` OOS, Maker `4 bp` RT, exact `8h` funding):
+  - **`HEDGE_MOE+CONFORMAL`** (Online No-Regret Hedge MoE + Adaptive Conformal Prediction Abstention): IS `+2.74 bp, PF 1.020` | **Blind OOS `n=488, WR 54.7%, +26.68 bp, PF 1.310, MDD -6.2%`** (2.8× smaller MDD vs `EQWT_5EXPERT` `-17.4%`!).
+  - `EQWT_5EXPERT`: OOS `n=769, WR 52.7%, +18.67 bp, PF 1.170, MDD -17.4%`.
+  - `LIQUID_ESN_CFC` (MIT CfC-inspired reservoir): IS `+24.71 bp` | OOS `+10.46 bp, PF 1.096, MDD -26.6%` (tied `LINEAR_RIDGE_L2` `+11.05 bp`).
+- **Phase 11D (`f563221` — `app/etal_mode.py` rebuilt):** Exact **7 `ETAL` (`PAXG` spot) TFs (NO monthly!)** with completely separate **Intraday (`6h, 12h`)** vs **Swing (`1d, 3d, 5d, 7d, 15d`)** formulas:
+  - Intraday `6h/12h` and `1d` lose even under Maker `10 bp` RT passive `-5 bp` limit fills (`-5.90` to `-23.51 bp` OOS → `DELETED`).
+  - Swing **`5d` (`e_s3`)**: IS `+5.26 bp, PF 1.09` | **Blind OOS `n=78, WR 61.5%, +44.56 bp, PF 1.60`** (**`TIER1_PROMOTED`**, kept `EXPERIMENTAL PAPER-ONLY`).
+  - Swing **`7d` (`e_s4`)**: IS `+15.02 bp, PF 1.22` | **Blind OOS `n=57, WR 59.6%, +78.60 bp, PF 1.85`** (**`TIER2_MIDDLE`**).
+  - Swing `15d` (`e_s5`): IS `+67.05 bp` | OOS `n=26, +130.57 bp, PF 2.78` (`LOW_N < 30`).
+- **Phase 11E:** Added `tests/_src.py` (`read_engine()` / `read_main()`), fixed 30+ split source-pin tests + 2 CI fixture-ID tests (`1 → 5`), expanded `.github/workflows/ci.yml` from **`84` → `98`** verified fast offline test files (plus `app/frontier_brains.py` in `mypy --strict`).
+
 ## Step 10 Complete (`10A → 10B → 10C → 10D`)
 - **Phase 10A (`87332b8`, `boot` + `ci` green):**
   - Deleted `app/khot_operator.py` (+ `/api/khot/state` route + NEXUS card + script/tests) and **14 IS-losing formula files** (`F03, F04, F08, F13, F15, F17, F22, F23, F24, F25, F26, F35, F38, F44`). `CORE_SIGNAL_IDS`: `39 → 25`, `N_WEIGHT_COMPONENTS`: `45 → 31`, `FlyWire N_INPUTS`: `39 → 25`.

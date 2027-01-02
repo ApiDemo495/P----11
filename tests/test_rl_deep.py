@@ -12,6 +12,7 @@ import tempfile
 import pytest
 
 from app.rlsys import BOOST_CAP, MIX_ACTIONS, RLSystem, context_key, window_state
+from tests._src import read_engine as _read_eng
 
 
 def _rl() -> RLSystem:
@@ -148,8 +149,7 @@ def test_deep_state_persists_and_version_guard_still_drops_stale():
 
 def test_engine_wiring_deep_rl():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    with open(os.path.join(root, "app", "engine.py")) as _fh:
-        eng = _fh.read()
+    eng = _read_eng()
     assert "choose_mix" in eng and "q_on_settle" in eng
     assert '"rl_state"' in eng and '"rl_ctx"' in eng
     with open(os.path.join(root, "static", "app.js")) as _fh:

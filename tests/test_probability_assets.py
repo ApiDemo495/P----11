@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from app.asset_behavior import regime, temper
+from tests._src import read_engine as _read_eng
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -56,7 +57,7 @@ def test_regime_reports_recent_and_baseline_volatility_in_bps():
 
 
 def test_branch_stats_is_empirical_with_n():
-    src = (ROOT / "app" / "engine.py").read_text()
+    src = _read_eng()
     # must anchor on the METHOD itself: plain "def branch_stats" also
     # matches "def branch_stats_cached" 35 lines earlier, which pushed the
     # 26000-char window past the driftless-fallback literal
@@ -71,7 +72,7 @@ def test_branch_stats_is_empirical_with_n():
 
 
 def test_engine_wires_temper_before_issue_and_surfaces_named_factor():
-    src = (ROOT / "app" / "engine.py").read_text()
+    src = _read_eng()
     js = (ROOT / "static" / "app.js").read_text()
     assert "from .asset_behavior import temper as _temper" in src
     assert 'fin["behavior"] = _beh' in src

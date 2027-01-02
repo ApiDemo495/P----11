@@ -8,11 +8,13 @@ the cone is actually visible instead of gluing to the price line.
 """
 from pathlib import Path
 
+from tests._src import read_engine as _read_eng
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_fan_sigma_floored_by_measured_block():
-    src = (ROOT / "app" / "engine.py").read_text()
+    src = _read_eng()
     i = src.index("def branch_stats(")
     seg = src[i:i + 22000]   # branch_stats grew: keep the slice on the function
     assert "sigma_bps" in seg and "price * _sig_bps / 1e4" in seg

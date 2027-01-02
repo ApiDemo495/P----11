@@ -8,11 +8,13 @@ measured-moves block and the displayed entry to the lock's price.
 """
 from pathlib import Path
 
+from tests._src import read_engine as _read_eng
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_lock_created_before_levels_anchor():
-    src = (ROOT / "app" / "engine.py").read_text()
+    src = _read_eng()
     i = src.index("def fresh_cycle")
     # anchor-sanity guard + trend rule + side-chain publisher live between
     # them (the deep-cleanup ladder added the publisher block after the
@@ -23,7 +25,7 @@ def test_lock_created_before_levels_anchor():
 
 
 def test_branch_barriers_are_gated_tpsl_not_subframe():
-    src = (ROOT / "app" / "engine.py").read_text()
+    src = _read_eng()
     # skip the memoising wrapper (branch_stats_cached) and read the
     # measurement itself
     i = src.index("def branch_stats(self")

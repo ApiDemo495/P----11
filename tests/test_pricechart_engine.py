@@ -3,10 +3,12 @@ and the hand-rolled probability canvas. Rules come from
 docs/line-chart-research.md."""
 from pathlib import Path
 
+from tests._src import read_main as _read_main
+
 ROOT = Path(__file__).resolve().parent.parent
 LC = (ROOT / "static" / "LineChart.js").read_text()
 JS = (ROOT / "static" / "app.js").read_text()
-API = (ROOT / "app" / "main.py").read_text()
+API = _read_main()
 
 
 def test_old_charts_deleted_new_engine_everywhere():

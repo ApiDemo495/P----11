@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests._src import read_engine as _read_eng
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -22,7 +24,7 @@ def _read(rel: str) -> str:
 
 # ── 2C engine: chain ends at the published number ────────────────────────
 def test_published_chain_appends_the_publish_step():
-    src = _read("app/engine.py")
+    src = _read_eng()
     assert '"step": 9' in src
     assert "post-stages (emotion" in src
     # the shipped chain confidence is the SHIPPED number, not the
@@ -33,7 +35,7 @@ def test_published_chain_appends_the_publish_step():
 
 
 def test_chain_gap_audits_the_chain_end_not_the_pre_post_stage():
-    src = _read("app/engine.py")
+    src = _read_eng()
     i = src.index('fin["published_chain"] = list(')
     j = src.index("_gap = (float((fin.get(\"published_chain\") or [{}])[-1]")
     assert i < j, "the publish step must exist before the gap audit"

@@ -49,7 +49,7 @@ jobs:
           node --check static/quant_desk.js
           node --check static/nexus_ui.js
           test "$(rg -c 'setInterval\(' static/app.js || grep -c 'setInterval(' static/app.js)" = "1"
-      - name: Expanded offline pytest suite (84 verified fast files)
+      - name: Expanded offline pytest suite (98 verified fast files)
         run: |
           python -m pytest -q \
             tests/test_runtime_configs.py \
@@ -135,4 +135,18 @@ jobs:
             tests/test_warm_market_slice.py \
             tests/test_winrate_ceiling.py \
             tests/test_winrate_math.py \
-            tests/test_ws_freshness.py
+            tests/test_ws_freshness.py \
+            tests/test_app_repairs.py \
+            tests/test_audit_contract_sync.py \
+            tests/test_board_integrity.py \
+            tests/test_brain_boot.py \
+            tests/test_brain_reconnect_conf.py \
+            tests/test_docs11_part_d.py \
+            tests/test_feed_connect.py \
+            tests/test_feed_sim_live_switch.py \
+            tests/test_frontier_brains.py \
+            tests/test_number_side_and_reason.py \
+            tests/test_part4_profit.py \
+            tests/test_phase2_live_settlement.py \
+            tests/test_pricechart_engine.py \
+            tests/test_tpsl_greed_anchor.py

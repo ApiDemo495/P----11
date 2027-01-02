@@ -21,6 +21,9 @@ import threading
 import time
 from pathlib import Path
 
+from tests._src import read_engine as _read_eng
+from tests._src import read_main as _read_main
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -39,7 +42,7 @@ def _engine_src() -> str:
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent / "app"
     return "".join((root / p).read_text() for p in (
-        "engine.py", "engine_features.py", "engine_tiers.py",
+        "engine.py", "engine_core.py", "engine_cycle.py", "engine_locks.py", "engine_settle.py", "engine_features.py", "engine_tiers.py",
         "engine_analyse.py", "engine_serialize.py",
         "engine_continuous.py"))
 
@@ -73,7 +76,7 @@ def test_probe_cache_returns_quickly_and_can_be_invalidated():
 
 # ── the snapshot route cannot become a self-feeding rebuild loop ────────
 def test_snapshot_ttl_longer_than_a_build_and_single_flight():
-    src = _src("app/main.py")
+    src = _read_main()
     tree = ast.parse(src)
     ttl = None
     for node in tree.body:
@@ -120,7 +123,7 @@ def test_snapshot_payload_is_memoised_within_ttl():
 
 # ── heavy GRC work must not run on the event loop ───────────────────────
 def test_grc_compute_runs_off_the_event_loop():
-    src = _src("app/engine.py")
+    src = _read_eng()
     i = src.index("async def on_grc(")
     body = src[i:i + 4200]
     assert "await run_pass(" in body, (
@@ -138,7 +141,7 @@ def test_grc_compute_runs_off_the_event_loop():
 
 
 def test_readiness_dry_run_backs_off_instead_of_repeating_every_grc():
-    src = _src("app/engine.py")
+    src = _read_eng()
     i = src.index("def _update_readiness(")
     body = src[i:i + 2600]
     assert "_readiness_next_at" in body and "backoff" in body.lower(), (
@@ -215,7 +218,7 @@ def test_supervise_restarts_a_lost_build(monkeypatch):
 
 
 def test_engine_heal_covers_building_state():
-    src = _src("app/engine.py")
+    src = _read_eng()
     i = src.index("def heal(")
     body = src[i:i + 2200]
     assert 'fw.state == "building"' in body and "supervise()" in body, (
@@ -342,12 +345,12 @@ def test_bulk_workers_call_the_governor():
     eng = _engine_src()
     assert eng.count("_gov.cooperate()") >= 4
     # the meter must feed it, or cooperate() is blind
-    assert "loadgov.note_lag(" in _src("app/main.py")
+    assert "loadgov.note_lag(" in _read_main()
 
 
 def test_stall_is_self_diagnosing():
     """A blocked loop must dump stacks, not just report a number."""
-    main = _src("app/main.py")
+    main = _read_main()
     assert "def _dump_stacks(" in main
     assert "faulthandler.dump_traceback(" in main
     assert "_dump_stacks(f\"lag {_loop_lag['s']}s\")" in main

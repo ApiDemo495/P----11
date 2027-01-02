@@ -2,6 +2,8 @@
 a 'NaN' crosshair. Cause: _drawOwn read fan keys q90/q10 while the
 engine payload carries q05/q95 — undefined fanned into the price range
 and NaN-poisoned every coordinate. Quads (no fan) were unaffected."""
+from tests._src import read_engine as _read_eng
+
 with open("static/app.js") as _fh:
     JS = _fh.read()
 with open("static/LineChart.js") as _fh:
@@ -15,8 +17,7 @@ def test_main_chart_uses_real_fan_keys():
     # JS reading keys the payload did not carry — pin both sides.
     assert "series(\"q50\")" in JS and "lo: p2.q10" in JS
     assert "p.q90" not in JS and "p.q10" not in JS   # `p.`-prefixed reads banned
-    from pathlib import Path as _P
-    eng = (_P(__file__).parent.parent / "app" / "engine.py").read_text()
+    eng = _read_eng()
     i = eng.index("def branch_stats")
     seg = eng[i:i + 30000]
     assert "\"q10\"" in seg and "\"q90\"" in seg     # payload carries them

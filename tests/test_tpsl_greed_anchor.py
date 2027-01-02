@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests._src import read_engine as _read_eng
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -60,20 +62,20 @@ def test_lock_emotion_is_human_text_not_a_dict():
     # a dict without a name still never prints the mapping
     assert _lock_emotion_text({"id": 7}) == "E7 · 0% intensity"
     assert _lock_emotion_text(None) == ""
-    eng = (ROOT / "app" / "engine.py").read_text()
+    eng = _read_eng()
     assert 'isinstance(_dom, dict)' not in eng   # single formatter, no inline copy
     assert "_lock_emotion_text(_dom)" in eng
 
 
 def test_unissued_cycles_track_target_hits():
-    eng = (ROOT / "app" / "engine.py").read_text()
+    eng = _read_eng()
     assert '"observed": True' in eng and 't.status = "hit"' in eng
     from app.models import TFCycle
     assert "sl_observed" in TFCycle.__dataclass_fields__
 
 
 def test_branch_fan_anchored_at_now():
-    eng = (ROOT / "app" / "engine.py").read_text()
+    eng = _read_eng()
     assert '"now": round(now, 3)' in eng
     js = (ROOT / "static" / "app.js").read_text()
     assert "originT: tN" in js                  # fan rooted at now (PriceChart model)

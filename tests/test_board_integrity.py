@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from app.predlock import PredictionJournal
+from tests._src import read_main as _read_main
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 APP_JS = (STATIC / "app.js").read_text()
@@ -38,7 +39,7 @@ def _engine_src() -> str:
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent / "app"
     return "".join((root / p).read_text() for p in (
-        "engine.py", "engine_features.py", "engine_tiers.py",
+        "engine.py", "engine_core.py", "engine_cycle.py", "engine_locks.py", "engine_settle.py", "engine_features.py", "engine_tiers.py",
         "engine_analyse.py", "engine_serialize.py",
         "engine_continuous.py"))
 
@@ -227,10 +228,12 @@ def test_audit_never_raises_on_a_corrupt_row(tmp_path):
 
 def test_the_audit_is_published_on_the_api_and_the_snapshot():
     """The result must reach the page, not just the log."""
-    assert '@app.get("/api/predictions/audit")' in MAIN_PY
-    assert "engine.predlocks.audit()" in MAIN_PY
-    engine_py = _engine_src()
-    assert '"prediction_audit": self._prediction_audit_cached()' in engine_py
+    from tests._src import read_engine as _read_eng
+    main_py = _read_main()
+    assert '@app.get("/api/predictions/audit")' in main_py
+    assert "engine.predlocks.audit()" in main_py
+    engine_py = _read_eng()
+    assert '"prediction_audit": engine._prediction_audit_cached()' in engine_py
     assert "def _prediction_audit_cached" in engine_py
 
 

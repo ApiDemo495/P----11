@@ -24,6 +24,7 @@ from app.contracts import (
     rung_fractions,
     validate,
 )
+from tests._src import read_engine as _read_eng
 
 
 # ── §1.2 the ladder ────────────────────────────────────────────────────
@@ -157,7 +158,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def test_engine_uses_the_calibrated_confidence():
-    src = (ROOT / "app" / "engine.py").read_text()
+    src = _read_eng()
     assert "calibrate_confidence(" in src
     assert 'fin["confidence"] = _cal["confidence"]' in src
     # the percentile stays as a diagnostic, never as the displayed number
@@ -166,14 +167,14 @@ def test_engine_uses_the_calibrated_confidence():
 
 
 def test_engine_freezes_a_locked_window():
-    src = (ROOT / "app" / "engine.py").read_text()
+    src = _read_eng()
     assert "RELOCK_MIN_MOVE_ATR = 3.0" in src
     assert "RELOCK_MIN_AGE_S = 15 * 60.0" in src
     assert '"frozen": True' in src
 
 
 def test_engine_builds_the_canonical_contract():
-    src = (ROOT / "app" / "engine.py").read_text()
+    src = _read_eng()
     assert "build_contract as _build_contract" in src
     assert "cyc.canonical = _build_contract(" in src
     models = (ROOT / "app" / "models.py").read_text()
