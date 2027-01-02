@@ -131,6 +131,15 @@ def build_quant_router(get_engine: EngineGetter) -> APIRouter:
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
             return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
+    @router.get("/api/frontier/scorecard")
+    def frontier_scorecard_endpoint() -> JSONResponse:
+        """Automated forward paper-trade scorecard for data/frontier_shadow_log.jsonl."""
+        from .. import frontier_live as _fl
+        try:
+            return JSONResponse(_fl.frontier_shadow_scorecard())
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
     @router.get("/api/paxg/gold-state")
     def paxg_gold_state_endpoint() -> JSONResponse:
         """Dedicated PAXG gold-only spot alpha (macro + technical; never used for crypto perps)."""

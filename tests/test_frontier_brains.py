@@ -49,3 +49,46 @@ def test_linear_ridge_control_recovers_sign() -> None:
     rc = LinearRidgeControl(alpha=1.0)
     rc.fit(X, y)
     assert float(rc.predict(np.array([[1.0, 0.0, 0.0, 0.0]]))[0]) > 0.01
+
+
+def test_frontier_shadow_scorecard_resolves_futures_only(tmp_path) -> None:
+    import json
+    import sqlite3
+
+    from app.frontier_live import frontier_shadow_scorecard
+
+    db = tmp_path / "lake.db"
+    con = sqlite3.connect(str(db))
+    con.execute(
+        "CREATE TABLE bars (symbol TEXT, market TEXT, interval TEXT, open_time_ms INTEGER, close REAL)"
+    )
+    t0 = 1_700_000_000_000
+    t24 = t0 + 24 * 3_600_000
+    # Decoy spot row at +24h should be ignored (must query market='futures_um')
+    con.execute("INSERT INTO bars VALUES ('BTCUSDT', 'spot', '1h', ?, 99999.0)", (t24,))
+    con.execute("INSERT INTO bars VALUES ('BTCUSDT', 'futures_um', '1h', ?, 50500.0)", (t24,))
+    con.commit()
+    con.close()
+
+    lp = tmp_path / "shadow.jsonl"
+    rows = [
+        {"key": f"BTC:{t0}", "symbol": "BTC", "as_of_ms": t0, "moe_action": "LONG", "moe_score": 0.3, "conformal_pass": True, "close": 50000.0},
+        # Duplicate key must collapse cleanly
+        {"key": f"BTC:{t0}", "symbol": "BTC", "as_of_ms": t0, "moe_action": "LONG", "moe_score": 0.3, "conformal_pass": True, "close": 50000.0},
+        # Pending signal with no +24h bar yet
+        {"key": f"ETH:{t24}", "symbol": "ETH", "as_of_ms": t24, "moe_action": "SHORT", "moe_score": -0.35, "conformal_pass": True, "close": 3000.0},
+        # WAIT entry should count as logged but not signal/resolved
+        {"key": f"SOL:{t0}", "symbol": "SOL", "as_of_ms": t0, "moe_action": "WAIT", "moe_score": 0.05, "conformal_pass": False, "close": 100.0},
+    ]
+    lp.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    sc = frontier_shadow_scorecard(log_path=lp, lake_db=db, hold_h=24)
+    assert sc["ok"] is True
+    assert sc["n_logged"] == 3
+    assert sc["n_signals"] == 2
+    assert sc["n_resolved"] == 1
+    assert sc["n_pending"] == 1
+    # +100 bp gross - 4 bp MKR / - 10 bp TKR
+    assert sc["moe_stats"]["mean_net_bp_mkr4"] == 96.0
+    assert sc["moe_stats"]["mean_net_bp_tkr10"] == 90.0
+    assert sc["moe_stats"]["wr_pct"] == 100.0

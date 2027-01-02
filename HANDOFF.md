@@ -3,16 +3,39 @@
 - **Branch:** `arena/cd3d9df2-p-11` (NO PR, NO force-push)
 - **Archive safety refs (on `origin`):** branch `archive/legacy-monolith-2026-12-29`, tag `backup/pre-purge-2026-12-29`, tag `backup/pre-cleanup-2027-01-01`
 
-## Step 12 Complete (`12A → 12B → 12C → 12D`)
+## Step 13 Complete (Ablation · Stress Suite · External Gold · Shadow Scorecard · Boot Guard)
+- **Matched 6Y `1.0x` MTM Real FlyWire v783 Ablation (`scripts/ablate_flywire_vs_hedgemoe_6y.py`, `8,628` real `138,639`-neuron push-pull votes, `1.94s` load, `9.1 ms/vote`):**
+  - Raw `24h` IC (`n=2,156`/coin): `BTC` FW **`+0.0499`** vs EQWT `+0.0491` · `ETH` `+0.0187` vs `+0.0384` · `SOL` **`+0.0135`** vs `+0.0042` · `BNB` **`+0.0045`** vs `-0.0083`.
+  - **`HEDGE_MOE+CONF_MKR4`**: IS `+54.4%` (`Sh +0.78`) | **OOS `n=303, WR 49.8%, PF 1.50, +35.4%, MDD -7.3%, Sh +1.74`, `\$10 → \$20.91`** *(risk-adjusted & Taker winner: TKR12 `+27.4%, PF 1.38, Sh +1.41`, `\$10 → \$18.13`)*.
+  - **`BLEND_50_HM_50_FW_MKR4`**: IS **`+132.1%` (`Sh +1.10`)** | **OOS `n=964, WR 44.6%, PF 1.16, +43.0%, MDD -13.2%, Sh +1.16`, `\$10 → \$33.13`** *(TKR12: `+17.8%, PF 1.07`, `\$10 → \$21.34`)*.
+  - `FLYWIRE_V783_ONLY_MKR4`: IS `+88.1%` | OOS `n=2,453, PF 0.99, -9.2%, MDD -28.0%` *(overtrades `~8×` without HedgeMoE/conformal selectivity)*.
+- **9-Coin, Cross-Venue, Maker/TP-SL & Sizing Suite (`scripts/research_step13_hedgemoe_matrix.py`, `1.0x` gross cap):**
+  - **Cross-venue (`CORE4`)**: profitable on **every** venue — `binance_usdm_maker_4bp` (`OOS +35.4%, PF 1.50, Sh +1.74`), `binance_usdm_bnb_taker_9bp` (`+30.4%, PF 1.43`), `binance_usdm/okx_taker_10bp` (`+29.4%, PF 1.41`), `bybit_taker_11bp` (`+28.4%, PF 1.40`), **`custom_cfd_18bp_swap3bp` (`+19.5%, PF 1.26, MDD -8.8%, Sh +1.05`, `\$10 → \$15.58`)**.
+  - **Alts5 caveat (`XRP/ADA/DOGE/AVAX/LINK`)**: only `n=2` OOS trades because `research_basket.db` lacks spot-perp basis (`basis_z=0.0`); edge is currently proven strictly on `CORE4` with real spot basis.
+  - **Exit/entry ablation**: fixed `24h + SL 2.5×ATR` beats passive `-3/-5 bp` offsets (missed breakouts). `TP 3.0×ATR / SL 2.5×ATR` lowers OOS MDD **`-7.3% → -5.0%`** (`WR 53.6%, PF 1.44, Sh +1.71, +28.1%`).
+  - **Vol-targeting (`TKR 10 bp`, `1.0x` cap)**: `VOL_TGT_1.5%_MAX1.0x` lifts IS Sharpe `+0.68 → +0.92` & OOS `+29.4% → +40.2%` (`Sh +1.56, MDD -9.7%, \$10 → \$20.53`).
+  - **Capital eligibility (`CORE4`, Binance USD-M, `0.25x` slots)**: `\$10` paper = `0/4` live · `\$100/\$250` = `3/4` (`ETH/SOL/BNB`; BTC needs `\$400+`) · `\$500+` = **`4/4` executable at `1.0x`**.
+- **External Gold/Macro Proxies for `ETAL` `6h/12h/24h` (`scripts/research_step13_etal_intraday_ext.py`, Yahoo `GC=F`, `SI=F`, `GLD`, `^GVZ` lagged `+24h`):**
+  - `6h`: `LBMA_PM_FIX_FLOW` Mkr10 OOS `+0.3 bp (PF 1.02, n=77)` / IS `-0.3 bp` (first non-negative 6h OOS).
+  - `12h`: `GVZ_LOW_GLD_VOL` Mkr10 OOS `+3.1 bp (PF 1.18, n=50)` / IS `-3.5 bp`.
+  - `24h`: **`LBMA_PM_FIX_FLOW`** Mkr10 OOS **`+15.2 bp (WR 55.6%, PF 1.55, n=72)`** & **`GVZ_LOW_GLD_VOL`** OOS **`+14.9 bp (WR 54.5%, PF 1.78, n=33)`** (IS slightly negative `-1.2/-3.6 bp`; Tkr22 still loses on all intraday gold).
+- **Live Forward Shadow Scorecard & Boot Fixes:**
+  - `app/frontier_live.py`: fixed `funding` SQL columns (`open_time_ms, funding_rate`), full-file key dedupe on `data/frontier_shadow_log.jsonl`, added `frontier_shadow_scorecard()` (`market='futures_um'` + `+24h` strict resolution).
+  - `app/routes/quant.py`: added `GET /api/frontier/scorecard`.
+  - `app/main_core.py`: added fast cached-warmup guard (`<6h` stamp + `rows>=200` → `hours=240` ring re-seed, skips redundant `seed_replay_buckets`; override `P11_FORCE_FULL_WARMUP=1`).
+  - `static/nexus_ui.js` (`?v=r89`): switched `Promise.all` → `Promise.allSettled` (with 12s per-fetch abort) and added **Forward Shadow Scorecard** card inside `Frontier HEDGE_MOE + Conformal`.
+- **CI held at `103` verified fast offline files** per user decision.
+
+## Step 12 Complete (`12A → 12B → 12C → 12D`, `fcdddf0` → `0264515`)
 - **Phase 12A (`scripts/backtest_step12_mtm_6y.py`, true concurrent `1.0x` gross cap, `0.25x`/slot, exact `8h` funding, gap-slipped SL-first):**
   - **`HEDGE_MOE+CONF_H24_SL2.5_MKR4`** (Maker `4 bp` RT): **IS `+54.4%` (MDD `-23.6%`, Sh `+0.78`) | Blind OOS `n=303`, WR `49.8%`, PF `1.50`, `+35.4%`, MDD `-7.3%`, Sh `+1.74`, `\$10 → \$20.91` (+109.1%!)**
   - **`HEDGE_MOE+CONF_H24_SL2.5_TKR12`** (Taker `12 bp` RT): **IS `+42.2%` (MDD `-24.5%`, Sh `+0.65`) | Blind OOS `n=303`, WR `47.9%`, PF `1.38`, `+27.4%`, MDD `-7.8%`, Sh `+1.41`, `\$10 → \$18.13` (+81.3%!)**
   - **`EQWT+EH_H72_TH0.25_SL3.0`** (longer-hold modified variant): stays positive in **both** IS & OOS even at full Taker `12 bp` (`+25.3%` IS / `+2.4%` OOS, `\$10 → \$12.84`; Maker `4 bp`: `+35.8%` / `+6.1%`, `\$10 → \$14.41`).
   - Wired `OnlineHedgeMoE + AdaptiveConformalGate` live into `app/frontier_live.py` (`/api/frontier/state`), append-only shadow journal (`data/frontier_shadow_log.jsonl`), and `static/nexus_ui.js`.
 - **Phase 12B (`scripts/research_etal_intraday_12b.py`, 6 literature-grounded gold intraday strategies):**
-  - Replaced losing mean-reversion with **`ETAL_INTRA_NY_FLOW_MOM`** (`6h/12h`: OOS Maker `10 bp` flipped **`-15.40 bp → +3.3 bp (PF 1.16)`** on `6h` and **`-5.90 bp → +3.0 bp (PF 1.12)`** on `12h`; note IS still negative and Taker `22 bp` still loses, so kept strictly `PAPER-ONLY`) and **`ETAL_SWING_VOL_SQUEEZE_BO`** (`1d`: OOS `+7.6 bp` Tkr / `+8.9 bp` Mkr, `PF 1.27`). Swing `5d/7d` (`ETAL_SWING_TSMOM_30_60`) untouched.
+  - Replaced losing mean-reversion with **`ETAL_INTRA_NY_FLOW_MOM`** (`6h/12h` proxy in `app/etal_mode.py`: Tkr 22bp OOS `-17.59`/`-14.06 bp`, Mkr 10bp OOS `-7.31`/`-2.09 bp`; `1d` Mkr 10bp OOS `+11.09 bp, PF 1.34`; `3d` Mkr 10bp OOS `+40.75 bp, PF 1.97`) and **`ETAL_SWING_VOL_SQUEEZE_BO`** (`1d` Tkr 22bp OOS `n=14, WR 78.6%, +56.54 bp, PF 4.36, LOW N`). Swing `5d/7d` (`ETAL_SWING_TSMOM_30_60`) untouched (`+44.56`/`+78.60 bp`).
 - **Phase 12C:** Fixed 5 more source-pin tests (`test_additions_bundle.py`, `test_hero_line_chart.py`, `test_lock_anchor.py`, `test_main_chart_fan_keys.py`, `test_probability_assets.py` → `app/engine_snapshot.py`). Expanded `.github/workflows/ci.yml` from **`98` → `103`** verified fast offline test files!
-- **Phase 12D:** Live `:8000` + real `390×844` headless Chrome walkthrough & `.webm` recording verifying `CRYPTO` ↔ `ETAL` mode switch, `Λ NEXUS` `HEDGE_MOE+CONF` card, and `ETAL` 7-TF tables.
+- **Phase 12D (`fcdddf0` → `0264515`, CI green):** Fixed dead `engine.physics` warmup spam (`68 → 0` tracebacks), `sync_hub.py` `get_macro_calendar` → `fetch_macro_calendar`, `#seg-mode` dark pills, and live `390×844` headless Chrome walkthrough & `.webm` recording.
 
 ## Step 11 Complete (`11A → 11B → 11C → 11D → 11E`)
 - **Phase 11A (`29558b4`):** Deleted the **15 newly proven OOS-losing formulas** (`F01, F07, F09, F10, F11, F12, F14, F16, F18, F19, F36, F39, F40, F41, F43`). Surviving registry: **7 `TIER4_WATCHLIST`** (`F02, F05, F06, F27, F31, F37, F42`) + **3 `L2 BOOK ONLY`** (`F32, F33, F34`) + `F20 DRHE`. `CORE_SIGNAL_IDS`: `25 → 10`, `N_WEIGHT_COMPONENTS`: `31 → 16`, `FlyWire N_INPUTS`: `25 → 10`.

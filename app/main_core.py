@@ -406,9 +406,16 @@ def _spawn_history_seed() -> None:
             rows = sum(len(v) for v in engine.ledger.rows.values())
             engine.seed_info = {"state": "seeding"}
             from .warmup import warm_history
-            # 90-day boot replay (Part-5): tf1–tf5 each need n ≥ 40 pooled
-            # graded windows — the old 168 h/60 d caps tagged them thin.
-            info = warm_history(engine, hours=2160)
+            # Fast cached-warmup guard (Step 13 A4): when durable ledger already has
+            # >=200 rows and the seed stamp is <6h old, run a fast 10d (240h) ring
+            # re-seed (~1-2s) instead of re-running 90d (2160h) CPU replay on boot.
+            _force_full = _os.environ.get("P11_FORCE_FULL_WARMUP") == "1"
+            _stamp_age = (_time.time() - _os.path.getmtime(stamp)) if _os.path.exists(stamp) else float("inf")
+            _fast_warm = (not _force_full) and (_stamp_age < 21600.0) and (rows >= 200)
+            _warm_hours = 240 if _fast_warm else 2160
+            if _fast_warm:
+                log.info("warm-history: fast cached boot guard (stamp_age=%.0fs, rows=%d, hours=%d)", _stamp_age, rows, _warm_hours)
+            info = warm_history(engine, hours=_warm_hours)
             # 2026-12 tape race: the REST backfill lands SECONDS after
             # this first pass (the probe caught it at 0.6 s / 0 rows),
             # and tf3-tf5 windows span 261-721 minutes - with no re-warm
@@ -420,7 +427,7 @@ def _spawn_history_seed() -> None:
             # duplicate guard and forward record-id dedup keep it
             # idempotent.
             try:
-                if int(info.get("settled") or 0) == 0:
+                if int(info.get("settled") or 0) == 0 and not _fast_warm:
                     from .config import TIMEFRAMES as _TF_W
                     _long = max(_TF_W[t]["minutes"]
                                 for t in ("tf3", "tf4", "tf5")) * 2 + 1
@@ -443,15 +450,16 @@ def _spawn_history_seed() -> None:
             engine.seed_info = info
             # REPLAY-SEEDED GRADING BUCKETS (Block-3): seed the FORMULA
             # LAB's tf2–tf5 forward table from the hydrated 1h cache
-            # (backtest/cache/*_1h.csv). Tagged replay-seeded and stored
-            # in ForwardTables.rows_replay — fusion and every live-settled
-            # count are untouched. Skipped under pytest.
-            if not _os.environ.get("PYTEST_CURRENT_TEST"):
+            # (backtest/cache/*_1h.csv). Skip redundant heavy replay when
+            # fast boot guard is active unless P11_FORCE_FULL_WARMUP=1.
+            if not _os.environ.get("PYTEST_CURRENT_TEST") and not _fast_warm:
                 try:
                     from .history_seed import seed_replay_buckets
                     engine.replay_seed_info = seed_replay_buckets(engine)
                 except Exception:
                     log.exception("replay bucket seeding failed")
+            elif _fast_warm:
+                engine.replay_seed_info = {"state": "skipped_fresh", "reason": "fast boot guard (<6h stamp, rows>=200)"}
             _os.makedirs("data", exist_ok=True)
             with open(stamp, "a"):
                 pass

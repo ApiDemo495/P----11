@@ -179,9 +179,9 @@ def frontier_live_state(symbol: str = "BTC") -> dict[str, Any]:
             fc = sqlite3.connect(LAKE_DB)
             try:
                 frows = fc.execute(
-                    """SELECT funding_time_ms, rate FROM funding
+                    """SELECT open_time_ms, funding_rate FROM funding
                        WHERE symbol=? AND market='futures_um'
-                       ORDER BY funding_time_ms DESC LIMIT 200""",
+                       ORDER BY open_time_ms DESC LIMIT 200""",
                     (pair,),
                 ).fetchall()
             finally:
@@ -250,21 +250,20 @@ def frontier_live_state(symbol: str = "BTC") -> dict[str, Any]:
         "backtest_6y_mtm": "IS +54.4% / OOS +35.4% (PF 1.50 Mkr / 1.38 Tkr, MDD -7.3%, Sh +1.74, 1.0x cap)",
     }
 
-    # Append-only shadow paper-trade journal (deduped by symbol + bar ts_ms)
+    # Append-only shadow paper-trade journal (deduped across entire file by symbol:ts_ms)
     try:
         import json as _json
         log_p = Path("data/frontier_shadow_log.jsonl")
         log_p.parent.mkdir(parents=True, exist_ok=True)
         rec_key = f"{base}:{int(ts[-1])}"
-        last_line = ""
+        seen = False
         if log_p.is_file():
-            with log_p.open("rb") as _fh:
-                _fh.seek(0, 2)
-                sz = _fh.tell()
-                _fh.seek(max(0, sz - 512))
-                lines = _fh.read().decode("utf-8", "replace").splitlines()
-                last_line = lines[-1] if lines else ""
-        if rec_key not in last_line:
+            with log_p.open("r", encoding="utf-8", errors="replace") as _fh:
+                for line in _fh:
+                    if f'"key": "{rec_key}"' in line or f'"key":"{rec_key}"' in line:
+                        seen = True
+                        break
+        if not seen:
             with log_p.open("a", encoding="utf-8") as _fh:
                 _fh.write(_json.dumps({
                     "key": rec_key, "symbol": base, "as_of_ms": int(ts[-1]),
@@ -289,7 +288,134 @@ def frontier_live_state(symbol: str = "BTC") -> dict[str, Any]:
         "features": bundle,
         "research_note": (
             "6Y 1.0x MTM HEDGE_MOE+CONF_H24_SL2.5: IS +54.4% / Blind OOS n=303, "
-            "WR 49.8%, PF 1.50 Mkr (+35.4%, MDD -7.3%, Sh +1.74) / PF 1.38 Tkr (+27.4%)"
+            "WR 49.8%, PF 1.50 Mkr (+35.4%, MDD -7.3%, Sh +1.74) / PF 1.41 Tkr10 (+29.4%)"
+        ),
+    }
+
+
+def frontier_shadow_scorecard(
+    log_path: Path | None = None,
+    lake_db: Path | None = None,
+    hold_h: int = 24,
+) -> dict[str, Any]:
+    """Resolve append-only `data/frontier_shadow_log.jsonl` honestly against real lake.db bars."""
+    import json as _json
+
+    lp = log_path or Path("data/frontier_shadow_log.jsonl")
+    db = lake_db or LAKE_DB
+    if not lp.is_file():
+        return {
+            "ok": True,
+            "n_logged": 0,
+            "n_signals": 0,
+            "n_resolved": 0,
+            "n_pending": 0,
+            "moe_stats": {"n": 0, "wr_pct": 0.0, "pf": 0.0, "mean_net_bp_mkr4": 0.0, "mean_net_bp_tkr10": 0.0},
+            "recent": [],
+            "note": "No forward shadow records logged yet — visits to Λ NEXUS / /api/frontier/state append hourly bars.",
+        }
+
+    records: dict[str, dict[str, Any]] = {}
+    with lp.open("r", encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            s = line.strip()
+            if not s:
+                continue
+            try:
+                obj = _json.loads(s)
+            except ValueError:
+                continue
+            k = str(obj.get("key") or "")
+            if k:
+                records[k] = obj
+
+    rows = sorted(records.values(), key=lambda r: int(r.get("as_of_ms") or 0))
+    hold_ms = int(hold_h) * 3_600_000
+    mkr4_rets: list[float] = []
+    tkr10_rets: list[float] = []
+    n_pending = 0
+    n_signals = 0
+    recent_out: list[dict[str, Any]] = []
+
+    con: sqlite3.Connection | None = sqlite3.connect(str(db)) if db.is_file() else None
+    try:
+        for rec in rows:
+            act = str(rec.get("moe_action") or "WAIT").upper()
+            sym = str(rec.get("symbol") or "BTC").upper().replace("USDT", "")
+            t0 = int(rec.get("as_of_ms") or 0)
+            entry_px = float(rec.get("close") or 0.0)
+            status = "WAIT"
+            net_mkr4: float | None = None
+            net_tkr10: float | None = None
+            if act in ("LONG", "SHORT") and entry_px > 0 and t0 > 0:
+                n_signals += 1
+                side = 1.0 if act == "LONG" else -1.0
+                if con is not None:
+                    ex_row = con.execute(
+                        """SELECT close FROM bars
+                           WHERE symbol=? AND market='futures_um' AND interval='1h'
+                           AND open_time_ms >= ? ORDER BY open_time_ms ASC LIMIT 1""",
+                        (f"{sym}USDT", t0 + hold_ms),
+                    ).fetchone()
+                    if ex_row and ex_row[0] and float(ex_row[0]) > 0:
+                        gross_bp = side * (float(ex_row[0]) / entry_px - 1.0) * 10_000.0
+                        net_mkr4 = round(gross_bp - 4.0, 2)
+                        net_tkr10 = round(gross_bp - 10.0, 2)
+                        mkr4_rets.append(net_mkr4)
+                        tkr10_rets.append(net_tkr10)
+                        status = "RESOLVED"
+                    else:
+                        n_pending += 1
+                        status = "PENDING (+24h)"
+                else:
+                    n_pending += 1
+                    status = "PENDING (no db)"
+            recent_out.append({
+                "symbol": sym,
+                "as_of_ms": t0,
+                "action": act,
+                "score": rec.get("moe_score"),
+                "conformal_pass": bool(rec.get("conformal_pass")),
+                "status": status,
+                "net_bp_mkr4": net_mkr4,
+                "net_bp_tkr10": net_tkr10,
+            })
+    finally:
+        if con is not None:
+            con.close()
+
+    def _agg(arr_l: list[float]) -> tuple[float, float, float]:
+        if not arr_l:
+            return 0.0, 0.0, 0.0
+        a = np.asarray(arr_l, dtype=np.float64)
+        g = float(a[a > 0].sum())
+        l = float(-a[a < 0].sum())
+        return (
+            round(float((a > 0).mean() * 100.0), 1),
+            round(g / l if l > 1e-9 else (9.99 if g > 0 else 0.0), 2),
+            round(float(a.mean()), 2),
+        )
+
+    wr4, pf4, mn4 = _agg(mkr4_rets)
+    _wr10, _pf10, mn10 = _agg(tkr10_rets)
+    return {
+        "ok": True,
+        "hold_h": hold_h,
+        "n_logged": len(rows),
+        "n_signals": n_signals,
+        "n_resolved": len(mkr4_rets),
+        "n_pending": n_pending,
+        "moe_stats": {
+            "n": len(mkr4_rets),
+            "wr_pct": wr4,
+            "pf": pf4,
+            "mean_net_bp_mkr4": mn4,
+            "mean_net_bp_tkr10": mn10,
+        },
+        "recent": recent_out[-8:][::-1],
+        "note": (
+            "Strictly forward-resolved against lake.db futures_um 1h bar at as_of_ms + 24h; "
+            "unresolved entries remain PENDING until real bar arrives."
         ),
     }
 

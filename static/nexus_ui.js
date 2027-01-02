@@ -234,23 +234,38 @@ export async function loadNexusView(symbol) {
       `;
       return;
     }
-    const [rn, rd, ri, reh, rfr, rpx] = await Promise.all([
-      fetch(`/api/nexus/state?symbol=${encodeURIComponent(sym)}`),
-      fetch(`/api/sync/deep?symbol=${encodeURIComponent(sym)}`),
-      fetch(`/api/intraday/state?tf=tf5`),
-      fetch(`/api/emotion-hedge/state?symbol=${encodeURIComponent(sym)}`),
-      fetch(`/api/frontier/state?symbol=${encodeURIComponent(sym)}`),
-      fetch(`/api/paxg/gold-state`),
+    el.innerHTML = `<div class="dim" style="padding:10px">Loading Λ NEXUS manifold &amp; live frontier state…</div>`;
+    const _safeJson = async (url) => {
+      const ctrl = new AbortController();
+      const tid = setTimeout(() => ctrl.abort(), 28000);
+      try {
+        const r = await fetch(url, { signal: ctrl.signal });
+        return r.ok ? await r.json() : null;
+      } catch {
+        return null;
+      } finally {
+        clearTimeout(tid);
+      }
+    };
+    const [nxR, dpR, intraR, ehR, frR, pxR, scR] = await Promise.allSettled([
+      _safeJson(`/api/nexus/state?symbol=${encodeURIComponent(sym)}`),
+      _safeJson(`/api/sync/deep?symbol=${encodeURIComponent(sym)}`),
+      _safeJson(`/api/intraday/state?tf=tf5`),
+      _safeJson(`/api/emotion-hedge/state?symbol=${encodeURIComponent(sym)}`),
+      _safeJson(`/api/frontier/state?symbol=${encodeURIComponent(sym)}`),
+      _safeJson(`/api/paxg/gold-state`),
+      _safeJson(`/api/frontier/scorecard`),
     ]);
-    const nx = await rn.json();
-    const dp = rd.ok ? await rd.json() : null;
-    const intra = ri.ok ? await ri.json() : null;
-    const eh = reh.ok ? await reh.json() : null;
-    const fr = rfr.ok ? await rfr.json() : null;
-    const px = rpx.ok ? await rpx.json() : null;
+    const nx = nxR.status === "fulfilled" ? nxR.value : null;
+    const dp = dpR.status === "fulfilled" ? dpR.value : null;
+    const intra = intraR.status === "fulfilled" ? intraR.value : null;
+    const eh = ehR.status === "fulfilled" ? ehR.value : null;
+    const fr = frR.status === "fulfilled" ? frR.value : null;
+    const px = pxR.status === "fulfilled" ? pxR.value : null;
+    const fsc = scR.status === "fulfilled" ? scR.value : null;
     const ehOk = eh && eh.ok && (!eh.asset || eh.asset === sym);
-    if (!rn.ok || !nx?.ok) {
-      el.innerHTML = `<div class="dim" style="padding:10px">Λ NEXUS unavailable (${_esc(nx?.error || rn.status)})</div>`;
+    if (!nx || !nx.ok) {
+      el.innerHTML = `<div class="dim" style="padding:10px">Λ NEXUS unavailable (${_esc(nx?.error || "timeout/error")})</div>`;
       return;
     }
 
@@ -402,6 +417,14 @@ export async function loadNexusView(symbol) {
             ${px && px.ok ? `<b>${_esc(px.action)} · Macro ${_sgn(px.macro?.gold_macro_score, 3)}</b><br><span class="dim">EXPERIMENTAL (PAPER-ONLY) · 22 bp RT · 5d/7d swing</span>` : `<span class="dim">unavailable</span>`}
           </div>
         </div>
+        ${fsc && fsc.ok ? `
+        <div style="margin-top:8px;padding-top:6px;border-top:1px solid #1e293b;font-size:9px">
+          <b>Forward Shadow Scorecard</b>
+          <span class="dim">· logged ${fsc.n_logged} · signals ${fsc.n_signals} · resolved ${fsc.n_resolved} · pending ${fsc.n_pending}</span>
+          ${fsc.n_resolved > 0
+            ? `<div style="margin-top:2px;color:#4ade80">WR ${_num(fsc.moe_stats?.wr_pct, 1)}% · PF ${_num(fsc.moe_stats?.pf, 2)} · MKR4 ${_sgn(fsc.moe_stats?.mean_net_bp_mkr4, 1)}bp · TKR10 ${_sgn(fsc.moe_stats?.mean_net_bp_tkr10, 1)}bp</div>`
+            : `<div class="dim" style="margin-top:2px">Awaiting +24h future bars for honest forward resolution (zero fabrication).</div>`}
+        </div>` : ""}
       </div>` : ""}
 
       <div class="card">
