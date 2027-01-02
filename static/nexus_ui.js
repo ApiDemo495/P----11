@@ -158,17 +158,74 @@ export async function loadNexusView(symbol) {
   const el = document.getElementById("field-root") || document.getElementById("qfield-body");
   if (!el) return;
   const sym = String(symbol || "BTC").toUpperCase();
+  const isEtal = (typeof window !== "undefined" && window.__P11_MODE === "etal");
   try {
-    const [rn, rd, ri, reh] = await Promise.all([
+    if (isEtal) {
+      const re = await fetch("/api/etal/state?tf=e_tf7");
+      const et = re.ok ? await re.json() : null;
+      if (!et || !et.ok) {
+        el.innerHTML = `<div class="dim" style="padding:10px">ETAL mode unavailable (${_esc(et?.error || re.status)})</div>`;
+        return;
+      }
+      const lv = et.live || {};
+      const macro = lv.macro || {};
+      const tech = lv.technical || {};
+      const tfs = (et.backtest_8tf || {}).timeframes || [];
+      el.innerHTML = `
+        <div class="card" style="border-color:#f59e0b">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+            <div>
+              <div style="font-size:10px;color:#fbbf24;letter-spacing:.4px">ETAL MODE · PAXG GOLD-ONLY SPOT (ISOLATED)</div>
+              <div style="font-size:16px;font-weight:800;color:#fbbf24">PAXG · ${_esc(lv.action || "WAIT")}</div>
+            </div>
+            <span class="pill" style="background:rgba(245,158,11,.18);color:#fbbf24;font-size:9.5px">EXPERIMENTAL (PAPER-ONLY)</span>
+          </div>
+          <div class="grid g4" style="margin-top:8px;gap:6px;font-size:10px">
+            <div><span class="dim">VENUE</span><br><b>spot_generic</b></div>
+            <div><span class="dim">FEE RT</span><br><b>22 bp · 0 funding</b></div>
+            <div><span class="dim">MACRO SCORE</span><br><b>${_sgn(macro.gold_macro_score, 3)}</b></div>
+            <div><span class="dim">SESSION</span><br><b>${tech.session?.active_gold_session ? "LONDON/NY" : "QUIET"}</b></div>
+          </div>
+          <div class="dim" style="font-size:9px;margin-top:6px">${_esc(et.isolation_note || "")}</div>
+        </div>
+        <div class="card">
+          <h3>ETAL 8-Timeframe Causal 6Y Audit <span class="dim" style="font-size:9px">IS 2021-24 vs Blind OOS 2025-26 · 22 bp RT · long-only</span></h3>
+          <div style="overflow-x:auto"><table class="tbl" style="font-size:9.2px;width:100%">
+            <thead><tr><th>TF</th><th>GRP</th><th>IS NET</th><th>OOS N</th><th>/DAY</th><th>OOS WR</th><th>OOS NET</th><th>PF</th><th>TIER</th></tr></thead>
+            <tbody>${tfs.map(r => {
+              const t = r.tier || {};
+              const netC = r.oos.net_bp > 0 ? "#4ade80" : "#f87171";
+              return `<tr>
+                <td><b>${_esc(r.id)} (${_esc(r.label)})</b></td>
+                <td class="dim">${_esc(r.group)}</td>
+                <td>${_sgn(r.is.net_bp, 1)}bp</td>
+                <td>${r.oos.n}</td>
+                <td>${_num(r.oos.trades_per_day, 2)}</td>
+                <td>${_num(r.oos.wr_pct, 1)}%</td>
+                <td style="color:${netC};font-weight:700">${_sgn(r.oos.net_bp, 1)}bp</td>
+                <td>${_num(r.oos.pf, 2)}</td>
+                <td style="color:${_esc(t.color || "#94a3b8")};font-weight:700">${_esc(t.label || t.tier || "—")}</td>
+              </tr>`;
+            }).join("")}</tbody></table></div>
+          <div class="dim" style="font-size:8.8px;margin-top:4px;color:#fbbf24">Intraday 1h/4h/12h lose strictly to the 22 bp spot taker+slippage drag. Only swing 168h–336h clear fees across both IS and blind OOS (keep paper-only while sample grows).</div>
+        </div>
+      `;
+      return;
+    }
+    const [rn, rd, ri, reh, rfr, rpx] = await Promise.all([
       fetch(`/api/nexus/state?symbol=${encodeURIComponent(sym)}`),
       fetch(`/api/sync/deep?symbol=${encodeURIComponent(sym)}`),
       fetch(`/api/intraday/state?tf=tf5`),
       fetch(`/api/emotion-hedge/state?symbol=${encodeURIComponent(sym)}`),
+      fetch(`/api/frontier/state?symbol=${encodeURIComponent(sym)}`),
+      fetch(`/api/paxg/gold-state`),
     ]);
     const nx = await rn.json();
     const dp = rd.ok ? await rd.json() : null;
     const intra = ri.ok ? await ri.json() : null;
     const eh = reh.ok ? await reh.json() : null;
+    const fr = rfr.ok ? await rfr.json() : null;
+    const px = rpx.ok ? await rpx.json() : null;
     const ehOk = eh && eh.ok && (!eh.asset || eh.asset === sym);
     if (!rn.ok || !nx?.ok) {
       el.innerHTML = `<div class="dim" style="padding:10px">Λ NEXUS unavailable (${_esc(nx?.error || rn.status)})</div>`;
@@ -304,6 +361,21 @@ export async function loadNexusView(symbol) {
           <div class="kv"><span>Spot-Perp Basis</span><b>${eh.telemetry?.basis_bps !== null && eh.telemetry?.basis_bps !== undefined ? `${_sgn(eh.telemetry.basis_bps, 1)} bp` : "n/a"}</b></div>
         </div>` : `<div class="dim" style="font-size:9.2px;margin-top:4px">${_esc(eh?.reason || "Emotion/Hedge unavailable for this asset")}</div>`}
       </div>
+
+      ${fr || px ? `
+      <div class="card" style="border-color:#a78bfa">
+        <h3>Frontier 4-Family &amp; PAXG Gold-Only <span class="dim" style="font-size:8.8px">STEP 9 · READ-ONLY BACKGROUND VOTERS</span></h3>
+        <div class="grid g2" style="gap:6px;font-size:9.3px">
+          <div>
+            <div class="dim" style="font-size:8.6px">EQWT_4FAM (${_esc(sym)}, 24h perps)</div>
+            ${fr && fr.ok ? `<b>${_esc(fr.action)} (${_sgn(fr.composite_score, 3)})</b><br><span class="dim">DVOL ${_sgn(fr.components_signed?.dvol_chg_24h, 2)} · Basis ${_sgn(fr.components_signed?.basis_z, 2)} · Levy ${_sgn(fr.components_signed?.sig_levy_area, 2)} · W1 ${_sgn(fr.components_signed?.w1_shift, 2)}</span>` : `<span class="dim">${_esc(fr?.reason || "excluded / unavailable")}</span>`}
+          </div>
+          <div>
+            <div class="dim" style="font-size:8.6px">PAXG Gold-Only (spot · switch to ETAL)</div>
+            ${px && px.ok ? `<b>${_esc(px.action)} · Macro ${_sgn(px.macro?.gold_macro_score, 3)}</b><br><span class="dim">EXPERIMENTAL (PAPER-ONLY) · 22 bp RT</span>` : `<span class="dim">unavailable</span>`}
+          </div>
+        </div>
+      </div>` : ""}
 
       <div class="card">
         <h3>Verified 6Y Causal Backtest <span class="dim" style="font-size:9.5px">n_trials=${v6.n_trials_total || 101} · 1.0× cap · SL-first · real 8h funding</span></h3>

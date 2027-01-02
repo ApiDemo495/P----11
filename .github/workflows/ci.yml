@@ -36,7 +36,9 @@ jobs:
             app/report_format.py \
             app/alpha_frontier.py \
             app/gold_only_alpha.py \
-            app/frontier_live.py
+            app/frontier_live.py \
+            app/formula_tiers.py \
+            app/etal_mode.py
           mypy --strict --ignore-missing-imports --follow-imports=silent \
             --disable-error-code=untyped-decorator app/routes/
       - name: JavaScript syntax checks

@@ -140,4 +140,39 @@ def build_quant_router(get_engine: EngineGetter) -> APIRouter:
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
             return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
+    @router.get("/api/etal/state")
+    def etal_state_endpoint(tf: str = "e_tf7") -> JSONResponse:
+        """Dedicated ETAL mode payload (PAXGUSDT spot_generic, 8 dedicated TFs, isolated from crypto)."""
+        from .. import etal_mode as _em
+        try:
+            return JSONResponse(_em.etal_state_payload(tf=tf))
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
+
+    @router.get("/api/formula-tiers")
+    def formula_tiers_endpoint() -> JSONResponse:
+        """Canonical 4-tier formula promotion thresholds & live re-audit status."""
+        import json as _json
+        from pathlib import Path as _P
+
+        from .. import formula_tiers as _ft
+        audit_p = _P("data/phase10b_reaudit.json")
+        combos_p = _P("data/phase10b_parts23.json")
+        audit = _json.loads(audit_p.read_text()) if audit_p.is_file() else {}
+        combos = _json.loads(combos_p.read_text()) if combos_p.is_file() else {}
+        return JSONResponse({
+            "ok": True,
+            "thresholds": {
+                "TIER1_PROMOTED": {"min_pf": _ft.TIER1_MIN_PF, "min_wr_pct": _ft.TIER1_MIN_WR, "requires_oos_net_gt_0": True},
+                "TIER2_MIDDLE": {"min_pf": _ft.TIER2_MIN_PF, "min_wr_pct": _ft.TIER2_MIN_WR, "requires_oos_net_gt_0": True},
+                "TIER3_BORDERLINE": {"gt_pf": _ft.TIER3_MIN_PF, "gt_wr_pct": _ft.TIER3_MIN_WR, "requires_oos_net_gt_0": True},
+                "TIER4_WATCHLIST": {"requires_oos_net_gt_0": True, "paper_only": True},
+                "DELETED": {"oos_net_bp_lte": 0.0},
+                "min_oos_trades": _ft.MIN_OOS_TRADES,
+            },
+            "meta": {k: vars(v) for k, v in _ft.TIER_META.items()},
+            "audit": audit,
+            "combos": combos,
+        })
+
     return router

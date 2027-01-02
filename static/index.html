@@ -55,6 +55,11 @@
   <div id="toolbar" aria-label="Market controls">
     <button id="m-back" class="m-back" type="button" aria-label="Back to Dashboard">← DASH</button>
     <div class="toolbar-selectors" role="group" aria-label="Asset and prediction window strip">
+      <div class="seg" id="seg-mode" role="group" aria-label="Market mode switch">
+        <span class="seg-lbl">MODE</span>
+        <button type="button" id="btn-mode-crypto" class="on" data-mode="crypto" title="Crypto perpetuals mode (BTC, ETH, SOL, BNB)">CRYPTO</button>
+        <button type="button" id="btn-mode-etal" data-mode="etal" title="ETAL mode — isolated PAXG gold-only spot (8 timeframes, 22bp RT, zero funding)">ETAL</button>
+      </div>
       <div class="seg" id="seg-assets"><span class="seg-lbl">ASSET</span></div>
       <div class="seg" id="seg-tf"><span class="seg-lbl">PREDICTION WINDOW</span></div>
     </div>
@@ -788,6 +793,6 @@
 <div id="toast-wrap"></div>
 <script src="/LineChart.js?v=3"></script>
 <script src="/vendor/lightweight-charts.standalone.production.js"></script>
-<script type="module" src="/app.js?v=r85"></script>
+<script type="module" src="/app.js?v=r86"></script>
 </body>
 </html>

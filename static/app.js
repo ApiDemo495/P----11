@@ -5,7 +5,7 @@
 
 import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r81";
 import { loadQuantDesk } from "./quant_desk.js?v=r81";
-import { loadNexusView } from "./nexus_ui.js?v=r84";
+import { loadNexusView } from "./nexus_ui.js?v=r85";
 
 const TF = ["tf1", "tf2", "tf3", "tf4", "tf5"];
 const TF_META = {
@@ -9564,3 +9564,26 @@ async function loadSyncHub() {
   } catch { /* advisory strip */ }
 }
 setTimeout(() => { try { loadSyncHub(); } catch {} }, 1800);
+
+// ── Step 10C: CRYPTO ↔ ETAL isolated mode switch (zero extra setInterval) ──
+window.__P11_MODE = "crypto";
+function _applyMarketMode(mode) {
+  const m = mode === "etal" ? "etal" : "crypto";
+  window.__P11_MODE = m;
+  const bC = $("#btn-mode-crypto");
+  const bE = $("#btn-mode-etal");
+  if (bC) bC.classList.toggle("on", m === "crypto");
+  if (bE) bE.classList.toggle("on", m === "etal");
+  if (m === "etal") {
+    S.symbol = "PAXG";
+    try { loadNexusView("PAXG"); } catch {}
+  } else if (S.symbol === "PAXG") {
+    S.symbol = "BTC";
+    try { loadNexusView("BTC"); } catch {}
+  } else {
+    try { loadNexusView(S.symbol || "BTC"); } catch {}
+  }
+  try { loadSyncHub(); } catch {}
+}
+document.getElementById("btn-mode-crypto")?.addEventListener("click", () => _applyMarketMode("crypto"));
+document.getElementById("btn-mode-etal")?.addEventListener("click", () => _applyMarketMode("etal"));
