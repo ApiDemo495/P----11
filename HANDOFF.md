@@ -3,6 +3,17 @@
 - **Branch:** `arena/cd3d9df2-p-11` (NO PR, NO force-push)
 - **Archive safety refs (on `origin`):** branch `archive/legacy-monolith-2026-12-29`, tag `backup/pre-purge-2026-12-29`, tag `backup/pre-cleanup-2027-01-01`
 
+## Step 15 Complete (Exact 12-Tranche Phase-Invariant FlyWire vs HEDGE_MOE + Scheduled Shadow Logger)
+- **Exact Batched Real FlyWire v783 12-Phase Audit (`scripts/audit_24phase_flywire_vs_hedgemoe_15.py`):**
+  - `103,504` real `138,639`-neuron push-pull votes (`stride=2`, phases `00, 02, ..., 22 UTC`), verified **`max|diff| = 4.92e-07`** vs scalar `fw.vote()`, cached to gitignored `data/fw_votes_12p_cache.npz`.
+  - **12-Tranche Phase-Invariant Portfolio (`1/12th` equity per clock hour, zero clock luck, `1.0x` cap, exact `8h` funding, SL-first):**
+    - **`BLEND_50_HM_50_FW` (`MKR4`)**: **ONLY** combo positive in BOTH IS & OOS — IS **`+14.6%` (`Sh +0.33`)** | OOS **`+9.5%` (`MDD -9.3%`, `Sh +0.54`, `PF 1.04`, `WR 42.8%`)**, **`\$10 → \$12.55`** *(TKR12: IS `-7.6%`, OOS `-6.2%`, `\$10 → \$8.67` — **Maker-ONLY**!)*.
+    - **`HM_CONF_GATED_BY_FW` (`MKR4 / TKR12`)**: IS `-12.2% / -18.2%` | OOS **`+11.8%` (`PF 1.36`, `WR 47.5%`, `MDD -2.9%`, `Sh +1.49`)** / **`+8.2%` (`PF 1.25`, `MDD -3.0%`, `Sh +1.07`)** | `\$10 → \$9.82 / \$8.85` *(best risk-adjusted OOS & Taker survivor!)*.
+    - **`HEDGE_MOE+CONF` (`MKR4 / TKR12`)**: IS `-14.0% / -20.2%` | OOS **`+13.0%` (`PF 1.28`, `MDD -3.1%`, `Sh +1.46`)** / **`+8.8%` (`PF 1.17`, `MDD -3.2%`, `Sh +1.02`)** | `\$10 → \$9.71 / \$8.67`.
+    - `FLYWIRE_V783_ONLY` (`MKR4 / TKR12`): IS `+25.9% / -51.8%` | OOS **`-19.4% / -51.0%`** (`both+ 0/12`, `\$10 → \$10.24 / \$2.39`).
+    - `EQWT_5EXP_BASE` (`MKR4 / TKR12`): IS `-31.5% / -51.8%` | OOS `+1.9% / -13.7%` (`\$10 → \$6.98 / \$4.16`).
+- **Automated Shadow Logger:** `.github/workflows/shadow_log.yml` (runs every 6h UTC + `workflow_dispatch`, retains 90d artifact), `scripts/setup_shadow_cron.sh` (hourly Codespace/VPS cron installer), and public Binance REST fallback inside `scripts/log_frontier_shadow.py`.
+
 ## Step 14 Critical Honesty Audit (24-Phase Retraction · ALTS5 Real Basis · ETAL 12h · Shadow CLI)
 - **RETRACTED single-phase `HEDGE_MOE+CONF` headline (`phase=0` IS `+54.4%` / OOS `+35.4%`, `\$10→\$20.91`):**
   - When `scripts/ingest_alts5_spot_6y.py` fetched `51,826` real 6Y spot `1h` bars/coin (`XRP, ADA, DOGE, AVAX, LINK`) into `research_basket.db`, aligning `51,706` bars shifted `% 24` phase and exposed massive clock-hour sensitivity!

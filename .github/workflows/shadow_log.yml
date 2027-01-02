@@ -1,0 +1,34 @@
+name: shadow-log
+
+on:
+  schedule:
+    # Runs every 6 hours UTC so forward shadow tracking continues cleanly
+    - cron: "15 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  log-frontier-shadow:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install minimal runtime deps
+        run: pip install --quiet numpy
+      - name: Download previous shadow log artifact (if any)
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: frontier-shadow-log
+          path: data
+      - name: Run headless HEDGE_MOE+CONF shadow logger
+        run: python scripts/log_frontier_shadow.py
+      - name: Upload updated shadow log artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frontier-shadow-log
+          path: data/frontier_shadow_log.jsonl
+          if-no-files-found: ignore
+          retention-days: 90
