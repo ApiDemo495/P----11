@@ -103,7 +103,8 @@ def test_simulator_live_step_is_calibrated_per_minute():
 
 
 def test_simulator_regimes_are_stored_in_minutes():
-    src = open("app/feed.py").read()
+    with open("app/feed.py") as _fh:
+        src = _fh.read()
     assert "reg[\"left\"] -= 1.0 / 60.0" in src        # 1 Hz -> minutes
     assert "reg[\"drift\"] / 60.0" in src              # drift per minute
     assert "SIM_BASE_VOL_MIN[sym] / math.sqrt(60.0)" in src
@@ -124,7 +125,8 @@ def test_tier_never_silently_defaults_to_a_coin_flip():
 def test_snapshot_reports_price_provenance():
     src = _engine_src()
     assert '"price_asof"' in src and '"delta_bps"' in src
-    js = open("static/app.js").read()
+    with open("static/app.js") as _fh:
+        js = _fh.read()
     assert "PRICE PROVENANCE" in js
     assert "same tape, one instant behind" in js
 

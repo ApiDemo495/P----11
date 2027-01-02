@@ -383,8 +383,10 @@ def test_ui_exposes_the_paper_book_and_sleeve_telemetry():
     import os
 
     root = os.path.join(os.path.dirname(__file__), "..")
-    html = open(os.path.join(root, "static", "index.html")).read()
-    js = open(os.path.join(root, "static", "app.js")).read()
+    with open(os.path.join(root, "static", "index.html")) as _fh:
+        html = _fh.read()
+    with open(os.path.join(root, "static", "app.js")) as _fh:
+        js = _fh.read()
     for el in ("hero-sleeve", "book-sleeves", "book-positions", "book-meta"):
         assert f'id="{el}"' in html, f"missing #{el} in index.html"
     assert "function renderBook()" in js
@@ -420,7 +422,8 @@ def test_registry_open_sleeves_carry_a_parsable_frozen_spec():
     from app.sleeves import parse_frozen
 
     root = os.path.join(os.path.dirname(__file__), "..")
-    reg = json.load(open(os.path.join(root, "app", "sleeve_registry.json")))
+    with open(os.path.join(root, "app", "sleeve_registry.json")) as _fh:
+        reg = json.load(_fh)
     opened = [s for s in reg["sleeves"] if s.get("status") == "open"]
     assert opened, "registry must retain the certified sleeves"
     for s in opened:

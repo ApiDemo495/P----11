@@ -14,21 +14,24 @@ HOURLY = 3600
 
 
 def test_collect_features_settle_converts_minutes_to_bars():
-    src = open("backtest/collect_features.py", encoding="utf-8").read()
+    with open("backtest/collect_features.py", encoding="utf-8") as _fh:
+        src = _fh.read()
     assert "bars[t + bars_for(W)].c" in src
     assert "bars[t + W].c" not in src          # the buggy index is gone
     assert "bars_for(max(TF_W.values()))" in src
 
 
 def test_physics_search_label_converts_minutes_to_bars():
-    src = open("backtest/physics_search.py", encoding="utf-8").read()
+    with open("backtest/physics_search.py", encoding="utf-8") as _fh:
+        src = _fh.read()
     assert "w_bars = bars_for(W, 3600)" in src
     assert "closes[t + W]" not in src          # label no longer stretches
     assert src.count("closes[t + w_bars]") == 4  # both scan loops, both branches
 
 
 def test_mandate_future_window_converts_minutes_to_bars():
-    src = open("backtest/mandate.py", encoding="utf-8").read()
+    with open("backtest/mandate.py", encoding="utf-8") as _fh:
+        src = _fh.read()
     assert "_nb = bars_for(W)" in src
     assert "bars[t + 1:t + 1 + _nb]" in src
     assert "bars[t + 1:t + 1 + W]" not in src

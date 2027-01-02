@@ -1,7 +1,9 @@
 """Chart toggle (OWN ⇄ TradingView) applies to the main chart AND every
 sub-timeframe card, each with its own Binance interval."""
-JS = open("static/app.js").read()
-HTML = open("static/index.html").read()
+with open("static/app.js") as _fh:
+    JS = _fh.read()
+with open("static/index.html") as _fh:
+    HTML = _fh.read()
 
 
 def test_toggle_covers_all_timeframes():

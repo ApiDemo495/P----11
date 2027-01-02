@@ -80,7 +80,8 @@ def test_clock_status_is_measured_not_guessed():
 def test_clock_handler_has_a_deadline():
     """A hung GRC handler must be abandoned, never freeze the scheduler."""
     import app.clock as C
-    src = open("app/clock.py").read()
+    with open("app/clock.py") as _fh:
+        src = _fh.read()
     assert "HANDLER_TIMEOUT_S" in src
     assert "asyncio.wait_for(self.on_grc(nxt)" in src
     assert C.MasterClock.HANDLER_TIMEOUT_S > 0
@@ -88,7 +89,8 @@ def test_clock_handler_has_a_deadline():
 
 # ── supervisor: busy is not dead ─────────────────────────────────────────
 def test_supervisor_distinguishes_busy_from_dead():
-    src = open("start.py").read()
+    with open("start.py") as _fh:
+        src = _fh.read()
     assert "def health_probe()" in src and "def tcp_ok(" in src
     assert "silent += 1" in src and "dead += 1" in src
     # the old kill rule (12 x 3 s HTTP timeouts) must be gone
@@ -150,7 +152,8 @@ def test_agent_runtime_ladder_is_prebuilt_then_source_then_ollama():
     and never finished. The ladder now is prebuilt wheel → source build (only
     when a compiler exists, with a time budget) → Ollama.
     """
-    src = open("app/agents.py").read()
+    with open("app/agents.py") as _fh:
+        src = _fh.read()
     ladder = src.split("def ensure_runtime", 1)[1].split("def ensure_model", 1)[0]
     assert "LLAMA_WHEEL_INDEX" in ladder           # rung 1: prebuilt wheel
     assert "self._compiler()" in ladder            # rung 2: gated on a toolchain
@@ -169,7 +172,8 @@ def test_agent_model_download_is_independent_of_the_runtime():
     The old `_work` raised inside the runtime step, so `download_models.py`
     never ran — fixing the runtime later meant downloading 2 GB again.
     """
-    src = open("app/agents.py").read()
+    with open("app/agents.py") as _fh:
+        src = _fh.read()
     work = src.split("def _work(self)", 1)[1].split("def _finish_ok", 1)[0]
     assert "self.ensure_runtime()" in work
     assert "self.ensure_model()" in work
@@ -195,7 +199,8 @@ def test_agent_auto_skips_when_already_installed(monkeypatch, tmp_path):
 
 # ── websocket liveness: no self-inflicted reconnect loop ─────────────────
 def test_ws_has_a_single_message_handler_that_stamps_liveness():
-    js = open("static/app.js").read()
+    with open("static/app.js") as _fh:
+        js = _fh.read()
     assert js.count("ws.onmessage =") == 1, (
         "a second assignment silently replaced the liveness handler and made "
         "the master tick close a healthy socket every 15 s")
@@ -206,20 +211,23 @@ def test_ws_has_a_single_message_handler_that_stamps_liveness():
 
 # ── brain chip: one live source of truth ─────────────────────────────────
 def test_snapshot_carries_live_brain_block():
-    src = open("app/engine.py").read()
+    with open("app/engine.py") as _fh:
+        src = _fh.read()
     # one authoritative block: the live snapshot merged with the connectome's
     # own vote (it used to be declared twice and the second copy won)
     assert src.count('"brain": ') == 1 or '"brain": {**self._brain_live(),' in src
     assert '"brain": {**self._brain_live(),' in src
     assert '"vote": getattr(self.brains, "last_vote", None)' in src
-    js = open("static/app.js").read()
+    with open("static/app.js") as _fh:
+        js = _fh.read()
     assert "const lb = S.snap?.brain" in js
     # a rebuild must not paint red over a healthy connectome
     assert "_brainOkAt" in js
 
 
 def test_health_reports_scheduler_and_loop_state():
-    src = open("app/main.py").read()
+    with open("app/main.py") as _fh:
+        src = _fh.read()
     assert '"clock": clock.status()' in src
     assert '"busy": bool(' in src
     assert "SNAPSHOT_TTL_S" in src

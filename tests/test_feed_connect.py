@@ -82,7 +82,8 @@ def test_connect_real_reports_the_error_and_keeps_the_simulator(monkeypatch, tmp
     # and the failure is recorded for the chip, not swallowed
     assert feed._real_attempts == 1
     stats_src = (F.__file__)
-    assert "real_reason" in open(stats_src).read()
+    with open(stats_src) as _fh:
+        assert "real_reason" in _fh.read()
 
 
 def test_connect_real_is_idempotent_and_reports_already_connected():
@@ -94,24 +95,29 @@ def test_connect_real_is_idempotent_and_reports_already_connected():
 
 def test_settings_has_no_model_selector_and_names_unapplied_keys():
     """There is one measured system; unknown settings stay visibly ignored."""
-    src = open("app/main.py").read()
+    with open("app/main.py") as _fh:
+        src = _fh.read()
     i = src.index('@app.put("/api/settings")')
     j = src.index("@app.get(", i)
     block = src[i:j]
     assert '"ignored"' in block
     assert 'if k == "system_mode"' not in block
     assert '@app.post("/api/system/mode")' not in src
-    html = open("static/index.html").read()
-    js = open("static/app.js").read()
+    with open("static/index.html") as _fh:
+        html = _fh.read()
+    with open("static/app.js") as _fh:
+        js = _fh.read()
     assert 'id="btn-system"' not in html
     assert "/api/system/mode" not in js
 
 
 
 def test_connect_route_exists():
-    src = open("app/main.py").read()
+    with open("app/main.py") as _fh:
+        src = _fh.read()
     assert '@app.post("/api/feeds/connect")' in src
-    js = open("static/app.js").read()
+    with open("static/app.js") as _fh:
+        js = _fh.read()
     assert 'api("/api/feeds/connect"' in js, "the button must hit the route"
 
 

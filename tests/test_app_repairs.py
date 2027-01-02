@@ -41,7 +41,8 @@ def _check_snapshot(snap):
     assert isinstance(st, dict), "snapshot.settings missing"
     assert isinstance(st.get("haptics"), bool)
     assert not any(k.endswith("_key") or k == "gemini_key" for k in st)
-    src = open(os.path.join(ROOT, "app", "engine.py")).read()
+    with open(os.path.join(ROOT, "app", "engine.py")) as _fh:
+        src = _fh.read()
     wl = src.split("self.display_systems[(symbol, tf)] = {", 1)[1][:6000]
     for k in ("p_correct", "calib_iso", "spillover", "winrate",
               "winrate_n", "issue_note", "gate_ok", "tps"):
@@ -70,7 +71,8 @@ def test_snapshot_settings_and_whitelist_pins():
 
 
 def test_ui_handles_prediction_settled():
-    js = open(os.path.join(ROOT, "static", "app.js")).read()
+    with open(os.path.join(ROOT, "static", "app.js")) as _fh:
+        js = _fh.read()
     # the WS dispatcher must route it — engine emits it every settle
     assert 'msg.type === "prediction_settled"' in js
     assert "function onPredictionSettled" in js

@@ -334,7 +334,8 @@ def test_cycle_publishes_gate_evidence_and_the_note():
 
 
 def test_ui_reads_the_gate_evidence_not_a_bare_blocked_flag():
-    src = open("static/app.js", encoding="utf-8").read()
+    with open("static/app.js", encoding="utf-8") as _fh:
+        src = _fh.read()
     assert "_trendGateRow" in src
     assert "trend_gate" in src
     # the panel must show both measured branches and their n
@@ -383,7 +384,8 @@ def test_rejected_confidence_filter_is_documented_not_shipped():
         pytest.skip("real per-cell record not checked out")
     import csv
     from collections import defaultdict
-    rows = list(csv.DictReader(open(aud.CSV_PATH, encoding="utf-8")))
+    with open(aud.CSV_PATH, encoding="utf-8") as _fh:
+        rows = list(csv.DictReader(_fh))
     by = defaultdict(list)
     for r in rows:
         by[(r["asset"], r["tf"])].append(r)
@@ -412,7 +414,8 @@ def test_rejected_confidence_filter_is_documented_not_shipped():
     rep = a2.build()
     assert rep["pooled"]["opp_wr"] - rep["pooled"]["agree_wr"] > 0.10
     # and the module documents the rejection so it is not re-invented
-    src = open("app/trend_gate.py", encoding="utf-8").read()
+    with open("app/trend_gate.py", encoding="utf-8") as _fh:
+        src = _fh.read()
     assert "tested and REJECTED" in src
 
 
@@ -479,7 +482,8 @@ def test_printed_p_is_labelled_as_a_proxy_with_the_measured_p_beside_it():
     """`p_side` is the logistic of the score; the calibration panel says the
     realised hit-rate is ~0.50 in every bin. A card must not print "P 1.00"
     as if it were a win probability."""
-    js = open("static/app.js", encoding="utf-8").read()
+    with open("static/app.js", encoding="utf-8") as _fh:
+        js = _fh.read()
     assert "function _pTag(" in js
     assert "score-units" in js
     assert "p_correct" in js            # the measured P travels with it
@@ -489,7 +493,8 @@ def test_printed_p_is_labelled_as_a_proxy_with_the_measured_p_beside_it():
 
 def test_calibration_panel_is_honest_about_the_flat_hit_rate():
     """/api/history/calibration must be able to say 'this is a coin flip'."""
-    src = open("app/main.py", encoding="utf-8").read()
+    with open("app/main.py", encoding="utf-8") as _fh:
+        src = _fh.read()
     seg = src[src.index('@app.get("/api/history/calibration")'):]
     seg = seg[:seg.index("@app.get", 10)]
     assert "brier" in seg and "hit_rate" in seg
@@ -519,7 +524,8 @@ def test_deployed_stack_is_reproducible_and_keeps_every_window():
     assert dep["net_bps"] < rep["baseline"]["net_bps"]
     # per-asset disagreement is reported rather than hidden
     assert dep["per_asset"]["ETH"]["net_bps"] < 0
-    doc = open("app/trend_gate.py", encoding="utf-8").read()
+    with open("app/trend_gate.py", encoding="utf-8") as _fh:
+        doc = _fh.read()
     assert "Window filter (deliberately disarmed)" in doc
     assert "net bps/row FALLS" in doc
 

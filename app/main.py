@@ -29,6 +29,10 @@ from .engine import PredictionEngine
 from .feed import MarketFeed, _family
 from .formulas import FORMULA_NAMES
 from .ledger import is_sim_row as ledger_is_sim
+from .routes.learning import build_learning_router as _build_learning_router
+from .routes.news import build_news_router as _build_news_router
+from .routes.quant import build_quant_router as _build_quant_router
+from .routes.report import build_report_router as _build_report_router
 from .silence import record as _silence_rec
 
 logging.basicConfig(
@@ -1665,94 +1669,6 @@ async def brain_activations(symbol: str = "BTC", tf: str = "tf1") -> JSONRespons
     return JSONResponse({"ok": True, **engine.brain_activations(symbol, tf)})
 
 
-@app.get("/api/news/status")
-async def news_status() -> JSONResponse:
-    """docs11 §3.6/§7 — coverage string, per-source backoff lines,
-    per-horizon indices and the emergency audit trail."""
-    await asyncio.to_thread(engine.news.refresh)   # may block 8 s (issue 1)
-    return JSONResponse({"ok": True, **engine.news.stats(),
-                         **engine.news.status()})
-
-
-@app.post("/api/news/poll")
-async def news_poll() -> JSONResponse:
-    """docs11 §7 — manual poll NOW (rate-limit aware) + evaluate."""
-    await asyncio.to_thread(engine.news.refresh)   # one honest ingest pass
-    for sym in SYMBOLS:
-        await asyncio.to_thread(engine.news.evaluate, sym)
-    return JSONResponse({"ok": True, "items": len(engine.news.items),
-                         "coverage": engine.news.coverage_string(),
-                         "stats": engine.news.stats()})
-
-
-@app.get("/api/news/feed")
-async def news_feed_items(asset: str = "BTC", limit: int = 30) -> JSONResponse:
-    """docs11 §7 — newest-first feed with per-item coverage label."""
-    ns = engine.news
-    out = [{
-        "ts": it.get("ts"), "headline": it.get("headline"),
-        "source": it.get("source"), "tier": it.get("tier"),
-        "theme": it.get("theme"),
-        "relevance": (it.get("relevance_by_asset") or {}).get(asset, 0.0),
-        "sentiment": it.get("sentiment"),
-        "synthetic": bool(it.get("synthetic")),
-        "coverage": "synthetic" if it.get("synthetic") else "live",
-    } for it in list(reversed(ns.items))[:max(1, min(200, limit))]]
-    return JSONResponse({"ok": True, "asset": asset, "items": out,
-                         "filtered": ns.filtered,
-                         "filtered_examples": ns.filtered_examples})
-
-
-@app.get("/api/news/impact")
-async def news_impact(asset: str = "BTC", horizon: str = "tf1") -> JSONResponse:
-    """docs11 §4 — per-horizon impact/NIV/SMD + top-4 drivers + theme
-    inputs. Defined before /api/news/{symbol} so 'impact' never parses
-    as a symbol."""
-    return JSONResponse(engine.news.impact(asset, horizon))
-
-
-@app.post("/api/news/emergency")
-async def news_emergency(payload: dict) -> JSONResponse:
-    """docs11 §4.9 — drill (no open lock) or live emergency re-lock.
-    Acceptance 6: re-locks at today's price, original entry preserved in
-    the reason, 30 s halt; >1/hour rejected as a bug (N-8)."""
-    symbol = str(payload.get("asset") or "BTC").upper()
-    if symbol not in SYMBOLS:
-        return JSONResponse({"ok": False, "error": "unknown asset"},
-                            status_code=400)
-    tf = str(payload.get("tf") or "tf1")
-    reason = str(payload.get("reason") or "manual emergency drill")[:300]
-    out = engine.emergency_relock(symbol, tf, reason)
-    if out.get("ok"):
-        await manager.broadcast({"type": "news_emergency_ack", **out})
-    return JSONResponse(out)
-
-
-@app.get("/api/news/macro-calendar")
-def news_macro_calendar(force: bool = False) -> JSONResponse:
-    """Forex Factory USD High/Medium macro calendar (60m rate limit + 24h cache)."""
-    from . import news_macro as _nm
-    return JSONResponse(_nm.fetch_macro_calendar(force=force))
-
-
-@app.get("/api/news/{symbol}")
-async def news_feed(symbol: str) -> JSONResponse:
-    """Section-7 news feed: categories, aggregate, per-TF impacts, items."""
-    if symbol not in SYMBOLS:
-        return JSONResponse({"ok": False, "error": "unknown symbol"},
-                            status_code=400)
-    await asyncio.to_thread(engine.news.refresh)   # top up the sim stream
-    body = {"ok": True, **engine.news.aggregate(symbol)}
-    # Phase-5: the last analysis-pass reading for this asset, with its own
-    # timestamp, so the panel can show both numbers and say which is which.
-    snap = (getattr(engine, "_news_snap", None) or {}).get(symbol)
-    if snap:
-        body["pass_snapshot"] = {"polarity": snap.get("polarity"),
-                                 "value": snap.get("value"),
-                                 "as_of": snap.get("as_of")}
-    return JSONResponse(body)
-
-
 def _candle_history_revision(bars: list[dict], *, mode: str = "",
                              source: str = "", switches: int = 0) -> str:
     """Revision for completed OHLC history, independent of list length/end time.
@@ -2089,51 +2005,6 @@ async def override(symbol: str, tf: str) -> JSONResponse:
 # ---------------------------------------------------------------------------
 # Part 4 — learning, history, agents, settings (Sections 10/11/13/15)
 # ---------------------------------------------------------------------------
-@app.get("/api/learning")
-async def learning_state() -> JSONResponse:
-    # never build a snapshot on the loop for one sub-block: the last
-    # broadcast is authoritative, and an empty dict is honest on a cold boot
-    snap = engine.last_snapshot or {}
-    return JSONResponse({"ok": True, "learning": snap.get("learning", {}),
-                         "shares": engine.learning.subsystem_shares,
-                         "state_file": "data/auto_learning_state.json"})
-
-
-@app.post("/api/learning/macro")
-async def learning_macro() -> JSONResponse:
-    """Manual/cron trigger for the macro learning cycle (15 GRCs)."""
-    try:
-        # off the event loop — the cycle walks every settled row (issue 1)
-        await asyncio.to_thread(engine.learning.macro_cycle, engine)
-        await asyncio.to_thread(engine.learning.save, engine)
-    except Exception as e:
-        log.exception("macro trigger failed")
-        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
-    return JSONResponse({"ok": True, "macro_count": engine.learning.macro_count,
-                         "shares": engine.learning.subsystem_shares})
-
-
-@app.post("/api/learning/deep")
-async def learning_deep() -> JSONResponse:
-    """Manual trigger for the deep learning cycle (247 minutes)."""
-    try:
-        await asyncio.to_thread(engine.learning.deep_cycle, engine)
-        await asyncio.to_thread(engine.learning.save, engine)
-    except Exception as e:
-        log.exception("deep trigger failed")
-        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
-    return JSONResponse({"ok": True, "deep_count": engine.learning.deep_count,
-                         "shares": engine.learning.subsystem_shares})
-
-
-@app.post("/api/learning/reset")
-async def learning_reset() -> JSONResponse:
-    """Reset ALL learned weights to the uniform prior (confirmation)."""
-    engine.learning.reset(engine)
-    engine.learning.save(engine)
-    return JSONResponse({"ok": True, "message": "learning state reset"})
-
-
 @app.get("/api/nn/status")
 async def nn_status() -> JSONResponse:
     """Live neural network metrics (2026-12 mandate Part 3).
@@ -3081,130 +2952,6 @@ def tsmom_portfolio_endpoint(equity: float = 10.0, top_k: int = 4, max_lev: floa
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
 
-@app.get("/api/sleeves/c7")
-def sleeve_c7_endpoint(equity: float = 10.0) -> JSONResponse:
-    """Live C7_Donch20d_OF24z1.5_KER30 breakout radar across 9 real USD-M perps."""
-    from . import sleeve_c7 as _c7
-    try:
-        _p = getattr(engine.feed, "prices", None)
-        prices = dict(_p() if callable(_p) else (_p or {}))
-        return JSONResponse(_c7.c7_radar_snapshot(
-            equity_usdt=max(1.0, float(equity)),
-            live_prices=prices,
-        ))
-    except Exception as exc:
-        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
-
-
-@app.get("/api/portfolio/advanced")
-def portfolio_advanced_endpoint(equity: float = 10.0, force: bool = False) -> JSONResponse:
-    """Unified Institutional Quant Desk payload (C7 radar, 9x9 corr, VaR/CVaR, bootstrap cone, venues, forward log)."""
-    from . import portfolio_risk as _pr
-    try:
-        _p = getattr(engine.feed, "prices", None)
-        prices = dict(_p() if callable(_p) else (_p or {}))
-        return JSONResponse(_pr.advanced_portfolio_snapshot(
-            equity_usdt=max(1.0, float(equity)),
-            live_prices=prices,
-            force=bool(force),
-        ))
-    except Exception as exc:
-        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
-
-
-@app.get("/api/sleeves/shield")
-def sleeve_shield_endpoint(equity: float = 10.0) -> JSONResponse:
-    """Live SHIELD ultra-low-MDD sleeve (75% delta-neutral carry + 25% C7_SC)."""
-    from . import shield_sleeve as _sh
-    try:
-        return JSONResponse(_sh.shield_snapshot(equity_usdt=max(1.0, float(equity))))
-    except Exception as exc:
-        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
-
-
-@app.get("/api/nexus/state")
-@app.get("/api/field/state")
-def nexus_state_endpoint(symbol: str = "BTC") -> JSONResponse:
-    """Λ NEXUS — Cross-Asset Information Geometry, Contagion Graph, Eigen-AR & 6Y Manifold."""
-    from . import nexus_engine as _nx
-    try:
-        return JSONResponse(_nx.nexus_snapshot(symbol=symbol))
-    except Exception as exc:
-        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
-
-
-@app.get("/api/sync/deep")
-def deep_sync_endpoint(symbol: str = "BTC") -> JSONResponse:
-    """Deep individual-feature correlation matrix, redundancy dampener, divergences & attribution."""
-    from . import deep_sync as _ds
-    try:
-        bk = getattr(engine.feed, "book", None)
-        return JSONResponse(_ds.compute_deep_sync(symbol=symbol, engine=engine, book_obj=bk))
-    except Exception as exc:
-        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
-
-
-@app.get("/api/meta/config")
-def meta_config_endpoint(equity: float = 10.0) -> JSONResponse:
-    """Single source of truth for TIMEFRAMES, SYMBOLS, PAXG policy, VenueProfiles, and floors."""
-    from .config_schema import build_runtime_config
-    try:
-        return JSONResponse(build_runtime_config(equity_usdt=max(1.0, float(equity))))
-    except Exception as exc:
-        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
-
-
-@app.get("/api/intraday/state")
-def intraday_state_endpoint(tf: str = "tf5") -> JSONResponse:
-    """Live 2-4 trades/day intraday engine powered by 6Y proven positive-expectancy components."""
-    from . import intraday_engine as _ie
-    try:
-        return JSONResponse(_ie.compute_intraday_rankings(tf=tf))
-    except Exception as exc:
-        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
-
-
-@app.get("/api/khot/state")
-def khot_state_endpoint(symbol: str = "BTC") -> JSONResponse:
-    """Live KH-OT-TE unified dynamical-systems operator (Koopman, W_1 shift, Hamiltonian, TE)."""
-    from . import khot_operator as _ko
-    try:
-        return JSONResponse(_ko.khot_snapshot(symbol=symbol))
-    except (OSError, ValueError, RuntimeError) as exc:
-        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
-
-
-@app.get("/api/emotion-hedge/state")
-def emotion_hedge_state_endpoint(symbol: str = "BTC") -> JSONResponse:
-    """Verified opt-in emotion + hedge edge signals (E_EMOTION_CONT, E_RETAIL_LS_FADE, H_FUND_FADE_7D)."""
-    from . import emotion_hedge_edge as _eh
-    try:
-        return JSONResponse(_eh.compute_emotion_hedge_edge(symbol=symbol))
-    except (OSError, ValueError, RuntimeError) as exc:
-        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
-
-
-@app.get("/api/macro/status")
-def macro_status_endpoint() -> JSONResponse:
-    """Real-world macro & crypto-liquidity snapshot from data/market_store/macro.db."""
-    from . import macro_data as _md
-    try:
-        return JSONResponse(_md.latest_macro_context())
-    except Exception as exc:
-        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
-
-
-@app.post("/api/macro/refresh")
-def macro_refresh_endpoint() -> JSONResponse:
-    """Refresh DefiLlama, FRED (lagged), Alternative.me, and CoinGecko global into macro.db."""
-    from . import macro_data as _md
-    try:
-        res = _md.refresh_macro_db()
-        return JSONResponse({**res, "context": _md.latest_macro_context()})
-    except Exception as exc:
-        return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
-
-
 @app.get("/api/data/health")
 def data_health_endpoint() -> JSONResponse:
     """Unified health report across lake.db, research_basket.db, and macro.db."""
@@ -3425,142 +3172,6 @@ def emotion_v2_endpoint(symbol: str, tf: str = "tf1") -> JSONResponse:
     except Exception as exc:
         return JSONResponse({"ok": False, "error": repr(exc)}, status_code=500)
 
-
-# ── full-app diagnostic report export (app/report_export.py) ──────────
-def _report_validate(asset: str, tf: str, scope: str,
-                     fmt: str) -> tuple[str, str, str, str] | JSONResponse:
-    asset = (asset or "BTC").upper()
-    tf = (tf or "tf1").lower()
-    scope = (scope or "asset").lower()
-    fmt = (fmt or "md").lower()
-    if asset not in SYMBOLS:
-        return JSONResponse(
-            {"ok": False, "error": f"unknown asset {asset!r}"},
-            status_code=400)
-    if tf not in TF_ORDER:
-        return JSONResponse(
-            {"ok": False, "error": f"unknown tf {tf!r}"}, status_code=400)
-    if scope not in ("asset", "all"):
-        return JSONResponse(
-            {"ok": False, "error": f"unknown scope {scope!r}"},
-            status_code=400)
-    if fmt not in ("md", "json"):
-        return JSONResponse(
-            {"ok": False, "error": f"unknown format {fmt!r}"},
-            status_code=400)
-    return asset, tf, scope, fmt
-
-
-def _report_respond(asset: str, tf: str, scope: str, fmt: str,
-                    fresh: dict | None = None) -> Response:
-    _t0 = time.perf_counter()
-    snap = _snap_cache.get("body") if fresh is None else None
-    if snap is None:
-        snap = _snapshot_payload()
-    report = _report_export.build_report(
-        engine, asset, tf, scope, snapshot=snap,
-        fresh=fresh)
-    data = _report_export.render_final(report, fmt, started_at=_t0)
-    filename = _report_export.report_filename(asset, tf, fmt)
-    try:
-        _report_export.save_report(data, filename)
-    except Exception:  # download must not fail on the auto-save copy
-        log.exception("report auto-save failed (download still served)")
-    media = ("application/json" if fmt == "json"
-             else "text/markdown; charset=utf-8")
-    return Response(content=data, media_type=media, headers={
-        "Content-Disposition": f'attachment; filename="{filename}"'})
-
-
-@app.get("/api/report/export")
-def report_export(asset: str = "BTC", tf: str = "tf1",
-                  scope: str = "asset", format: str = "md") -> Response:
-    """Downloadable full-app report for the current published analysis."""
-    checked = _report_validate(asset, tf, scope, format)
-    if isinstance(checked, JSONResponse):
-        return checked
-    asset, tf, scope, format = checked
-    return _report_respond(asset, tf, scope, format)
-
-
-@app.post("/api/report/run-and-export")
-async def report_run_and_export(asset: str = "BTC", tf: str = "tf1",
-                                scope: str = "asset", format: str = "md",
-                                wait_s: float = 120.0) -> Response:
-    """Trigger a fresh ANALYSE pass, wait boundedly, then download report."""
-    checked = _report_validate(asset, tf, scope, format)
-    if isinstance(checked, JSONResponse):
-        return checked
-    asset, tf, scope, format = checked
-    t0 = time.time()
-    trig_utc, _trig_ist = _report_export._utc_ist(t0)
-    before_version = getattr(engine, "_state_version", None)
-    try:
-        trigger = engine.start_analyse(asset, tf) or {}
-    except Exception as exc:
-        trigger = {"ok": False, "error": repr(exc)}
-    deadline = t0 + max(0.0, min(float(wait_s or 0.0), 300.0))
-    timed_out = True
-    job: dict = {}
-    while time.time() < deadline:
-        job = engine.analyse_job or {}
-        running = (job.get("status") == "running"
-                   and job.get("symbol") == asset
-                   and job.get("tf") == tf)
-        changed = (before_version is not None and getattr(
-            engine, "_state_version", None) != before_version)
-        if not running and (changed or job):
-            timed_out = False
-            break
-        if not running and not job and trigger.get("ok") is False:
-            timed_out = False
-            break
-        await asyncio.sleep(0.25)
-    fresh = {
-        "triggered": True,
-        "triggered_at_utc": trig_utc,
-        "trigger_response": trigger,
-        "waited_s": round(time.time() - t0, 2),
-        "timed_out": timed_out,
-        "succeeded": (not timed_out
-                      and job.get("status") != "error"
-                      and trigger.get("ok") is not False),
-        "job_status": job.get("status"),
-    }
-    return await run_in_threadpool(
-        _report_respond, asset, tf, scope, format, fresh)
-
-
-@app.get("/api/report/latest")
-def report_latest() -> JSONResponse:
-    """Metadata for the most recent auto-saved report in data/reports/."""
-    meta = _report_export.latest_report()
-    if meta is None:
-        return JSONResponse(
-            {"ok": False, "error": "no saved report yet — export one "
-                                   "first (GET /api/report/export)"},
-            status_code=404)
-    return JSONResponse({"ok": True, **meta})
-
-
-@app.get("/api/report/latest/download")
-def report_latest_download() -> Response:
-    """The most recent auto-saved report file, as an attachment."""
-    meta = _report_export.latest_report()
-    if meta is None:
-        return JSONResponse(
-            {"ok": False, "error": "no saved report yet"}, status_code=404)
-    path = _report_export.REPORT_DIR / meta["filename"]
-    try:
-        data = path.read_bytes()
-    except OSError as exc:
-        return JSONResponse({"ok": False, "error": repr(exc)},
-                            status_code=500)
-    media = ("application/json" if path.suffix == ".json"
-             else "text/markdown; charset=utf-8")
-    return Response(content=data, media_type=media, headers={
-        "Content-Disposition":
-            f'attachment; filename="{meta["filename"]}"'})
 
 
 @app.get("/api/cells")
@@ -4198,4 +3809,15 @@ async def _no_store_ui(request, call_next):
         resp.headers["Cache-Control"] = "no-store, must-revalidate"
     return resp
 
+# ── Modular FastAPI APIRouters (Step 8 — must precede StaticFiles mount!) ──
+app.include_router(_build_news_router(lambda: engine, manager.broadcast, SYMBOLS))
+app.include_router(_build_learning_router(lambda: engine))
+app.include_router(_build_quant_router(lambda: engine))
+app.include_router(_build_report_router(
+    lambda: engine,
+    _snapshot_payload,
+    lambda: _snap_cache,
+    SYMBOLS,
+    TF_ORDER,
+))
 app.mount("/", StaticFiles(directory="static", html=True), name="static")

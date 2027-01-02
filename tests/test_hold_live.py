@@ -97,9 +97,10 @@ def test_side_parity_zero_mismatches(big_bars, side_name):
 def test_certified_sides_all_reachable(big_bars):
     """Every side selected in hold_wr.json exists in build_sides AND is
     reproduced by the live series builder."""
-    doc = json.load(open(os.path.join(
+    with open(os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-        "backtest", "results", "hold_wr.json")))
+        "backtest", "results", "hold_wr.json")) as _fh:
+        doc = json.load(_fh)
     names = {c["selected"]["side"] for c in doc.values()
              if isinstance(c, dict) and c.get("status") == "ok"}
     assert names <= {"up", "down", "mom44h", "momMaj", "momMean",
@@ -414,12 +415,14 @@ def test_lock_watchdog_expires_and_flags_fresh_cycle():
 
 # ────────────────────── 6) manual-default contract ───────────────────
 def test_auto_predict_is_manual_by_default_everywhere(monkeypatch):
-    src = open(os.path.join("app", "agents.py")).read()
+    with open(os.path.join("app", "agents.py")) as _fh:
+        src = _fh.read()
     assert '"auto_predict": False' in src
     assert '"auto_predict_touched": False' in src
     # legacy stored auto-on (untouched) migrates to manual
     assert 'not self.settings.get("auto_predict_touched")' in src
-    eng_src = open(os.path.join("app", "engine.py")).read()
+    with open(os.path.join("app", "engine.py")) as _fh:
+        eng_src = _fh.read()
     assert 'self.agents.settings.get("auto_predict", False)' in eng_src
     # legacy stored auto-on (untouched) migrates to manual
     from tests.test_engine import make_engine

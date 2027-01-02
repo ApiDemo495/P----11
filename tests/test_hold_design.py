@@ -108,7 +108,8 @@ def test_committed_results_meet_both_targets():
     path = os.path.join(os.path.dirname(__file__), "..",
                         "backtest", "results", "hold_wr.json")
     assert os.path.exists(path), "hold_wr.json missing — run backtest.hold"
-    doc = json.load(open(path))
+    with open(path) as _fh:
+        doc = json.load(_fh)
     ok_cells = {k: c for k, c in doc.items() if c.get("status") == "ok"}
     assert ok_cells, "no graded cells"
     for key, cell in ok_cells.items():

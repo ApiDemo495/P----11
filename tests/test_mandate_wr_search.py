@@ -151,7 +151,8 @@ def test_filter_managed_cells_never_abstain():
     ok2, why2 = mc.filter_ok("ETH", "tf4", feed2)
     assert ok2, why2
     # the legacy gate math still exists (for any future unmanaged cell)
-    src = open(mc.__file__).read()
+    with open(mc.__file__) as _fh:
+        src = _fh.read()
     assert "not deep" in src and "quartile" in src
 
 
@@ -197,7 +198,8 @@ def test_confluence_managed_cells_bypass_vetoes():
     ok, why = mc.confluence_ok("BNB", "tf4", 0, None, {"tf1": -1})
     assert ok, why
     # the legacy unanimous/agree/align math is still on disk
-    src = open(mc.__file__).read()
+    with open(mc.__file__) as _fh:
+        src = _fh.read()
     assert "unanimous" in src and "align" in src
 
 

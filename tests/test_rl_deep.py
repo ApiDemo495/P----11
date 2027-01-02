@@ -148,9 +148,11 @@ def test_deep_state_persists_and_version_guard_still_drops_stale():
 
 def test_engine_wiring_deep_rl():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    eng = open(os.path.join(root, "app", "engine.py")).read()
+    with open(os.path.join(root, "app", "engine.py")) as _fh:
+        eng = _fh.read()
     assert "choose_mix" in eng and "q_on_settle" in eng
     assert '"rl_state"' in eng and '"rl_ctx"' in eng
-    js = open(os.path.join(root, "static", "app.js")).read()
+    with open(os.path.join(root, "static", "app.js")) as _fh:
+        js = _fh.read()
     assert "WINNER BOOSTS" in js and "CONTEXTUAL BANDITS" in js
     assert "Q-TABLE" in js

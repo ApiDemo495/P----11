@@ -33,7 +33,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 def test_order_path_is_futures_market_taker():
     """The venue claim in the cost model must match the code that trades."""
-    src = open(os.path.join("app", "trading.py"), encoding="utf-8").read()
+    with open(os.path.join("app", "trading.py"), encoding="utf-8") as _fh:
+        src = _fh.read()
     assert "/fapi/v1/order" in src, "order path moved — re-derive the venue"
     assert '"type": "MARKET"' in src, (
         "orders are no longer MARKET: a maker entry pays a different fee "

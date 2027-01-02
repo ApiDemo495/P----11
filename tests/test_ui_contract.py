@@ -101,7 +101,8 @@ def test_docs_route_renders_markdown_without_editor_extensions():
 
 
 def test_offline_banner_and_error_trap_in_js():
-    js = open("static/app.js").read()
+    with open("static/app.js") as _fh:
+        js = _fh.read()
     assert "_netBanner" in js                 # engine-offline detection
     assert 'window.addEventListener("error"' in js
     assert "unhandledrejection" in js
@@ -116,7 +117,8 @@ def test_real_drosophila_brain_dataset():
     _ds = next((root / d / "brain_real.json" for d in ("assets", "data")
                 if (root / d / "brain_real.json").exists()), None)
     assert _ds is not None, "brain_real.json missing from assets/ and data/"
-    br = _json.load(open(_ds))
+    with open(_ds) as _fh:
+        br = _json.load(_fh)
     assert br["stats"]["neurons"] == 21739
     assert br["stats"]["synapses"] == 14329229
     hubs = [h["type"] for h in br["hubs"]]
@@ -132,9 +134,11 @@ def test_markdown_preview_fixed_all_paths():
     import json as _json
     from pathlib import Path as _P
     root = _P(__file__).resolve().parent.parent
-    recs = _json.load(open(root / ".vscode" / "extensions.json"))["recommendations"]
+    with open(root / ".vscode" / "extensions.json") as _fh:
+        recs = _json.load(_fh)["recommendations"]
     assert "shd101wyy.markdown-preview-enhanced" in recs
-    dc = _json.load(open(root / ".devcontainer" / "devcontainer.json"))
+    with open(root / ".devcontainer" / "devcontainer.json") as _fh:
+        dc = _json.load(_fh)
     dc_exts = dc["customizations"]["vscode"]["extensions"]
     assert "shd101wyy.markdown-preview-enhanced" in dc_exts
     start = (root / "start.py").read_text()

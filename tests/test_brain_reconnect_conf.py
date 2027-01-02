@@ -22,14 +22,17 @@ def test_purge_only_on_corrupt_errors(tmp_path, monkeypatch):
 
 
 def test_header_reconnect_button():
-    html = open("static/index.html").read()
-    js = open("static/app.js").read()
+    with open("static/index.html") as _fh:
+        html = _fh.read()
+    with open("static/app.js") as _fh:
+        js = _fh.read()
     assert 'id="btn-brain"' in html and "⟳ BRAIN" in html
     assert 'api("/api/brain/reconnect", { method: "POST" })' in js
 
 
 def test_confidence_calibration_wired():
-    src = open("app/engine.py").read()
+    with open("app/engine.py") as _fh:
+        src = _fh.read()
     assert "_conf_hist" in src and "conf_percentile" in src
     assert "len(_pool) >= 8" in src           # measured rank once 8 scores exist
     assert "score_abs" in src                 # pool persisted in a ring (survives restart)

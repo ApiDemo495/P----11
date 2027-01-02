@@ -211,8 +211,9 @@ def test_engine_exposes_the_new_telemetry():
     for key in ('"p_correct"', '"calib_iso"', '"spillover"',
                 '"vol_barriers"', '"spillover": int('):
         assert key in src, key
-    js = open(os.path.join(os.path.dirname(__file__), "..", "static",
-                           "app.js")).read()
+    with open(os.path.join(os.path.dirname(__file__), "..", "static",
+                           "app.js")) as _fh:
+        js = _fh.read()
     assert "_pWinRow" in js and "P(win)" in js
 
 

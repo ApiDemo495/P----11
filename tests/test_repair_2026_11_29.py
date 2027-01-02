@@ -402,7 +402,8 @@ def test_closed_asset_rows_carry_live_readings(plain_engine):
 
 # ─────────────────── 3/4. frontend strings stay consistent ────────────────
 def test_app_js_side_check_and_nature_surfaces():
-    js = open("static/app.js", encoding="utf-8").read()
+    with open("static/app.js", encoding="utf-8") as _fh:
+        js = _fh.read()
     # the call's side decides the ladder, never a stale rung direction
     assert "cyc?.direction || res.direction || t.direction" in js
     # the chart line loop side-checks every rung
@@ -419,7 +420,8 @@ def test_app_js_side_check_and_nature_surfaces():
 
 
 def test_compact_css_keeps_the_pinned_rule():
-    css = open("static/style.css", encoding="utf-8").read()
+    with open("static/style.css", encoding="utf-8") as _fh:
+        css = _fh.read()
     assert ".hcell .hc-cost { font-size: 10px; color: #d8a13a; }" in css
     assert ".hc-why" in css and "-webkit-line-clamp: 2" in css
     assert "trig-row" in css

@@ -21,11 +21,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
-      - name: Ruff tightened rules (zero F821 ignores)
-        run: |
-          ruff check app/ scripts/ tests/
-          ruff check --select SIM115 app/
-      - name: Mypy strict (6 core modules)
+      - name: Ruff tightened rules (zero F821 ignores, global SIM115)
+        run: ruff check app/ scripts/ tests/
+      - name: Mypy strict (14 core & extracted modules)
         run: |
           mypy --strict --ignore-missing-imports \
             app/config_schema.py \
@@ -33,7 +31,12 @@ jobs:
             app/emotion_hedge_edge.py \
             app/intraday_engine.py \
             app/venue_profiles.py \
-            app/settings_store.py
+            app/settings_store.py \
+            app/report_common.py \
+            app/report_audit.py \
+            app/report_format.py
+          mypy --strict --ignore-missing-imports --follow-imports=silent \
+            --disable-error-code=untyped-decorator app/routes/
       - name: JavaScript syntax checks
         run: |
           node --check static/app.js

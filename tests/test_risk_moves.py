@@ -87,8 +87,9 @@ def test_engine_relock_reanchors_and_ledger_level_outcome():
     st = led.stats("BTC", "tf1")
     assert st["tp_first_n"] == 1 and st["tp_first_pct"] == 1.0
     # engine wiring contracts
-    eng = open(os.path.join(os.path.dirname(__file__), "..",
-                            "app", "engine.py")).read()
+    with open(os.path.join(os.path.dirname(__file__), "..",
+                            "app", "engine.py")) as _fh:
+        eng = _fh.read()
     assert "_reanchor(_cyc.risk, price)" in eng
     assert "first_touch=_touch" in eng
     assert "barriers_available=_barriers" in eng

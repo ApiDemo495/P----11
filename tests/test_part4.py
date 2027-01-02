@@ -322,7 +322,8 @@ def test_history_retention_compression(tmp_path):
     n = db.compress_old()
     assert n == 1
     assert not os.path.exists(db._path(old_day))
-    summaries = json.load(open(os.path.join(str(tmp_path), "weekly_summaries.json")))
+    with open(os.path.join(str(tmp_path), "weekly_summaries.json")) as _fh:
+        summaries = json.load(_fh)
     assert summaries and summaries[0]["date"] == old_day
     assert summaries[0]["targets_hit"] == 2
 
@@ -457,16 +458,20 @@ def test_main_part4_routes_present():
 
 def test_ui_contract_static_assets():
     assert os.path.exists("static/index.html")
-    html = open("static/index.html").read()
+    with open("static/index.html") as _fh:
+        html = _fh.read()
     for v in ("dashboard", "formulas", "emotion", "physics", "news",
               "brains", "agents", "history", "settings"):
         assert f'view-{v}' in html and f'data-view="{v}"' in html
-    css = open("static/style.css").read()
+    with open("static/style.css") as _fh:
+        css = _fh.read()
     assert "#07070d" in css          # terminal background
     assert "var(--cyan)" in css and "var(--red)" in css
-    js = open("static/app.js").read()
+    with open("static/app.js") as _fh:
+        js = _fh.read()
     assert "LightweightCharts" in js       # Binance-mode candles (vendored lib); OWN mode is our LineChart
-    assert "class PriceChart" in open("static/LineChart.js").read()
+    with open("static/LineChart.js") as _fh:
+        assert "class PriceChart" in _fh.read()
     assert "MIXED SIGNALS" not in js           # label comes from backend
 
 

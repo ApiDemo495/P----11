@@ -36,7 +36,8 @@ def test_horizon_is_not_stretched_by_a_factor_of_sixty():
 
 
 def test_settle_and_barrier_scan_use_the_same_converted_index():
-    src = open("backtest/per_tf_real.py", encoding="utf-8").read()
+    with open("backtest/per_tf_real.py", encoding="utf-8") as _fh:
+        src = _fh.read()
     assert "_nb = bars_for(W)" in src
     assert "settle = bars[t + _nb].c" in src
     assert "bars[t + 1:t + _nb + 1]" in src

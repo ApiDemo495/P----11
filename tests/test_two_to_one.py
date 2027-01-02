@@ -54,7 +54,8 @@ def test_spread_does_not_break_ratio():
 
 
 def test_ui_ratio_is_reported_as_take_profit_to_stop_loss():
-    js = open("static/app.js").read()
+    with open("static/app.js") as _fh:
+        js = _fh.read()
     assert 'Number(cyc.ratio).toFixed(2) + ":1"' in js
     assert '<span>TP:SL ratio</span><b>${rr.toFixed(2)}:1' in js
 

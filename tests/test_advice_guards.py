@@ -214,9 +214,11 @@ def test_j_ops_endpoints_present():
               "/api/brain/wiring", "/api/brain/status"):
         assert p in routes, p
     # supervision contract lives in start.py now (run.sh delegates)
-    rs = open("run.sh").read()
+    with open("run.sh") as _fh:
+        rs = _fh.read()
     assert "start.py" in rs
-    sp = open("start.py").read()
+    with open("start.py") as _fh:
+        sp = _fh.read()
     # a BUSY engine must not be killed: the supervisor now separates a
     # closed port (dead) from a slow-but-listening port (silent)
     assert "stop_engine(_child)" in sp

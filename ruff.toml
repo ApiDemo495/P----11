@@ -2,19 +2,17 @@
 # strictly with ZERO F821 ignores after extracting shared helpers to
 # app/engine_shared.py (Phase 4 audit remediation).
 #
-# Step 7 tightened rules enforced across app/ scripts/ tests/ (0 errors):
+# Step 7–8 tightened rules enforced across app/ scripts/ tests/ (0 errors):
 #   E9, F, I, B023, S110, UP017, UP015, UP035, UP037, UP041, UP012,
-#   RUF100, E401, SIM114, SIM300, B010, PLR0124
-# (plus SIM115 enforced on app/ in CI).
+#   RUF100, E401, SIM114, SIM115, SIM300, B010, PLR0124
 #
-# Remaining legacy debt deferred to Step 8 god-file decomposition:
-#   E501 (2264), BLE001 (597 across app/scripts/tests), E741 (150),
-#   E702 (107), E402 (106), B905 (101), SIM115 in scripts/tests (81).
+# Remaining legacy debt deferred to later steps:
+#   E501, BLE001 (reduced across all 5 god-files), E741, E702, E402, B905.
 [lint]
 select = [
     "E9", "F", "I", "B023", "S110",
     "UP017", "UP015", "UP035", "UP037", "UP041", "UP012",
-    "RUF100", "E401", "SIM114", "SIM300", "B010", "PLR0124",
+    "RUF100", "E401", "SIM114", "SIM115", "SIM300", "B010", "PLR0124",
 ]
 
 [lint.per-file-ignores]

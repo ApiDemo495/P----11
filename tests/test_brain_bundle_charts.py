@@ -9,14 +9,17 @@ def test_brain_bundle_in_repo_and_restore():
     assert gz.exists() and gz.stat().st_size > 10_000_000   # real build
     with gzip.open(gz, "rb") as fh:
         assert fh.read(6)  # readable gzip stream
-    src = open("app/flywire.py").read()
+    with open("app/flywire.py") as _fh:
+        src = _fh.read()
     assert "_restore_bundled" in src and "assets" in src
     assert "no download" in src.lower()
 
 
 def test_binance_style_charts():
-    lc = open("static/LineChart.js").read()
-    js = open("static/app.js").read()
+    with open("static/LineChart.js") as _fh:
+        lc = _fh.read()
+    with open("static/app.js") as _fh:
+        js = _fh.read()
     assert "moving-average overlay" in lc
     assert "volume sub-pane" in lc
     assert "hasVol" in lc and "plotH * 0.84" in lc   # price pane 84%, volume below

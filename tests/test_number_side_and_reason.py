@@ -103,20 +103,23 @@ def test_the_floor_is_the_honest_explanation_for_a_no_edge_window():
     assert hi["confidence"] > 0.7
     assert hi["confidence"] > out["confidence"] + 0.5
 
-    js = open("static/app.js", encoding="utf-8").read()
+    with open("static/app.js", encoding="utf-8") as _fh:
+        js = _fh.read()
     assert "confidence is at the floor" in js
     assert "there is no edge to report in this window" in js
 
 
 def test_the_card_renders_the_trace_and_the_floor_it_was_measured_against():
-    js = open("static/app.js", encoding="utf-8").read()
+    with open("static/app.js", encoding="utf-8") as _fh:
+        js = _fh.read()
     assert "s.conf_trace" in js
     assert "· floor ${fmt(s.asset_floor, 3)}" in js
 
 
 # ────────────── 2. "n/a" always carries its reason ───────────────────
 def test_no_certified_rate_never_renders_a_bare_n_a():
-    js = open("static/app.js", encoding="utf-8").read()
+    with open("static/app.js", encoding="utf-8") as _fh:
+        js = _fh.read()
     i = js.index("const wr = c.win_rate != null")
     block = js[i:i + 600]
     assert "no rate — ungradeable" in block
@@ -136,7 +139,8 @@ def test_an_ungradeable_cell_prints_the_reason_it_has_no_rate():
     # the payload carries the why, and the card renders it
     assert "no win rate" in (s.get("why") or "")
     assert "never been walked" in (s.get("why") or "")
-    js = open("static/app.js", encoding="utf-8").read()
+    with open("static/app.js", encoding="utf-8") as _fh:
+        js = _fh.read()
     assert "c.why ?" in js
 
 

@@ -213,8 +213,10 @@ def test_ledger_and_health_endpoints():
 
 
 def test_ui_honesty_guards():
-    js = open("static/app.js").read()
-    html = open("static/index.html").read()
+    with open("static/app.js") as _fh:
+        js = _fh.read()
+    with open("static/index.html") as _fh:
+        html = _fh.read()
     # one setInterval only (advice H-2)
     assert js.count("setInterval(") == 1   # actual calls, not comments
     # locked vs live separation present

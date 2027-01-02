@@ -2,8 +2,10 @@
 a 'NaN' crosshair. Cause: _drawOwn read fan keys q90/q10 while the
 engine payload carries q05/q95 — undefined fanned into the price range
 and NaN-poisoned every coordinate. Quads (no fan) were unaffected."""
-JS = open("static/app.js").read()
-LC = open("static/LineChart.js").read()
+with open("static/app.js") as _fh:
+    JS = _fh.read()
+with open("static/LineChart.js") as _fh:
+    LC = _fh.read()
 
 
 def test_main_chart_uses_real_fan_keys():

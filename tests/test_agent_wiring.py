@@ -126,7 +126,8 @@ def test_stdlib_downloader_resolves_the_real_filename_and_resumes(
                            progress=lambda d, t: done.append((d, t)))
     assert res["ok"], res
     assert os.path.getsize(dest) == 4100
-    assert open(dest, "rb").read(4) == b"GGUF"
+    with open(dest, "rb") as _fh:
+        assert _fh.read(4) == b"GGUF"
     assert os.path.exists(dest + ".sha256.json")   # sidecar recorded
     assert done
 
