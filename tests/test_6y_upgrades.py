@@ -15,13 +15,13 @@ from app import (
     physics_blocks,
     trigger_engine,
 )
-from app.formulas.f24_fbps import fractal_boundary_levels
+from app.formulas.f22_f31 import fractal_boundary_levels
 from app.models import FormulaContext
 
 
 def test_config_formula_counts_match_reality() -> None:
-    assert config.N_FORMULAS == 44
-    assert config.N_FORMULAS_ACTIVE == 39
+    assert config.N_FORMULAS == 30
+    assert config.N_FORMULAS_ACTIVE == 25
 
 
 def test_malaysian_snr_detects_a_and_v_zones_and_y_zhe_gating() -> None:

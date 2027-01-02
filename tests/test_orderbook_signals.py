@@ -54,40 +54,38 @@ def test_depthbook_status_fields():
 
 
 def test_depthbook_rings_feed_formulas():
-    from app.formulas.f32_f35 import f32_dbi, f33_mpd, f34_cwa, f35_lnp
+    from app.formulas.f32_f35 import f32_dbi, f33_mpd, f34_cwa
     bk = DepthBook()
-    # cold ctx → every formula reads0 (EVENT_REASON carries the reason)
+    # cold ctx → every formula reads 0 (EVENT_REASON carries the reason)
     cold = SimpleNamespace(book=bk.view("BTC"), liq_flow=None)
     assert f32_dbi(cold) == 0.0 and f33_mpd(cold) == 0.0
-    assert f34_cwa(cold) == 0.0 and f35_lnp(cold) == 0.0
+    assert f34_cwa(cold) == 0.0
     from app.formulas.trace import EVENT_REASON, zero_reason
-    for fid in (32, 33, 34, 35):
+    for fid in (32, 33, 34):
         r = zero_reason(fid, 0.0, w_eff=50)
         assert r and "flat this pass" in r, (fid, r)
         assert fid in EVENT_REASON
     # warm it up
     _pump(bk, n=14, ask_cut=0.5)
     ctx = SimpleNamespace(book=bk.view("BTC"), liq_flow=0.4)
-    for fn in (f32_dbi, f33_mpd, f34_cwa, f35_lnp):
+    for fn in (f32_dbi, f33_mpd, f34_cwa):
         v = fn(ctx)
         assert -1.0 <= v <= 1.0 and v != 0.0, (fn.__name__, v)
-    assert f35_lnp(ctx) == pytest.approx(0.4)
 
 
 def test_registry_and_brain_channel_budget():
     from app.config import N_WEIGHT_COMPONENTS, WEIGHT_IDS
     from app.flywire import N_INPUTS
     from app.formulas import FORMULA_FUNCTIONS, FORMULA_NAMES
-    assert len(WEIGHT_IDS) == 45 == N_WEIGHT_COMPONENTS
-    assert [FORMULA_NAMES[i] for i in (32, 33, 34, 35)] == \
-        ["DBI", "MPD", "CWA", "LNP"]
+    assert len(WEIGHT_IDS) == 31 == N_WEIGHT_COMPONENTS
+    assert [FORMULA_NAMES[i] for i in (32, 33, 34)] == ["DBI", "MPD", "CWA"]
     # the brain's odour channels must fit every directional formula —
-    # this invariant pins N_INPUTS whenever the registry grows
+    # this invariant pins N_INPUTS whenever the registry changes
     directional = [f for f in FORMULA_FUNCTIONS if f != 20]
-    assert len(FORMULA_FUNCTIONS) == 40
+    assert len(FORMULA_FUNCTIONS) == 26
     assert len(directional) == N_INPUTS, (len(directional), N_INPUTS)
-    # F36-F44 must be present as directional voters, not decoration
-    for fid in range(36, 45):
+    # Surviving F36-F43 (F38, F44 deleted in Phase 10A) must be directional voters
+    for fid in (36, 37, 39, 40, 41, 42, 43):
         assert fid in FORMULA_FUNCTIONS
         assert fid in WEIGHT_IDS
 
@@ -132,8 +130,11 @@ def test_calibration_factor_guards():
 def test_wiring_contracts():
     feed = (ROOT / "app" / "feed.py").read_text()
     assert "@depth20@100ms" in feed and "book.on_depth" in feed
-    eng = (ROOT / "app" / "engine.py").read_text()
+    eng = "".join(
+        (ROOT / "app" / f).read_text()
+        for f in ("engine.py", "engine_core.py", "engine_cycle.py", "engine_locks.py", "engine_settle.py")
+    )
     assert "_attach_flow" in eng and "calibration_factor" in eng
     assert '"book": self.feed.book_status' in eng
     cfg = (ROOT / "app" / "config.py").read_text()
-    assert "32, 33, 34, 35" in cfg
+    assert "32, 33, 34" in cfg

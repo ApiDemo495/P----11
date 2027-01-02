@@ -29,21 +29,19 @@ from app.emotion import (
 from app.formulas.f36_f44 import (
     f36_tvf,
     f37_rpg,
-    f38_vrp,
     f39_ctx,
     f40_vlq,
     f41_fnd,
     f42_mdc,
     f43_crc,
-    f44_hdg,
 )
 from app.history import HistoryStore
 from app.hold_policy import MIN_REWARD_RISK, MIN_TP_OVER_RT, barrier_payability
 from app.models import FormulaContext
 
-FNS = [("TVF", f36_tvf), ("RPG", f37_rpg), ("VRP", f38_vrp),
+FNS = [("TVF", f36_tvf), ("RPG", f37_rpg),
        ("CTX", f39_ctx), ("VLQ", f40_vlq), ("FND", f41_fnd),
-       ("MDC", f42_mdc), ("CRC", f43_crc), ("HDG", f44_hdg)]
+       ("MDC", f42_mdc), ("CRC", f43_crc)]
 
 
 def ctx(px, vol=None, w=None):
@@ -65,14 +63,14 @@ def down(n=120):
 # ─────────────────────── registration / contract ────────────────────
 def test_new_formulas_are_registered():
     from app.formulas import FORMULA_FUNCTIONS, FORMULA_NAMES
-    for fid in range(36, 45):
+    for fid in (36, 37, 39, 40, 41, 42, 43):
         assert fid in FORMULA_FUNCTIONS, f"F{fid} not registered"
         assert fid in FORMULA_NAMES, f"F{fid} has no name"
 
 
 def test_new_formulas_have_declared_identities_and_guards():
     from app.formulas.trace import DOUBLE_CHECK, PRIMARY_GUARD
-    for fid in range(36, 45):
+    for fid in (36, 37, 39, 40, 41, 42, 43):
         assert fid in DOUBLE_CHECK, f"F{fid} missing identity"
         assert PRIMARY_GUARD.get(fid, 0) > 0, f"F{fid} has no bar guard"
 
@@ -99,20 +97,13 @@ def test_formula_survives_a_constant_tape(name, fn):
 
 
 def test_linear_trend_is_not_read_as_no_signal():
-    """Regression: zero diff-variance divided to 0.000 on a perfect trend.
-
-    A perfectly linear tape has stdev(diffs) == 0, so the naive
-    vol-normalised move was 0/0 -> 0, reporting "no signal" precisely when
-    the trend was strongest.  TVF, VRP and CTX must all see it.
-    """
+    """Regression: zero diff-variance divided to 0.000 on a perfect trend."""
     assert f36_tvf(ctx(up())) > 0.5
-    assert f38_vrp(ctx(up())) > 0.5
     assert f39_ctx(ctx(up())) > 0.5
 
 
 def test_linear_downtrend_is_negative():
     assert f36_tvf(ctx(down())) < -0.5
-    assert f38_vrp(ctx(down())) < -0.5
     assert f39_ctx(ctx(down())) < -0.5
 
 
@@ -127,14 +118,6 @@ def test_cost_to_edge_never_inverts_sign():
         b = f39_ctx(ctx([100.0 * (1 - k) ** i for i in range(80)]))
         assert a > 0, f"uptrend scored {a} at step {k}"
         assert b < 0, f"downtrend scored {b} at step {k}"
-
-
-def test_hold_duration_separates_trend_from_chop():
-    trend = f44_hdg(ctx(up()))
-    chop = f44_hdg(ctx([100.0 + (0.5 if i % 2 else -0.5) for i in range(120)]))
-    assert trend > 0.5
-    assert chop < -0.3
-    assert trend > chop
 
 
 def test_funding_is_zero_and_honest_without_data():

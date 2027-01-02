@@ -21,11 +21,6 @@ from app.formulas import DIRECTIONAL_FORMULAS, FORMULA_FUNCTIONS
 from app.formulas.f22_f31 import (
     analyze_vol_clusters,
     clre_anomaly,
-    f22_bapr,
-    f23_sard,
-    f24_fbps,
-    f25_tmdm,
-    f26_ifds,
     f27_vcdp,
     f30_pcv,
     f31_clre,
@@ -42,9 +37,12 @@ def _run_sync(coro):
 
 # --------------------------------------------------------------- registry
 def test_registry_includes_part2_signals():
-    for fid in (22, 23, 24, 25, 26, 27, 31):
+    for fid in (27, 31):
         assert fid in FORMULA_FUNCTIONS
         assert fid in DIRECTIONAL_FORMULAS
+    # deleted IS-losers stay out
+    for fid in (22, 23, 24, 25, 26):
+        assert fid not in FORMULA_FUNCTIONS
     # risk/validator/aggregator stay out of the weighted sum
     for fid in (20, 28, 29, 30):
         assert fid not in DIRECTIONAL_FORMULAS
@@ -53,68 +51,23 @@ def test_registry_includes_part2_signals():
 def test_part2_formulas_bounded():
     for builder in (trend_up, trend_down, flat):
         ctx = make_ctx(builder())
-        for fid in (22, 23, 24, 25, 26, 27, 31):
+        for fid in (27, 31):
             v = FORMULA_FUNCTIONS[fid](ctx)
             assert -1.0 <= v <= 1.0, f"F{fid}={v} out of bounds"
 
 
-# ---------------------------------------------------------------- F22 BAPR
-def test_bapr_tracks_bid_ask_reconstruction():
-    # steady uptrend: buy-side (ask) pressure dominates -> positive skew
-    up = make_ctx(trend_up())
-    v_up = f22_bapr(up)
-    down = make_ctx(trend_down())
-    v_down = f22_bapr(down)
-    assert -1.0 <= v_up <= 1.0 and -1.0 <= v_down <= 1.0
-    # recency weighting: latest candle contributes most (exp(-0.03k))
-    assert f22_bapr(up) == pytest.approx(v_up, abs=1e-12)
-
-
-# ---------------------------------------------------------------- F23 SARD
-def test_sard_wave_absorption_direction():
-    # declining prices on rising volume -> absorption of supply -> positive
-    prices = trend_down(300)
-    vols = [10.0 + i * 0.05 for i in range(300)]   # volume rising as price falls
-    ctx = make_ctx(prices, volumes=vols)
-    v = f23_sard(ctx)
-    assert -1.0 <= v <= 1.0
-
-
-# ---------------------------------------------------------------- F24 FBPS
-def test_fbps_uses_fractal_boundaries_with_fallback():
+# --------------------------------------------------- fractal boundary levels
+def test_fractal_boundary_levels_sorted():
     ctx = make_ctx(trend_up())
-    v = f24_fbps(ctx)
-    assert -1.0 <= v <= 1.0
     below, above = fractal_boundary_levels(ctx)
     assert isinstance(below, list) and isinstance(above, list)
     price = ctx.P[-1]
     assert all(lvl < price for lvl in below)
     assert all(lvl > price for lvl in above)
-    # sorted nearest-first on both sides
     if len(below) > 1:
         assert (price - below[0]) <= (price - below[-1])
     if len(above) > 1:
         assert (above[0] - price) <= (above[-1] - price)
-
-
-# ---------------------------------------------------------------- F25 TMDM
-def test_tmdm_points_with_accelerating_momentum():
-    # quadratic growth: momentum accelerates -> positive projection
-    prices = [100.0 + 0.01 * i * i for i in range(300)]
-    v = f25_tmdm(make_ctx(prices))
-    assert -1.0 <= v <= 1.0
-    assert v > 0.0
-
-
-# ---------------------------------------------------------------- F26 IFDS
-def test_ifds_sign_matches_dominant_frequency_phase():
-    # low-frequency surge (smooth trend) -> low band dominates -> positive
-    v_up = f26_ifds(make_ctx(trend_up()))
-    assert -1.0 <= v_up <= 1.0
-    # high-frequency alternating noise -> high band dominance -> negative
-    jag = [100.0 + (1.0 if i % 2 else -1.0) for i in range(300)]
-    v_jag = f26_ifds(make_ctx(jag))
-    assert -1.0 <= v_jag <= 1.0
 
 
 # ---------------------------------------------------------------- F27 VCDP

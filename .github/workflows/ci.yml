@@ -27,7 +27,6 @@ jobs:
         run: |
           mypy --strict --ignore-missing-imports \
             app/config_schema.py \
-            app/khot_operator.py \
             app/emotion_hedge_edge.py \
             app/intraday_engine.py \
             app/venue_profiles.py \

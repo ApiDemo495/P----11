@@ -604,6 +604,34 @@ def serve() -> int:
 
     global _child
     fails = 0
+    crash_times: list[float] = []
+    max_restarts = int(os.environ.get("P11_MAX_RESTARTS_15M", "10"))
+    window_s = 15 * 60.0
+
+    def _log_crash_tail() -> None:
+        try:
+            with open(SERVERLOG, "rb") as _fh:
+                _fh.seek(0, os.SEEK_END)
+                size = _fh.tell()
+                _fh.seek(max(0, size - 1200))
+                tail = _fh.read().decode("utf-8", "replace").strip()
+            if tail:
+                last_lines = " | ".join(tail.splitlines()[-4:])
+                log(f"last server log: {last_lines}")
+        except OSError:
+            pass
+
+    def _record_crash_and_check() -> bool:
+        now = time.time()
+        crash_times.append(now)
+        crash_times[:] = [t for t in crash_times if now - t <= window_s]
+        if len(crash_times) >= max_restarts:
+            _state["stage"] = f"halted: {len(crash_times)} crashes in 15m (see server log)"
+            log(f"supervisor halted after {len(crash_times)} crashes in {int(window_s)}s")
+            placeholder.start()
+            return False
+        return True
+
     while True:
         _state["stage"] = "starting engine"
         _state["detail"] = "uvicorn is booting"
@@ -614,6 +642,7 @@ def serve() -> int:
         while time.time() < deadline:
             if _child.poll() is not None:
                 log(f"engine exited rc={_child.returncode} during boot")
+                _log_crash_tail()
                 break
             if healthy():
                 is_up = True
@@ -630,6 +659,8 @@ def serve() -> int:
             stop_engine(_child)
             _child = None
             placeholder.start()
+            if not _record_crash_and_check():
+                return 1
             _state["stage"] = "engine failed to boot (see server log)"
             log(f"engine not healthy — placeholder restored, retry in {backoff} s (fail #{fails})")
             time.sleep(backoff)
@@ -641,7 +672,10 @@ def serve() -> int:
             if _child.poll() is not None:
                 fails += 1
                 log(f"engine died rc={_child.returncode} — restarting")
+                _log_crash_tail()
                 placeholder.start()
+                if not _record_crash_and_check():
+                    return 1
                 break
             port_open, ok = health_probe()
             if ok:
@@ -658,11 +692,15 @@ def serve() -> int:
                 log("engine stopped listening (60 s) — restarting")
                 stop_engine(_child)
                 placeholder.start()
+                if not _record_crash_and_check():
+                    return 1
                 break
             if silent >= (60 if not warm else 120):   # 5 min (10 in warm-up)
                 log(f"engine unresponsive for {silent * 5}s — restarting")
                 stop_engine(_child)
                 placeholder.start()
+                if not _record_crash_and_check():
+                    return 1
                 break
         time.sleep(min(60, 3 * (2 ** min(fails, 4))))
 

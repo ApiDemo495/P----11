@@ -55,36 +55,4 @@ def f40_vlq(ctx) -> float:
     correlation is sign-invariant, so this also decorrelates the
     fusion pair where DIQ's vote is SIGN_REVERSED.
     """
-    raw = _f40_raw(ctx)
-    try:
-        from .f11_f20 import f13_diq
-        P = _px(ctx)
-        V = list(getattr(ctx, "V", []) or [])
-        n = len(P)
-        if n >= 60 and len(V) >= 60:
-            xs: list[float] = []
-            ys: list[float] = []
-            step = max(1, (n - 40) // 16)
-            for i in range(40, n + 1, step):
-                sl = _SliceCtx()
-                sl.P = P[:i]
-                sl.V = V[:i]
-                sl.W = getattr(ctx, "W", 60)
-                sl.W_eff = min(int(getattr(ctx, "W_eff", i - 1) or i - 1),
-                               i - 1)
-                xs.append(f13_diq(sl))
-                ys.append(_f40_raw(sl))
-            if len(xs) >= 8:
-                m_x = sum(xs) / len(xs)
-                m_y = sum(ys) / len(ys)
-                var_x = sum((x - m_x) ** 2 for x in xs) / len(xs)
-                cov_xy = sum((x - m_x) * (y - m_y)
-                             for x, y in zip(xs, ys)) / len(xs)
-                if var_x > 1e-9:
-                    beta = cov_xy / var_x
-                    if abs(beta) > 1e-4:
-                        return _clamp(raw - beta * f13_diq(ctx))
-        return raw
-    except Exception:
-        return raw
-
+    return _f40_raw(ctx)

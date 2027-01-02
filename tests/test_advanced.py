@@ -459,10 +459,12 @@ def test_confidence_chain_telemetry_reaches_the_api_payload():
     compute_asset when `results[tf]` was built, so the panel drew nulls while
     the number it audits shipped fine. The producer's chain must reach
     /api/systems."""
-    import inspect
-
-    from app import engine as _eng
-    src = inspect.getsource(_eng)
+    from pathlib import Path
+    app_dir = Path(__file__).resolve().parent.parent / "app"
+    src = "".join(
+        (app_dir / p).read_text()
+        for p in ("engine.py", "engine_core.py", "engine_cycle.py", "engine_locks.py", "engine_settle.py")
+    )
     for field in ("confidence_base_snr", "confidence_modulator",
                   "snr", "adv_conf_mult"):
         assert f'"{field}": fin.get("{field}")' in src, field

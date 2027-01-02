@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.khot_operator import MACRO_DB_DEFAULT
+from app.macro_data import MACRO_DB as MACRO_DB_DEFAULT
 from app.tsmom_engine import LAKE_DB_DEFAULT
 
 OUT_PATH = ROOT / "backtest" / "out" / "hydrated" / "paxg_upgrade_6y.json"

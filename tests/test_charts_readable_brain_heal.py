@@ -5,8 +5,11 @@ import app.flywire as fw
 
 def test_brain_cache_in_workspace_and_watchdog():
     assert "data" in str(fw.CACHE_DIR) and "connectome" in str(fw.CACHE_DIR)
-    with open("app/engine.py") as _fh:
-        eng = _fh.read()
+    from pathlib import Path
+    eng = "".join(
+        Path(f"app/{f}").read_text()
+        for f in ("engine.py", "engine_core.py", "engine_cycle.py", "engine_locks.py", "engine_settle.py")
+    )
     # 60 s self-heal, no button hunt — and it must run OFF the event loop:
     # the 8.5 s connectome load on the loop was itself the "engine offline"
     assert "_last_brain_watch" in eng and "self.heal()" in eng

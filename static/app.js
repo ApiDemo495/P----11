@@ -5,7 +5,7 @@
 
 import { loadOrderFlowPanel, loadForexFactoryCalendar, renderMalaysianSnrPanel } from "./orderflow_ui.js?v=r81";
 import { loadQuantDesk } from "./quant_desk.js?v=r81";
-import { loadNexusView } from "./nexus_ui.js?v=r83";
+import { loadNexusView } from "./nexus_ui.js?v=r84";
 
 const TF = ["tf1", "tf2", "tf3", "tf4", "tf5"];
 const TF_META = {
@@ -100,7 +100,7 @@ const FORMULA_LOGIC = {
   18:"entropy of return signs → trendiness",
   19:"price acceleration ΔΔclose → momentum of momentum",
   20:"DRHE trend durability — confidence gate ×min(1,DRHE)",
-  21:"CCI master aggregate: 45 weighted components (F1-F44 + 6 subsystems)",
+  21:"CCI master aggregate: 31 weighted components (25 surviving signals + 6 subsystems)",
   22:"breakout age since level break → early/late",
   23:"round-number liquidity cluster pressure",
   24:"session-open positioning vs prior close",

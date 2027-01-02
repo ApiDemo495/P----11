@@ -28,44 +28,30 @@ from ..models import FormulaContext
 from ..silence import record as _silence_rec
 from .f01_rpic import f01_rpic
 from .f02_cdif import f02_cdif
-from .f03_pem import f03_pem
-from .f04_satd import f04_satd
 from .f05_irkg import f05_irkg
 from .f06_ssbd import f06_ssbd
 from .f07_wrpp import f07_wrpp
-from .f08_rtdi import f08_rtdi
 from .f09_cldf import f09_cldf
 from .f10_dvdi import f10_dvdi
 from .f11_msrc import f11_msrc
 from .f12_rmet import f12_rmet
-from .f13_diq import f13_diq
 from .f14_tci import f14_tci
-from .f15_arsi import f15_arsi
 from .f16_isa import f16_isa
-from .f17_vad import f17_vad
 from .f18_ccmdr import f18_ccmdr
 from .f19_pmtl import f19_pmtl
 from .f20_drhe import f20_drhe
-from .f22_bapr import f22_bapr
-from .f23_sard import f23_sard
-from .f24_fbps import f24_fbps
-from .f25_tmdm import f25_tmdm
-from .f26_ifds import f26_ifds
 from .f27_vcdp import f27_vcdp
 from .f31_clre import f31_clre
 from .f32_dbi import f32_dbi
 from .f33_mpd import f33_mpd
 from .f34_cwa import f34_cwa
-from .f35_lnp import f35_lnp
 from .f36_tvf import f36_tvf
 from .f37_rpg import f37_rpg
-from .f38_vrp import f38_vrp
 from .f39_ctx import f39_ctx
 from .f40_vlq import f40_vlq
 from .f41_fnd import f41_fnd
 from .f42_mdc import f42_mdc
 from .f43_crc import f43_crc
-from .f44_hdg import f44_hdg
 
 FORMULA_NAMES: dict[int, str] = {
     1: "RPIC", 2: "CDIF", 3: "PEM", 4: "SATD", 5: "IRKG",
@@ -82,20 +68,16 @@ FORMULA_NAMES: dict[int, str] = {
 }
 
 FORMULA_FUNCTIONS = {
-    1: f01_rpic, 2: f02_cdif, 3: f03_pem, 4: f04_satd, 5: f05_irkg,
-    6: f06_ssbd, 7: f07_wrpp, 8: f08_rtdi, 9: f09_cldf, 10: f10_dvdi,
-    11: f11_msrc, 12: f12_rmet, 13: f13_diq, 14: f14_tci, 15: f15_arsi,
-    16: f16_isa, 17: f17_vad, 18: f18_ccmdr, 19: f19_pmtl, 20: f20_drhe,
-    22: f22_bapr, 23: f23_sard, 24: f24_fbps, 25: f25_tmdm,
-    26: f26_ifds, 27: f27_vcdp, 31: f31_clre,
+    1: f01_rpic, 2: f02_cdif, 5: f05_irkg,
+    6: f06_ssbd, 7: f07_wrpp, 9: f09_cldf, 10: f10_dvdi,
+    11: f11_msrc, 12: f12_rmet, 14: f14_tci,     16: f16_isa, 18: f18_ccmdr, 19: f19_pmtl, 20: f20_drhe,
+        27: f27_vcdp, 31: f31_clre,
     # order-book / liquidation layer (user-authorized extension):
-    32: f32_dbi, 33: f33_mpd, 34: f34_cwa, 35: f35_lnp,
-    # diagnosis-driven layer (added 2026-11-23 after grading F1-F35 on
+    32: f32_dbi, 33: f33_mpd, 34: f34_cwa,     # diagnosis-driven layer (added 2026-11-23 after grading F1-F35 on
     # 3 years of real tape): trend persistence, exhaustion, cost-to-edge,
     # liquidity vacuum, carry, cross-asset confirmation, hold duration.
-    36: f36_tvf, 37: f37_rpg, 38: f38_vrp, 39: f39_ctx, 40: f40_vlq,
-    41: f41_fnd, 42: f42_mdc, 43: f43_crc, 44: f44_hdg,
-}
+    36: f36_tvf, 37: f37_rpg, 39: f39_ctx, 40: f40_vlq,
+    41: f41_fnd, 42: f42_mdc, 43: f43_crc, }
 
 # Formulas bounded to [-1, +1] (DRHE is the documented exception)
 DIRECTIONAL_FORMULAS: list[int] = [f for f in list(FORMULA_FUNCTIONS) if f != 20]
@@ -110,7 +92,7 @@ DIRECTIONAL_FORMULAS: list[int] = [f for f in list(FORMULA_FUNCTIONS) if f != 20
 # Their votes are REVERSED, never removed: each still computes and
 # votes at full weight, now as the mean-reversion voter the tape
 # says it actually is.
-SIGN_REVERSALS: dict[int, int] = {4: -1, 13: -1, 22: -1}
+SIGN_REVERSALS: dict[int, int] = {}
 
 # Stage-2.1 formula families for the Hurst-regime weight tilt (engine
 # cci.compute): momentum-confirming voters vs mean-reversion voters.
